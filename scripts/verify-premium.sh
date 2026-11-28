@@ -48,7 +48,7 @@ PY
 git config -f .gitmodules --get submodule.dev-standards.url >/dev/null 2>&1 \
   || fail "dev-standards ausente do .gitmodules"
 TAG_DECLARADA="$(grep -oE 'dev-standards \*\*v[0-9]+\.[0-9]+\.[0-9]+\*\*' STACK.md \
-  | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
 [ -n "$TAG_DECLARADA" ] || fail "tag do dev-standards não declarada no STACK.md"
 TAG_ATUAL="$(git -C dev-standards describe --tags --exact-match 2>/dev/null || true)"
 [ "$TAG_ATUAL" = "$TAG_DECLARADA" ] \
