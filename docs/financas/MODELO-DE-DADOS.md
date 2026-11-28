@@ -1,0 +1,111 @@
+# Modelo de dados do módulo Finanças
+
+Convenções (padrão do Organiza Aí + ADRs do módulo):
+- Tabelas e colunas em português, `snake_case`, plural, sem acento (ADR-0004).
+- `id BIGSERIAL PRIMARY KEY`; FKs `BIGINT`.
+- Dinheiro: `valor_centavos BIGINT NOT NULL CHECK (valor_centavos >= 0)` + `moeda CHAR(3) NOT NULL DEFAULT 'BRL'` (ADR-0003).
+- Datas de negócio (`data`, `pago_em`, vencimentos): `DATE`, sem fuso. Instantes (`criado_em`, `atualizado_em`): `TIMESTAMPTZ`.
+- Toda tabela financeira: `espaco_id BIGINT NOT NULL REFERENCES espacos(id)` + índice começando por `espaco_id` + política RLS (ADR-0005, ADR-0006).
+- `arquivado_em` = arquivamento visível ao usuário (não é exclusão).
+- Migrations: `database/migrations/V006__financas_base.sql` em diante.
+
+## Visão geral
+
+```
+usuarios ─┬─< espaco_membros >── espacos
+          │                         │
+          │   ┌──────────────┬──────┼──────────────┬──────────────┐
+          │   │              │      │              │              │
+          │ contas_financeiras  categorias_financeiras  cartoes_credito  orcamentos   metas
+          │   │              │      │              │              │
+          │   │              │      │          faturas        aportes_meta
+          │   │              │      │              │
+          │   └────────< lancamentos >─────────────┘
+          │                 │   │
+          │   grupos_parcelamento   regras_recorrencia
+          │
+          └── auditoria_financeira (append-only) · chaves_idempotencia · lotes_importacao (Fase 3)
+```
+
+## Tabelas
+
+### espacos
+`id, nome, dono_usuario_id → usuarios, moeda_padrao CHAR(3) DEFAULT 'BRL', fuso VARCHAR(40) DEFAULT 'America/Sao_Paulo', dia_inicio_mes SMALLINT (1–28) DEFAULT 1, criado_em`
+
+### espaco_membros
+`espaco_id → espacos ON DELETE CASCADE, usuario_id → usuarios ON DELETE CASCADE, papel VARCHAR(10) CHECK IN ('DONO','EDITOR','LEITOR'), criado_em` — PK `(espaco_id, usuario_id)`.
+
+### contas_financeiras
+`id, espaco_id, nome VARCHAR(80), tipo VARCHAR(20) CHECK IN ('CORRENTE','POUPANCA','CARTEIRA','INVESTIMENTO','OUTRA'), saldo_inicial_centavos BIGINT (pode ser negativo), data_saldo_inicial DATE, moeda CHAR(3), cor, icone, arquivado_em, criado_em, atualizado_em`
+
+### categorias_financeiras
+`id, espaco_id, categoria_pai_id → categorias_financeiras (máx. 2 níveis), nome VARCHAR(60), natureza VARCHAR(10) CHECK IN ('RECEITA','DESPESA'), cor, icone, arquivado_em`
+Único: `(espaco_id, categoria_pai_id, nome, natureza)`. Separadas das `categorias` de tarefas.
+
+### cartoes_credito
+`id, espaco_id, nome, bandeira, limite_centavos, moeda, dia_fechamento SMALLINT (1–31), dia_vencimento SMALLINT (1–31), compra_no_dia_fechamento VARCHAR(10) CHECK IN ('PROXIMA','ATUAL') DEFAULT 'PROXIMA' (RN-030), conta_pagamento_padrao_id → contas_financeiras, arquivado_em, versao INTEGER`
+
+### faturas
+`id, espaco_id, cartao_id → cartoes_credito, mes_referencia DATE (dia 1), data_fechamento DATE, data_vencimento DATE, status VARCHAR(10) CHECK IN ('ABERTA','FECHADA','PAGA','PARCIAL'), versao INTEGER`
+Único: `(cartao_id, mes_referencia)`. Total calculado a partir dos lançamentos.
+
+### lancamentos
+| Coluna | Tipo | Observação |
+|---|---|---|
+| id | BIGSERIAL | |
+| espaco_id | BIGINT | obrigatório, RLS |
+| tipo | VARCHAR(20) | `RECEITA`, `DESPESA`, `TRANSFERENCIA`, `AJUSTE`, `PAGAMENTO_FATURA`, `ESTORNO` |
+| descricao | VARCHAR(200) | |
+| valor_centavos | BIGINT | sempre ≥ 0; o sinal vem do tipo/direção (RN-012) |
+| moeda | CHAR(3) | igual à da conta |
+| data | DATE | competência/ocorrência |
+| pago_em | DATE NULL | `NULL` = pendente |
+| conta_id | BIGINT NULL → contas_financeiras | `NULL` em compra no cartão |
+| cartao_id / fatura_id | BIGINT NULL | compra no cartão |
+| categoria_id | BIGINT NULL → categorias_financeiras | `NULL` em transferência |
+| grupo_transferencia_id | UUID NULL | liga as duas pernas (RN-020) |
+| direcao_transferencia | VARCHAR(7) NULL | `SAIDA` / `ENTRADA` |
+| grupo_parcelamento_id, parcela_numero, parcela_total | | parcelamento |
+| regra_recorrencia_id, data_ocorrencia | | recorrência (único por regra+data) |
+| estorno_de_id | BIGINT NULL → lancamentos | estorno ligado ao original (RN-111) |
+| id_externo, lote_importacao_id, conciliado_em | | importação (Fase 3) |
+| observacao | TEXT | |
+| chave_idempotencia | VARCHAR(80) NULL | `UNIQUE (espaco_id, chave_idempotencia)` (RN-100) |
+| versao | INTEGER | `@Version` (RN-103) |
+| criado_por / atualizado_por | BIGINT → usuarios | |
+| criado_em / atualizado_em | TIMESTAMPTZ | |
+
+Índices: `(espaco_id, data)`, `(espaco_id, conta_id, data)`, `(fatura_id)`, `(grupo_transferencia_id)`.
+Restrições: transferência exige `grupo_transferencia_id`, `direcao_transferencia` e `categoria_id IS NULL`.
+
+### grupos_parcelamento
+`id, espaco_id, valor_total_centavos, moeda, quantidade_parcelas, primeira_data DATE`
+
+### regras_recorrencia
+`id, espaco_id, modelo JSONB (campos do lançamento), frequencia VARCHAR(10) CHECK IN ('DIARIA','SEMANAL','MENSAL','ANUAL'), intervalo SMALLINT, data_inicio, data_fim NULL, quantidade NULL`
+
+### orcamentos
+`id, espaco_id, categoria_id, mes DATE (dia 1), valor_centavos, moeda` — único `(espaco_id, categoria_id, mes)`.
+
+### metas / aportes_meta
+`metas: id, espaco_id, nome, valor_alvo_centavos, moeda, data_alvo, conta_id NULL`
+`aportes_meta: id, espaco_id, meta_id, valor_centavos, moeda, data`
+
+### auditoria_financeira (append-only — ADR-0008)
+`id, espaco_id, ator_usuario_id, ocorrido_em TIMESTAMPTZ, ip, user_agent, entidade VARCHAR(30), entidade_id BIGINT, operacao VARCHAR(10) CHECK IN ('CRIAR','ALTERAR','EXCLUIR','ESTORNAR'), antes JSONB, depois JSONB`
+Usuário de banco da aplicação: só `INSERT`/`SELECT`. RLS por `espaco_id`. Retenção definida na F3-T07.
+
+### chaves_idempotencia
+`espaco_id, chave VARCHAR(80), hash_requisicao CHAR(64), resposta JSONB, criado_em` — PK `(espaco_id, chave)`; expurgo após 24 h (RN-100, RN-101).
+
+### Fase 3+
+`lotes_importacao`, `tags_financeiras` / `lancamento_tags`, `centros_custo`, `projetos_financeiros`, `anexos_lancamento`, `regras_categorizacao`.
+
+## Integridade
+- `valor_centavos > 0` em lançamentos (exceto ajuste, que usa o tipo para o sinal).
+- Transferência: exatamente duas linhas com o mesmo `grupo_transferencia_id`, uma `SAIDA` e uma `ENTRADA`, mesmo valor e moeda.
+- `categoria.natureza` compatível com `lancamento.tipo`.
+- Toda FK aponta para registro do **mesmo espaço** (verificado no service + RLS + teste).
+
+## Exclusão de conta do usuário (LGPD)
+O fluxo existente `DELETE /api/usuarios/conta` passa a: remover espaços em que o usuário é o único `DONO` (com todos os dados financeiros, incluindo auditoria após o prazo de retenção definido na F3-T07) e removê-lo dos demais espaços.

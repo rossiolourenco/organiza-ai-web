@@ -25,6 +25,11 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          # Framework privado (ADR-0010): submódulo + tag exigidos pelo gate.
+          # fetch-depth: 0 evita o clone raso, que não traz as tags do submódulo.
+          submodules: recursive
+          fetch-depth: 0
+          token: ${{ secrets.DEV_STANDARDS_TOKEN }}
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -50,6 +55,11 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          # Framework privado (ADR-0010): submódulo + tag exigidos pelo gate.
+          # fetch-depth: 0 evita o clone raso, que não traz as tags do submódulo.
+          submodules: recursive
+          fetch-depth: 0
+          token: ${{ secrets.DEV_STANDARDS_TOKEN }}
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -68,6 +78,11 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          # Framework privado (ADR-0010): submódulo + tag exigidos pelo gate.
+          # fetch-depth: 0 evita o clone raso, que não traz as tags do submódulo.
+          submodules: recursive
+          fetch-depth: 0
+          token: ${{ secrets.DEV_STANDARDS_TOKEN }}
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -90,6 +105,11 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          # Framework privado (ADR-0010): submódulo + tag exigidos pelo gate.
+          # fetch-depth: 0 evita o clone raso, que não traz as tags do submódulo.
+          submodules: recursive
+          fetch-depth: 0
+          token: ${{ secrets.DEV_STANDARDS_TOKEN }}
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:

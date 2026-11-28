@@ -1,5 +1,8 @@
 # Relatório de validação — integração dev-standards 3.2
 
+> **Documento histórico (2026-11-20).** Descreve a integração v1 por cópia + fingerprint, substituída
+> pelo submódulo v2.0.0 no ADR-0010. O mecanismo vigente está em `docs/DEV-STANDARDS-INTEGRATION.md`.
+
 Data: 2026-11-20.
 
 ## 1. Estado inicial

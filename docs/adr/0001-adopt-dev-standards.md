@@ -1,6 +1,7 @@
 # ADR 0001: Adotar o dev-standards como padrão obrigatório
 
-- **Status:** Aceito
+- **Status:** Aceito — mecanismo de integração substituído pelo ADR-0010 (submódulo v2.0.0); as
+  demais decisões continuam valendo
 - **Data:** 2026-11-20
 - **Decisores:** usuário e equipe Organiza Aí
 

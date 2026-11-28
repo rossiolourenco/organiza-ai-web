@@ -2,11 +2,12 @@
 
 ## 1. Antes de implementar
 
-1. Ler `AGENTS.md`, `STACK.md` e `dev-standards/PROJECT-SCOPE.md`.
+1. Ler `AGENTS.md`, `STACK.md` e `docs/DEV-STANDARDS-SCOPE.md`.
 2. Identificar a stack existente (Angular 19.2, Spring Boot 4.1.1, PostgreSQL 17).
 3. Para feature nova, percorrer `dev-standards/00-bootstrap/discovery-checklist.md`.
-4. Confirmar critérios de aceite e impacto em API/banco/Mobile.
-5. Não trocar tecnologia nem redesenhar telas fora do escopo.
+4. Carregar as skills `ds-*` e `organiza-*` do tema antes de codar.
+5. Confirmar critérios de aceite e impacto em API/banco/Mobile.
+6. Não trocar tecnologia nem redesenhar telas fora do escopo.
 
 ## 2. Branch
 

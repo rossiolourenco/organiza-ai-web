@@ -1,0 +1,103 @@
+// opencode.jsonc — formato OpenCode V2 (chave "permissions", lista ordenada).
+// Usa OpenCode V1? Use `opencode.v1.json` no lugar deste arquivo (setup.sh --v1).
+// Regras: avaliadas em ordem, a ÚLTIMA que casa vence. Regra ampla primeiro, exceções depois.
+// Atenção: comandos de shell são checados pelas regras "shell", não pelas de "read" —
+// por isso há regras de shell negando leitura de .env além das regras de read.
+{
+  "$schema": "https://opencode.ai/config.json",
+
+
+  // Carregados sempre, depois do AGENTS.md. O resto do dev-standards entra via skills (.opencode/skills).
+  "instructions": [
+    "dev-standards/AI-GUIDELINES.md",
+    "dev-standards/04-security/security-core.md",
+    "STACK.md"
+  ],
+  // Não crie CLAUDE.md: com AGENTS.md presente, o OpenCode o ignora. Docs de Finanças: docs/financas/ (lidos sob demanda).
+
+  "permissions": [
+    // ---------- Leitura: tudo, exceto segredos ----------
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" },
+    { "action": "read", "resource": "*.pem", "effect": "deny" },
+    { "action": "read", "resource": "*.key", "effect": "deny" },
+    { "action": "read", "resource": "*id_rsa*", "effect": "deny" },
+    { "action": "read", "resource": "*id_ed25519*", "effect": "deny" },
+
+    // ---------- Edição: livre no projeto, com confirmação em arquivos sensíveis ----------
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*.env", "effect": "deny" },
+    { "action": "edit", "resource": "*.env.*", "effect": "deny" },
+    { "action": "edit", "resource": "*.env.example", "effect": "ask" },
+    { "action": "edit", "resource": ".github/*", "effect": "ask" },
+    { "action": "edit", "resource": "opencode.json*", "effect": "ask" },
+    { "action": "edit", "resource": "AGENTS.md", "effect": "ask" },
+    { "action": "edit", "resource": ".opencode/*", "effect": "ask" },
+    { "action": "edit", "resource": "dev-standards/*", "effect": "ask" },
+    { "action": "edit", "resource": "*migrations/*", "effect": "ask" },
+    { "action": "edit", "resource": "*lock*", "effect": "ask" },
+
+    // ---------- Shell: perguntar por padrão ----------
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    // leitura e inspeção sem risco
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "git show *", "effect": "allow" },
+    { "action": "shell", "resource": "git branch *", "effect": "allow" },
+    { "action": "shell", "resource": "ls *", "effect": "allow" },
+    { "action": "shell", "resource": "pwd", "effect": "allow" },
+    // gate e comandos de verificação do Organiza Aí Web/API (ver AGENTS.md)
+    { "action": "shell", "resource": "bash scripts/verify-premium.sh*", "effect": "allow" },
+    { "action": "shell", "resource": "cd backend && ./mvnw test*", "effect": "allow" },
+    { "action": "shell", "resource": "./mvnw test*", "effect": "allow" },
+    { "action": "shell", "resource": "./mvnw -q test*", "effect": "allow" },
+    { "action": "shell", "resource": "./mvnw compile*", "effect": "allow" },
+    { "action": "shell", "resource": "cd frontend && npm test*", "effect": "allow" },
+    { "action": "shell", "resource": "cd frontend && npm run build*", "effect": "allow" },
+    { "action": "shell", "resource": "npm test*", "effect": "allow" },
+    { "action": "shell", "resource": "npm run build*", "effect": "allow" },
+    { "action": "shell", "resource": "npm run lint*", "effect": "allow" },
+    // subir servidores locais pede confirmação
+    { "action": "shell", "resource": "*spring-boot:run*", "effect": "ask" },
+    { "action": "shell", "resource": "*npm start*", "effect": "ask" },
+    // instalar pacote sempre pergunta (aprovação de dependência nova)
+    { "action": "shell", "resource": "pnpm add *", "effect": "ask" },
+    { "action": "shell", "resource": "npm install *", "effect": "ask" },
+    { "action": "shell", "resource": "pip install *", "effect": "ask" },
+    // banco: migrations são aplicadas só por você (database/migrations/README.md)
+    { "action": "shell", "resource": "psql *", "effect": "deny" },
+    { "action": "shell", "resource": "*systemctl*", "effect": "deny" },
+    { "action": "shell", "resource": "*nginx*", "effect": "deny" },
+    { "action": "shell", "resource": "ssh *", "effect": "deny" },
+    { "action": "shell", "resource": "scp *", "effect": "deny" },
+    { "action": "shell", "resource": "bash scripts/build-release.sh*", "effect": "ask" },
+    // proibidos
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git push", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard *", "effect": "deny" },
+    { "action": "shell", "resource": "git clean *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -fr *", "effect": "deny" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    { "action": "shell", "resource": "chmod 777 *", "effect": "deny" },
+    { "action": "shell", "resource": "*| sh*", "effect": "deny" },
+    { "action": "shell", "resource": "*| bash*", "effect": "deny" },
+    { "action": "shell", "resource": "cat *.env*", "effect": "deny" },
+    { "action": "shell", "resource": "printenv*", "effect": "deny" },
+    { "action": "shell", "resource": "env", "effect": "deny" },
+    { "action": "shell", "resource": "kubectl *", "effect": "deny" },
+    { "action": "shell", "resource": "aws *", "effect": "deny" },
+    { "action": "shell", "resource": "gcloud *", "effect": "deny" },
+    { "action": "shell", "resource": "az *", "effect": "deny" },
+    { "action": "shell", "resource": "vercel *", "effect": "deny" },
+    { "action": "shell", "resource": "terraform apply *", "effect": "deny" },
+    { "action": "shell", "resource": "docker system prune *", "effect": "deny" },
+
+    // ---------- Rede e fora do projeto ----------
+    { "action": "webfetch", "resource": "*", "effect": "ask" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" }
+  ]
+}

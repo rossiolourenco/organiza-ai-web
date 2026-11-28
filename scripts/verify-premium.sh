@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-CANON="/Users/rossiolourenco/Framework-Projetos/dev-standards"
 MODE="${1:-full}"
 MODE="${MODE#--}"
 
@@ -32,34 +31,29 @@ BACKEND_VERSION="$(sed -n '/<artifactId>backend<\/artifactId>/{n;s/.*<version>\(
   || fail "versão do backend ($BACKEND_VERSION) diferente de VERSION ($RELEASE_VERSION)"
 ok "versões de release consistentes ($RELEASE_VERSION)"
 
-# Framework: arquivos essenciais, manifesto e fingerprint portáveis.
-[ -f dev-standards/AI-GUIDELINES.md ] || fail "dev-standards/AI-GUIDELINES.md ausente"
-[ -f dev-standards/MANIFEST.sha256 ] || fail "dev-standards/MANIFEST.sha256 ausente"
-[ -f dev-standards/FINGERPRINT ] || fail "dev-standards/FINGERPRINT ausente"
-[ -f STACK.md ] || fail "STACK.md ausente"
+# Framework: submódulo Git fixado na tag registrada no STACK.md (ADR-0010).
 [ -f AGENTS.md ] || fail "AGENTS.md ausente"
-[ -f opencode.json ] || fail "opencode.json ausente"
-python3 -m json.tool opencode.json >/dev/null || fail "opencode.json inválido"
+[ -f STACK.md ] || fail "STACK.md ausente"
+[ -f opencode.jsonc ] || fail "opencode.jsonc ausente"
+python3 - <<'PY' || fail "opencode.jsonc inválido"
+import json, re
 
-EXPECTED="$(tr -d '[:space:]' < dev-standards/FINGERPRINT)"
-if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum dev-standards/MANIFEST.sha256 | awk '{print $1}')"
-  [ "$ACTUAL" = "$EXPECTED" ] || fail "fingerprint do manifesto divergente"
-  (cd dev-standards && sha256sum -c MANIFEST.sha256 >/dev/null) || fail "manifesto do dev-standards inválido"
-else
-  ACTUAL="$(shasum -a 256 dev-standards/MANIFEST.sha256 | awk '{print $1}')"
-  [ "$ACTUAL" = "$EXPECTED" ] || fail "fingerprint do manifesto divergente"
-  (cd dev-standards && shasum -a 256 -c MANIFEST.sha256 >/dev/null) || fail "manifesto do dev-standards inválido"
-fi
-ok "dev-standards íntegro pelo manifesto/fingerprint"
+texto = open("opencode.jsonc", encoding="utf-8").read()
+texto = re.sub(r"(?m)^\s*//.*$", "", texto)
+texto = re.sub(r",\s*([}\]])", r"\1", texto)
+json.loads(texto)
+PY
 
-# Diff opcional contra a fonte canônica, apenas quando ela existe localmente.
-if [ -d "$CANON" ]; then
-  diff -rq --exclude=.DS_Store --exclude=SOURCE.md --exclude=PROJECT-SCOPE.md \
-    --exclude=MANIFEST.sha256 --exclude=FINGERPRINT "$CANON" dev-standards >/dev/null \
-    || fail "dev-standards divergente da fonte canônica"
-  ok "dev-standards idêntico à fonte canônica"
-fi
+[ -f dev-standards/AI-GUIDELINES.md ] || fail "submódulo dev-standards não inicializado (git submodule update --init)"
+git config -f .gitmodules --get submodule.dev-standards.url >/dev/null 2>&1 \
+  || fail "dev-standards ausente do .gitmodules"
+TAG_DECLARADA="$(grep -oE 'dev-standards \*\*v[0-9]+\.[0-9]+\.[0-9]+\*\*' STACK.md \
+  | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+[ -n "$TAG_DECLARADA" ] || fail "tag do dev-standards não declarada no STACK.md"
+TAG_ATUAL="$(git -C dev-standards describe --tags --exact-match 2>/dev/null || true)"
+[ "$TAG_ATUAL" = "$TAG_DECLARADA" ] \
+  || fail "dev-standards em '${TAG_ATUAL:-sem tag exata}', esperado '$TAG_DECLARADA' (ADR-0010)"
+ok "dev-standards é submódulo na tag $TAG_DECLARADA"
 
 # Componentes premium, rotas e contrato do Admin.
 [ -f frontend/src/app/pages/perfil/perfil.component.ts ] || fail "PerfilComponent ausente"

@@ -1,0 +1,83 @@
+# Roadmap — Organiza Aí 4.0 (módulo Finanças)
+
+Status: ⬜ a fazer · 🟨 em andamento · ✅ pronto · ⏸️ bloqueado
+Colunas **API / Web / Mobile**: onde a tarefa tem trabalho (● sim · — não). Uma tarefa com trabalho em mais de um repositório é feita em **sub-tarefas por repositório** (ex.: `F1-T03-api`, `F1-T03-web`, `F1-T03-mobile`), sempre nessa ordem: API primeiro, depois os clientes.
+Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>`), branch `feature/<ID>-<nome>` e estado em `docs/PROGRESS.md` de cada repositório.
+
+**Pré-requisito:** Organiza Aí **3.3.1 publicado** (web, API e lojas) antes de iniciar a Fase 0.
+
+## Fase 0 — Adequação e fundação
+| ID | Tarefa | API | Web | Mobile | Status |
+|---|---|---|---|---|---|
+| F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | 🟨 |
+| F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido) + testes de contrato para web e mobile atuais (ADR-0007) | ● | — | — | ⬜ |
+| F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
+| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
+| F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
+| F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
+| F0-T07 | Base financeira: `Dinheiro`, arredondamento, `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
+| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
+| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
+
+> **F0-T01:** parte web/API concluída em 2026-11-28 (branch `feature/F0-T01-dev-standards-v2`, gate
+> `--backend` e `--frontend` verdes). Falta a parte mobile no repositório `organiza-ai` e o secret
+> `DEV_STANDARDS_TOKEN` para o CI — por isso o status segue 🟨.
+
+## Fase 1 — MVP Finanças (lançamento 4.0)
+| ID | Tarefa | API | Web | Mobile | Status |
+|---|---|---|---|---|---|
+| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) | ● | ● | ● | ⬜ |
+| F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | ⬜ |
+| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) | ● | ● | ● | ⬜ |
+| F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
+| F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
+| F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
+| F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
+| F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
+| F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
+| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 | ● | ● | ● | ⬜ |
+
+## Fase 2 — Planejamento (4.1)
+| ID | Tarefa | API | Web | Mobile | Status |
+|---|---|---|---|---|---|
+| F2-T01 | Cartões: cadastro + cálculo de fatura (RN-030..032) | ● | ● | ● | ⬜ |
+| F2-T02 | Compras no cartão e tela de fatura | ● | ● | ● | ⬜ |
+| F2-T03 | Pagamento de fatura (RN-035) + limite disponível (RN-034) + concorrência (RN-102) | ● | ● | ● | ⬜ |
+| F2-T04 | Parcelamento (RN-003, 036, 040..042) | ● | ● | ● | ⬜ |
+| F2-T05 | Recorrência + job agendado (RN-050..052) — ADR de jobs antes | ● | ● | ● | ⬜ |
+| F2-T06 | Edição "este / próximos / todos" | ● | ● | ● | ⬜ |
+| F2-T07 | Orçamentos mensais + alertas (RN-060..062) | ● | ● | ● | ⬜ |
+| F2-T08 | Metas (RN-063) | ● | ● | ● | ⬜ |
+| F2-T09 | Contas a pagar/receber + lembretes (e-mail; notificação local no app com `expo-notifications`) | ● | ● | ● | ⬜ |
+| F2-T10 | Fluxo de caixa projetado | ● | ● | ● | ⬜ |
+| F2-T11 | Rateio, tags, anexos | ● | ● | ● | ⬜ |
+
+## Fase 3 — Relatórios e dados (4.2)
+| ID | Tarefa | API | Web | Mobile | Status |
+|---|---|---|---|---|---|
+| F3-T01 | Relatório por categoria + comparação mensal | ● | ● | ● | ⬜ |
+| F3-T02 | Evolução mensal e patrimônio | ● | ● | ● | ⬜ |
+| F3-T03 | Exportação CSV/XLSX/PDF (proteção contra CSV injection) | ● | ● | — | ⬜ |
+| F3-T04 | Importação OFX/CSV + dedup + lotes desfazíveis + conciliação (RN-090, 091, 111) | ● | ● | — | ⬜ |
+| F3-T05 | Regras de categorização automática | ● | ● | ● | ⬜ |
+| F3-T06 | Centros de custo e projetos | ● | ● | ● | ⬜ |
+| F3-T07 | LGPD: exportação dos dados financeiros e retenção da auditoria; integração com "Excluir conta" | ● | ● | ● | ⬜ |
+
+## Fase 4 — Diferenciais
+| ID | Tarefa | API | Web | Mobile | Status |
+|---|---|---|---|---|---|
+| F4-T01 | Compartilhamento familiar: convidar membros ao espaço, papéis DONO/EDITOR/LEITOR (ADR-0005) | ● | ● | ● | ⬜ |
+| F4-T02 | Categorização por IA (com opt-out) | ● | ● | ● | ⬜ |
+| F4-T03 | Multimoeda | ● | ● | ● | ⬜ |
+| F4-T04 | Investimentos e patrimônio líquido | ● | ● | ● | ⬜ |
+| F4-T05 | Open Finance via agregador (spike + ADR primeiro) | ● | ● | ● | ⬜ |
+| F4-T06 | Resumo integrado no Início (tarefas + finanças) | — | ● | ● | ⬜ |
+| F4-T07 | Carnê-leão (exportação) | ● | ● | — | ⬜ |
+
+## Dívidas existentes que afetam o módulo (do `docs/DEV-STANDARDS-SCOPE.md`/`STACK` atuais)
+| Dívida | Quando tratar |
+|---|---|
+| API sem versionamento por path (`/v1`) e sem OpenAPI | Antes do 4.0 público: documentar `/api/financas` em OpenAPI (decidir em ADR se versiona) |
+| Sem Checkstyle/Spotless no backend; sem lint/Prettier no frontend | F0-T01 (gate da v2) |
+| Upgrade do Expo SDK (advisories de DoS) — P0 do 3.4 | Antes da F0-T04 no mobile |
+| Migrations manuais | Manter o processo atual; reavaliar Flyway em ADR se o número de migrations crescer |
