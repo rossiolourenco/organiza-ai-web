@@ -18,6 +18,26 @@
 | Infraestrutura | VM Debian 13, Nginx, HTTPS, systemd | produção atual |
 | Testes | JUnit 5 + Spring Boot Test + **Testcontainers/PostgreSQL 17**; Karma/Jasmine no Angular | suíte existente; paridade real de banco no CI |
 | Admin | Angular com RBAC USER/ADMIN/SUPER_ADMIN e firewall DEMO | Admin 1.0 |
+| Módulos | **Tarefas** (produção) e **Finanças** (4.0, feature flag `app.modulos.financas.habilitado`) com uma conta | ADR-0002, ADR-0011 |
+| Framework de padrões | dev-standards **v2.0.0**, submódulo Git em `dev-standards/` | ADR-0010 |
+
+## Convenções do projeto
+
+| Item | Decisão |
+|---|---|
+| Erros de domínio | Exceções tipadas `ErroDominio` (código + status) — padrão idiomático Spring (ADR-0007) |
+| Formato de erro da API | Problem Details (RFC 9457) em toda a API, mantendo `message` para os clientes atuais (ADR-0007) |
+| Idioma | Código, banco e rotas em português sem acento (ADR-0004); UI e docs em pt-BR; commits em pt-BR, verbo no presente |
+| Dinheiro (Finanças) | Centavos `BIGINT` + moeda `CHAR(3)`; `Dinheiro` no Java; JSON `valorCentavos` + `moeda` (ADR-0003) |
+| Arredondamento | `HALF_UP`; sobra do parcelamento na 1ª parcela; rateio por maior resto (ADR-0009) |
+| Escopo dos dados de Finanças | `espaco_id` (espaço financeiro pessoal; compartilhável na Fase 4) + RLS (ADR-0005, ADR-0006) |
+| Edição de lançamentos | Permitida com `auditoria_financeira` append-only; importados conciliados e de fatura fechada imutáveis (ADR-0008) |
+| Idempotência / concorrência | Header `Idempotency-Key` nas criações financeiras; `@Version` e `FOR UPDATE` (RN-100 a 103) |
+| Datas | Datas de negócio `DATE` sem fuso; instantes `TIMESTAMPTZ`/`Instant` |
+| Migrations | SQL manual versionado em `database/migrations/` (`V006+` para Finanças), aditivo; `ddl-auto=validate` |
+| Meta de cobertura | Toda RN com teste nomeado; ≥ 80% em `financas.dominio` e `financas.service` |
+| Branch / versão | Trunk-based, `feature/<ID>-<parte>`, squash; `VERSION` único; Finanças = 4.0.0 |
+| Specs do produto | `docs/specs/<ID>-<nome>.md` (este repositório é a fonte da verdade também para o Mobile) |
 
 ## Alternativas consideradas
 
@@ -49,5 +69,6 @@ linguagem, framework ou banco.
 ## Referências
 
 - `dev-standards/AI-GUIDELINES.md`
-- `dev-standards/PROJECT-SCOPE.md`
+- `docs/DEV-STANDARDS-SCOPE.md` (antigo `dev-standards/PROJECT-SCOPE.md`, ADR-0010)
 - `docs/DEV-STANDARDS-COMPLIANCE.md`
+- `docs/financas/` (PRD, regras, modelo, arquitetura, roadmap 4.0)

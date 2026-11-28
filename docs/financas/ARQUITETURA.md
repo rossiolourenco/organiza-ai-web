@@ -1,0 +1,106 @@
+# Arquitetura do módulo Finanças
+
+> Monólito modular dentro da stack existente do Organiza Aí (ADR-0002). Aplica
+> `dev-standards/05-architecture/architecture-guidelines.md` e `mobile-architecture.md`.
+
+## 1. Visão geral
+
+```
+App Expo (organiza-ai)        Web Angular (organiza-ai-web/frontend)
+  módulo Tarefas | Finanças      módulo Tarefas | Finanças
+            \                         /
+             \   HTTPS /api (Bearer)   /
+              v                       v
+        Backend Spring Boot (organiza-ai-web/backend)
+        ├── núcleo: usuários, sessão, RBAC, auditoria admin, tarefas, hábitos, foco…
+        └── financas/  ← módulo novo (depende do núcleo; o núcleo não depende dele)
+                    │
+                    v
+              PostgreSQL 17 (mesmo banco; tabelas financeiras com espaco_id + RLS)
+```
+
+- Um login, uma sessão, uma API. O módulo é ligado pela feature flag `app.modulos.financas.habilitado` e anunciado aos clientes por `GET /api/modulos`.
+- **Todo cálculo financeiro autoritativo acontece no backend.** Web e app exibem, coletam e validam formato; não recalculam saldos, faturas ou parcelas.
+
+## 2. Backend — pacote `br.com.organizaai.backend.financas`
+
+Mantém o vocabulário em camadas já usado no projeto (controller/service/repository/dto/model), com um pacote `dominio` para regras puras testáveis sem Spring:
+
+```
+financas/
+├── dominio/            # regras puras: Dinheiro, Moeda, CalculadoraParcelas, CalculadoraFatura,
+│                       # CalculadoraSaldo, Recorrencia, erros (ErroDominio e subclasses)
+├── model/              # entidades JPA: Espaco, MembroEspaco, ContaFinanceira, CategoriaFinanceira,
+│                       # Lancamento, CartaoCredito, Fatura, ..., AuditoriaFinanceira, ChaveIdempotencia
+├── repository/         # Spring Data; todo método recebe espacoId
+├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls)
+├── dto/                # records de request/response (nunca entidades na borda)
+├── controller/         # /api/financas/** — valida (jakarta.validation), resolve o espaço, chama o service
+└── config/             # ContextoEspacoRls, EspacoAtual, FeatureFlagFinancas, IdempotenciaFilter
+```
+
+### Regras de dependência
+1. `financas.dominio` não importa Spring, JPA nem nada de fora de `java.*` e do próprio `dominio`.
+2. `financas` pode usar do núcleo: `Usuario`, `UsuarioAtual`, `AuditoriaService` (eventos de segurança), `RequisicaoInfo`. O núcleo **nunca** importa `financas` (teste de arquitetura com ArchUnit ou verificação simples de imports na F0-T03 — dependência nova exige aprovação).
+3. Controllers chamam services; services chamam repositórios e o domínio. Entidades JPA nunca saem pela API.
+
+### Escrita financeira (fluxo)
+```
+POST /api/financas/... (Bearer, Idempotency-Key)
+  → AutorizacaoFilter (existente: sessão, status da conta)
+  → FeatureFlagFinancas (404 se desligado)
+  → Controller: @Valid DTO → EspacoAtual.resolver(usuario)
+  → Service @Transactional → ContextoEspacoRls (SET LOCAL app.espaco_id)
+      → idempotência (chaves_idempotencia) → regras do domínio
+      → lock quando necessário (fatura/cartão FOR UPDATE; @Version em lançamento)
+      → repositórios → AuditoriaFinanceiraService.registrar(antes, depois)
+  → DTO de resposta | ErroDominio → ErrosApi → Problem Details (ADR-0007)
+```
+
+### Jobs agendados (Fase 2)
+Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própria aplicação, idempotentes por chave única; se houver mais de uma instância do backend, ADR para trava distribuída (ex.: ShedLock) antes da F2-T05.
+
+## 3. Banco de dados
+
+- Migrations SQL numeradas no padrão existente (`database/migrations/V006__...`), aditivas, com `IF NOT EXISTS`, aplicadas manualmente conforme `database/migrations/README.md`, `ddl-auto=validate`. Destrutivas: expand/contract com aprovação.
+- IDs `BIGSERIAL` (padrão do projeto). Dinheiro `BIGINT` em centavos + `CHAR(3)` (ADR-0003). Datas de negócio `DATE`; instantes `TIMESTAMPTZ`.
+- RLS em todas as tabelas financeiras (ADR-0006); políticas criadas na mesma migration da tabela.
+- Detalhes em `MODELO-DE-DADOS.md`.
+
+## 4. Web — `frontend/src/app/financas/`
+
+```
+financas/
+├── financas.routes.ts      # rotas lazy sob /financas (dentro do AppShellComponent, com authGuard)
+├── pages/                  # resumo, lancamentos, lancamento-form, contas, cartoes, fatura, orcamentos, metas, relatorios, categorias
+├── components/             # campo-dinheiro, lista-lancamentos, seletor-conta, gráfico...
+├── services/               # financas-*.service.ts (HttpClient), modulos.service.ts
+└── models/                 # tipos TS espelhando os DTOs (valorCentavos + moeda)
+```
+- Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
+- Formatação de dinheiro e datas centralizada (`Intl.NumberFormat('pt-BR', { style: 'currency', currency })`).
+- Erros: ler `code`/`errors` do Problem Details para marcar campos.
+
+## 5. Mobile — `organiza-ai`
+
+```
+app/(main)/financas/              # grupo de rotas do módulo, com _layout de abas próprio
+  _layout.tsx                     # Resumo | Lançamentos | + | Planejar | Perfil
+  resumo.tsx, lancamentos.tsx, novoLancamento.tsx, contas.tsx, cartoes.tsx, ...
+src/features/financas/            # telas e componentes do módulo
+src/domain/financas/              # formatação de dinheiro, conversão de entrada → centavos (sem cálculo autoritativo)
+src/services/financas.ts          # chamadas à API (mesma api.ts/config.ts)
+src/state/ModuloProvider.tsx      # módulo ativo + GET /api/modulos; último módulo em AsyncStorage
+```
+- As 5 abas de Tarefas continuam idênticas (ADR-0011).
+- Sessão e API como hoje (SecureStore, `src/services/config.ts`).
+- Criação de lançamento envia `Idempotency-Key` gerada por envio de formulário.
+
+## 6. Segurança na borda
+Reaproveita o `AutorizacaoFilter`, CORS e headers existentes. Acrescenta: feature flag, resolução de espaço, idempotência, rate limit nas rotas de escrita financeira. Detalhes em `SEGURANCA-LGPD.md`.
+
+## 7. Testes
+- Domínio: JUnit 5 puro (+ testes baseados em propriedades).
+- Serviços/API: Spring Boot Test (`MockMvc`) no H2 para o fluxo; **isolamento, RLS, idempotência e concorrência com Testcontainers/PostgreSQL 17**.
+- Web: Karma/Jasmine (padrão atual). Mobile: Jest + Testing Library (padrão atual).
+- Contrato: testes garantindo `message`, `code`, `valorCentavos`, `moeda` nas respostas.
