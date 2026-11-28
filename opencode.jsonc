@@ -76,6 +76,7 @@
     { "action": "shell", "resource": "bash scripts/build-release.sh*", "effect": "ask" },
     // proibidos
     { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git push", "effect": "deny" },
     { "action": "shell", "resource": "git reset --hard *", "effect": "deny" },
     { "action": "shell", "resource": "git clean *", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
