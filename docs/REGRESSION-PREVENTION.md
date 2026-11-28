@@ -10,16 +10,19 @@ bash scripts/verify-premium.sh
 O script falha imediatamente se qualquer verificação essencial quebrar. Ele cobre:
 
 1. commit e branch atuais;
-2. presença de `dev-standards`, `STACK.md`, `AGENTS.md` e `opencode.json` válido;
-3. integridade dos arquivos do framework contra a fonte canônica;
+2. presença do submódulo `dev-standards` na tag registrada no `STACK.md`, de `STACK.md`, `AGENTS.md` e `opencode.jsonc` válido;
+3. `security-core.md` e `AI-GUIDELINES.md` presentes no submódulo;
 4. existência de `PerfilComponent`, `HomeComponent` e Admin;
 5. marcadores `PAINEL PESSOAL`, `Meu perfil` e `Security Console`;
 6. rota `/perfil` em `app.routes.ts`;
 7. ausência de marcadores do layout acadêmico no código ativo;
 8. `git diff --check`;
 9. build Angular;
-10. testes Angular (15);
-11. testes Spring Boot (35).
+10. build Angular e testes da suíte Angular;
+11. testes da suíte Spring Boot (H2).
+
+> A lista reflete o gate atual; os números de testes não são fixados aqui para não ficarem
+> desatualizados — a saída do gate mostra a contagem real.
 
 ## 2. O que o gate não cobre
 
@@ -56,8 +59,11 @@ O workflow `CI Web` executa em PR/push para `main` e sob demanda:
 
 - `web-angular` — gate `bash scripts/verify-premium.sh --frontend`;
 - `web-backend` — gate `bash scripts/verify-premium.sh --backend`;
+- `web-postgres` — gate `bash scripts/verify-premium.sh --postgres` (Testcontainers);
 - `web-admin` — gate `bash scripts/verify-premium.sh --admin`.
 
-Os gates usam o manifesto `dev-standards/MANIFEST.sha256` e o `FINGERPRINT`, portanto funcionam
-sem caminhos absolutos no runner. A branch `main` deve exigir esses três checks, PR e bloquear
-force push/exclusão.
+Todos os checkouts usam `submodules: recursive`, `fetch-depth: 0` (necessário para o clone do
+submódulo trazer as tags) e `token: ${{ secrets.DEV_STANDARDS_TOKEN }}`, porque o repositório do
+framework é privado (ADR-0010). O gate confere a tag do submódulo via
+`git -C dev-standards describe --tags --exact-match`. A branch `main` deve exigir esses checks, PR e
+bloquear force push/exclusão.

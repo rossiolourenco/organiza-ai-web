@@ -9,7 +9,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 ## Fase 0 — Adequação e fundação
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
-| F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ⬜ |
+| F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | 🟨 |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido) + testes de contrato para web e mobile atuais (ADR-0007) | ● | — | — | ⬜ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
@@ -18,6 +18,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
+
+> **F0-T01:** parte web/API concluída em 2026-11-28 (branch `feature/F0-T01-dev-standards-v2`, gate
+> `--backend` e `--frontend` verdes). Falta a parte mobile no repositório `organiza-ai` e o secret
+> `DEV_STANDARDS_TOKEN` para o CI — por isso o status segue 🟨.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
@@ -70,7 +74,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F4-T06 | Resumo integrado no Início (tarefas + finanças) | — | ● | ● | ⬜ |
 | F4-T07 | Carnê-leão (exportação) | ● | ● | — | ⬜ |
 
-## Dívidas existentes que afetam o módulo (do `PROJECT-SCOPE`/`STACK` atuais)
+## Dívidas existentes que afetam o módulo (do `docs/DEV-STANDARDS-SCOPE.md`/`STACK` atuais)
 | Dívida | Quando tratar |
 |---|---|
 | API sem versionamento por path (`/v1`) e sem OpenAPI | Antes do 4.0 público: documentar `/api/financas` em OpenAPI (decidir em ADR se versiona) |
