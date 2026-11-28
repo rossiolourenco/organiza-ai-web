@@ -9,7 +9,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 ## Fase 0 — Adequação e fundação
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
-| F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | 🟨 |
+| F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido) + testes de contrato para web e mobile atuais (ADR-0007) | ● | — | — | ⬜ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
@@ -19,9 +19,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
 
-> **F0-T01:** parte web/API concluída em 2026-11-28 (branch `feature/F0-T01-dev-standards-v2`, gate
-> `--backend` e `--frontend` verdes). Falta a parte mobile no repositório `organiza-ai` e o secret
-> `DEV_STANDARDS_TOKEN` para o CI — por isso o status segue 🟨.
+> **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
@@ -78,6 +76,6 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | Dívida | Quando tratar |
 |---|---|
 | API sem versionamento por path (`/v1`) e sem OpenAPI | Antes do 4.0 público: documentar `/api/financas` em OpenAPI (decidir em ADR se versiona) |
-| Sem Checkstyle/Spotless no backend; sem lint/Prettier no frontend | F0-T01 (gate da v2) |
+| Sem Checkstyle/Spotless no backend; sem lint/Prettier no frontend | Tarefa própria antes da Fase 1 (a criar no roadmap) |
 | Upgrade do Expo SDK (advisories de DoS) — P0 do 3.4 | Antes da F0-T04 no mobile |
 | Migrations manuais | Manter o processo atual; reavaliar Flyway em ADR se o número de migrations crescer |
