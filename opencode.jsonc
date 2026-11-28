@@ -6,8 +6,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
 
-  // Rode /models no OpenCode e copie o ID exato do DeepSeek no seu provedor.
-  "model": "deepseek/SUBSTITUA-PELO-ID-DO-DEEPSEEK-4.1",
 
   // Carregados sempre, depois do AGENTS.md. O resto do dev-standards entra via skills (.opencode/skills).
   "instructions": [
