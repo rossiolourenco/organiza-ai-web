@@ -37,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -77,8 +78,27 @@ public class CategoriaFinanceiraService {
     /** Cor no formato #RRGGBB (mesmo padrão da conta e da tela). */
     private static final Pattern COR_VALIDA = Pattern.compile("#[0-9A-Fa-f]{6}");
 
-    /** Prefixo dos índices únicos de nome da V010 (PostgreSQL e H2 do Hibernate). */
-    private static final String RESTRICAO_NOME = "uk_categorias_financeiras";
+    /** SQLState de violação de chave estrangeira (PostgreSQL/H2). */
+    private static final String SQLSTATE_CHAVE_ESTRANGEIRA = "23503";
+
+    /** SQLState de violação de unicidade (PostgreSQL/H2). */
+    private static final String SQLSTATE_UNICIDADE = "23505";
+
+    /**
+     * Nomes exatos das restrições de unicidade de nome da V010 (e do Hibernate no H2). Só elas viram
+     * {@code CATEGORIA_DUPLICADA}; outras unicidades (ex.: {@code uk_categorias_financeiras_espaco_id}) sobem.
+     */
+    private static final Set<String> RESTRICOES_NOME = Set.of(
+        "uk_categorias_financeiras_nome", "uk_categorias_financeiras_raiz");
+
+    /** Trecho entre aspas da mensagem do banco (H2 e PostgreSQL citam a restrição violada). */
+    private static final Pattern NOME_ENTRE_ASPAS = Pattern.compile("\"([^\"]+)\"");
+
+    /** H2 acrescenta {@code _INDEX_<n>} ao nome do índice gerado a partir da constraint. */
+    private static final Pattern SUFIXO_INDICE_H2 = Pattern.compile("_index_\\d+$");
+
+    /** Token aceitável como nome de restrição (depois de normalizado). */
+    private static final Pattern NOME_RESTRICAO = Pattern.compile("[a-z][a-z0-9_]{3,}");
 
     private final CategoriaFinanceiraRepository categorias;
     private final ContextoEspacoRls contextoRls;
@@ -151,7 +171,9 @@ public class CategoriaFinanceiraService {
             throw new NaturezaIncompativelException(
                 "A natureza da categoria não pode ser alterada.");
         }
-        if (dados.categoriaPaiId() != null
+        // `null` explícito numa filha também é divergência (o campo veio no JSON): a filha não vira raiz. Na
+        // raiz, `null` explícito continua válido; omitir o campo não muda nada.
+        if (dados.categoriaPaiIdInformado()
             && !Objects.equals(dados.categoriaPaiId(), categoria.getCategoriaPaiId())) {
             throw valorInvalido("categoriaPaiId", "A categoria pai não pode ser alterada.");
         }
@@ -412,42 +434,70 @@ public class CategoriaFinanceiraService {
         return new ValorInvalidoException(mensagem, List.of(new ErroCampo(campo, mensagem)));
     }
 
-    /** A violação de integridade é a unicidade de nome da V010 (e não outra coisa)? */
+    /**
+     * A violação de integridade é a unicidade de nome da V010 (e não outra coisa)? Exige SQLState {@code 23505}
+     * **e** o nome exato de uma das restrições de nome — a mensagem sozinha (ou um prefixo genérico) não basta.
+     */
     static boolean duplicadaPorNome(Throwable falha) {
-        return contemRestricao(falha, RESTRICAO_NOME);
+        return sqlState(falha, SQLSTATE_UNICIDADE)
+            && nomesRestricao(falha).stream().anyMatch(RESTRICOES_NOME::contains);
     }
 
-    /** A violação é de chave estrangeira (pai removido entre a checagem e a gravação)? */
+    /**
+     * A violação é de chave estrangeira (pai removido entre a checagem e a gravação, ou filha criada antes do
+     * DELETE)? Exige SQLState {@code 23503} **e** um nome de constraint terminando em {@code _fkey}; a menção a
+     * {@code categoria_pai_id} ou a {@code fk_} no texto não é prova suficiente.
+     */
     static boolean chaveEstrangeira(Throwable falha) {
+        return sqlState(falha, SQLSTATE_CHAVE_ESTRANGEIRA)
+            && nomesRestricao(falha).stream().anyMatch(nome -> nome.endsWith("_fkey"));
+    }
+
+    /** Todos os nomes de restrição citados na falha (Hibernate, H2 e PostgreSQL), normalizados. */
+    static Set<String> nomesRestricao(Throwable falha) {
+        Set<String> nomes = new java.util.LinkedHashSet<>();
         for (Throwable causa = falha; causa != null; causa = causa.getCause()) {
             if (causa instanceof ConstraintViolationException hibernate
-                && hibernate.getSQLState() != null && hibernate.getSQLState().startsWith("23503")) {
-                return true;
+                && hibernate.getConstraintName() != null) {
+                adicionarNome(nomes, hibernate.getConstraintName());
             }
-            if (causa instanceof SQLException sql && sql.getSQLState() != null
-                && sql.getSQLState().startsWith("23503")) {
-                return true;
-            }
-            String texto = (causa.getMessage() == null ? "" : causa.getMessage()).toLowerCase(Locale.ROOT);
-            if (texto.contains("foreign key") || texto.contains("referential integrity")
-                || texto.contains("categoria_pai_id") || texto.contains("fk_")) {
-                return true;
+            String mensagem = causa.getMessage();
+            if (mensagem != null) {
+                Matcher aspas = NOME_ENTRE_ASPAS.matcher(mensagem);
+                while (aspas.find()) {
+                    for (String token : aspas.group(1).split("[^A-Za-z0-9_.]+")) {
+                        adicionarNome(nomes, token);
+                    }
+                }
             }
             if (causa.getCause() == causa) {
                 break;
             }
         }
-        return false;
+        return nomes;
     }
 
-    private static boolean contemRestricao(Throwable falha, String restricao) {
+    private static void adicionarNome(Set<String> nomes, String bruto) {
+        String nome = bruto.trim().toLowerCase(Locale.ROOT);
+        int ponto = nome.lastIndexOf('.');
+        if (ponto >= 0) {
+            nome = nome.substring(ponto + 1);
+        }
+        nome = SUFIXO_INDICE_H2.matcher(nome).replaceFirst("");
+        if (NOME_RESTRICAO.matcher(nome).matches()) {
+            nomes.add(nome);
+        }
+    }
+
+    private static boolean sqlState(Throwable falha, String esperado) {
         for (Throwable causa = falha; causa != null; causa = causa.getCause()) {
-            String nome = causa instanceof ConstraintViolationException hibernate
-                ? hibernate.getConstraintName() : null;
-            String texto = ((nome == null ? "" : nome) + " "
-                + (causa.getMessage() == null ? "" : causa.getMessage()))
-                .toLowerCase(Locale.ROOT);
-            if (texto.contains(restricao)) {
+            String estado = null;
+            if (causa instanceof ConstraintViolationException hibernate) {
+                estado = hibernate.getSQLState();
+            } else if (causa instanceof SQLException sql) {
+                estado = sql.getSQLState();
+            }
+            if (esperado.equals(estado)) {
                 return true;
             }
             if (causa.getCause() == causa) {
