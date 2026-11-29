@@ -453,6 +453,117 @@ class ContasFinanceirasApiTests {
     }
 
     @Test
+    @DisplayName("RF-04 — GET /contas/{id} devolve a conta e 404 para id inexistente")
+    void buscaPorIdDevolve200() throws Exception {
+        Conta conta = conta();
+        long id = criar(conta, "Conta da busca").body.get("id").asLong();
+
+        var encontrada = call("GET", "/financas/contas/" + id, null, conta.token);
+        var inexistente = call("GET", "/financas/contas/999999", null, conta.token);
+
+        assertEquals(200, encontrada.status);
+        assertEquals(id, encontrada.body.get("id").asLong());
+        assertEquals("Conta da busca", encontrada.body.get("nome").asString());
+        assertEquals("BRL", encontrada.body.get("moeda").asString());
+        assertEquals(0, encontrada.body.get("versao").asInt());
+        assertEquals(404, inexistente.status);
+        assertEquals("NAO_ENCONTRADO", inexistente.body.get("code").asString());
+    }
+
+    @Test
+    @DisplayName("RN-103/RC-04 — PUT sem versao é 400 DADOS_INVALIDOS (não atualiza)")
+    void versaoAusenteEh400() throws Exception {
+        Conta conta = conta();
+        long id = criar(conta, "Sem versão").body.get("id").asLong();
+
+        var resultado = call("PUT", "/financas/contas/" + id, Map.of(
+            "nome", "Tentativa", "tipo", "CORRENTE", "saldoInicialCentavos", 1,
+            "dataSaldoInicial", "2026-11-01"), conta.token);
+
+        assertEquals(400, resultado.status);
+        assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+        assertTrue(temErro(resultado.body, "versao"), resultado.body.toString());
+        assertEquals("Sem versão", jdbc.queryForObject(
+            "select nome from contas_financeiras where id = ?", String.class, id));
+    }
+
+    @Test
+    @DisplayName("D20 — PUT aceita moeda igual à da conta e rejeita divergente com 422")
+    void putMoedaIgualAceitaEDivergenteRejeita() throws Exception {
+        Conta conta = conta();
+        long id = criar(conta, "Conta com moeda").body.get("id").asLong();
+        Map<String, Object> igual = new HashMap<>();
+        igual.put("nome", "Conta com moeda editada");
+        igual.put("tipo", "CORRENTE");
+        igual.put("saldoInicialCentavos", 2000);
+        igual.put("dataSaldoInicial", "2026-11-01");
+        igual.put("moeda", "BRL");
+        igual.put("versao", 0);
+        Map<String, Object> divergente = new HashMap<>(igual);
+        divergente.put("moeda", "USD");
+        divergente.put("versao", 1);
+
+        var aceita = call("PUT", "/financas/contas/" + id, igual, conta.token);
+        var recusada = call("PUT", "/financas/contas/" + id, divergente, conta.token);
+
+        assertEquals(200, aceita.status, aceita.body == null ? "" : aceita.body.toString());
+        assertEquals("BRL", aceita.body.get("moeda").asString());
+        assertEquals(1, aceita.body.get("versao").asInt());
+        assertEquals(422, recusada.status);
+        assertEquals("MOEDA_INCOMPATIVEL", recusada.body.get("code").asString());
+        assertEquals("Conta com moeda editada", jdbc.queryForObject(
+            "select nome from contas_financeiras where id = ?", String.class, id),
+            "a moeda divergente não altera a conta");
+        assertEquals(1, jdbc.queryForObject(
+            "select versao from contas_financeiras where id = ?", Integer.class, id));
+    }
+
+    @Test
+    @DisplayName("RC-03 — moeda fora do formato é 400 no POST e no PUT")
+    void moedaForaDoFormatoEh400() throws Exception {
+        Conta conta = conta();
+        for (String invalida : List.of("brl", "BR", "BRLL", "R$")) {
+            Map<String, Object> criacao = dadosConta();
+            criacao.put("moeda", invalida);
+            var resultado = call("POST", "/financas/contas", criacao, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "moeda no POST: " + invalida);
+            assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+            assertTrue(temErro(resultado.body, "moeda"), resultado.body.toString());
+        }
+
+        long id = criar(conta, "Conta com moeda inválida").body.get("id").asLong();
+        Map<String, Object> atualizacao = new HashMap<>();
+        atualizacao.put("nome", "Conta com moeda inválida");
+        atualizacao.put("tipo", "CORRENTE");
+        atualizacao.put("saldoInicialCentavos", 1);
+        atualizacao.put("dataSaldoInicial", "2026-11-01");
+        atualizacao.put("versao", 0);
+        atualizacao.put("moeda", "brl");
+        var resultado = call("PUT", "/financas/contas/" + id, atualizacao, conta.token);
+        assertEquals(400, resultado.status, "moeda no PUT");
+        assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+        assertTrue(temErro(resultado.body, "moeda"), resultado.body.toString());
+    }
+
+    @Test
+    @DisplayName("RC-04 — data do saldo inicial inválida (impossível ou fora do ISO) é 400")
+    void dataSaldoInicialInvalidaEh400() throws Exception {
+        Conta conta = conta();
+        for (String invalida : List.of("2026-02-30", "31/12/2026", "")) {
+            Map<String, Object> dados = dadosConta();
+            dados.put("dataSaldoInicial", invalida);
+            var resultado = call("POST", "/financas/contas", dados, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "data inválida: " + invalida);
+            assertTrue(List.of("REQUISICAO_INVALIDA", "DADOS_INVALIDOS")
+                    .contains(resultado.body.get("code").asString()),
+                "data não parseável é 400 de entrada: " + invalida + " -> " + resultado.body);
+        }
+        assertEquals(0, contasDoUsuario(conta.id));
+    }
+
+    @Test
     @DisplayName("RF-08/CA4 — arquivar some da lista padrão, bloqueia edição e desarquivar libera")
     void arquivamentoEscondeEBloqueiaEdicao() throws Exception {
         Conta conta = conta();

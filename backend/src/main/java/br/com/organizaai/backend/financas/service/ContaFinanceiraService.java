@@ -118,6 +118,10 @@ public class ContaFinanceiraService {
         if (conta.arquivada()) {
             throw new ContaArquivadaException();
         }
+        if (dados.moeda() != null && !dados.moeda().equals(conta.getMoeda())) {
+            throw new MoedaIncompativelException(
+                "A moeda da conta não pode ser alterada; use " + conta.getMoeda() + ".");
+        }
         if (!Objects.equals(dados.versao(), conta.getVersao())) {
             throw new ConflitoConcorrenciaException();
         }

@@ -12,8 +12,9 @@ import java.time.LocalDate;
 /**
  * Atualização completa de conta financeira ({@code PUT /api/financas/contas/{id}}, F1-T01).
  *
- * <p>Substituição completa (RC-04): os mesmos campos da criação (a moeda é validada na D20). {@code versao} é
- * obrigatória (RN-103): é a versão que o cliente leu e quer sobrescrever; divergência vira 409
+ * <p>Substituição completa (RC-04): os mesmos campos da criação, incluindo {@code moeda} opcional — a moeda da
+ * conta é a do espaço e não muda: enviá-la igual é aceito, divergente é 422 {@code MOEDA_INCOMPATIVEL} (D20).
+ * {@code versao} é obrigatória (RN-103): é a versão que o cliente leu e quer sobrescrever; divergência vira 409
  * {@code CONFLITO_CONCORRENCIA}. {@code saldoInicialCentavos} segue a mesma regra de inteiro do POST
  * ({@link CentavosInteiros}); nome/ícone mantêm as restrições de D19.</p>
  */
@@ -36,6 +37,10 @@ public record ContaFinanceiraAtualizacaoRequest(
 
     @NotNull(message = "Data do saldo inicial obrigatória.")
     LocalDate dataSaldoInicial,
+
+    @Pattern(regexp = "[A-Z]{3}",
+        message = "Moeda deve ser um código ISO 4217 de três letras maiúsculas.")
+    String moeda,
 
     @Pattern(regexp = "^#[0-9A-Fa-f]{6}$", message = "Cor deve estar no formato #RRGGBB.")
     String cor,
