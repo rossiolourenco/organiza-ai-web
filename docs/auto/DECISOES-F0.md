@@ -818,3 +818,91 @@
 - **Limite de parcelas:** o domínio não impõe teto arbitrário de parcelas (a ADR-0009 não define um); o número
   máximo é regra de produto validada na borda (DTO) na F1-T01, para não criar `ArrayList` gigante a partir de
   entrada do cliente.
+
+## F0-T08-web (2026-11-29) — dinheiro, data e Problem Details nos clientes
+
+### D59 — Escopo: só a parte `-web`, mobile fica pendente
+- **Contexto:** o roadmap marca `F0-T08` com Web ● e Mobile ● e a tarefa é feita em sub-tarefas por repositório.
+  O app vive em `organiza-ai` e não pode ser alterado daqui.
+- **Opções:** (a) entregar só o web e registrar o comportamento esperado na spec; (b) adiar até o mobile;
+  (c) tentar compartilhar código entre os repositórios.
+- **Escolha:** (a). A spec cobre os dois clientes; a tarefa fica 🟨 até a `F0-T08-mobile`.
+- **Motivo:** mesma regra da F0-T04; adiar bloquearia a Fase 1 sem ganho e compartilhar código entre repositórios
+  introduziria infraestrutura nova (proibida no modo autônomo).
+
+### D60 — Onde ficam as funções puras: `financas/dominio/` e `financas/components/`
+- **Contexto:** a ARQUITETURA §4 lista `pages`, `components`, `services` e `models` no web. Dinheiro/data não são
+  página, serviço HTTP nem tipo de DTO; o backend e o mobile usam `dominio`/`domain` para a lógica pura.
+- **Opções:** (a) `services/` junto de `productivity.ts`; (b) `financas/models/`; (c) `financas/dominio/` novo,
+  com os componentes em `financas/components/` (já previsto na ARQUITETURA).
+- **Escolha:** (c), com `ARQUITETURA.md` §4 atualizado.
+- **Motivo:** mantém a lógica no módulo Finanças e espelha o vocabulário do backend (`financas.dominio`) e do app
+  (`src/domain/financas`), sem misturar com o núcleo de Tarefas. (a) colocaria regra financeira fora do módulo;
+  (b) usaria `models` para comportamento, quando a própria ARQUITETURA reserva a pasta para tipos que espelham
+  DTOs.
+
+### D61 — Formatação exata: inteiros + `Intl` só para símbolo e agrupamento
+- **Contexto:** `Intl.NumberFormat(..., {style:"currency"})` recebe um `number` em unidades maiores; usar
+  `centavos / 100` perde precisão em valores grandes (e a ADR-0003 proíbe depender de ponto flutuante).
+- **Opções:** (a) `Intl` sobre `centavos / 100`; (b) montar o texto com `Math.trunc`/`% 100` e usar `Intl` só no
+  símbolo e no agrupamento do inteiro; (c) formatar tudo à mão (sem `Intl`).
+- **Escolha:** (b). `formatarCentavos` exige inteiro **seguro** e moeda ISO de 3 letras; sinal aplicado ao texto;
+  separador decimal obtido do próprio `Intl`; espaço ASCII entre símbolo e número (igual a `Dinheiro.formatar` do
+  backend, que normaliza NBSP).
+- **Motivo:** exatidão para todo o intervalo de `number` (testado perto de `MAX_SAFE_INTEGER`) mantendo o
+  símbolo/agrupamento corretos por locale. (a) é exatamente o erro que a ADR proíbe; (c) teria que reimplementar
+  tabela de moedas.
+
+### D62 — Leitura aceita a RN-002 (ponto decimal) e rejeita negativos
+- **Contexto:** a RN-002 diz que a entrada aceita `1234,56`, `1.234,56` e `1234.56`; a tarefa lista os três
+  primeiros formatos. `1.234` é ambíguo (milhar pt-BR × decimal com 3 casas).
+- **Opções:** (a) só vírgula decimal (ignorar a RN-002); (b) aceitar ponto decimal apenas quando não há vírgula e
+  o ponto é único com 1–2 dígitos depois, tratando `1.234` como milhar; (c) aceitar ponto como decimal sempre.
+- **Escolha:** (b). Sem vírgula: `^\d{1,3}(\.\d{3})+$` é milhar; `^\d+\.\d{1,2}$` é decimal; qualquer outra
+  combinação de ponto é inválida. Com vírgula: décimos de 1–2 dígitos e milhar em grupos de 3. Sinal negativo é
+  rejeitado no leitor (o campo é de valor `>= 0`, ADR-0003); a formatação aceita negativo para exibição.
+- **Motivo:** cumpre a RN-002 sem que `1.234` vire 1,234 silenciosamente; (a) contradiz regra aprovada; (c) muda o
+  significado do milhar pt-BR.
+
+### D63 — `ControlValueAccessor` com centavos, `null` no vazio e 15 dígitos
+- **Contexto:** o formulário precisa do inteiro de centavos (contrato JSON) e de um estado vazio distinguível de
+  zero; o usuário digita da direita para a esquerda.
+- **Opções:** (a) valor em reais (`number` decimal) e converter na borda; (b) valor em centavos `number | null`,
+  máscara por dígitos, emitindo `null` no vazio; (c) string formatada como valor.
+- **Escolha:** (b), com `onChange` a cada edição, `onTouched` no `blur`, `setDisabledState` e limite de 15 dígitos
+  (R$ 9.999.999.999.999,99) — acima disso o campo mantém o valor anterior em vez de perder precisão.
+- **Motivo:** (a) reintroduz decimal no cliente (ADR-0003) e exige conversão em cada tela; (c) obrigaria cada
+  consumidor a reparsear. Erro/inválido/tocado são **dirigidos pelo formulário** (`erro`/`invalido` + `blur`
+  interno), porque o componente não conhece `Validators`; isso mantém o campo reutilizável em template e
+  reativo.
+
+### D64 — Data sem `Date`: parse manual e máscara `dd/mm/aaaa`
+- **Contexto:** `new Date("2026-01-01")` interpreta UTC e, em fuso negativo, exibe 31/12/2025; o backend envia
+  `DATE` como `AAAA-MM-DD` sem fuso.
+- **Opções:** (a) `new Date(ano, mes-1, dia)`; (b) parse por regex + validação de calendário manual (bissexto);
+  (c) `type="date"` nativo.
+- **Escolha:** (b), com `formatarDataApi`, `lerDataApi` e `mascararData` puros; o componente mantém a string da API
+  como valor e mostra `dd/mm/aaaa`. Data impossível gera "Data inválida." no `blur` e emite `null`.
+- **Motivo:** independe do fuso e do locale do navegador; (a) cria `Date` local e pode deslocar na comparação com
+  a API, além de aceitar rollover silencioso (31/02 → 03/03); (c) tem apresentação controlada pelo navegador e
+  quebra a exigência de `dd/mm/aaaa`.
+
+### D65 — Problem Details: função pura, `message` só em 4xx
+- **Contexto:** a API mantém `message` (ADR-0007) e os clientes atuais o usam; 5xx é genérico no backend, mas o
+  cliente não pode depender disso. `detail` é cópia de `message` em 4xx e nunca deve ser a fonte de UI.
+- **Opções:** (a) `Inject`able com `HttpClient`; (b) função pura `traduzirErroApi(HttpErrorResponse)`; (c)
+  interceptor global.
+- **Escolha:** (b). Mapa de `code` conhecidos (`DADOS_INVALIDOS`, `CONFLITO`, `CHAVE_IDEMPOTENCIA_REUTILIZADA`,
+  `NAO_AUTENTICADO`) aplicado só com status < 500; senão `message` de 4xx; senão texto fixo por status (0/rede,
+  401/403, 404, 409, 429, 5xx, genérico). `campos` só de `errors[]` bem formado de status < 500, ignorando
+  `__proto__`/`constructor`/`prototype`; `detail` nunca é lido.
+- **Motivo:** testável sem TestBed/HTTP e sem estado global; (a) cria serviço sem dependência real; (c) mudaria
+  todo o tratamento de erro de Tarefas/Admin (regressão) e tiraria do formulário a decisão de exibir campos.
+  `errors[]` em 5xx é descartado em profundidade — não se confia em corpo de erro interno.
+
+### D66 — Documentação da entrega
+- **Escolha:** `ARQUITETURA.md` §4 ganha `dominio/` (funções puras) e a linha dos dois campos; `PROGRESS.md` e
+  `ROADMAP-4.0.md` registram a `-web` concluída e a tarefa 🟨 até a `-mobile`; a spec §10 recebe a saída real do
+  gate.
+- **Motivo:** a ARQUITETURA é a fonte do desenho do web e passaria a mentir sobre a estrutura; o roadmap já usa 🟨
+  para tarefa com parte pendente (F0-T04), mantendo a leitura consistente.

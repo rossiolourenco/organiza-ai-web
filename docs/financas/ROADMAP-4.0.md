@@ -16,7 +16,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ✅ |
-| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
+| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | 🟨 |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
 
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
@@ -63,6 +63,13 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > rota de teste). **204 testes H2 verdes**; `--postgres` executa 25 testes (11 de fluxo + 13 de RLS + Spring+JPA) e
 > todos ficam **ignorados** no ambiente (Ryuk/Colima) — **pendente no CI/Docker**. `Idempotency-Key` entrou no CORS;
 > `@Version` ficou documentado (sem entidade especulativa). A escrita da trilha entra na F1-T01.
+>
+> **F0-T08:** `-web` concluída em 2026-11-29 (modo autônomo) — em `financas/dominio`, formatação/leitura de
+> centavos (sem ponto flutuante, sem `parseFloat`/`toFixed`, sem arredondar), datas `AAAA-MM-DD` ↔ `dd/mm/aaaa`
+> sem `Date`/fuso e leitura de Problem Details (`message` só em 4xx, `code` conhecido, `errors[]` → campos, 5xx
+> genérico); componentes standalone `app-campo-dinheiro` (CVA em centavos, máscara, cola/backspace, aria) e
+> `app-campo-data` (máscara e "Data inválida."). **129 testes frontend verdes** no gate `--frontend`; sem API,
+> migration ou dependência. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa fica 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

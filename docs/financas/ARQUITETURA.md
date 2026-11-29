@@ -89,13 +89,19 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 financas/
 ├── financas.routes.ts      # rotas lazy sob /financas (dentro do AppShellComponent, com authGuard)
 ├── pages/                  # resumo, lancamentos, lancamento-form, contas, cartoes, fatura, orcamentos, metas, relatorios, categorias
-├── components/             # campo-dinheiro, lista-lancamentos, seletor-conta, gráfico...
+├── components/             # campo-dinheiro, campo-data, lista-lancamentos, seletor-conta, gráfico...
+├── dominio/                # funções puras: dinheiro (centavos), data (sem fuso) e leitura de Problem Details
 ├── services/               # financas-*.service.ts (HttpClient), modulos.service.ts
 └── models/                 # tipos TS espelhando os DTOs (valorCentavos + moeda)
 ```
 - Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
-- Formatação de dinheiro e datas centralizada (`Intl.NumberFormat('pt-BR', { style: 'currency', currency })`).
-- Erros: ler `code`/`errors` do Problem Details para marcar campos.
+- Formatação de dinheiro e datas centralizada em `dominio/` (F0-T08): `formatarCentavos`/`lerCentavos` montam o
+  texto a partir do inteiro de centavos (sem `centavos / 100`, sem `parseFloat`/`toFixed`, sem arredondar) e as
+  datas `AAAA-MM-DD` ↔ `dd/mm/aaaa` são convertidas por parsing manual, sem `Date`/fuso.
+- Campos de formulário: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a
+  esquerda) e `app-campo-data` (valor `AAAA-MM-DD`), ambos `ControlValueAccessor` e acessíveis.
+- Erros: `traduzirErroApi(HttpErrorResponse)` em `dominio/problema-api.ts` lê `code`/`errors[]` do Problem Details
+  e devolve `{ mensagem, campos }`; `message` só em 4xx e nada de 5xx/`detail` na tela.
 
 ## 5. Mobile — `organiza-ai`
 

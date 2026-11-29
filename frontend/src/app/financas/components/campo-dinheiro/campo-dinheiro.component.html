@@ -1,0 +1,19 @@
+<input
+  #entrada
+  type="text"
+  inputmode="numeric"
+  autocomplete="off"
+  spellcheck="false"
+  [attr.aria-label]="rotulo"
+  [attr.aria-invalid]="invalido || mostrarErro ? 'true' : null"
+  [attr.aria-describedby]="mostrarErro ? idErro : null"
+  [disabled]="desabilitado"
+  (input)="aoDigitar($event)"
+  (paste)="aoColar($event)"
+  (blur)="aoSair()"
+  (keydown.enter)="aoConfirmar()"
+/>
+
+@if (mostrarErro) {
+  <p class="erro" [id]="idErro" role="alert">{{ erro }}</p>
+}

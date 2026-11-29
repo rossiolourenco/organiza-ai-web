@@ -11,7 +11,8 @@ _Última atualização: 2026-11-29_
   F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura, a F0-T04-web o seletor de módulo e a casca
   de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta), a
   F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento) e a F0-T07 a
-  base financeira (`Dinheiro`, erros, `V008`, `Idempotency-Key`).
+  base financeira (`Dinheiro`, erros, `V008`, `Idempotency-Key`); a F0-T08-web entrega os componentes de dinheiro
+  e data do Angular.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -81,19 +82,30 @@ _Última atualização: 2026-11-29_
   `REVOKE TRUNCATE` também nas chaves, `VerificacaoUsuarioRls` com as quatro tabelas numa lista única, capacidade
   inicial do parcelamento limitada, decimais grandes em `BigDecimal` no hash e testes no limite de `long`.
   **204 testes H2 verdes**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T08-web** — base dos clientes de dinheiro e data. Em
+  `financas/dominio`: `formatarCentavos`/`lerCentavos` (centavos inteiros, `Intl` só para símbolo/agrupamento,
+  leitura pt-BR + ponto decimal da RN-002, sem `parseFloat`/`toFixed`/arredondamento), `dataApiValida`/
+  `formatarDataApi`/`lerDataApi`/`mascararData` (parse manual, sem `Date`/fuso) e `ProblemaApi`/`traduzirErroApi`
+  (`message` só em 4xx, códigos conhecidos em pt-BR, `errors[]` → `campos` e 5xx/rede genéricos). Componentes
+  standalone `app-campo-dinheiro` (CVA em centavos, máscara da direita para a esquerda, cola/backspace/enter,
+  15 dígitos, `moeda`/`erro`/`invalido`, aria) e `app-campo-data` (CVA em `AAAA-MM-DD`, máscara `dd/mm/aaaa`,
+  "Data inválida." no blur). **129 testes frontend verdes** (73 anteriores + 56 novos), build com o WARNING de
+  budget já conhecido. Sem API, sem migration, sem dependência e sem alteração em Tarefas/Admin.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
+- **F0-T08** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai` (formatação,
+  campo de valor/data e leitura de Problem Details equivalentes).
 
 ## Próximas tarefas
 1. F0-T04 — parte **`-mobile`** (repositório `organiza-ai`): seletor e casca de Finanças no app, consumindo o mesmo
    `GET /api/modulos`, com a flag desligada escondendo o módulo. A tarefa só fecha quando essa parte estiver pronta.
    Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
-2. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
+2. F0-T08 — parte **`-mobile`** (repositório `organiza-ai`): funções de dinheiro/data, campos equivalentes e
+   leitura de Problem Details; a `-web` está concluída (ver acima) e a tarefa fica 🟨 até lá.
+3. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
    (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado. **Concluída em
    2026-11-29** (ver acima); a validação em PostgreSQL real fica pendente de CI/Docker.
-3. F0-T08 — componentes de dinheiro e data nos clientes (Web e Mobile), consumindo `valorCentavos + moeda` e os
-   Problem Details.
 4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
@@ -143,6 +155,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T07: `V008__financas_idempotencia_auditoria.sql` com `auditoria_financeira` (append-only por privilégio, `REVOKE UPDATE/DELETE/TRUNCATE`) e `chaves_idempotencia` (PK `(espaco_id, chave)`), RLS `ENABLE`/`FORCE` por `app.espaco_id` e `GRANT` mínimo | ADR-0006, ADR-0008, spec F0-T07, DECISOES-F0 (D52) |
 | 2026-11-29 | F0-T07: idempotência como serviço (`IdempotenciaFinanceira`), leitura em transação própria e efeito + chave em `REQUIRES_NEW` com a linha no fim; hash SHA-256 do JSON canônico e envelope `{"status","corpo"}` em `resposta JSONB`; `Idempotency-Key` no CORS | RN-100/101, spec F0-T07, DECISOES-F0 (D53/D54/D57) |
 | 2026-11-29 | F0-T07: H2 usa espelho `v008-h2.sql` (mesmas colunas, guardado por teste) e `DialetoBanco` só para o cast `jsonb`; `@Version` documentado (RN-103) sem entidade especulativa — a escrita da trilha entra na F1-T01 | spec F0-T07, DECISOES-F0 (D55/D56/D48) |
+| 2026-11-29 | F0-T08-web: funções puras em `financas/dominio` — formatação por `Math.trunc`/`% 100` com `Intl` só no símbolo/agrupamento (nunca `centavos / 100`); leitura pt-BR + ponto decimal da RN-002, sem `parseFloat` e sem negativos no campo; data por parse manual, sem `Date`/fuso | ADR-0003, ADR-0009, spec F0-T08, DECISOES-F0 (D60–D64) |
+| 2026-11-29 | F0-T08-web: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a esquerda, 15 dígitos, aria) e `app-campo-data` (`AAAA-MM-DD` ↔ `dd/mm/aaaa`, "Data inválida." no blur); erro/tocado dirigidos pelo formulário | spec F0-T08, DECISOES-F0 (D63/D64) |
+| 2026-11-29 | F0-T08-web: `traduzirErroApi(HttpErrorResponse)` usa `message` só em 4xx, traduz `DADOS_INVALIDOS`/`CONFLITO`/`CHAVE_IDEMPOTENCIA_REUTILIZADA`/`NAO_AUTENTICADO`, mapeia `errors[]` para `campos` e devolve texto genérico em 5xx/rede, sem `detail` nem texto interno | ADR-0007, spec F0-T08, DECISOES-F0 (D65) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -172,6 +187,18 @@ _Última atualização: 2026-11-29_
 - **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 656,43 kB
   contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
   quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
+- **F0-T08-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa das funções de dinheiro/data,
+  dos campos e da leitura de Problem Details equivalentes; a F0-T08 fica 🟨 até lá. A spec
+  `docs/specs/F0-T08-dinheiro-e-data.md` é a fonte das regras (centavos, sem arredondar, sem fuso, 5xx genérico).
+- **F0-T08-web — validação manual (dono):** conferir no navegador a digitação/cola do valor, a máscara de data e o
+  anúncio do erro com leitor de tela. Não há tela financeira consumindo os campos ainda; a validação visual real
+  acontece na F1-T01.
+- **F0-T08-web — comportamento do campo de dinheiro (baixo):** com o valor em `R$ 0,00`, o `Backspace` não esvazia
+  o campo (a máscara reaplica os zeros); para limpar, selecionar tudo e apagar. A digitação em centavos e a
+  redução de qualquer valor maior que zero funcionam como descrito na spec.
+- **F0-T08-web — `Intl` e moedas (baixo):** o símbolo/agrupamento vêm do `Intl` do navegador; moedas além de
+  `BRL`/`USD`/`EUR` são formatadas com o código quando o runtime não tem símbolo próprio. A escala é sempre 2
+  casas (modelo de centavos da ADR-0003); moedas sem centavos (JPY) ficam para a Fase 4.
 - **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
   aparelho; o teste automatizado cobre o comportamento, a confirmação visual fica no `/wrap-up` da fase.
 - **F0-T03 — latente (médio), gatilho explícito:** o guard da flag é `HandlerInterceptor`, então uma rota
@@ -346,6 +373,18 @@ _Última atualização: 2026-11-29_
 - F0-T07: a V008 é PostgreSQL-only; o H2 usa `v008-h2.sql` com as mesmas colunas (conferido por
   `IdempotenciaBaseTests`) e `resposta` textual — `CAST(texto AS JSON)` no H2 trata o texto como *string* JSON.
   Na primeira escrita financeira real (F1-T01) entra o `AuditoriaFinanceiraService` e o expurgo das chaves.
+- F0-T08-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T08-dinheiro-e-data.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D59–D66). Arquivos novos em `frontend/src/app/financas/`: `dominio/{dinheiro,data,
+  problema-api}.ts` com specs; `components/campo-dinheiro/` e `components/campo-data/` (standalone + CVA + CSS +
+  specs). **129 testes frontend verdes** (56 novos), `tsc` e build ok; `WARNING` de budget inicial inalterado
+  (656,43 kB contra 650 kB de aviso).
+- F0-T08-web: a formatação monta `R$ 1.234,56` a partir de `Math.trunc(centavos / 100)` + resto e usa `Intl` só
+  para símbolo e agrupamento; o `Intl` de `style: "currency"` **não** recebe `centavos / 100`. A leitura aceita a
+  RN-002 (`1234.56`) além do pt-BR e não usa `parseFloat`; a data usa parsing manual (nunca `new Date("AAAA-MM-DD")`)
+  e o campo mantém `AAAA-MM-DD` como valor.
+- F0-T08-web: o leitor de Problem Details fica como função pura (`traduzirErroApi`) para ser usada em qualquer
+  formulário sem serviço global; `message` só é exibido em 4xx, `detail` nunca é lido e 5xx/rede devolvem texto fixo
+  — o teste de 500 inclui SQL/NPE no corpo e garante que nada vaza.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.
