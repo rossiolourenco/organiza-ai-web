@@ -4,15 +4,15 @@
 > despesa com até dois níveis, conjunto padrão por espaço, arquivamento e trilha de auditoria. A parte `-api`
 > entrega o contrato; `-web` e `-mobile` ficam para as respectivas sub-tarefas.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29 (CAs que dependem de
-  PostgreSQL **pendentes de CI**, ver CA12/CA13)
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · partes `-api` e `-web` concluídas em 2026-11-29 (CAs que
+  dependem de PostgreSQL **pendentes de CI**, ver CA12/CA13)
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T02 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-020, RF-021, RF-022, RF-001 (espaço), RNF-16 (isolamento) · **Regras:** RN-001/RN-005
   (moeda não se aplica a categoria), RN-012 (natureza), RN-070, RN-071, RN-100/RN-101 (idempotência),
   RN-103 (concorrência), ADR-0008 (auditoria)
 - **ADRs:** 0002, 0004, 0005, 0006, 0007, 0008
-- **Sub-tarefas:** `F1-T02-api` (organiza-ai-web, **concluída**) · `F1-T02-web` (pendente) ·
+- **Sub-tarefas:** `F1-T02-api` (organiza-ai-web, **concluída**) · `F1-T02-web` (organiza-ai-web, **concluída**) ·
   `F1-T02-mobile` (organiza-ai, pendente)
 - **Depende de:** F1-T01 ✅ (`contas_financeiras`, `AuditoriaFinanceiraService`, rate limit e padrão de tabela
   financeira), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (`ErroDominio`, idempotência), F0-T09 ✅ (threat
@@ -135,7 +135,8 @@ outro usuário não enxerga nada; Tarefas/Admin não regridem.
 
 ## 5. Fora de escopo
 
-- `F1-T02-web` e `F1-T02-mobile` (telas, rotas e formulários). O contrato da §8 é a fonte.
+- `F1-T02-mobile` (telas, rotas e formulários no app). O contrato da §8 é a fonte; a `-web` foi entregue em
+  `frontend/src/app/financas/` (ver §13).
 - Reatribuição de lançamentos ao excluir categoria (RF-022/F1-T03), exclusão com histórico (409/RESTRICT),
   categoria em orçamentos (F2-T07) e relatórios (F3-T01).
 - Mover categoria entre pais/níveis (a relação pai é imutável após a criação); multimoeda; tags.
@@ -378,7 +379,11 @@ excluíveis; excluir uma padrão não a recria.
     `CategoriasFinanceirasFlagDesligadaTests`, `CategoriasFinanceirasMapeamentoTests`, `CategoriasBaseTests`,
     `CategoriasPadraoTests`; atualização de `ContasFinanceirasFlagDesligadaTests`/`ContasBaseTests` e dos testes
     PostgreSQL (initdb, cenário de isolamento e fluxo de categorias).
-- **Web:** pendente (`F1-T02-web`) — tela de categorias consumindo o contrato.
+- **Web:** concluída (`F1-T02-web`) — `financas/models/categoria-financeira.ts`,
+  `financas/services/categoria-financeira.service.ts`, `financas/components/financas-nav` e
+  `financas/pages/categorias` (lista em dois níveis agrupada por natureza, criação de raiz e subcategoria com
+  `Idempotency-Key`, edição com `versao`, arquivamento e exclusão); rota `/financas/categorias` e o aviso de nome
+  reservado por categoria arquivada.
 - **Mobile:** pendente (`F1-T02-mobile`) no repositório `organiza-ai`; o contrato da §8 é a fonte.
 - **Skills:** `ds-code-java`, `ds-database`, `organiza-financas-backend`, `ds-security`, `ds-privacy`,
   `ds-testing`, `ds-api`.
@@ -467,3 +472,31 @@ pendências no fim do mesmo arquivo.
   no início da Fase 4; a lista atual não pagina.
 - **Nome arquivado reservado no `-web` (reviewer #9, baixo):** a unicidade mantém o nome ocupado depois de
   arquivar e a lista padrão esconde a arquivada; a tela `F1-T02-web` precisa explicar o 409 ao usuário.
+  **Resolvido na F1-T02-web (D64):** o filtro "Mostrar arquivadas" vem ligado e o 409 `CATEGORIA_DUPLICADA` ganha a
+  explicação de que o nome está reservado por uma categoria arquivada no mesmo nível.
+
+## 13. Entrega da parte `-web` (F1-T02-web)
+
+- **Rota:** `/financas/categorias` (lazy, filha do `AppShellComponent`, com `financasGuard`); a sub-navegação
+  `app-financas-nav` (`Contas` · `Categorias`) aparece no topo das duas telas para a tela nova não ficar órfã.
+  `/financas` continua abrindo `contas` (D27) e o menu de Tarefas não mudou.
+- **Tela (`financas/pages/categorias`):** lista em dois níveis agrupada por natureza (despesa → receita) com raízes
+  e filhas na ordem do servidor; "Mostrar arquivadas" ligado por padrão e badge "Arquivada"; criação de raiz e de
+  subcategoria (atalho "Adicionar subcategoria" na raiz, que herda a natureza), `Idempotency-Key` por envio com
+  reuso seguro na retentativa, edição de nome/cor/ícone com a `versao` lida, arquivar/desarquivar e exclusão com
+  confirmação (foco no "Confirmar", `Escape` cancela, foco devolvido ao "Excluir" e ao título da lista).
+- **Contrato de escrita:** `PUT` envia só `nome`, `cor`, `icone` e `versao` — `natureza` e `categoriaPaiId` são
+  imutáveis e ficam de fora (o RC-04 os aceita opcionais e o `null` explícito numa filha seria 400). A tela mostra
+  natureza/nível como texto fixo e explica que não mudam depois de criados.
+- **Erros:** Problem Details por campo (`nome`, `natureza`, `categoriaPaiId`, `cor`, `icone`) com `aria-invalid`/
+  `aria-describedby`; 409/422 do servidor exibidos sem detalhe interno; `CATEGORIA_DUPLICADA` acrescido do aviso de
+  nome reservado por arquivada (comparação NFC + `strip`, sensível a caixa — só para o texto, a autoridade segue no
+  servidor); 409/404 na edição saem da edição e recarregam; 401 descarta o formulário e a chave pendente (W4).
+- **Acessibilidade/UX:** pt-BR, estados carregando/vazio/erro/sucesso, `role="alert"` para erro e `role="status"`
+  para sucesso, foco no primeiro inválido, ações bloqueadas durante operação em voo e recarga.
+- **Testes:** `CategoriaFinanceiraService` (5), `FinancasNavComponent` (2), `CategoriasComponent` (20) e 2 cenários
+  novos em `financas.routes.spec.ts` — **29 testes** somados, suíte frontend **229 verdes** no gate `--frontend`
+  (tsc + build + Karma) e nenhum teste existente enfraquecido.
+- **Decisões:** D62–D67 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Fora desta parte:** `-mobile`, teto/paginação da lista (A3), mover categoria de nível e qualquer mudança de
+  contrato/backend/migration.

@@ -158,6 +158,16 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **pendente no CI/Docker** (job `web-postgres`), com CA12/CA13 da spec (condição de merge). `-web` e `-mobile`
 > pendentes; a tarefa fica 🟨 até lá. Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões D45–D61 em
 > `docs/auto/DECISOES-F1.md`.
+>
+> **F1-T02-web:** concluída em 2026-11-29 (modo autônomo) — tela `/financas/categorias` consumindo o contrato:
+> lista em dois níveis agrupada por natureza (despesa → receita) com "Mostrar arquivadas" ligado por padrão,
+> criação de raiz e de subcategoria com `Idempotency-Key` por envio e reuso seguro na retentativa, edição de
+> nome/cor/ícone com `versao` e 409 (sai da edição e recarrega), arquivar/desarquivar e exclusão com confirmação;
+> `PUT` sem `natureza`/`categoriaPaiId` (imutáveis, RC-04); o 409 `CATEGORIA_DUPLICADA` explica o nome reservado
+> por categoria arquivada (fecha a pendência do reviewer #9/D60) e a sub-navegação `app-financas-nav`
+> (Contas · Categorias) deixa a tela alcançável. **229 testes frontend verdes** no gate `--frontend` (200 + 29
+> novos); sem dependência, backend ou migration. A parte `-mobile` continua pendente e a tarefa segue 🟨.
+> Decisões D62–D67 em `docs/auto/DECISOES-F1.md`; spec §13.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

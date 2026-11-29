@@ -10,9 +10,9 @@ _Última atualização: 2026-11-29_
   `release/3.3.1`). A Fase 0 entregou a fundação (erros, flag, seletor, espaço, RLS, `Dinheiro`/idempotência/
   auditoria, componentes de dinheiro/data e threat model). A **F1-T01** entregou o primeiro CRUD financeiro
   (`contas_financeiras`, V009), a trilha de auditoria, o replay com `Location`, o expurgo das chaves e o rate limit
-  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente. A **F1-T02-api**
-  entregou `categorias_financeiras` (V010), o CRUD de dois níveis e o conjunto padrão de 36 categorias; `-web` e
-  `-mobile` ficam pendentes.
+  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente. A **F1-T02** entregou
+  `categorias_financeiras` (V010), o CRUD de dois níveis, o conjunto padrão de 36 categorias e a **tela
+  `/financas/categorias`** no web; `F1-T02-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -202,18 +202,32 @@ _Última atualização: 2026-11-29_
   (Ryuk/Colima) — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`), onde ficam
   CA12/CA13 (pendentes de CI). Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões em
   `docs/auto/DECISOES-F1.md` (D45–D61). `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T02-web** — tela **`/financas/categorias`** consumindo o contrato:
+  lista em dois níveis agrupada por natureza (despesa → receita) com raízes e filhas na ordem do servidor,
+  "Mostrar arquivadas" ligado por padrão e badge "Arquivada"; criação de raiz e de subcategoria (atalho na raiz que
+  herda a natureza) com `Idempotency-Key` por envio, reuso seguro na retentativa e renovação quando os dados mudam;
+  edição de nome/cor/ícone com a `versao` lida (409 sai da edição e recarrega); arquivar/desarquivar e exclusão com
+  confirmação (foco no "Confirmar", `Escape` cancela, foco devolvido ao "Excluir" e ao título da lista); 401
+  descarta o formulário e a chave pendente (W4). O `PUT` envia só `nome`/`cor`/`icone`/`versao` (natureza e nível
+  são imutáveis e ficam de fora do corpo); o 409 `CATEGORIA_DUPLICADA` explica o nome reservado por categoria
+  arquivada (fecha a pendência do reviewer #9/D60) e a sub-navegação `app-financas-nav` (Contas · Categorias) deixa
+  a tela alcançável sem tocar no shell nem no menu de Tarefas. **229 testes frontend verdes** no gate `--frontend`
+  (tsc + build; 200 anteriores + 29 novos: 5 do serviço, 2 da navegação, 20 do componente e 2 das rotas). Sem
+  dependência, backend ou migration; `--postgres` não se aplica. A parte `-mobile` continua pendente; a tarefa
+  segue 🟨. Spec §13; decisões D62–D67.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
   última parte. A Fase 0 está concluída nas três partes.
-- **F1-T02** — parte `-api` concluída em 2026-11-29; `-web` e `-mobile` pendentes (roadmap 🟨).
+- **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
-3. **F1-T02-web** e **F1-T02-mobile**: telas de categorias consumindo o contrato da `-api`.
+3. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
+   nome reservado por categoria arquivada.
 4. **F1-T03** (API → Web → Mobile): lançamentos com auditoria e expurgo de IP/UA (DD-03).
 
 ## Decisões recentes
@@ -289,6 +303,10 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-29 | F1-T02-api: `V010` com dois níveis, `@Version`, FK do pai `RESTRICT`, índice único parcial das raízes e RLS/`GRANT` no padrão da V009; a exclusão de conta remove filhas e raízes antes do espaço | RN-070/103, ADR-0006/0008, spec F1-T02, DECISOES-F1 (D46) |
 | 2026-11-29 | F1-T02-api: conjunto padrão de 36 categorias semeado na criação do espaço, sem trilha e sem recriar depois de excluído; `Idempotency-Key` na criação e `versao` no `PUT`; natureza/pai imutáveis | RF-021, RN-100/103, DECISOES-F1 (D48–D50) |
+| 2026-11-29 | F1-T02-web: lista plana da API agrupada no cliente (natureza → raiz → filhas) e "Mostrar arquivadas" ligado por padrão, porque o nome arquivado continua reservado | RF-03/RF-08, DECISOES-F1 (D62) |
+| 2026-11-29 | F1-T02-web: `PUT` sem `natureza`/`categoriaPaiId` (opcionais no RC-04 e imutáveis na tela), evitando o 400 de `null` explícito na filha | RC-04, DECISOES-F1 (D63) |
+| 2026-11-29 | F1-T02-web: 409 `CATEGORIA_DUPLICADA` acrescido do aviso de nome reservado por arquivada (comparação NFC + `strip` sensível a caixa, só para o texto) e sub-navegação `app-financas-nav` sem tocar no shell | reviewer #9/D60, DECISOES-F1 (D64/D66) |
+| 2026-11-29 | F1-T02-web: **229 testes frontend verdes** no gate `--frontend` (200 + 29); sem backend, banco, migration ou dependência nova; `problema-api.ts` intacto | spec F1-T02 §13, DECISOES-F1 (D65/D67) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

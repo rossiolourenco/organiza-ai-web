@@ -834,3 +834,86 @@
   chamador; uma duplicidade só ocorreria por erro de programação e agora **propaga** (fail closed), desfazendo a
   transação inteira — não há no-op de "já semeado". O `flush` único é um checkpoint do lote, não uma redução de
   idas ao banco com `IDENTITY`, e o teste mockado lança no `save` (caminho real).
+
+## Entrega da parte `-web` (F1-T02-web)
+
+### D62 — Escopo: só a parte `-web`, com a árvore montada no cliente
+- **Contexto:** a `-api` já entrega a lista **plana** ordenada por natureza → raiz → nome, e a tela precisa mostrar
+  os dois níveis; a spec §8 é a fonte do contrato para Web e Mobile.
+- **Opções:** (a) entregar só o Angular e agrupar no cliente; (b) pedir uma rota nova em árvore à API; (c) mudar o
+  contrato da lista para vir aninhada.
+- **Escolha:** (a). `CategoriaFinanceiraService.listar(true)` faz uma chamada e o componente monta seções por
+  natureza (despesa → receita) com raízes e filhas na ordem do servidor. Nenhuma rota/DTO da API muda; a `-mobile`
+  continua pendente.
+- **Motivo:** é uma sub-tarefa por repositório (D1) e o contrato já prevê que "o cliente agrupa"
+  (`CategoriaFinanceiraResponse`). (b)/(c) ampliariam o contrato para resolver algo que uma chamada + agrupamento
+  local resolve, e mudariam a API já revisada.
+
+### D63 — `PUT` sem `natureza` e sem `categoriaPaiId`
+- **Contexto:** o RC-04 trata o `PUT` como substituição de nome/cor/ícone e aceita `natureza`/`categoriaPaiId` como
+  **opcionais**, exigindo o mesmo valor atual quando presentes; `categoriaPaiId: null` explícito numa filha é 400.
+  A tela não permite mover categoria de nível (a relação é imutável após a criação).
+- **Escolha:** o corpo do `PUT` leva só `nome`, `cor`, `icone` e `versao`; a natureza e o pai aparecem como texto
+  fixo ("subcategoria de X" / "categoria principal") com a explicação de que não mudam.
+- **Motivo:** omitir é explicitamente permitido e elimina a classe inteira de 400 por divergência — inclusive o
+  `null` explícito que a API recusa na filha —, sem alterar nada. Enviar os valores iguais não acrescentaria
+  garantia e ainda acoplaria a tela à natureza do pai lido no momento da edição.
+
+### D64 — 409 `CATEGORIA_DUPLICADA` explicado com a lista carregada
+- **Contexto:** a unicidade não libera o nome ao arquivar (pendência do reviewer #9/D60): a lista padrão escondia a
+  arquivada e o usuário recebia "Já existe uma categoria com esse nome neste nível" sem saber que o nome estava
+  reservado por uma categoria arquivada que ele mesmo arquivou.
+- **Opções:** (a) só exibir a mensagem do servidor; (b) mostrar arquivadas por padrão e, no 409 de duplicidade,
+  acrescentar a explicação quando existir arquivada equivalente; (c) desarquivar automaticamente.
+- **Escolha:** (b). A tela carrega com `incluirArquivadas=true`, o filtro "Mostrar arquivadas" vem **ligado** e o 409
+  de duplicidade ganha o sufixo "O nome está reservado por uma categoria arquivada neste nível: desarquive-a ou use
+  outro nome" **somente** quando há correspondência na lista. A comparação espelha a da API: NFC + `strip`,
+  sensível a caixa — a mesma da unicidade.
+- **Motivo:** (a) mantém o impasse; (c) faria a tela mudar o estado de um registro sem o usuário pedir. A
+  comparação é usada **apenas** para o texto: quem decide unicidade continua sendo o servidor, e a ausência de
+  correspondência não bloqueia nada (o 409 do servidor é exibido normalmente).
+
+### D65 — `Idempotency-Key`, bloqueio de ações e foco: o que a F1-T01-web provou, reusado
+- **Contexto:** as regras de envio financeiro (RN-100/101) e a UX de rascunho (D29/D38/D41/D42) já estavam
+  resolvidas e provadas na tela de contas; repetir a lógica de um jeito diferente seria uma segunda convenção.
+- **Escolha:** mesma mecânica: chave por envio com impressão do payload, reuso na retentativa e renovação quando os
+  dados mudam; descarte no sucesso e no 401; `acoesBloqueadas = salvando || ocupado || carregando`; mensagem da
+  escrita gravada **depois** do reset/recarga `carregar(true)`; foco no "Confirmar" (setter do `@ViewChild`), retorno
+  ao "Excluir" (setter do `@ViewChildren` com `id` por categoria), `Escape` cancela e foco no título da lista após
+  excluir.
+- **Motivo:** uma única convenção de escrita financeira no módulo, já coberta por testes na F1-T01-web; a tela nova
+  não inventa um comportamento diferente para o mesmo problema.
+
+### D66 — Sub-navegação do módulo (`financas-nav`) em Contas e Categorias
+- **Contexto:** o seletor de módulo e a bottom nav apontam para `/financas`, que abre Contas (D27). Sem um segundo
+  caminho, a tela nova só seria alcançável digitando a URL — e `/financas/categorias` é uma tela de produto.
+- **Opções:** (a) link solto no cabeçalho de Contas; (b) componente de sub-navegação reutilizado nas duas telas;
+  (c) item novo no menu do shell.
+- **Escolha:** (b): `components/financas-nav` com dois links (`Contas`, `Categorias`), `routerLinkActive` +
+  `aria-current="page"`, renderizado no topo das duas telas. `app-shell`/`menu` de Tarefas não mudam.
+- **Motivo:** (a) duplicaria markup a cada tela nova; (c) mexeria no menu de Tarefas (regressão proibida) e no
+  seletor de módulo. O componente é aditivo, cabe em qualquer tela da Fase 1 e mantém "módulo = `/financas`".
+- **Custo assumido:** `ContasComponent` passou a importar o componente, então o spec de Contas ganhou
+  `provideRouter([])` (o `RouterLink` injeta `ActivatedRoute`). Nenhuma asserção existente foi alterada.
+
+### D67 — Sem dependência, sem backend e sem regressão de Tarefas/Admin
+- **Contexto:** a tarefa é de UI sobre um contrato entregue.
+- **Escolha:** nenhuma dependência nova, nenhum arquivo de backend/banco/migration/`scripts/`; `problema-api.ts`
+  **não** foi alterado (uma mensagem nova por `code` mudaria o texto do 409 já testado na tela de Contas); nenhum
+  arquivo de Tarefas/Admin/shell modificado. O gate `--frontend` (tsc + build + Karma) cobre a camada;
+  `--postgres` não se aplica.
+- **Motivo:** o contrato da spec §8 cobre tudo o que a tela precisa (lista plana, `versao`, idempotência,
+  arquivamento, Problem Details e 429). Concentrar o texto novo no componente deixa o comportamento das Contas
+  intacto e rastreável.
+
+## Pendências registradas para a Fase 1/release (F1-T02-web)
+
+- **Evidência PostgreSQL (CA12/CA13) segue condição de merge:** nada foi tocado em backend/banco nesta parte; a
+  prova de RLS/`FORCE`/índices/FK composta/corrida continua dependendo de `bash scripts/verify-premium.sh
+  --postgres` no CI/Docker (job `web-postgres`).
+- **Teto/paginação da lista (auditor A3):** a tela renderiza todas as categorias que a API devolve (36 padrão +
+  criação do usuário), sem paginação própria; a decisão de produto continua com a F1-T06/Fase 4.
+- **Mover categoria de nível:** fora de escopo (a relação pai é imutável após a criação). A tela explica que
+  natureza/nível não mudam e oferece excluir + recriar.
+- **`-mobile`:** continua pendente no repositório `organiza-ai`; o contrato da spec §8 e esta entrega web são a
+  referência de comportamento (inclusive o aviso de nome reservado por arquivada).
