@@ -62,17 +62,11 @@ export class CampoDataComponent implements ControlValueAccessor, AfterViewInit {
   }
 
   writeValue(valor: string | null | undefined): void {
-    if (valor === null || valor === undefined) {
-      this.valor = null;
-      // O erro local ("Data inválida.") só vale enquanto a digitação é inválida: reset/cancelar limpa o campo.
-      this.erroInterno = null;
-    } else if (typeof valor === "string" && dataApiValida(valor)) {
-      this.valor = valor;
-      this.erroInterno = null;
-    } else {
-      // Valor fora do contrato `AAAA-MM-DD` é descartado em vez de exibido em formato ambíguo.
-      this.valor = null;
-    }
+    // O erro local ("Data inválida.") só vale enquanto a digitação é inválida: qualquer escrita do formulário
+    // (reset/cancelar/valor válido) o limpa — inclusive o descarte de valor fora do contrato abaixo, para o campo
+    // não ficar vermelho e vazio. A exibição ambígua nunca acontece: o valor fora de `AAAA-MM-DD` é descartado.
+    this.valor = typeof valor === "string" && dataApiValida(valor) ? valor : null;
+    this.erroInterno = null;
     this.desenhar();
   }
 
