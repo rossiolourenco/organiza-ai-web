@@ -208,8 +208,8 @@ public class CategoriaFinanceiraService {
     @Transactional
     public CategoriaFinanceira definirArquivamento(Long usuarioId, Long espacoId, Long id, boolean arquivada) {
         definirContexto(usuarioId, espacoId);
-        // A trava de escrita na própria linha impede que a criação de filha veja a raiz como ativa enquanto o
-        // arquivamento está em andamento (a criação trava o pai com PESSIMISTIC_READ).
+        // A trava de escrita na própria linha (a raiz, no arquivamento) impede que a criação de filha veja o pai
+        // como ativo enquanto o arquivamento está em andamento (a criação trava o pai com PESSIMISTIC_READ).
         CategoriaFinanceira categoria = carregarParaEscrita(id, espacoId);
         if (categoria.arquivada() == arquivada) {
             return categoria;

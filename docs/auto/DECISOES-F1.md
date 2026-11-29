@@ -793,8 +793,9 @@
 - **Escolha:** (b). `definirArquivamento` carrega a própria linha com `PESSIMISTIC_WRITE` (`SELECT ... FOR
   UPDATE`) antes de conferir as filhas; `paiDaCriacao` carrega o pai com `PESSIMISTIC_READ` (`FOR SHARE` no
   PostgreSQL; o dialeto do H2 usa `FOR UPDATE`) antes de conferir arquivamento. O desarquivamento de filha
-  também trava o pai com `PESSIMISTIC_READ`, fechando a variante simétrica. A ordem de aquisição é sempre
-  pai/raiz antes de filha na criação e a própria linha no arquivamento, sem ciclo de travas. O teste de
+  também trava o pai com `PESSIMISTIC_READ`, fechando a variante simétrica. A criação trava o pai antes de
+  inserir; o arquivamento trava a própria linha; o desarquivamento trava a filha e depois o pai — não há caminho
+  que trave o pai e depois espere pela filha, então não há ciclo de travas. O teste de
   concorrência segura a transação de arquivamento aberta enquanto a criação tenta o pai e prova o 409
   `CATEGORIA_ARQUIVADA`, com zero filhas e a raiz arquivada.
 - **Motivo:** é a menor mudança que restaura a invariante no caminho concorrente, sem `SERIALIZABLE` (novo modo
