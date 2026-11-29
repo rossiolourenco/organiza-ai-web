@@ -15,7 +15,7 @@
   repositório `organiza-ai`), integrações futuras (IA, Open Finance) — tratadas como ameaças de fase futura.
 - **Evidência usada:** gate `--backend` **204 testes H2 verdes** (209 após as correções M2/M5) e gate `--frontend`
   **145 testes Karma verdes**;
-  `--postgres` executa **25 testes** (`PostgresIntegrationTests`) e **não roda neste ambiente** (Ryuk/Colima) —
+  `--postgres` executa **27 testes** (`PostgresIntegrationTests`) e **não roda neste ambiente** (Ryuk/Colima) —
   os itens marcados **PG/CI** têm código e guarda estática, mas a prova em PostgreSQL 17 é pré-requisito do release.
 - **Como ler o status:** `Mitigado` = implementado e provado no gate local · `Mitigado (PG/CI)` = implementado,
   prova depende de PostgreSQL real/CI · `Parcial (fase)` = parte implementada, resto tem fase dona ·
@@ -36,7 +36,7 @@ Navegador (Angular)                         App Expo (organiza-ai)
                            ▼
         ModuloFinancasInterceptor — flag desligada = 404 com os mesmos campos do de rota inexistente (instance difere)
                            ▼
-        Controller /api/financas/** — @Valid DTO; espaço resolvido no servidor (EspacoAtual, F1-T01)
+        Controller /api/financas/** — @Valid DTO; espaço resolvido no servidor (EspacoPessoalService)
                            ▼
         Service @Transactional ──► ContextoEspacoRls.set_config(app.usuario_id, app.espaco_id,
                                                                 app.transferencia_posse)  (SET LOCAL)
@@ -115,39 +115,39 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 |---|---|---|---|---|
 | T1 | Alguém pode alterar dado importante? | Reescrever, apagar ou truncar a `auditoria_financeira` para esconder uma ação | `GRANT SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE` para `organiza_ai_app`; nenhuma política de UPDATE/DELETE; `TRUNCATE` revogado porque não passa pela RLS. **Limite:** `auditoria_financeira.espaco_id` tem `ON DELETE CASCADE`, então apagar o espaço apaga a trilha — o append-only protege a aplicação, não a cascata (hoje o espaço pessoal; na Fase 4 apagaria a trilha de todos os membros) | Parcial (**R2**) — privilégio/`42501` provados em `PostgresRlsIsolationTests.trilhaAppendOnlyPorEspaco`/`IdempotenciaBaseTests`; a cascata precisa de decisão e teste (F1/F4) |
 | T2 | Alguém pode alterar dado importante? | Trocar a resposta gravada de uma chave de idempotência para devolver outro conteúdo no replay | `chaves_idempotencia` sem privilégio de UPDATE; a linha nasce completa com `resposta NOT NULL`; RLS por `app.espaco_id`; o hash é conferido no replay | Mitigado (PG/CI) — `PostgresRlsIsolationTests.chavesIdempotenciaPorEspaco`, `IdempotenciaBaseTests` |
-| T3 | Alguém pode alterar parâmetro da requisição? | Duplo clique/reenvio aplica a criação duas vezes (lançamento, transferência, fatura) | `Idempotency-Key` 8–80 `[A-Za-z0-9._:-]`; hash SHA-256 de operação + corpo canônico; PK `(espaco_id, chave)` decide a corrida; replay devolve a resposta original; efeito e chave na mesma transação | Mitigado — `IdempotenciaFinanceiraApiTests` (replay, 422, 6 threads), `JsonFinanceiroTests`, `ChaveIdempotenciaTests` |
+| T3 | Alguém pode alterar parâmetro da requisição? | Duplo clique/reenvio aplica a criação duas vezes (lançamento, transferência, fatura) | `Idempotency-Key` 8–80 `[A-Za-z0-9._:-]`; hash SHA-256 de operação + corpo canônico; PK `(espaco_id, chave)` decide a corrida; replay devolve a resposta original **inclusive headers próprios** (`Location`, envelope `headers`); efeito e chave na mesma transação | Mitigado — `IdempotenciaFinanceiraApiTests` (replay, 422, 6 threads), `ContasFinanceirasApiTests.replayDaMesmaChaveNaoDuplica` (Location idêntico), `JsonFinanceiroTests`, `ChaveIdempotenciaTests` |
 | T4 | Alguém pode alterar parâmetro da requisição? | Reutilizar a mesma chave em outra rota para obter replay de outra operação | A operação entra no hash (`operacao + "\n" + canonico(corpo)`); mesma chave em outra operação é 422, não replay | Mitigado — `IdempotenciaFinanceiraApiTests.mesmaChaveEmOutraOperacaoFalha`, `JsonFinanceiroTests` |
-| T5 | Alguém pode alterar dado importante? | Adulterar valor/moeda/data no corpo (float, moeda incompatível, data deslocada) para corromper saldo | Dinheiro em centavos `long` + moeda no valor; `HALF_UP` num único ponto; data `AAAA-MM-DD` sem fuso no cliente; cálculo autoritativo só no backend; validação de que a moeda é a do espaço entra na F1-T01 | Parcial (F1-T01) — `DinheiroTests`, `ErrosFinancasDominioTests`, `dinheiro.spec.ts`, `data.spec.ts` |
+| T5 | Alguém pode alterar dado importante? | Adulterar valor/moeda/data no corpo (float, moeda incompatível, data deslocada) para corromper saldo | Dinheiro em centavos `long` + moeda no valor; `HALF_UP` num único ponto; data `AAAA-MM-DD` sem fuso no cliente; cálculo autoritativo só no backend; a moeda da conta precisa ser a do espaço (422 `MOEDA_INCOMPATIVEL`) | Mitigado para contas — `ContasFinanceirasApiTests.moedaDivergenteFalha`/`saldoInicialAceitaNegativoEZero`, `DinheiroTests`, `dinheiro.spec.ts`, `data.spec.ts` |
 | T6 | Alguém pode alterar dado em repouso/trânsito? | Gravar em espaço alheio alterando `espaco_id`/id de conta, categoria ou cartão | Espaço do servidor; ids do cliente conferidos no espaço; `WITH CHECK` das políticas; violação de política (`42501`); 404 para recurso alheio | Mitigado (PG/CI) — `PostgresRlsIsolationTests` CA6/A2, `ContextoEspacoRlsTests`, `ExclusaoContaEspacoTests` |
 | T7 | Alguém pode alterar dado em trânsito? | MITM entre cliente e API (proxy, Wi-Fi hostil) | HTTPS obrigatório (TLS 1.2/1.3), HSTS e 301 HTTP→HTTPS no Nginx (CSP pendente — §6); CORS por allowlist; Bearer nunca em URL | Mitigado — HTTPS/HSTS documentados (`ErrosContratoComplementoTests` cobre CORS); sem pinning no app (**R14**) |
 | T8 | Alguém pode alterar dado em repouso? | Manipular backup/restauração ou o arquivo de dump | Backup/dump fora da aplicação, role dedicada de leitura, runbook de restauração; criptografia em repouso e retenção não estão definidas | Aceito (**R3**) + operação |
 | T9 | Alguém pode alterar dado importante? | Importação OFX/CSV ou exportação corromper/injetar conteúdo | Futuro: validação de tipo/tamanho, dedup, lote desfazível, prefixo `'` em células que começam com `=+-@` | Futuro (F3-T03/F3-T04) |
 | T10 | Alguém pode alterar dado importante? | Auto-promoção a `DONO`/troca de papel em `espaco_membros` | `INSERT`/`UPDATE` exigem espaço em contexto, o próprio usuário e que ele seja dono; `UPDATE` de `espacos` exige `app.transferencia_posse` | Mitigado (PG/CI) — `PostgresRlsIsolationTests` (auto-vínculo, vínculo em nome de outro, transferência) |
-| T11 | Alguém pode alterar dado importante? | Duas edições simultâneas sobrescrevem uma à outra (lost update) | `@Version` nas entidades editáveis financeiras, com 409 `CONFLITO_CONCORRENCIA` na segunda gravação; hoje só o mecanismo do núcleo (`planejamentos.versao`) está provado | Parcial (F1-T01) — `ErrosContratoComplementoTests` (409 do núcleo); a primeira entidade financeira editável entra na F1 |
+| T11 | Alguém pode alterar dado importante? | Duas edições simultâneas sobrescrevem uma à outra (lost update) | `@Version` nas entidades editáveis financeiras, com 409 `CONFLITO_CONCORRENCIA` na segunda gravação; a primeira entidade (`contas_financeiras`) exige a `versao` no `PUT` e traduz o `OptimisticLockingFailureException` | Mitigado — `ContasFinanceirasApiTests.atualizacaoComControleOtimista` (versão vencida → 409 sem gravar), `ContasFinanceirasMapeamentoTests` (tipos), 409 do núcleo em `ErrosContratoComplementoTests` |
 
 ### Repudiation
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| REP1 | Uma ação importante pode ser negada por falta de registro? | Negar criação/edição/exclusão de lançamento | `auditoria_financeira` com ator do contexto (`app.usuario_id`), operação, antes/depois, IP/UA, na mesma transação; append-only por privilégio. **Limite:** em espaço compartilhado, `ON DELETE SET NULL` no ator apaga a autoria quando a conta sai (F4-T01 decide pseudonimização × preservar id) | Parcial (F1-T01/F4-T01) — tabela/políticas provadas; escritor `AuditoriaFinanceiraService` entra na F1-T01 |
+| REP1 | Uma ação importante pode ser negada por falta de registro? | Negar criação/edição/exclusão de lançamento | `auditoria_financeira` com ator do contexto (`app.usuario_id`), operação, antes/depois, IP/UA, na mesma transação; append-only por privilégio. O escritor existe desde a F1-T01 (contas); lançamentos entram na F1-T03. **Limite:** em espaço compartilhado, `ON DELETE SET NULL` no ator apaga a autoria quando a conta sai (F4-T01 decide pseudonimização × preservar id) | Parcial (F1-T03/F4-T01) — `AuditoriaFinanceiraService` + `ContasFinanceirasApiTests` provam o escritor; tabela/políticas provadas no PostgreSQL |
 | REP2 | Uma ação importante pode ser negada? | Negar que consultou/exportou dados financeiros | Não há trilha de leitura (minimização); acesso a dados fica no log de aplicação, não em trilha de negócio | Aceito (**R4**) |
 | REP3 | Uma ação importante pode ser negada? | Negar a exclusão de conta (LGPD) | `DELETE /api/usuarios/conta` roda a remoção financeira na mesma transação e responde 204; espaço de dono único sai com vínculos/trilha | Parcial — `ContaApiTests`, `ExclusaoContaEspacoTests`, `EspacoFinanceiroFlagDesligadaTests`; prova de exclusão da trilha é decisão de retenção (**R2**) |
 | REP4 | Uma ação importante pode ser negada? | Negar autoria de ação administrativa | `auditoria_admin` do núcleo (fora do módulo) permanece inalterada | Não aplicável (núcleo) |
-| REP5 | Uma ação importante pode ser negada? | Atribuir ação a outro IP (X-Forwarded-For forjado) | `RequisicaoInfo` usa o primeiro XFF; a API fica atrás do Nginx (8080 fechada externamente); IP é dado acessório da trilha | Aceito (**R5**) — revisar na F1-T01 |
+| REP5 | Uma ação importante pode ser negada? | Atribuir ação a outro IP (X-Forwarded-For forjado) | `RequisicaoInfo` usa o primeiro XFF; a API fica atrás do Nginx (8080 fechada externamente); IP é dado acessório da trilha | Aceito (**R5**) — revisar no hardening do Nginx (F1-T10) |
 
 ### Information disclosure
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| I1 | Dado pode vazar para outro tenant? | Consulta financeira sem filtro de `espaco_id` devolver dado de outra pessoa | Filtro no código em todo repositório que lê tabela com `espaco_id` (regra da ADR-0005; hoje `EspacoRepository`/`MembroEspacoRepository`, cada repositório novo na F1) **e** RLS `FORCE` como segunda camada; usuário de banco não-dono | Mitigado (PG/CI) para as tabelas atuais; **Parcial (F1-T01)** para as novas — `RlsCoberturaMigracoesTests` cobre o esquema, mas o filtro de cada repositório nasce com ele. Provas: `PostgresIntegrationTests`, `PostgresRlsIsolationTests`, `EspacoPessoalServiceTests` |
+| I1 | Dado pode vazar para outro tenant? | Consulta financeira sem filtro de `espaco_id` devolver dado de outra pessoa | Filtro no código em todo repositório que lê tabela com `espaco_id` (ADR-0005; `EspacoRepository`/`MembroEspacoRepository` e `ContaFinanceiraRepository`) **e** RLS `FORCE` como segunda camada; usuário de banco não-dono | Mitigado (PG/CI) — `PostgresRlsIsolationTests.contasFinanceirasPorEspaco` (leitura/escrita cruzada), `ContasFinanceirasApiTests.isolamentoEntreUsuarios` (404 para outra conta), `RlsCoberturaMigracoesTests` |
 | I2 | Dado pode vazar? | Consulta rodar sem contexto e devolver tudo | `current_setting(..., true)` nulo/`''` → política não casa nenhuma linha; `ContextoEspacoRls` falha fechado sem transação/usuário | Mitigado (PG/CI) — `PostgresRlsIsolationTests.semContextoNaoLeNada`, `ContextoEspacoRlsTests` |
 | I3 | Dado pode vazar por erro/log? | 500/validação devolver stack trace, SQL, e-mail ou detalhe interno | `ErrosApi` responde 500 genérico com `correlationId`; `include-message=never`, `include-stacktrace=never`; `show-sql=false`; cliente ignora `detail`/5xx | Mitigado — `ErrosContratoComplementoTests` (500 sem detalhe), `ProblemasApiTests`, `problema-api.spec.ts` (500/502/200/302, bidi, limites) |
 | I4 | Dado pode vazar por cache? | Resposta financeira ficar em cache de navegador/proxy/histórico | `Cache-Control: no-store` aplicado pelo `AutorizacaoFilter` em toda a API; F1 deve limpar estado financeiro no logout e recarregar sem cache | Parcial (F1-T01) — `ModulosApiTests` (no-store); teste de armazenamento do web falta |
-| I5 | Dado pode vazar? | Módulo desligado revelar que existe por 404/405/415 | `GET` com a flag desligada responde 404 com os mesmos campos de contrato (`status`, `code`, `title`, `type`, `message`, `detail` e `Content-Type`); **`instance` difere pelo path**. **405/415 ainda revelam o path** porque o guard é `HandlerInterceptor` | Parcial (F1-T01) — **R7**; `ModulosApiTests` (mesmos campos × controle) e `EspacoFinanceiroFlagDesligadaTests` (404 da flag) |
-| I6 | Dado pode vazar para log? | Logar valor, descrição, e-mail, token ou SQL/parâmetros | `spring.jpa.show-sql=false`, `format_sql=false`; nenhum valor financeiro em log novo; 500 registra correlação e stack no servidor, não no cliente | Parcial — configuração provada; falta guarda estática que reprove log financeiro (F1-T01) |
+| I5 | Dado pode vazar? | Módulo desligado revelar que existe por 404/405/415 | `GET`/escrita com a flag desligada respondem 404 com os mesmos campos de contrato (`status`, `code`, `title`, `type`, `message`, `detail` e `Content-Type`); **`instance` difere pelo path**. 405/415 (método/mídia decididos antes do handler) passam pelo `ModuloFinancasErrosResolver` e respondem o mesmo 404, sem `Allow`/`Accept` | Mitigado — `ModulosApiTests` (mesmos campos × controle), `EspacoFinanceiroFlagDesligadaTests` e `ContasFinanceirasFlagDesligadaTests` (R7) |
+| I6 | Dado pode vazar para log? | Logar valor, descrição, e-mail, token ou SQL/parâmetros | `spring.jpa.show-sql=false`, `format_sql=false`; nenhum valor financeiro em log novo; 500 registra correlação e stack no servidor, não no cliente | Parcial — configuração provada; falta guarda estática que reprove log financeiro (F1-T03, quando a trilha gravar descrição de lançamento) |
 | I7 | Dado pode vazar? | PII da trilha (IP/UA) exposta a outro espaço ou sem prazo de guarda | RLS por `app.espaco_id`; IP cortado em 45 (`RequisicaoInfo`, igual ao `VARCHAR(45)`) e UA em 255; visível só na trilha do próprio espaço (F1); retenção/expurgo na F3-T07 | Parcial (**R2**) — `RequisicaoInfoTests.ipComXForwardedForLongoEhLimitadoA45Caracteres`; retenção na F3-T07 |
 | I8 | Dado pode vazar? | Backup com `BYPASSRLS` contém todos os espaços | Role dedicada só de leitura, fora da aplicação; senha em ambiente; acesso ao arquivo restrito à VM | Aceito (**R3**) — criptografia no checklist 4.0 (F1-T10) e retenção na F3-T07 |
-| I9 | Dado pode vazar? | `chaves_idempotencia` guarda a resposta (dado financeiro) por tempo indeterminado | RLS por espaço; PK por espaço; o expurgo de 24 h ainda não tem job | Parcial (F1-T01) — **R9** (expurgo antecipado para a F1) |
+| I9 | Dado pode vazar? | `chaves_idempotencia` guarda a resposta (dado financeiro) por tempo indeterminado | RLS por espaço; PK por espaço; expurgo de 24 h no contexto do espaço a cada nova chave | Mitigado — `ExpurgoChavesIdempotenciaTests` (25 h sai, recente e de outro espaço ficam); a chave só é removida quando o espaço volta a escrever |
 | I10 | Dado pode vazar? | Conta autenticada descobre o roadmap por `GET /api/modulos` | Exige Bearer e conta ativa; a flag não é segredo e o corpo só diz `tarefas`/`financas`; `no-store` | Aceito (**R10**) — revisar no checklist 4.0 (F1-T10) |
 | I11 | Dado pode vazar? | Enumeração de contas, lockout remoto, cadastro sem rate limit (núcleo, pré-existente) | Login devolve o mesmo 401 sem revelar existência; bloqueio temporário existe; cadastro não tem rate limit | Aceito (**R11**) — tarefa de segurança do núcleo até 2026-12-15 |
 | I12 | Dado pode vazar na exportação? | Exportação CSV/XLSX/PDF vazar de outro espaço ou injetar fórmula | Futuro: mesma resolução de espaço/RLS, prefixo `'` em `=+-@`, sem link público, arquivo de vida curta | Futuro (F3-T03) |
@@ -162,7 +162,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio; capacidade inicial do parcelamento limitada; teto de parcelas e limite de payload são regra de borda da F1-T01 | Parcial (F1-T01) — `DinheiroTests`, `ErrosFinancasDominioTests` |
 | D2 | Dá para esgotar recurso? | Importação gigante (OFX/CSV) | Futuro: limite de tamanho/linhas, processamento em lote assíncrono, lote desfazível | Futuro (F3-T04) |
 | D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Futuro: índices começando por `espaco_id`, paginação e limites de período/agregação | Futuro (F1-T06/F3) |
-| D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Ainda não há rate limit nas rotas financeiras; exige conta válida, transações curtas e a PK de idempotência limita o efeito; mecanismo de login é a referência | Planejado (F1-T01) — **R6** |
+| D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Rate limit em memória de 60 escritas/min por conta (DD-02) em `/api/financas/**`, 429 `MUITAS_REQUISICOES` + `Retry-After`; leituras fora; a PK de idempotência limita o efeito | Mitigado — `LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests` (429, `Retry-After`, GET fora, cota por conta); multi-instância é decisão futura (R6) |
 | D5 | Dá para esgotar recurso? | Flood na mesma `Idempotency-Key` segurando conexões | Transação curta (efeito + 1 `INSERT`); PK decide; perdedora faz rollback; corrida de 6 threads testada | Parcial (F1-T01) — **R6**; `IdempotenciaFinanceiraApiTests.corridaComMesmaChaveExecutaUmaVez` |
 | D6 | Dá para esgotar recurso? | Job/importação segurando transação e esgotando o pool | Futuro: jobs idempotentes, lotes pequenos, ADR de trava distribuída antes da F2-T05 | Futuro (F2-T05/F3-T04) |
 | D7 | Dá para esgotar recurso? | Primeiro acesso (`GET /api/financas/espaco`) criar espaço em massa | Uma criação por conta (UNIQUE `dono_usuario_id`), rota autenticada e sob a flag; corrida resolvida por releitura | Mitigado — `EspacoPessoalServiceTests` (6 threads), `EspacoPessoalClassificacaoTests` |
@@ -178,7 +178,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | E4 | Um bug/comprometimento da API escala privilégio? | Contexto definido no servidor com espaço errado (ou papel ignorado) | `definirEspaco` confere a associação no banco; a RLS protege o *tenant*, não o papel dentro do espaço; papel é regra de aplicação | Aceito (**R8**) — revisar em F4-T01 |
 | E5 | Cliente pode forçar o módulo? | Editar `localStorage`/estado do app para "ligar" Finanças ou abrir `/financas` | O servidor decide (404 com a flag desligada); o guard do web redireciona para `/home` em falha/desligado; a preferência local só escolhe módulo já habilitado | Mitigado — `financas.guard.spec.ts`, `modulos.service.spec.ts`, `ModulosApiTests` |
 | E6 | Configuração pode desligar a defesa? | `app.rls.exigir-usuario-restrito=false` em produção | Padrão `true`; teste estático guarda o padrão e os runbooks; desligar é decisão de teste/diagnóstico | Aceito (**R13**) — checklist de deploy (F1-T10) |
-| E7 | Entrada malformada vira execução? | SQL injection por header `Idempotency-Key`, query ou id | Header validado por charset/tamanho, hash e comandos parametrizados; DTOs `record` + `jakarta.validation`; nenhuma entidade na borda | Parcial (F1-T01) — `ChaveIdempotenciaTests`/`IdempotenciaFinanceiraApiTests` provam o header; a validação dos DTOs financeiros nasce na F1 |
+| E7 | Entrada malformada vira execução? | SQL injection por header `Idempotency-Key`, query ou id | Header validado por charset/tamanho, hash e comandos parametrizados; DTOs `record` + `jakarta.validation` (criação/atualização de conta); nenhuma entidade na borda; JSON de trilha/replay só com header token válido | Mitigado para contas — `ContasFinanceirasApiTests.validacoesDeEntrada`, `ChaveIdempotenciaTests`/`IdempotenciaFinanceiraApiTests`, `JsonFinanceiroTests.headersDoEnvelopeSaoValidados`; os próximos DTOs seguem o padrão |
 | E8 | Credencial de banco vira escalada? | Segredo de role privilegiada no repositório/bundle | Segredos só em ambiente (`.env` nunca lido/commitado); runbooks usam `<segredo>`; verificação de startup barra role ampla | Parcial (F1-T10) — `ConfiguracaoRlsTests`; **R3** para o backup |
 
 ### Supply chain (transversal às seis categorias)
@@ -196,14 +196,14 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | ID | Risco | Severidade | Aberto no lançamento 4.0? | Motivo | Revisar em |
 |---|---|---|---|---|---|
 | R1 | Token de sessão do web em `localStorage`/`sessionStorage` (e não cookie `HttpOnly`) | Baixo | Sim (aceito) | É o desenho atual do núcleo (Tarefas/Admin usam o mesmo); migrar afeta todos os clientes e exige CSRF. Mitigado por token opaco/hash, expiração, `no-store`, HSTS/frame DENY documentados (CSP pendente — §6), sanitização de erro e proibição de `innerHTML` | Tarefa de segurança do núcleo ou F1-T01 (2026-12), avaliando cookie `HttpOnly` + CSRF/BFF |
-| R2 | Retenção da `auditoria_financeira` (e da PII IP/UA) sem prazo definido; a cascata de `espaco_id` apaga a trilha | Médio | Sim (retenção completa); mínimo na F1-T01 | A trilha nasce na V008; o escritor entra na F1-T01 e a retenção é da F3-T07 (ADR-0008). Hoje a exclusão de conta apaga a trilha do espaço pessoal em cascata. Decisão necessária: `SET NULL`/pseudonimização do `espaco_id` (preserva a trilha anonimizada) × `RESTRICT` + expurgo explícito na exclusão; na Fase 4 a cascata apagaria a trilha de todos os membros | F1-T01 (mínimo: retenção/expurgo e teste da cascata) e F3-T07 (retenção); F4-T01 (trilha do espaço compartilhado) |
+| R2 | Retenção da `auditoria_financeira` (e da PII IP/UA) sem prazo definido; a cascata de `espaco_id` apaga a trilha | Médio | Sim (retenção completa); escritor e cascata cobertos na F1-T01 | A trilha nasce na V008; o escritor (`AuditoriaFinanceiraService`) e o teste da cascata entraram na F1-T01, e o expurgo de IP/UA após 6 meses é a DD-03 (F1-T03). Decisão necessária: `SET NULL`/pseudonimização do `espaco_id` (preserva a trilha anonimizada) × `RESTRICT` + expurgo explícito na exclusão; na Fase 4 a cascata apagaria a trilha de todos os membros | F1-T03 (expurgo de IP/UA, DD-03) e F3-T07 (retenção); F4-T01 (trilha do espaço compartilhado) |
 | R3 | Backup com `BYPASSRLS`, sem criptografia em repouso definida | Médio | Sim (criptografia do dump no checklist 4.0) | É a única forma de dump completo sob `FORCE`; a role é dedicada, só de leitura e fora da aplicação. Criptografia/retenção do arquivo é decisão de operação | F1-T10 — checklist de release 4.0 (2026-12) para criptografia; retenção em F3-T07 |
 | R4 | Sem auditoria de leitura, exportação e respostas 401/403 | Baixo | Sim (trilha completa na F3-T07); mínimo na F1-T01 | Minimização de dados e custo; a trilha cobre escrita (ADR-0008). Mínimo: registrar exclusão/exportação no log de aplicação na F1-T01 | F1-T01 (mínimo) e F3-T07 (trilha de leitura/exportação) |
-| R5 | `X-Forwarded-For` forjável na trilha (primeiro valor) | Baixo | Não — F1-T01 | A API fica atrás do Nginx e a porta 8080 não responde externamente, mas o Nginx acrescenta o IP do proxy ao header e o primeiro valor pode vir do cliente; IP é acessório e truncado | F1-T01 (2026-12), quando a trilha gravar IP/UA, e hardening do Nginx (`real_ip`/`X-Real-IP`) |
-| R6 | Sem rate limit nas rotas de escrita financeira | Médio | Não — F1-T01 | Não há escrita real até a F1-T01; o mecanismo de tentativas de login é a referência. Exige conta válida, transação curta e a PK de idempotência limita o efeito | F1-T01 (2026-12), com limite por conta/IP e resposta 429 |
-| R7 | 405/415 revelam que a rota `/api/financas/**` existe com a flag desligada | Médio | Não — F1-T01 | O guard é `HandlerInterceptor` e só roda com handler mapeado; corrigir mexe no desenho do guard e foi adiado explicitamente | F1-T01 (2026-12), antes da primeira rota de negócio |
+| R5 | `X-Forwarded-For` forjável na trilha (primeiro valor) | Baixo | Sim (baixo, aceito) | A API fica atrás do Nginx e a porta 8080 não responde externamente, mas o Nginx acrescenta o IP do proxy ao header e o primeiro valor pode vir do cliente; IP é acessório e truncado. A trilha da F1-T01 já grava IP/UA via `RequisicaoInfo` (45/255) | F1-T10 / hardening do Nginx (`real_ip`/`X-Real-IP`) |
+| R6 | Sem rate limit nas rotas de escrita financeira | Médio | Não — implementado na F1-T01 (uma instância) | A partir da F1-T01, 60 escritas/min por conta em `/api/financas/**` (DD-02), contador em memória, 429 + `Retry-After`, leituras fora do limite. Com mais de uma instância do backend o contador é por instância — trava distribuída é decisão futura | F1-T01 ✅ (`LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests`); multi-instância no ADR de jobs/multi-instância antes da F2-T05 |
+| R7 | 405/415 revelam que a rota `/api/financas/**` existe com a flag desligada | Médio | Não — corrigido na F1-T01 | `ModuloFinancasErrosResolver` responde o mesmo 404 do guard quando o método/mídia é decidido antes do handler (mapping), sem `Allow`/`Accept`; com a flag ligada o `ErrosApi` segue respondendo 405/415 | F1-T01 ✅ — `ContasFinanceirasFlagDesligadaTests.metodoEMidiaNaoVazamORecurso` e `flagLigadaMantemContratoDeMetodoEMidia` |
 | R8 | O contexto de RLS é confiado ao servidor; papel (`DONO`/`EDITOR`/`LEITOR`) no espaço é regra de aplicação | Médio | Não — inalcançável até F4-T01 | A RLS protege *tenant*; um bug que abra contexto de espaço ao qual o usuário pertence não é revalidado por política dentro do espaço | F4-T01 (espaço compartilhado) |
-| R9 | `chaves_idempotencia` guarda a resposta financeira sem expurgo agendado | Médio | Não — expurgo antecipado para F1-T01 | O `DELETE` por `(espaco_id, criado_em)` ainda não tem job; RLS limita ao espaço | F1-T01 (2026-12), com expurgo após 24 h e teste |
+| R9 | `chaves_idempotencia` guarda a resposta financeira sem expurgo agendado | Médio | Não — expurgo implementado na F1-T01 | A cada nova chave do espaço, as chaves com mais de 24 h do mesmo espaço são apagadas na mesma transação (contexto de `app.espaco_id`, sem job nem contexto privilegiado). Espaço sem novas escritas mantém as chaves antigas até a próxima escrita (dado do próprio usuário, inacessível a outros) | F1-T01 ✅ — `ExpurgoChavesIdempotenciaTests`; retenção da trilha segue na F3-T07 |
 | R10 | `GET /api/modulos` revela a existência do módulo a qualquer conta ativa | Baixo | Sim (aceito) | A flag não é segredo; exige autenticação e o corpo não traz dado pessoal | F1-T10 — checklist de release 4.0 (2026-12) |
 | R11 | Enumeração no login, lockout remoto e cadastro sem rate limit (núcleo) | Médio | Sim — depende de tarefa do núcleo | Pré-existentes e fora do módulo; login já devolve 401 sem revelar existência | Tarefa de segurança do núcleo (criar no roadmap até 2026-12-15) |
 | R12 | `IllegalArgumentException` refletida em 400 e stack trace no log de 500 | Baixo | Sim — depende de tarefa do núcleo | Pré-existentes do núcleo; nenhum valor financeiro passa por esse caminho hoje | Tarefa de segurança do núcleo (criar no roadmap até 2026-12-15) |
@@ -218,7 +218,8 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 2. ✅ **Decidido em `DECISOES-DONO.md` (DD-03).** **Retenção da trilha e da PII (IP/UA), a cascata de `espaco_id` e o que deve acontecer com a trilha na
    exclusão de conta:** prazo, base legal e escolha entre `SET NULL`/pseudonimização (preserva a trilha
    anonimizada) × `RESTRICT` + expurgo explícito na exclusão; hoje o `ON DELETE CASCADE` apaga a trilha do espaço
-   pessoal e, na Fase 4, apagaria a de todos os membros (F1-T01 mínimo, F3-T07 e F4-T01).
+   pessoal e, na Fase 4, apagaria a de todos os membros. O escritor da trilha já existe (F1-T01) e o expurgo de
+   IP/UA após 6 meses é a F1-T03; a decisão completa é F3-T07/F4-T01.
 3. ✅ **Decidido em `DECISOES-DONO.md` (DD-02).** **Rate limit das escritas financeiras:** limite por conta/IP, janela, resposta 429 e bloqueio (F1-T01, R6).
 4. **TLS entre API e PostgreSQL e criptografia do backup em repouso:** custo/gestão de certificado e de chave (R15/R3
    e `DEPLOY-VM-SECURITY`).
@@ -226,7 +227,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
    existir e ser testada; decidir allowlist/nonce e se restringe `localStorage` (R1).
 6. **IA (F4-T02) e Open Finance (F4-T05):** fornecedor, base legal/consentimento, payload permitido e RIPD.
 7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → backend com `organiza_ai_app` →
-   V006 → V007 (e V008), com smoke test e backup validado (`docs/DEPLOY-VM-POSTGRESQL.md`).
+   V006 → V007 (e V008/V009), com smoke test e backup validado (`docs/DEPLOY-VM-POSTGRESQL.md`).
 8. ✅ **Decidido em `DECISOES-DONO.md` (DD-01): mantida a chave única por espaço.** **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
    mesma chave em operações diferentes (exigiria mudar a PK e a RN).
 
@@ -326,21 +327,24 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 
 ### 9.2 Faltantes — derivados deste threat model
 
-- [ ] **F1-T01 (API):** cada endpoint novo responde 404 para recurso de outro espaço e tem cenário de isolamento no
-  Testcontainers (repositório/serviço), além do teste HTTP no H2.
-- [ ] **F1-T01 (API):** trilha gravada na mesma transação da criação/edição/exclusão, com ator do contexto e
-  imutáveis bloqueados; 409 de `@Version` na segunda gravação.
-- [ ] **F1-T01 (API):** `405`/`415` com a flag desligada também respondem o 404 com os mesmos campos de contrato
+- [x] **F1-T01 (API):** cada endpoint novo responde 404 para recurso de outro espaço e tem cenário de isolamento no
+  Testcontainers (repositório/serviço), além do teste HTTP no H2 — `ContasFinanceirasApiTests.isolamentoEntreUsuarios`
+  e `PostgresRlsIsolationTests.contasFinanceirasPorEspaco`.
+- [x] **F1-T01 (API):** trilha gravada na mesma transação da criação/edição/exclusão, com ator do contexto e
+  imutáveis bloqueados; 409 de `@Version` na segunda gravação — `ContasFinanceirasApiTests`, `ContasBaseTests`.
+- [x] **F1-T01 (API):** `405`/`415` com a flag desligada também respondem o 404 com os mesmos campos de contrato
   (apenas `instance` difere) — R7.
-- [ ] **F1-T01 (API):** rate limit das escritas financeiras (429) e limite de payload/parcelas na borda (R6).
-- [ ] **F1-T01 (API):** replay idêntico ao original inclusive headers próprios (ex.: `Location`).
-- [ ] **F1-T01 (API):** guarda estática que reprove log de valor/descrição/e-mail (além do `show-sql=false`).
-- [ ] **F1-T01 (API):** tabelas novas entram automaticamente na guarda `RlsCoberturaMigracoesTests` (já falha se
-  esquecer `espaco_id`/política/lista de startup); incluir o teste de isolamento do repositório correspondente.
+- [x] **F1-T01 (API):** rate limit das escritas financeiras (429) e limite de payload/parcelas na borda (R6). O teto
+  de parcelas é da F1-T03 (lançamentos); contas não têm parcelamento.
+- [x] **F1-T01 (API):** replay idêntico ao original inclusive headers próprios (ex.: `Location`).
+- [ ] **F1-T01 (API):** guarda estática que reprove log de valor/descrição/e-mail (além do `show-sql=false`) — segue
+  pendente para a F1-T03, quando a trilha passa a gravar antes/depois de lançamento (com descrição).
+- [x] **F1-T01 (API):** tabelas novas entram automaticamente na guarda `RlsCoberturaMigracoesTests` e no teste de
+  isolamento (`contas_financeiras`).
 - [ ] **F1-T01/F4-T01 (API):** decidir e testar o comportamento da cascata de `auditoria_financeira` na exclusão de
-  conta: `SET NULL`/pseudonimização × `RESTRICT` + expurgo explícito; hoje o espaço pessoal apaga a trilha e, na
-  Fase 4, apagaria a de todos os membros (R2).
-- [ ] **F1-T01/F2:** expurgo de `chaves_idempotencia` após 24 h, no contexto do espaço, com teste (R9).
+  conta: `SET NULL`/pseudonimização × `RESTRICT` + expurgo explícito; o teste da cascata já existe
+  (`ContasFinanceirasApiTests.exclusaoDeContaRemoveTrilhaDoEspaco`), a decisão segue na F4-T01 (DD-03).
+- [x] **F1-T01 (API):** expurgo de `chaves_idempotencia` após 24 h, no contexto do espaço, com teste (R9).
 - [ ] **F1-T01 (web):** nenhum valor financeiro em `localStorage`/`sessionStorage`; limpar cache/estado no logout e
   no 401; recarregar tela financeira sem cache.
 - [ ] **F1-T01 (mobile, `organiza-ai`):** deep link não aceita `espacoId`/token; sem saldo em `AsyncStorage`;
@@ -353,7 +357,7 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 - [ ] **F4-T02:** IA com opt-out, payload mínimo e registro no RIPD.
 - [ ] **F4-T05:** Open Finance com escopo mínimo, tokens cifrados por campo e revogação.
 - [ ] **F0-T09-mobile:** revisão/assinatura desta seção no repositório `organiza-ai` (M1–M10).
-- [ ] **CI/release:** `bash scripts/verify-premium.sh --postgres` verde (25 testes) antes do PR da fase — é a
+- [ ] **CI/release:** `bash scripts/verify-premium.sh --postgres` verde (27 testes) antes do PR da fase — é a
   evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA que não roda neste ambiente.
 
 ## 10. Manutenção

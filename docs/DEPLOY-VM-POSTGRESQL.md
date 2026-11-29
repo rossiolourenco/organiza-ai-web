@@ -41,8 +41,9 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 ### 2.1 Privilégios do usuário da aplicação (executar como `organiza_ai`, dono)
 
 A V007 já concede o mínimo das tabelas do espaço financeiro (`espacos`: SELECT/INSERT/UPDATE/DELETE;
-`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE) e a V008 faz o mesmo para `auditoria_financeira`
-(SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia` (SELECT/INSERT/DELETE). Para o
+`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE), a V008 faz o mesmo para `auditoria_financeira`
+(SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia` (SELECT/INSERT/DELETE) e a V009
+concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com `REVOKE TRUNCATE`). Para o
 resto do schema (Tarefas, Admin, conta), conceda DML por grupo de tabelas — **sem** DDL, `TRUNCATE` ou
 `REFERENCES`:
 
@@ -87,8 +88,10 @@ Ordem executada em homologação e depois em produção (como `organiza_ai`):
 7. **`V007__financas_rls.sql`** — somente na janela de deploy da 4.0 com o backend novo (ver §3.1)
 8. `V008__financas_idempotencia_auditoria.sql` — auditoria e idempotência (F0-T07); aditiva, pode entrar junto da
    V007
+9. `V009__financas_contas.sql` — contas financeiras (F1-T01), com RLS `FORCE` e `GRANT` próprio; aditiva, pode
+   entrar junto da V007/V008
 
-Resultado: **18 tabelas** em `public` após a V008.
+Resultado: **19 tabelas** em `public` após a V009.
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
@@ -102,11 +105,12 @@ quebraria `GET /api/financas/espaco` e a exclusão de conta. Sequência:
    define o contexto de RLS; sem a V007 o `set_config` é inofensivo). **`DB_USERNAME` não tem default**: sem a
    variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
-   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`; desligue só em teste/diagnóstico.
-4. Aplicar a **V007** como `organiza_ai` e, em seguida, a **V008** (aditiva: só cria `auditoria_financeira` e
-   `chaves_idempotencia`, ambas com RLS e `GRANT` próprio). Nenhuma das duas exige mudança nas roles.
-5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; exclusão de
-   conta → 204; Tarefas intactas.
+   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`; desligue só em teste/diagnóstico.
+4. Aplicar a **V007** como `organiza_ai` e, em seguida, a **V008** e a **V009** (aditivas: `auditoria_financeira`,
+   `chaves_idempotencia` e `contas_financeiras`, todas com RLS e `GRANT` próprio). Nenhuma delas exige mudança nas
+   roles.
+5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; CRUD de conta
+   (`POST` com `Idempotency-Key` → 201 + `Location`, `GET` → 200); exclusão de conta → 204; Tarefas intactas.
 
 Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
 `organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a
@@ -211,7 +215,7 @@ depois de autenticar e conferir a associação — nunca a partir de parâmetro 
 
 | Item | Quantidade |
 |---|---:|
-| Tabelas | 14 (16 após a V006; 18 após a V008) |
+| Tabelas | 14 (16 após a V006; 18 após a V008; 19 após a V009) |
 | Usuários | 3 (1 SUPER_ADMIN ativo + 2 contas de teste anonimizadas) |
 | Tarefas | 0 |
 | Categorias | 0 |

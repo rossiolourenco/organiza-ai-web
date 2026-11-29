@@ -12,8 +12,9 @@ Convenções (padrão do Organiza Aí + ADRs do módulo):
   (a leitura abre exceção para o espaço em `app.transferencia_posse` durante a troca de posse) e `espaco_membros` lê
   os próprios vínculos ou os de um espaço que o usuário possui. `FORCE ROW LEVEL SECURITY`
   nas duas: a aplicação conecta com role não-dono e sem `BYPASSRLS` (`docs/DEPLOY-VM-POSTGRESQL.md`); o backup usa
-  role dedicada com `BYPASSRLS`. No H2 as variáveis de sessão são no-op (não há RLS), mas os guards do componente
-  continuam valendo.
+  role dedicada com `BYPASSRLS`. A `contas_financeiras` (V009, F1-T01) nasceu com o mesmo `ENABLE`/`FORCE` e
+  quatro políticas por `app.espaco_id`. No H2 as variáveis de sessão são no-op (não há RLS), mas os guards do
+  componente continuam valendo.
 - `arquivado_em` = arquivamento visível ao usuário (não é exclusão).
 - Migrations: `database/migrations/V006__financas_base.sql` em diante.
 
@@ -47,7 +48,11 @@ espaço explicitamente (ADR-0005).
 `espaco_id → espacos ON DELETE CASCADE, usuario_id → usuarios ON DELETE CASCADE, papel VARCHAR(10) CHECK IN ('DONO','EDITOR','LEITOR'), criado_em` — PK `(espaco_id, usuario_id)`.
 
 ### contas_financeiras
-`id, espaco_id, nome VARCHAR(80), tipo VARCHAR(20) CHECK IN ('CORRENTE','POUPANCA','CARTEIRA','INVESTIMENTO','OUTRA'), saldo_inicial_centavos BIGINT (pode ser negativo), data_saldo_inicial DATE, moeda CHAR(3), cor, icone, arquivado_em, criado_em, atualizado_em`
+`id, espaco_id, nome VARCHAR(80), tipo VARCHAR(20) CHECK IN ('CORRENTE','POUPANCA','CARTEIRA','INVESTIMENTO','OUTRA'), saldo_inicial_centavos BIGINT (pode ser negativo), data_saldo_inicial DATE, moeda CHAR(3), cor VARCHAR(7) (#RRGGBB), icone VARCHAR(40), arquivado_em TIMESTAMPTZ, criado_em, atualizado_em, versao INTEGER`
+(`V009__financas_contas.sql`, F1-T01): RLS `FORCE` com quatro políticas por `app.espaco_id`, índice
+`(espaco_id, arquivado_em, nome)` e `@Version` (RN-103). `arquivado_em` é arquivamento visível (RF-013), não
+exclusão. Sem unicidade de nome (o modelo não a define). Retrato da criação/edição/exclusão em
+`auditoria_financeira` (entidade `CONTA_FINANCEIRA`).
 
 ### categorias_financeiras
 `id, espaco_id, categoria_pai_id → categorias_financeiras (máx. 2 níveis), nome VARCHAR(60), natureza VARCHAR(10) CHECK IN ('RECEITA','DESPESA'), cor, icone, arquivado_em`
@@ -106,12 +111,13 @@ Restrições: transferência exige `grupo_transferencia_id`, `direcao_transferen
 `id, espaco_id, ator_usuario_id, ocorrido_em TIMESTAMPTZ, ip, user_agent, entidade VARCHAR(30), entidade_id BIGINT, operacao VARCHAR(10) CHECK IN ('CRIAR','ALTERAR','EXCLUIR','ESTORNAR'), antes JSONB, depois JSONB`
 Usuário de banco da aplicação: só `INSERT`/`SELECT` (com `REVOKE UPDATE, DELETE, TRUNCATE` na V008). RLS por
 `espaco_id`. A tabela nasce na `V008__financas_idempotencia_auditoria.sql` (F0-T07); a escrita
-(`AuditoriaFinanceiraService.registrar`) entra na F1-T01. Retenção definida na F3-T07.
+(`AuditoriaFinanceiraService.registrar`) entrou na F1-T01 (contas). Retenção/IP e UA definidos na F3-T07/DD-03.
 
 ### chaves_idempotencia
 `espaco_id, chave VARCHAR(80), hash_requisicao CHAR(64), resposta JSONB, criado_em` — PK `(espaco_id, chave)`;
-expurgo após 24 h (RN-100, RN-101). `hash_requisicao` é o SHA-256 do corpo canônico e `resposta` é o envelope
-`{"status":<int>,"corpo":<json|null>}` (V008, F0-T07).
+expurgo após 24 h (RN-100, RN-101) no contexto do espaço, a cada nova chave (F1-T01, R9). `hash_requisicao` é o
+SHA-256 da operação + corpo canônico e `resposta` é o envelope `{"status":<int>,"corpo":<json|null>,"headers":{...}}`
+(V008, F0-T07; `headers` desde a F1-T01 para o replay do `Location`).
 
 ### Fase 3+
 `lotes_importacao`, `tags_financeiras` / `lancamento_tags`, `centros_custo`, `projetos_financeiros`, `anexos_lancamento`, `regras_categorizacao`.

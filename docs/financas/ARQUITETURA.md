@@ -37,7 +37,8 @@ financas/
 ├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls); IdempotenciaFinanceira
 ├── dto/                # records de request/response (nunca entidades na borda)
 ├── controller/         # /api/financas/** — valida (jakarta.validation), resolve o espaço, chama o service
-└── config/             # ContextoEspacoRls, DialetoBanco, EspacoAtual, FeatureFlagFinancas, ErrosFinancasApi
+└── config/             # ContextoEspacoRls, DialetoBanco, FeatureFlagFinancas, ErrosFinancasApi,
+                        # FinancasDesligado, ModuloFinancasErrosResolver, LimiteEscritasFinancas
 ```
 
 ### Regras de dependência
@@ -50,7 +51,7 @@ financas/
 POST /api/financas/... (Bearer, Idempotency-Key)
   → AutorizacaoFilter (existente: sessão, status da conta)
   → FeatureFlagFinancas (404 se desligado)
-  → Controller: @Valid DTO → EspacoAtual.resolver(usuario)
+  → Controller: @Valid DTO → EspacoPessoalService.garantirPessoal(usuario)
   → Service @Transactional → ContextoEspacoRls (SET LOCAL app.espaco_id)
       → idempotência (chaves_idempotencia) → regras do domínio
       → lock quando necessário (fatura/cartão FOR UPDATE; @Version em lançamento)
@@ -72,12 +73,14 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
   da Fase 1 adotam desde a criação e a concorrência é testada na tarefa que as cria — nenhuma entidade
   especulativa foi criada na F0-T07.
 - **Idempotência:** `chaves_idempotencia` (V008) guarda uma linha por `(espaco_id, chave)`, com o hash SHA-256 do
-  corpo canônico e o envelope `{"status":..,"corpo":..}` da resposta; `IdempotenciaFinanceira` valida o header,
-  reaproveita a resposta no replay e recusa conteúdo diferente (RN-100/101). `auditoria_financeira` (V008) é
-  append-only por privilégio e ganha escrita na Fase 1 (`AuditoriaFinanceiraService.registrar`).
+  corpo canônico e o envelope `{"status":..,"corpo":..,"headers":..}` da resposta; `IdempotenciaFinanceira` valida o
+  header, reaproveita a resposta no replay (inclusive `Location`) e recusa conteúdo diferente (RN-100/101). As
+  chaves com mais de 24 h do espaço são apagadas na mesma transação de cada nova chave (F1-T01, R9).
+  `auditoria_financeira` (V008) é append-only por privilégio e é escrita por `AuditoriaFinanceiraService`.
 - `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (bootstrap por `app.usuario_id`, `espacos`
   lido/alterado **só pelo dono**, `espaco_membros` por usuário/dono do espaço e escrita no próprio usuário,
-  `FORCE ROW LEVEL SECURITY`); o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
+  `FORCE ROW LEVEL SECURITY`); `contas_financeiras` (V009) segue o mesmo padrão com políticas por `app.espaco_id`;
+  o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
   são no-op no H2. A aplicação usa role não-dono e sem `BYPASSRLS`; o backup, role dedicada com `BYPASSRLS`
   (`docs/DEPLOY-VM-POSTGRESQL.md`). A inicialização falha se o usuário ignorar a RLS
   (`app.rls.exigir-usuario-restrito`).
@@ -121,7 +124,9 @@ src/state/ModuloProvider.tsx      # módulo ativo + GET /api/modulos; último m�
 - Criação de lançamento envia `Idempotency-Key` gerada por envio de formulário.
 
 ## 6. Segurança na borda
-Reaproveita o `AutorizacaoFilter`, CORS e headers existentes. Acrescenta: feature flag, resolução de espaço, idempotência, rate limit nas rotas de escrita financeira. Detalhes em `SEGURANCA-LGPD.md`.
+Reaproveita o `AutorizacaoFilter`, CORS e headers existentes. Acrescenta: feature flag (404 inclusive para
+405/415), resolução de espaço, idempotência (replay com headers), rate limit de 60 escritas/min por conta nas rotas
+de escrita financeira (429 + `Retry-After`, DD-02) e trilha append-only. Detalhes em `SEGURANCA-LGPD.md`.
 
 ## 7. Testes
 - Domínio: JUnit 5 puro (+ testes baseados em propriedades).

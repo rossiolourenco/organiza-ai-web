@@ -1,0 +1,351 @@
+# Spec F1-T01: Contas financeiras (CRUD + arquivar) e rate limit das escritas
+
+> Modelo `docs/specs/_TEMPLATE.md`. Primeira tabela de negócio do módulo Finanças: cria o CRUD de contas, a
+> trilha de auditoria do primeiro recurso financeiro e o rate limit das escritas (DD-02). A parte `-web` e a
+> `-mobile` ficam para as respectivas sub-tarefas.
+
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29
+- **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
+- **Tarefa:** F1-T01 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
+- **Requisitos:** RF-010, RF-011, RF-013, RF-001 (espaço), RNF-16 (isolamento) · **Regras:** RN-001 a RN-005,
+  RN-010 (contrato do saldo inicial), RN-100 a RN-103 · **ADRs:** 0002, 0003, 0004, 0005, 0006, 0007, 0008, 0009
+- **Sub-tarefas:** `F1-T01-api` (organiza-ai-web, **concluída nesta entrega**) · `F1-T01-web` (pendente) ·
+  `F1-T01-mobile` (pendente)
+- **Depende de:** F0-T03 ✅ (flag/404), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (`Dinheiro`, auditoria,
+  idempotência), F0-T08 ✅ (componentes de dinheiro/data), F0-T09 ✅ (threat model, riscos R6/R7/R9/B10).
+
+## 1. Problema e objetivo
+
+O módulo Finanças tem espaço, RLS, dinheiro, trilha de auditoria e idempotência, mas **nenhuma tabela de negócio**
+e nenhuma rota de escrita. A F1-T01 é a primeira entrega funcional do 4.0: sem contas financeiras não há
+lançamento, saldo, fatura ou relatório. O threat model deixou para esta tarefa quatro gatilhos: rate limit das
+escritas (R6, DD-02), 405/415 do guard da flag (R7), expurgo de `chaves_idempotencia` (R9) e perda de atualização
+(`@Version`, B10).
+
+**Objetivo:** entregar (a) a migration aditiva `V009` com `contas_financeiras` (RLS `FORCE`, políticas por
+`app.espaco_id`, `GRANT` mínimo), (b) o CRUD autenticado de contas com saldo inicial e data, tipo, cor, ícone e
+arquivamento, (c) a criação idempotente (`Idempotency-Key`) com `Location`, (d) a trilha de auditoria de
+criação/edição/exclusão/arquivamento (ADR-0008), (e) o rate limit de 60 escritas/min por conta em
+`/api/financas/**` (429 Problem Details + `Retry-After`) e (f) o guard da flag cobrindo 405/415. Sucesso
+observável: o usuário cria uma conta em centavos com a moeda do espaço, repete o envio sem duplicar, edita com
+versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas/Admin não regridem.
+
+## 2. Usuários e cenários
+
+- **Pessoa (web/app, F1-T01-web/mobile):** "cadastro minhas contas (corrente, poupança, carteira, investimento,
+  outra) com saldo inicial e a data dele; se eu tocar em salvar duas vezes, não duplica; consigo arquivar uma
+  conta antiga sem perder o histórico e desarquivar se precisar".
+- **Pessoa com dois aparelhos:** "edito a mesma conta nos dois; a segunda gravação com versão velha recebe
+  conflito e me pede para recarregar, em vez de sobrescrever".
+- **Dono do produto/operação:** "a V009 é aditiva, entra na janela com RLS e `GRANT` do `organiza_ai_app`; a API
+  não sobe sem ela (`ddl-auto=validate`); um script que escreva 200 lançamentos por minuto recebe 429 e as
+  leituras continuam funcionando".
+- **Segurança/LGPD:** "a trilha registra quem criou/alterou/excluiu com IP/UA já limitados; o expurgo das chaves
+  de idempotência (24 h) roda no contexto do próprio espaço; nada de outro espaço aparece, nem por id".
+- **Desenvolvedor (F1-T03+):** "o escritor da trilha e o padrão de tabela financeira (RLS + política + `GRANT` +
+  lista de startup) já estão prontos para copiar; o `@Version` e o 409 de concorrência funcionam de verdade".
+
+## 3. Requisitos funcionais
+
+| ID | Requisito | Prioridade |
+|---|---|---|
+| RF-01 | `V009__financas_contas.sql` cria `contas_financeiras` conforme `MODELO-DE-DADOS.md` (colunas, `CHECK` de tipo, FK, índices), aditiva e idempotente | Must |
+| RF-02 | A tabela nasce com `ENABLE`/`FORCE ROW LEVEL SECURITY`, políticas por `app.espaco_id` (SELECT/INSERT/UPDATE/DELETE) e `GRANT` mínimo ao role da aplicação, na mesma migration (ADR-0006) | Must |
+| RF-03 | `GET /api/financas/contas` lista as contas do espaço do usuário (ativas por padrão; `incluirArquivadas=true` inclui as arquivadas), ordenadas por nome | Must |
+| RF-04 | `GET /api/financas/contas/{id}` devolve a conta do espaço ou 404 — id de outro espaço é indistinguível de inexistente | Must |
+| RF-05 | `POST /api/financas/contas` (Bearer + `Idempotency-Key`) cria a conta e responde 201 com corpo e `Location`; repetir a chave devolve a mesma resposta sem criar de novo | Must |
+| RF-06 | `PUT /api/financas/contas/{id}` atualiza nome, tipo, saldo inicial, data do saldo, cor e ícone, exigindo a `versao` atual; versão vencida → 409 `CONFLITO_CONCORRENCIA` (RN-103) | Must |
+| RF-07 | `DELETE /api/financas/contas/{id}` exclui a conta (204) e registra a trilha; id inexistente/outro espaço → 404 | Must |
+| RF-08 | `POST /api/financas/contas/{id}/arquivar` e `/desarquivar` mudam `arquivado_em`; conta arquivada some da lista padrão, continua no histórico e não pode ser editada até ser desarquivada | Must |
+| RF-09 | Toda criação/edição/exclusão/arquivamento grava `auditoria_financeira` (`CRIAR`/`ALTERAR`/`EXCLUIR`), com ator, IP/UA e snapshots `antes`/`depois` (ADR-0008) | Must |
+| RF-10 | A moeda da conta é a do espaço (`espacos.moeda_padrao`); `moeda` divergente no request é 422 `MOEDA_INCOMPATIVEL` | Must |
+| RF-11 | Escritas em `/api/financas/**` são limitadas a 60/min por conta (DD-02), em memória, com 429 Problem Details `MUITAS_REQUISICOES` e `Retry-After`; leituras não contam | Must |
+| RF-12 | Com a flag desligada, qualquer método em rota financeira existente responde o mesmo 404 do guard — inclusive 405/415 não vazam o caminho (R7) | Must |
+| RF-13 | O expurgo de `chaves_idempotencia` com mais de 24 h roda no contexto do espaço (R9), junto de cada nova chave | Must |
+| RF-14 | A conta nova entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e no initdb do `PostgresIntegrationTests`; `RlsCoberturaMigracoesTests` continua verde | Must |
+| RF-15 | Nenhuma rota, tela ou comportamento de Tarefas, Conta ou Admin muda | Must |
+
+## 4. Regras de negócio
+
+- **RN-001** dinheiro em centavos (`long`/`BIGINT`), nunca `float`: `saldo_inicial_centavos BIGINT` no banco e
+  `saldoInicialCentavos` no JSON. **RN-005** todo valor tem moeda; hoje só a do espaço é aceita.
+- **RN-002** formatação é do cliente (F0-T08); a API devolve inteiro + moeda.
+- **RN-010** o saldo inicial é a base do saldo realizado; esta tarefa **não calcula saldo** (F1-T05), só guarda
+  `saldo_inicial_centavos` e `data_saldo_inicial`. O valor pode ser negativo (`MODELO-DE-DADOS.md`).
+- **RN-100 a RN-103** criação com `Idempotency-Key` (chave única por espaço, hash de operação + corpo, replay =
+  mesmo status/corpo/headers), `espaco_id` sempre do servidor, `@Version` e 409 em perda de atualização.
+- **ADR-0008** edição/exclusão com trilha append-only; arquivamento é `ALTERAR`. A trilha não é exposta por esta
+  API (o histórico visível é F1-T06).
+- Regras de contrato (RC) desta spec:
+  - **RC-01** `contas_financeiras`: `id`, `espaco_id` (FK `ON DELETE CASCADE`), `nome VARCHAR(80) NOT NULL`,
+    `tipo VARCHAR(20) NOT NULL CHECK` (`CORRENTE`,`POUPANCA`,`CARTEIRA`,`INVESTIMENTO`,`OUTRA`),
+    `saldo_inicial_centavos BIGINT NOT NULL` (sem `CHECK >= 0`), `data_saldo_inicial DATE NOT NULL`,
+    `moeda CHAR(3) NOT NULL DEFAULT 'BRL'`, `cor VARCHAR(7)`, `icone VARCHAR(40)`, `arquivado_em TIMESTAMPTZ`,
+    `criado_em`/`atualizado_em TIMESTAMPTZ NOT NULL`, `versao INTEGER NOT NULL DEFAULT 0`. Índice
+    `(espaco_id, arquivado_em, nome)`. Sem unicidade de nome (o modelo não define; duas contas homônimas são
+    permitidas e o cliente desempata pelo id).
+  - **RC-02** rotas sob `/api/financas/contas`; `espaco_id` nunca vem do cliente; 404 é a resposta para "não é
+    seu" e "não existe". Lista padrão só ativas (`arquivado_em IS NULL`).
+  - **RC-03** `tipo` é enum (`TipoConta`) — json desconhecido é 400 `DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`;
+    `cor` aceita `#RRGGBB` (7 caracteres) ou nulo; `icone` até 40.
+  - **RC-04** `PUT` é substituição completa (nome, tipo, saldo, data, cor, icone) + `versao`; não atualiza conta
+    arquivada (409 `CONTA_ARQUIVADA`). `arquivar`/`desarquivar` não recebem corpo e são idempotentes.
+  - **RC-05** exclusão é definitiva nesta tarefa (não há lançamentos ainda); a partir da F1-T03 a FK de
+    `lancamentos.conta_id` será `RESTRICT` e a exclusão com histórico passa a responder 409, com arquivamento
+    como caminho — pendência registrada.
+  - **RC-06** rate limit: janela fixa de 60 s, 60 escritas por conta (POST/PUT/PATCH/DELETE em
+    `/api/financas/**`), `Retry-After` em segundos (≥ 1), contador em memória por instância (DD-02); a
+    configuração `app.financas.limite-escritas-por-minuto` existe para teste/ensaio e não muda o padrão.
+  - **RC-07** com a flag desligada, o 404 do guard e o 404 do resolver de 405/415 têm o mesmo corpo e
+    `Content-Type` do 404 de rota inexistente, sem headers `Allow`/`Accept` (que revelariam método/mídia).
+  - **RC-08** expurgo: `DELETE` das chaves do espaço atual com `criado_em` anterior a 24 h, executado na mesma
+    transação em que uma chave nova é gravada; chave de outro espaço não é tocada.
+  - **RC-09** sem dependência nova, sem job agendado, sem cache; migrations manuais e aditivas.
+
+## 5. Fora de escopo
+
+- `F1-T01-web` e `F1-T01-mobile` (telas, rotas, formulários, seletor de conta). O contrato desta spec é a fonte.
+- Saldo realizado/previsto (F1-T05), lançamentos (F1-T03), ajuste de saldo (F1-T07), transferências (F1-T04),
+  histórico de alterações visível (F1-T06) e resumo (F1-T08).
+- Cartões, categorias, orçamentos, metas, importação, exportação e multi-moeda (F2/F3/F4).
+- Edição do saldo inicial depois que existirem lançamentos (regra a decidir quando a F1-T03 chegar).
+- Expurgo de IP/UA da trilha (DD-03/F1-T03), retenção da trilha (F3-T07), criptografia do backup e TLS.
+- Rate limit distribuído/multi-instância (o contador é em memória, uma instância — DD-02).
+
+## 6. Critérios de aceite
+
+- [x] **CA1** — autenticado e com a flag ligada, `POST /api/financas/contas` com `Idempotency-Key` e
+  `{nome:"Conta corrente", tipo:"CORRENTE", saldoInicialCentavos:123456, dataSaldoInicial:"2026-11-01"}` →
+  201, `Location: /api/financas/contas/{id}`, corpo com `moeda:"BRL"`, `versao:0`, `arquivada:false`, e uma
+  linha em `contas_financeiras` + uma em `auditoria_financeira` (`CRIAR`).
+- [x] **CA2** — repetir o mesmo POST com a mesma chave devolve o mesmo `id`, o mesmo `Location` e não cria
+  segunda conta nem segunda linha de trilha; conteúdo diferente com a mesma chave → 422
+  `CHAVE_IDEMPOTENCIA_REUTILIZADA`.
+- [x] **CA3** — `PUT` com a `versao` atual → 200 com `versao` incrementada e trilha `ALTERAR` com
+  `antes`/`depois`; repetir com a versão antiga → 409 `CONFLITO_CONCORRENCIA` sem gravar.
+- [x] **CA4** — arquivar → 200, some da lista padrão, aparece com `incluirArquivadas=true`; `PUT` na conta
+  arquivada → 409 `CONTA_ARQUIVADA`; desarquivar → 200 e o `PUT` volta a funcionar.
+- [x] **CA5** — `DELETE` → 204, some do `GET`, trilha `EXCLUIR` com o retrato anterior; segundo `DELETE` → 404.
+- [x] **CA6** — conta de outro usuário: `GET`/`PUT`/`DELETE`/`arquivar` respondem 404 `NAO_ENCONTRADO` (mesmo
+  corpo do inexistente) e não alteram nada; a lista de cada um só tem as próprias.
+- [x] **CA7** — validações: nome vazio/maior que 80, tipo inválido, cor inválida, data ausente, `moeda` diferente
+  do espaço → 400/422 conforme o caso, sem gravar.
+- [x] **CA8** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e os métodos não mapeados (POST em rota só GET)
+  respondem 404 com o mesmo corpo do 404 de rota inexistente, sem `Allow`/`Accept`; sem token → 401.
+- [x] **CA9** — 61ª escrita no mesmo minuto → 429 `MUITAS_REQUISICOES` com `Retry-After`; `GET` não consome
+  cota; outra conta não é afetada.
+- [x] **CA10** — chave de idempotência com 25 h é removida na próxima criação do espaço; chave recente e chave
+  de outro espaço permanecem (R9).
+- [x] **CA11** — `DELETE /api/usuarios/conta` remove a trilha do espaço junto (cascade); no PostgreSQL a conta
+  financeira também sai em cascata (FK `ON DELETE CASCADE`).
+- [x] **CA12** — PostgreSQL 17: `ddl-auto=validate` sobe com a V009, a tabela tem `FORCE`/4 políticas,
+  leitura/escrita cruzada recebe 0 linhas/`42501` e a exclusão de conta remove a conta financeira.
+- [x] **CA-limite** — `saldoInicialCentavos` negativo (ex.: −5.000) é aceito e devolvido igual; zero idem;
+  `Long.MAX_VALUE`/`MIN_VALUE` não são truncados (nenhum cálculo).
+- [x] **CA-isolamento** — nenhum id de espaço no request; listagem e busca filtram pelo espaço do usuário; RLS
+  no PostgreSQL.
+- [x] **CA-flag** — CA8.
+- [x] **CA-tarefas** — suíte existente (Tarefas, Admin, Conta, Módulos, espaço) verde; nenhum teste enfraquecido.
+
+## 7. Requisitos não-funcionais
+
+- **Segurança/permissões:** Bearer obrigatório (qualquer conta ativa; sem RBAC extra); `espaco_id`/`usuario_id`
+  sempre do servidor; RLS como segunda camada; 404 indistinguível; 429 com `Retry-After` e sem `Cache-Control`
+  público (o filtro já manda `no-store`); `Location` validado pelo próprio servidor; sem segredo/detalhe interno.
+- **Dados pessoais e retenção:** nenhum dado pessoal novo além do nome da conta (escolhido pelo titular).
+  Trilha com IP/UA limitados (45/255) e PII de retenção da F1-T03; chaves de idempotência expurgadas em 24 h.
+- **Performance:** listagem por `(espaco_id, arquivado_em, nome)`; criação/edição por PK; sem N+1; trilha por
+  `INSERT` único; rate limit O(1) por requisição.
+- **Concorrência:** `@Version` (RN-103) e 409 explícito; idempotência com uma linha por `(espaco_id, chave)`.
+- **Compatibilidade:** rotas novas e aditivas; Tarefas/Admin intocadas; V009 aditiva, sem DDL destrutivo.
+- **Observabilidade:** sem log em caminho feliz; 429 não é erro interno; falhas inesperadas seguem no `ErrosApi`
+  com `correlationId`.
+
+## 8. Contrato da API
+
+### 8.1 Rotas
+
+| Método | Rota | Request | Response | Erros (`code`, status) |
+|---|---|---|---|---|
+| GET | `/api/financas/contas` | query `incluirArquivadas` (opcional, padrão `false`) | 200 lista de contas | 400 `REQUISICAO_INVALIDA` (query inválida); 401; 404 flag; 429 não se aplica (leitura) |
+| GET | `/api/financas/contas/{id}` | — | 200 conta | 401; 404 `NAO_ENCONTRADO` (inexistente/outro espaço/flag) |
+| POST | `/api/financas/contas` | header `Idempotency-Key`, JSON de criação | 201 + `Location` + conta | 400 `CHAVE_IDEMPOTENCIA_INVALIDA`/`DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`; 401; 404 flag; 415 `MIDIA_NAO_SUPORTADA`; 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`/`MOEDA_INCOMPATIVEL`; 429 `MUITAS_REQUISICOES` |
+| PUT | `/api/financas/contas/{id}` | JSON de atualização (com `versao`) | 200 conta | 400; 401; 404; 409 `CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`; 415; 422 `MOEDA_INCOMPATIVEL`; 429 |
+| DELETE | `/api/financas/contas/{id}` | — | 204 | 401; 404; 429 |
+| POST | `/api/financas/contas/{id}/arquivar` | — | 200 conta | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
+| POST | `/api/financas/contas/{id}/desarquivar` | — | 200 conta | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
+
+`Content-Type` de sucesso: `application/json`. Erros: `application/problem+json`. Sem `espacoId`/`usuarioId` em
+query, corpo ou path (exceto o id da própria conta).
+
+### 8.2 Corpos
+
+**Criação** (`POST`, `application/json`):
+```json
+{
+  "nome": "Conta corrente",
+  "tipo": "CORRENTE",
+  "saldoInicialCentavos": 123456,
+  "dataSaldoInicial": "2026-11-01",
+  "moeda": "BRL",
+  "cor": "#2F6FED",
+  "icone": "bank"
+}
+```
+`moeda`, `cor` e `icone` são opcionais; `moeda` ausente assume a do espaço; `saldoInicialCentavos` aceita
+negativo.
+
+**Resposta de conta** (201/200):
+```json
+{
+  "id": 42,
+  "nome": "Conta corrente",
+  "tipo": "CORRENTE",
+  "saldoInicialCentavos": 123456,
+  "dataSaldoInicial": "2026-11-01",
+  "moeda": "BRL",
+  "cor": "#2F6FED",
+  "icone": "bank",
+  "arquivada": false,
+  "arquivadoEm": null,
+  "versao": 0,
+  "criadoEm": "2026-11-29T15:04:05.123456Z",
+  "atualizadoEm": "2026-11-29T15:04:05.123456Z"
+}
+```
+
+**Atualização** (`PUT`, substituição completa):
+```json
+{
+  "nome": "Conta corrente principal",
+  "tipo": "CORRENTE",
+  "saldoInicialCentavos": 200000,
+  "dataSaldoInicial": "2026-11-01",
+  "cor": null,
+  "icone": "bank",
+  "versao": 3
+}
+```
+
+**201 com `Location`**:
+```http
+HTTP/1.1 201 Created
+Location: /api/financas/contas/42
+Content-Type: application/json
+
+{"id":42, ...}
+```
+
+**409 — versão vencida**:
+```json
+{
+  "type": "https://organizaai.evox.net.br/erros/conflito-concorrencia",
+  "title": "Conflito de concorrência",
+  "status": 409,
+  "detail": "A conta foi alterada por outra sessão. Recarregue e tente novamente.",
+  "message": "A conta foi alterada por outra sessão. Recarregue e tente novamente.",
+  "code": "CONFLITO_CONCORRENCIA",
+  "instance": "/api/financas/contas/42"
+}
+```
+
+**429 — acima do limite** (`Retry-After: 42`):
+```json
+{
+  "type": "https://organizaai.evox.net.br/erros/muitas-requisicoes",
+  "title": "Muitas requisições",
+  "status": 429,
+  "detail": "Muitas requisições. Aguarde e tente novamente.",
+  "message": "Muitas requisições. Aguarde e tente novamente.",
+  "code": "MUITAS_REQUISICOES",
+  "instance": "/api/financas/contas"
+}
+```
+
+**404 com a flag desligada** — idêntico ao 404 de rota inexistente (inclusive para método/mídia não suportados);
+sem `Allow`/`Accept`:
+```json
+{
+  "type": "https://organizaai.evox.net.br/erros/nao-encontrado",
+  "title": "Não encontrado",
+  "status": 404,
+  "detail": "Recurso não encontrado.",
+  "message": "Recurso não encontrado.",
+  "code": "NAO_ENCONTRADO",
+  "instance": "/api/financas/contas"
+}
+```
+
+## 9. Impacto por camada
+
+- **API**
+  - `database/migrations/V009__financas_contas.sql` (novo): tabela, índice, RLS `FORCE`, 4 políticas por
+    `app.espaco_id`, `GRANT SELECT/INSERT/UPDATE/DELETE` + sequence + `REVOKE TRUNCATE` ao `organiza_ai_app`,
+    `SELECT` ao `organiza_ai_backup` (se existirem). Aditiva e idempotente.
+  - `financas/model/ContaFinanceira`, `TipoConta`, `OperacaoAuditoria`, `EntidadeAuditada` (novos).
+  - `financas/repository/ContaFinanceiraRepository` (novo): por espaço e por id+espaço, ordenado por nome.
+  - `financas/dto` (novos): criação, atualização e resposta (record; entidade nunca serializada).
+  - `financas/dominio` (novos): `ContaNaoEncontradaException` (404), `ContaArquivadaException` (409),
+    `ConflitoConcorrenciaException` (409) — todas `ErroDominio`.
+  - `financas/service/ContaFinanceiraService` (novo): CRUD transacional com `ContextoEspacoRls`, moeda do espaço,
+    `@Version` e trilha.
+  - `financas/service/AuditoriaFinanceiraService` (novo): `registrar(...)` via `JdbcTemplate`, snapshots JSON,
+    `jsonb` no PostgreSQL/texto no H2, ator/IP/UA.
+  - `financas/controller/ContaFinanceiraController` (novo): rotas, `@Valid`, `IdempotenciaFinanceira` na criação.
+  - `financas/config`: `FinancasDesligado` (helper do 404), `ModuloFinancasErrosResolver` (405/415 → 404 com a
+    flag desligada), `LimiteEscritasFinancas` + `LimiteEscritasFinancasInterceptor` (DD-02); `FinancasWebConfig`
+    registra o 2º interceptor e o resolver.
+  - `IdempotenciaFinanceira`/`TransacoesIdempotencia`/`JsonFinanceiro`: envelope com `headers` opcional e expurgo
+    de 24 h no contexto do espaço.
+  - `VerificacaoUsuarioRls`: `contas_financeiras` na lista única; `application.properties`: limite configurável.
+- **Web:** nenhuma mudança nesta parte (F1-T01-web). O contrato já cobre lista, formulário, arquivamento e
+  `versao`.
+- **Mobile:** idem (F1-T01-mobile).
+- **Skills:** `ds-code-java`, `ds-database`, `organiza-financas-backend`, `ds-financial`,
+  `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-testing`, `ds-api`.
+- **Threat model:** atualizado (R6/R7/R9/B10 e a linha de tabelas financeiras da Fase 1).
+- **ADR:** nenhuma nova — ADR-0003/0005/0006/0007/0008/0009 decidem o desenho; as escolhas de contrato e de
+  implementação ficam em `docs/auto/DECISOES-F1.md` (D1–D15).
+
+## 10. Testes esperados
+
+| Cenário | Camada | Tipo | Regra |
+|---|---|---|---|
+| Criar conta → 201, `Location`, corpo em centavos/moeda do espaço e trilha `CRIAR` | API | HTTP H2 | RF-01/05/09/10, CA1 |
+| Replay da mesma chave → mesmo id/Location e sem novo efeito; conteúdo divergente → 422 | API | HTTP H2 | RN-100/101, CA2 |
+| `PUT` com versão atual → 200 + `versao+1` + trilha `ALTERAR`; versão antiga → 409 | API | HTTP H2 | RN-103, CA3 |
+| Arquivar/desarquivar idempotentes; lista padrão sem arquivadas; edição de arquivada → 409 | API | HTTP H2 | RF-03/08, CA4 |
+| Excluir → 204 + trilha `EXCLUIR`; segunda exclusão → 404 | API | HTTP H2 | RF-07/09, CA5 |
+| Conta de outro usuário: GET/PUT/DELETE/arquivar → 404 e nada muda | API | HTTP H2 | RF-04, CA6/CA-isolamento |
+| Validações de nome/tipo/cor/data/moeda → 400/422 sem gravar | API | HTTP H2 | RC-03/RC-04, CA7 |
+| Flag desligada: GET/POST/PUT/DELETE e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-12, CA8/CA-flag |
+| Flag ligada: método/mídia errados seguem 405/415 com `Allow`/`Accept` | API | HTTP H2 | RF-12 |
+| Rate limit: 60 permitidas, 61ª → 429 + `Retry-After`; GET fora; outra conta livre | Serviço e API | JUnit + HTTP H2 | RF-11, CA9 |
+| Expurgo de chaves > 24 h no espaço; recente e de outro espaço permanecem | API | HTTP H2 | RF-13, CA10 |
+| Exclusão de conta remove a trilha do espaço (cascade) | API | HTTP H2 | RF-09, CA11 |
+| Cascade da conta financeira e RLS `FORCE`/políticas/leitura cruzada | Banco | Testcontainers | RF-02/14, CA11/CA12 |
+| Tipos JDBC do mapeamento e DDL da V009 | API | JUnit | RF-01, RC-01 |
+| Guarda estática da V009 (colunas, índice, RLS, `GRANT`, lista de startup, sem destrutivo) | Repo | JUnit | RF-02/14 |
+| Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Idempotência) verde | API | suíte | RF-15, CA-tarefas |
+| Gate `--backend` e `--postgres` | repo | script | DoD |
+
+Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **241 testes H2**, 0
+falhas/erros/skips. Destaques: `ContasFinanceirasApiTests` (13 — criação/`Location`/trilha, replay/422, validações,
+versão vencida 409, arquivamento, exclusão/trilha, isolamento, 405/415 com a flag ligada, cascata da trilha, lista
+ordenada), `ContasFinanceirasFlagDesligadaTests` (3 — 404 em todas as rotas, 405/415 sem `Allow`/`Accept`, 401),
+`ContasFinanceirasMapeamentoTests` (2), `ContasBaseTests` (4 — guarda estática da V009), `LimiteEscritasFinancasTests`
+(6 — unidade do contador), `LimiteEscritasFinanceirasApiTests` (2 — 429/`Retry-After`, leitura fora do limite, cota
+por conta), `ExpurgoChavesIdempotenciaTests` (1 — 24 h no contexto do espaço) e `JsonFinanceiroTests` (7 — headers,
+datas ISO e validação de header); `PostgresIntegrationTests`/`PostgresRlsIsolationTests` ganharam o fluxo de contas
+(create/replay/409/arquivamento) e o cenário `contasFinanceirasPorEspaco`. A suíte existente (Tarefas, Admin, Conta,
+Módulos, Espaço, Idempotência) segue verde.
+
+`bash scripts/verify-premium.sh --postgres` **falhou no ambiente** (não no código): o Ryuk do Testcontainers não
+sobe no Colima (`mkdir .../docker.sock: operation not supported`) e os **27 testes de `PostgresIntegrationTests`
+foram ignorados**, então o gate reprova por isso. A evidência de RLS/`FORCE`/cascade da V009 e do
+`ddl-auto=validate` contra PostgreSQL 17 fica **pendente no CI/Docker** antes do PR da fase.
+
+## 11. Questões em aberto
+
+Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/auto/DECISOES-F1.md`
+(D1–D17) e pendências da tarefa no fim do mesmo arquivo.

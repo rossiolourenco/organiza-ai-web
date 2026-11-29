@@ -109,7 +109,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
-| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | ⬜ |
+| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | 🟨 |
 | F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | ⬜ |
 | F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | ⬜ |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
@@ -119,6 +119,17 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
+
+> **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
+> com tipo, saldo inicial em centavos (negativo permitido), data, moeda do espaço, cor/ícone, arquivamento,
+> `@Version`, RLS `FORCE` com 4 políticas por `app.espaco_id` e `GRANT` mínimo), CRUD `GET/POST/PUT/DELETE
+> /api/financas/contas` + `/arquivar`/`/desarquivar` com DTOs validados, 201 + `Location`, `Idempotency-Key` com
+> replay de headers, 409 de concorrência/arquivada e 404 indistinguível entre inexistente/outro espaço; trilha
+> `auditoria_financeira` (CRIAR/ALTERAR/EXCLUIR com antes/depois, IP/UA), rate limit de 60 escritas/min por conta
+> (429 + `Retry-After`, DD-02), expurgo de chaves após 24 h (R9) e correção do 405/415 da flag (R7). **241 testes H2
+> verdes**; `--postgres` executa 27 testes e ficou ignorado no ambiente (Ryuk/Colima) — **pendente no CI/Docker**.
+> Spec `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D16). `-web` e
+> `-mobile` pendentes; a tarefa fica 🟨 até lá.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
