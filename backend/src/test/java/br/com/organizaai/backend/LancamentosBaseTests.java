@@ -94,19 +94,22 @@ class LancamentosBaseTests {
     }
 
     @Test
-    @DisplayName("F1-T03 — a autoria técnica do lançamento não pode contradizer o usuário do contexto")
+    @DisplayName("F1-T03/A4 — a autoria técnica do lançamento não pode contradizer o usuário em nenhuma coluna")
     void autoriaTecnicaAmarradaAoUsuarioDoContexto() throws IOException {
         Map<String, String> politicas = politicas(sql());
         String usuario = "NULLIF(CURRENT_SETTING('APP.USUARIO_ID', TRUE), '')::BIGINT";
 
-        assertTrue(politicas.get("LANCAMENTOS_INSERCAO").contains("CRIADO_POR IS NULL OR CRIADO_POR = " + usuario),
-            "INSERT com criado_por de outro usuário é recusado");
-        assertTrue(politicas.get("LANCAMENTOS_ALTERACAO").contains("ATUALIZADO_POR IS NULL"
-            + " OR ATUALIZADO_POR = " + usuario), "UPDATE com atualizado_por de outro usuário é recusado");
+        for (String nome : new String[] {"LANCAMENTOS_INSERCAO", "LANCAMENTOS_ALTERACAO"}) {
+            String politica = politicas.get(nome);
+            assertTrue(politica.contains("CRIADO_POR IS NULL OR CRIADO_POR = " + usuario),
+                nome + ": criado_por de outro usuário é recusado");
+            assertTrue(politica.contains("ATUALIZADO_POR IS NULL OR ATUALIZADO_POR = " + usuario),
+                nome + ": atualizado_por de outro usuário é recusado");
+        }
     }
 
     @Test
-    @DisplayName("ADR-0008/0012 — trigger recusa qualquer alteração da trilha fora de ip/user_agent")
+    @DisplayName("ADR-0008/0012/A1 — trigger recusa conteúdo fora de ip/user_agent e só anula o ator")
     void triggerDaTrilhaSomentePii() throws IOException {
         String ddl = sql();
 
@@ -115,11 +118,12 @@ class LancamentosBaseTests {
         assertTrue(ddl.contains("BEFORE UPDATE ON AUDITORIA_FINANCEIRA"), "trigger BEFORE UPDATE");
         assertTrue(ddl.contains("FOR EACH ROW"), "trigger por linha");
         assertTrue(ddl.contains("EXECUTE FUNCTION AUDITORIA_FINANCEIRA_SOMENTE_PII()"));
-        for (String coluna : new String[] {"ID", "ESPACO_ID", "ATOR_USUARIO_ID", "OCORRIDO_EM", "ENTIDADE",
-            "ENTIDADE_ID", "OPERACAO", "ANTES", "DEPOIS"}) {
-            assertTrue(ddl.contains("NEW." + coluna + " IS DISTINCT FROM OLD." + coluna),
-                "o trigger precisa comparar a coluna " + coluna + " com IS DISTINCT FROM");
-        }
+        assertTrue(ddl.contains("TO_JSONB(NEW) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID'"),
+            "a comparação genérica cobre qualquer coluna (inclusive uma nova) sem lista fixa");
+        assertTrue(ddl.contains("IS DISTINCT FROM (TO_JSONB(OLD) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID')"),
+            "o lado OLD usa a mesma comparação");
+        assertTrue(ddl.contains("NEW.ATOR_USUARIO_ID IS DISTINCT FROM OLD.ATOR_USUARIO_ID"
+            + " AND NEW.ATOR_USUARIO_ID IS NOT NULL"), "o ator pode ser anulado (FK), nunca trocado");
         assertTrue(ddl.contains("NEW.IP IS DISTINCT FROM OLD.IP AND NEW.IP IS NOT NULL"),
             "ip só pode ser anulado, nunca reescrito");
         assertTrue(ddl.contains("NEW.USER_AGENT IS DISTINCT FROM OLD.USER_AGENT AND NEW.USER_AGENT IS NOT NULL"),

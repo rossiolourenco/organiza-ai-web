@@ -586,6 +586,52 @@ abstract class PostgresRlsIsolationTests {
             }
         }
 
+        // A4: as DUAS colunas de autoria são exigidas nas DUAS operações. O INSERT não pode assinar a criação
+        // com atualizado_por alheio e o UPDATE não pode trocar criado_por para outro usuário.
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException insertAtualizadoAlheio = assertThrows(SQLException.class,
+                    () -> inserirLancamento(app, f.espacoA(), contaA, categoriaA, "Insert com atualizador alheio",
+                        f.usuarioA(), f.usuarioB()));
+                assertTrue(insertAtualizadoAlheio.getSQLState().startsWith("42501"),
+                    "atualizado_por de outro usuário no INSERT é violação de política: "
+                        + insertAtualizadoAlheio.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException updateCriadoAlheio = assertThrows(SQLException.class, () -> executar(app,
+                    "update lancamentos set descricao = 'Criador trocado', criado_por = " + f.usuarioB()
+                        + " where id = " + lancamentoA));
+                assertTrue(updateCriadoAlheio.getSQLState().startsWith("42501"),
+                    "criado_por de outro usuário no UPDATE é violação de política: "
+                        + updateCriadoAlheio.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            long proprio = inserirLancamento(app, f.espacoA(), contaA, categoriaA,
+                "Assinado pelo próprio usuário", f.usuarioA(), f.usuarioA());
+            assertEquals(f.usuarioA(), numero(app,
+                "select criado_por from lancamentos where id = " + proprio));
+            assertEquals(f.usuarioA(), numero(app,
+                "select atualizado_por from lancamentos where id = " + proprio),
+                "as duas colunas podem receber o usuário do contexto");
+        });
+
         emTransacao(app -> {
             definir(app, "app.usuario_id", f.usuarioA());
             definir(app, "app.espaco_id", f.espacoA());
@@ -847,10 +893,15 @@ abstract class PostgresRlsIsolationTests {
 
     static long inserirLancamento(Connection conexao, long espacoId, long contaId, long categoriaId,
                                   String descricao, Long criadoPor) throws SQLException {
+        return inserirLancamento(conexao, espacoId, contaId, categoriaId, descricao, criadoPor, null);
+    }
+
+    static long inserirLancamento(Connection conexao, long espacoId, long contaId, long categoriaId,
+                                  String descricao, Long criadoPor, Long atualizadoPor) throws SQLException {
         try (PreparedStatement comando = conexao.prepareStatement(
             "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id, "
-                + "categoria_id, criado_por) values (?, 'DESPESA', ?, 1000, 'BRL', DATE '2026-11-29', ?, ?, ?)"
-                + " returning id")) {
+                + "categoria_id, criado_por, atualizado_por) values (?, 'DESPESA', ?, 1000, 'BRL', "
+                + "DATE '2026-11-29', ?, ?, ?, ?) returning id")) {
             comando.setLong(1, espacoId);
             comando.setString(2, descricao);
             comando.setLong(3, contaId);
@@ -859,6 +910,11 @@ abstract class PostgresRlsIsolationTests {
                 comando.setNull(5, java.sql.Types.BIGINT);
             } else {
                 comando.setLong(5, criadoPor);
+            }
+            if (atualizadoPor == null) {
+                comando.setNull(6, java.sql.Types.BIGINT);
+            } else {
+                comando.setLong(6, atualizadoPor);
             }
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());

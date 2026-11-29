@@ -109,6 +109,51 @@ class RlsCoberturaMigracoesTests {
     }
 
     @Test
+    @DisplayName("A1/A6 — o trigger da trilha compara as colunas de forma genérica (não uma lista fixa)")
+    void triggerDaTrilhaCobreQualquerColuna() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("TO_JSONB(NEW) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID'"),
+            "a comparação genérica cobre uma coluna nova sem editar o trigger");
+        assertTrue(ddl.contains("IS DISTINCT FROM (TO_JSONB(OLD) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID')"),
+            "o lado OLD usa a mesma comparação");
+        assertFalse(ddl.contains("OR NEW.ENTIDADE IS DISTINCT FROM OLD.ENTIDADE"),
+            "o trigger não pode voltar à lista fixa de colunas");
+        assertTrue(ddl.contains("NEW.ATOR_USUARIO_ID IS NOT NULL"),
+            "o ator só pode ser anulado (FK da exclusão de conta), nunca trocado");
+    }
+
+    @Test
+    @DisplayName("A4 — INSERT e UPDATE de lançamento exigem as DUAS colunas de autoria")
+    void autoriaExigidaNasDuasOperacoes() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        String insercao = trecho(ddl, "CREATE POLICY LANCAMENTOS_INSERCAO",
+            "CREATE POLICY LANCAMENTOS_ALTERACAO");
+        String alteracao = trecho(ddl, "CREATE POLICY LANCAMENTOS_ALTERACAO",
+            "CREATE POLICY LANCAMENTOS_EXCLUSAO");
+
+        for (String politica : List.of(insercao, alteracao)) {
+            assertTrue(politica.contains("CRIADO_POR IS NULL"),
+                "criado_por precisa ser validado: " + politica);
+            assertTrue(politica.contains("ATUALIZADO_POR IS NULL"),
+                "atualizado_por precisa ser validado: " + politica);
+            assertTrue(politica.contains("APP.USUARIO_ID"),
+                "a autoria é comparada com o usuário do contexto: " + politica);
+        }
+    }
+
+    /** Recorte de um trecho entre dois marcadores (falha alto se os marcadores sumirem). */
+    private static String trecho(String texto, String inicio, String fim) {
+        int de = texto.indexOf(inicio);
+        int ate = texto.indexOf(fim);
+        assertTrue(de >= 0, "marcador inicial ausente: " + inicio);
+        assertTrue(ate > de, "marcador final ausente/depois do inicial: " + fim);
+        return texto.substring(de, ate);
+    }
+
+    @Test
     @DisplayName("M5 — tabela com espaco_id fora da lista de startup falha nomeando a tabela")
     void tabelaComEspacoIdForaDaListaFalha() {
         String ddl = "CREATE TABLE IF NOT EXISTS contas_financeiras ("

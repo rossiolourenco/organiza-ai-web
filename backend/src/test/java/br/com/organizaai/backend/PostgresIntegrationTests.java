@@ -831,6 +831,81 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     }
 
     @Test
+    @DisplayName("A1/LGPD — excluir a conta anula a autoria mas preserva trilha e lançamento no espaço transferido")
+    void exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido() throws Exception {
+        var titular = conta("Senha-teste-2026");
+        var outroDono = conta("Senha-teste-2026");
+        var terceiro = conta("Senha-teste-2026");
+        long espacoTitular = call("GET", "/financas/espaco", null, titular.token).body.get("id").asLong();
+        long espacoTerceiro = call("GET", "/financas/espaco", null, terceiro.token).body.get("id").asLong();
+        // Espaço compartilhado (F4): outro DONO sobrevive à saída do titular e a trilha fica no espaço.
+        jdbc.update("insert into espaco_membros(espaco_id, usuario_id, papel, criado_em) values (?,?,?, now())",
+            espacoTitular, outroDono.id, "DONO");
+
+        var contaCriada = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta A1", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), titular.token, UUID.randomUUID().toString());
+        assertEquals(201, contaCriada.status, contaCriada.body == null ? "" : contaCriada.body.toString());
+        long contaId = contaCriada.body.get("id").asLong();
+        long categoriaId = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoTitular);
+        var criado = criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Almoço A1", "valorCentavos", 4290,
+            "data", "2026-11-29", "pagoEm", "2026-11-29", "contaId", contaId,
+            "categoriaId", categoriaId, "observacao", "Preservar"), titular.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, criado.status, criado.body == null ? "" : criado.body.toString());
+        long lancamentoId = criado.body.get("id").asLong();
+
+        String conteudoAntes = jdbc.queryForObject(
+            "select antes::text || '||' || depois::text || '||' || entidade || '||' || operacao || '||'"
+                + " || entidade_id || '||' || espaco_id from auditoria_financeira"
+                + " where espaco_id = ? and entidade_id = ? and operacao = 'CRIAR'",
+            String.class, espacoTitular, lancamentoId);
+        assertEquals(titular.id, jdbc.queryForObject(
+            "select ator_usuario_id from auditoria_financeira where espaco_id = ? and entidade_id = ?"
+                + " and operacao = 'CRIAR'", Long.class, espacoTitular, lancamentoId));
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), titular.token).status);
+
+        // O espaço e o lançamento sobrevivem, com a autoria técnica anulada pela FK (ON DELETE SET NULL).
+        assertEquals(1, jdbc.queryForObject("select count(*) from espacos where id = ?",
+            Integer.class, espacoTitular), "espaço com outro DONO não é apagado");
+        assertEquals(outroDono.id, jdbc.queryForObject(
+            "select dono_usuario_id from espacos where id = ?", Long.class, espacoTitular));
+        assertEquals("Almoço A1", jdbc.queryForObject(
+            "select descricao from lancamentos where id = ?", String.class, lancamentoId));
+        assertEquals(espacoTitular, jdbc.queryForObject(
+            "select espaco_id from lancamentos where id = ?", Long.class, lancamentoId));
+        assertNull(jdbc.queryForObject("select criado_por from lancamentos where id = ?",
+            Long.class, lancamentoId), "criado_por anulado na exclusão de conta");
+        assertNull(jdbc.queryForObject("select atualizado_por from lancamentos where id = ?",
+            Long.class, lancamentoId), "atualizado_por anulado na exclusão de conta");
+
+        // A trilha é preservada (o trigger aceita o ator indo a NULL) e o conteúdo não muda.
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ? and entidade_id = ?",
+            Integer.class, espacoTitular, lancamentoId));
+        assertNull(jdbc.queryForObject(
+            "select ator_usuario_id from auditoria_financeira where espaco_id = ? and entidade_id = ?"
+                + " and operacao = 'CRIAR'", Long.class, espacoTitular, lancamentoId),
+            "ator_usuario_id anulado, sem perder a linha de trilha");
+        assertEquals(conteudoAntes, jdbc.queryForObject(
+            "select antes::text || '||' || depois::text || '||' || entidade || '||' || operacao || '||'"
+                + " || entidade_id || '||' || espaco_id from auditoria_financeira"
+                + " where espaco_id = ? and entidade_id = ? and operacao = 'CRIAR'",
+            String.class, espacoTitular, lancamentoId), "conteúdo da trilha intacto");
+
+        // Nada vazou para o espaço do terceiro.
+        assertEquals(0, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?",
+            Integer.class, espacoTerceiro));
+        assertEquals(0, jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?",
+            Integer.class, espacoTerceiro));
+    }
+
+    @Test
     void errosDeAutenticacaoPermissaoERotaSaoProblemDetailsNoPostgreSQL() throws Exception {
         var a = conta("Senha-teste-2026");
         var b = conta("Senha-teste-2026");

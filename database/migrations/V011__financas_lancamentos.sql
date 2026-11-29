@@ -118,10 +118,14 @@ CREATE POLICY lancamentos_insercao ON lancamentos
     WITH CHECK (
         espaco_id = nullif(current_setting('app.espaco_id', true), '')::bigint
         -- Autoria técnica coerente com o ator do contexto (defesa em profundidade da trilha): um lançamento
-        -- não pode nascer atribuído a outro usuário. `IS NULL` cobre as cargas de sistema/fixture; o serviço
-        -- sempre grava o usuário autenticado.
+        -- não pode nascer atribuído a outro usuário em NENHUMA das colunas. `IS NULL` cobre as cargas de
+        -- sistema/fixture; o serviço sempre grava o usuário autenticado. A anulação pela FK
+        -- (`ON DELETE SET NULL`) não passa por esta política: o PostgreSQL executa as verificações de
+        -- integridade referencial ignorando a RLS (o delete da conta continua permitido).
         AND (criado_por IS NULL
              OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
+        AND (atualizado_por IS NULL
+             OR atualizado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
     );
 
 DROP POLICY IF EXISTS lancamentos_alteracao ON lancamentos;
@@ -132,7 +136,11 @@ CREATE POLICY lancamentos_alteracao ON lancamentos
     )
     WITH CHECK (
         espaco_id = nullif(current_setting('app.espaco_id', true), '')::bigint
-        -- A edição também não pode atribuir a autoria técnica a outro usuário.
+        -- A edição também não pode atribuir a autoria técnica a outro usuário — nas duas colunas. A troca de
+        -- `criado_por` também é recusada (o ator da criação não muda na edição); anular é permitido só para
+        -- cargas de fixture, porque a anulação da FK na exclusão de conta ignora a RLS.
+        AND (criado_por IS NULL
+             OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
         AND (atualizado_por IS NULL
              OR atualizado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
     );
@@ -150,22 +158,24 @@ CREATE POLICY lancamentos_exclusao ON lancamentos
 
 -- ---------------------------------------------------------------------------------------------------------
 -- Defesa em profundidade da trilha (ADR-0008/ADR-0012): mesmo um role com UPDATE de TABELA em
--- `auditoria_financeira` (configuração errada futura) não consegue reescrever conteúdo — o trigger recusa
--- qualquer coluna diferente de `ip`/`user_agent` e recusa atribuir uma PII nova (só anular). O privilégio de
--- coluna e a política de 6 meses continuam sendo a primeira camada para `organiza_ai_app`.
+-- `auditoria_financeira` (configuração errada futura) não consegue reescrever conteúdo — o trigger usa uma
+-- comparação genérica (`to_jsonb`) para cobrir qualquer coluna atual/futura e recusa atribuir uma PII nova (só
+-- anular). A única exceção adicional é `ator_usuario_id` indo para NULL: a FK `ON DELETE SET NULL` da exclusão
+-- de conta dispara um UPDATE de RI e a trilha de um espaço que sobrevive (outro DONO) precisa ser preservada.
+-- O privilégio de coluna e a política de 6 meses continuam sendo a primeira camada para `organiza_ai_app`.
 -- ---------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION auditoria_financeira_somente_pii() RETURNS trigger AS $funcao$
 BEGIN
-    IF NEW.id IS DISTINCT FROM OLD.id
-       OR NEW.espaco_id IS DISTINCT FROM OLD.espaco_id
-       OR NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
-       OR NEW.ocorrido_em IS DISTINCT FROM OLD.ocorrido_em
-       OR NEW.entidade IS DISTINCT FROM OLD.entidade
-       OR NEW.entidade_id IS DISTINCT FROM OLD.entidade_id
-       OR NEW.operacao IS DISTINCT FROM OLD.operacao
-       OR NEW.antes IS DISTINCT FROM OLD.antes
-       OR NEW.depois IS DISTINCT FROM OLD.depois THEN
+    -- Conteúdo: `ip`/`user_agent` têm a regra própria abaixo e `ator_usuario_id` pode ser anulado pela FK;
+    -- qualquer outra diferença (inclusive uma coluna nova que alguém acrescente depois) é reescrita de trilha.
+    IF (to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id')
+       IS DISTINCT FROM (to_jsonb(OLD) - 'ip' - 'user_agent' - 'ator_usuario_id') THEN
         RAISE EXCEPTION 'auditoria_financeira e append-only: somente ip e user_agent podem ser anulados';
+    END IF;
+    -- O ator só pode ser anulado (delete da conta via RI), nunca trocado por outro usuário.
+    IF NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
+       AND NEW.ator_usuario_id IS NOT NULL THEN
+        RAISE EXCEPTION 'auditoria_financeira: o ator somente pode ser anulado';
     END IF;
     IF (NEW.ip IS DISTINCT FROM OLD.ip AND NEW.ip IS NOT NULL)
        OR (NEW.user_agent IS DISTINCT FROM OLD.user_agent AND NEW.user_agent IS NOT NULL) THEN
