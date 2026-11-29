@@ -23,7 +23,7 @@ Uma sessão do OpenCode por repositório. A spec é escrita uma vez, no web, e r
 
 ```
 /proxima-tarefa → /spec <ID>  (só no web; você aprova) → git switch -c feature/<ID>-<parte>
-  → /feature <ID>-<parte> → (você aprova o plano) → implementação em passos → gate
+  → /feature <ID>-<parte> → (você aprova o plano, se for tarefa de risco) → implementação em passos → gate
   → /testar → /review [/security-review] → (você valida no navegador/aparelho)
   → /wrap-up <ID>-<parte> → commit + PR → CI verde → squash merge → /new
 ```
@@ -32,7 +32,7 @@ Uma sessão do OpenCode por repositório. A spec é escrita uma vez, no web, e r
 |---|---|
 | `/proxima-tarefa` | Lê `docs/PROGRESS.md` e o roadmap; indica a próxima (sub)tarefa |
 | `/spec <ID>` | (web) Até 5 perguntas; escreve `docs/specs/<ID>-<nome>.md` com seções de API, Web e Mobile |
-| `/feature <ID>-<parte>` | Carrega skills; apresenta o plano e **espera aprovação sempre**; implementa; roda o gate |
+| `/feature <ID>-<parte>` | Carrega skills; apresenta o plano e **espera aprovação se for tarefa de risco** (lista no `AGENTS.md`); senão, segue direto; implementa; roda o gate |
 | `/testar` | Amplia testes: RN, limites, isolamento, idempotência, concorrência |
 | `/review` · `/security-review` | Revisão só leitura (critérios do framework + checklist do módulo) |
 | `/bugfix` · `/refactor` | Correção pela causa raiz · refatoração sem mudar comportamento |
