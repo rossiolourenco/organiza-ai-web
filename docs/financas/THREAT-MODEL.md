@@ -275,6 +275,9 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `FORCE`, políticas, `REVOKE UPDATE/DELETE/TRUNCATE`, `resposta NOT NULL`, lista única do startup, espelho H2).
 - [x] **Configuração de banco:** `ConfiguracaoRlsTests` — `DB_USERNAME` sem default, verificação ligada por padrão,
   runbooks com `organiza_ai_app` e backup sem o usuário da aplicação.
+- [x] **Esquema e migrações:** `EspacoMapeamentoTests` (tipos JDBC de `espacos` batem com o DDL da V006) e
+  `MigrationTests` (V006 aplicada em H2 preservando dados) — impedem divergência silenciosa entre código e banco,
+  que viraria erro de tipo/validação em produção.
 - [x] **Idempotência:** `IdempotenciaFinanceiraApiTests` (replay, conteúdo/operação divergente 422, header inválido
   400, chave por espaço, unicidade do efeito ≠ replay, 6 threads), `JsonFinanceiroTests` (hash por operação,
   decimais grandes, 64 hex), `ChaveIdempotenciaTests` (formato 8–80).
