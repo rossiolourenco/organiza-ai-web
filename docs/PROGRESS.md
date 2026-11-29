@@ -155,6 +155,8 @@ _Última atualização: 2026-11-29_
    caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
 
 ## Decisões recentes
+
+> Decisões do dono que valem para todas as fases: **`docs/financas/DECISOES-DONO.md`** (DD-01 a DD-03, 2026-11-29).
 | Data | Decisão | Registro |
 |---|---|---|
 | 2026-11-24 | Finanças na stack existente, monólito modular, lançamento 4.0 com feature flag | ADR-0002 (web) |

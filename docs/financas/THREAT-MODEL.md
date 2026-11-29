@@ -215,11 +215,11 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 
 1. **Autenticação do web:** manter Bearer em `localStorage` (R1) ou migrar para cookie `HttpOnly` + CSRF/BFF.
    Afeta Tarefas e Admin, então não é decisão do módulo.
-2. **Retenção da trilha e da PII (IP/UA), a cascata de `espaco_id` e o que deve acontecer com a trilha na
+2. ✅ **Decidido em `DECISOES-DONO.md` (DD-03).** **Retenção da trilha e da PII (IP/UA), a cascata de `espaco_id` e o que deve acontecer com a trilha na
    exclusão de conta:** prazo, base legal e escolha entre `SET NULL`/pseudonimização (preserva a trilha
    anonimizada) × `RESTRICT` + expurgo explícito na exclusão; hoje o `ON DELETE CASCADE` apaga a trilha do espaço
    pessoal e, na Fase 4, apagaria a de todos os membros (F1-T01 mínimo, F3-T07 e F4-T01).
-3. **Rate limit das escritas financeiras:** limite por conta/IP, janela, resposta 429 e bloqueio (F1-T01, R6).
+3. ✅ **Decidido em `DECISOES-DONO.md` (DD-02).** **Rate limit das escritas financeiras:** limite por conta/IP, janela, resposta 429 e bloqueio (F1-T01, R6).
 4. **TLS entre API e PostgreSQL e criptografia do backup em repouso:** custo/gestão de certificado e de chave (R15/R3
    e `DEPLOY-VM-SECURITY`).
 5. **CSP da SPA:** a política citada no guia de Nginx **não está versionada** e não conta como mitigação ativa até
@@ -227,7 +227,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 6. **IA (F4-T02) e Open Finance (F4-T05):** fornecedor, base legal/consentimento, payload permitido e RIPD.
 7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → backend com `organiza_ai_app` →
    V006 → V007 (e V008), com smoke test e backup validado (`docs/DEPLOY-VM-POSTGRESQL.md`).
-8. **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
+8. ✅ **Decidido em `DECISOES-DONO.md` (DD-01): mantida a chave única por espaço.** **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
    mesma chave em operações diferentes (exigiria mudar a PK e a RN).
 
 ## 7. Web (`frontend/src/app/financas/` e shell)
