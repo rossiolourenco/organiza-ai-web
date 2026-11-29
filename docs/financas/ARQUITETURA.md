@@ -36,12 +36,12 @@ financas/
 ├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls)
 ├── dto/                # records de request/response (nunca entidades na borda)
 ├── controller/         # /api/financas/** — valida (jakarta.validation), resolve o espaço, chama o service
-└── config/             # ContextoEspacoRls, EspacoAtual, FeatureFlagFinancas, IdempotenciaFilter
+└── config/             # ContextoEspacoRls, EspacoAtual, FeatureFlagFinancas, IdempotenciaFilter, ErrosFinancasApi
 ```
 
 ### Regras de dependência
 1. `financas.dominio` não importa Spring, JPA nem nada de fora de `java.*` e do próprio `dominio`.
-2. `financas` pode usar do núcleo: `Usuario`, `UsuarioAtual`, `AuditoriaService` (eventos de segurança), `RequisicaoInfo`. O núcleo **nunca** importa `financas` (teste de arquitetura com ArchUnit ou verificação simples de imports na F0-T03 — dependência nova exige aprovação).
+2. `financas` pode usar do núcleo: `Usuario`, `UsuarioAtual`, `AuditoriaService` (eventos de segurança), `RequisicaoInfo` e o helper de erro `ProblemasApi`. O núcleo **nunca** importa `financas` (teste de arquitetura com ArchUnit ou verificação simples de imports na F0-T03 — dependência nova exige aprovação).
 3. Controllers chamam services; services chamam repositórios e o domínio. Entidades JPA nunca saem pela API.
 
 ### Escrita financeira (fluxo)
@@ -54,7 +54,7 @@ POST /api/financas/... (Bearer, Idempotency-Key)
       → idempotência (chaves_idempotencia) → regras do domínio
       → lock quando necessário (fatura/cartão FOR UPDATE; @Version em lançamento)
       → repositórios → AuditoriaFinanceiraService.registrar(antes, depois)
-  → DTO de resposta | ErroDominio → ErrosApi → Problem Details (ADR-0007)
+  → DTO de resposta | ErroDominio → ErrosFinancasApi → ProblemasApi → Problem Details (ADR-0007)
 ```
 
 ### Jobs agendados (Fase 2)
@@ -101,6 +101,6 @@ Reaproveita o `AutorizacaoFilter`, CORS e headers existentes. Acrescenta: featur
 
 ## 7. Testes
 - Domínio: JUnit 5 puro (+ testes baseados em propriedades).
-- Serviços/API: Spring Boot Test (`MockMvc`) no H2 para o fluxo; **isolamento, RLS, idempotência e concorrência com Testcontainers/PostgreSQL 17**.
+- Serviços/API: Spring Boot Test (`@SpringBootTest` + `HttpClient`) no H2 para o fluxo; **isolamento, RLS, idempotência e concorrência com Testcontainers/PostgreSQL 17**.
 - Web: Karma/Jasmine (padrão atual). Mobile: Jest + Testing Library (padrão atual).
 - Contrato: testes garantindo `message`, `code`, `valorCentavos`, `moeda` nas respostas.

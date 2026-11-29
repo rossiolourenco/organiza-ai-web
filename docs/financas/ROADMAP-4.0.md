@@ -2,24 +2,26 @@
 
 Status: ⬜ a fazer · 🟨 em andamento · ✅ pronto · ⏸️ bloqueado
 Colunas **API / Web / Mobile**: onde a tarefa tem trabalho (● sim · — não). Uma tarefa com trabalho em mais de um repositório é feita em **sub-tarefas por repositório** (ex.: `F1-T03-api`, `F1-T03-web`, `F1-T03-mobile`), sempre nessa ordem: API primeiro, depois os clientes.
-Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>`), branch `feature/<ID>-<nome>` e estado em `docs/PROGRESS.md` de cada repositório.
+Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>`), branch `feature/<ID>-<parte>` e estado em `docs/PROGRESS.md` de cada repositório.
 
-**Pré-requisito:** Organiza Aí **3.3.1 publicado** (web, API e lojas) antes de iniciar a Fase 0.
+**Pré-requisito:** Organiza Aí **3.3.1 publicado** (web, API e lojas) antes do **primeiro deploy da 4.0**. O 3.3.1 sai da branch `release/3.3.1`, que não recebe as mudanças da Fase 0; a `main` pode avançar para a 4.0.
 
 ## Fase 0 — Adequação e fundação
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
 | F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
-| F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido) + testes de contrato para web e mobile atuais (ADR-0007) | ● | — | — | ⬜ |
+| F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
-| F0-T07 | Base financeira: `Dinheiro`, arredondamento, `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
+| F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
 
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
+>
+> **F0-T02:** concluída em 2026-11-28 — 98 testes H2 + 8 PostgreSQL; BUG-01, ressalvas da revisão e bypass do `AutorizacaoFilter` resolvidos. **Pendências de entrega:** hotfix de segurança no 3.3.1 antes da publicação; CA-compat manual; deploy da API após o 3.3.1.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
