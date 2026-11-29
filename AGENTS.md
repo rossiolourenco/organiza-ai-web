@@ -41,7 +41,7 @@ O app mobile (`../organiza-ai`) consome a mesma API.
 ## Regras essenciais (detalhes em `dev-standards/AI-GUIDELINES.md`)
 
 1. Ler `docs/PROGRESS.md` no início da sessão; atualizar ao fim de cada tarefa (`/wrap-up`).
-2. Tarefa nova: spec aprovada (`/spec <ID>`) → **plano aprovado sempre** → implementação em passos (`/feature <ID>-<parte>`).
+2. Tarefa nova: spec aprovada (`/spec <ID>`) → plano (**aprovação obrigatória só em tarefa de risco** — ver seção abaixo) → implementação em passos (`/feature <ID>-<parte>`).
 3. Preservar funcionalidades, contratos de API, RBAC e compatibilidade com o Mobile. **Tarefas não pode regredir.**
 4. Mudanças de schema, arquitetura ou dependência exigem plano/ADR e autorização. Migrations são aditivas e **nunca aplicadas pelo agente**.
 5. Não fazer deploy, commit ou push. Não alterar banco de produção, firewall ou SSH. Nunca ler `.env` ou segredos.
@@ -50,6 +50,20 @@ O app mobile (`../organiza-ai`) consome a mesma API.
 8. Pronto = gate executado com saída mostrada + `docs/financas/DEFINITION-OF-DONE.md` + lista do que ficou pendente.
 9. Carregar a skill `ds-*` do tema **e** a `organiza-*` correspondente (`ds-code-java`+`organiza-financas-backend`, `ds-financial`+`organiza-financas-dominio`, `ds-frontend`/`ds-code-nodejs`+`organiza-financas-web`, `ds-database`, `ds-security`, `ds-privacy`, `ds-testing`).
 10. DTOs na borda, `jakarta.validation`, erros sem detalhe interno. Não reintroduzir IP/servidor no login.
+
+## Quando o plano precisa da sua aprovação
+
+**Tarefa de risco → apresentar o plano e ESPERAR aprovação.** É de risco se tocar qualquer um destes itens:
+- dinheiro ou cálculo financeiro (`Dinheiro`, saldos, faturas, parcelas, arredondamento, `financas.dominio`);
+- banco de dados (migration, entidade, coluna, índice, RLS, `espaco_id`);
+- segurança (autenticação, sessão, autorização/RBAC, isolamento, dados pessoais, exclusão de conta, LGPD);
+- contrato de API (rota nova ou alterada, DTO, formato de erro, header como `Idempotency-Key`);
+- código existente do módulo Tarefas ou do Admin (risco de regressão);
+- dependência nova, configuração do agente, gate ou CI (`opencode.jsonc`, `AGENTS.md`, `scripts/`, `.github/`).
+
+**Demais tarefas → mostrar um resumo curto do plano e implementar direto**, sem esperar: telas e componentes
+que só consomem contratos já aprovados, textos, estilos, testes, documentação e refatoração local sem mudança
+de comportamento. **Na dúvida, trate como risco.** O gate, os testes e o `/review` continuam obrigatórios em todas.
 
 ## Convenções
 
@@ -64,7 +78,7 @@ O app mobile (`../organiza-ai`) consome a mesma API.
 | Regra do projeto | Sobrepõe | Referência |
 |---|---|---|
 | Lançamento pago editável com auditoria | `02-database/financial-domain.md` §4 | ADR-0008 |
-| Plano aprovado antes de toda tarefa | `AI-GUIDELINES.md` §4 | mais rígido |
+| Plano com aprovação obrigatória só em tarefa de risco (lista neste arquivo); demais tarefas seguem com resumo do plano, mesmo acima de ~3 arquivos | `AI-GUIDELINES.md` §4 (plano antes acima de ~3 arquivos) | decisão do dono do produto, 2026-11-28 |
 | Nomes em português | exemplos em inglês do framework | ADR-0004 |
 | Migrations manuais (sem Flyway) | `02-database/general-principles.md` (execução automatizada) | `database/migrations/README.md`; reavaliar em ADR |
 | Specs nomeadas pelo ID do roadmap, com sub-tarefas por repositório | `00-bootstrap/prd-template.md` (`NNN`) | `docs/financas/METODOLOGIA.md` |

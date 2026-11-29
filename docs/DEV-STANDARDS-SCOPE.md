@@ -79,7 +79,7 @@ Comandos (`.opencode/commands/`): `/spec`, `/feature`, `/bugfix`, `/review`, `/r
 ## 4. Exceções deste projeto ao framework
 
 Registradas em `AGENTS.md` (tabela "Exceções deste projeto") e nos ADRs: edição de lançamento pago
-com auditoria (ADR-0008), plano aprovado antes de toda tarefa, nomes em português (ADR-0004),
+com auditoria (ADR-0008), plano com aprovação obrigatória só em tarefa de risco, nomes em português (ADR-0004),
 migrations manuais e specs nomeadas pelo ID do roadmap.
 
 ## 5. Dívidas conhecidas (não corrigidas nesta intervenção)
