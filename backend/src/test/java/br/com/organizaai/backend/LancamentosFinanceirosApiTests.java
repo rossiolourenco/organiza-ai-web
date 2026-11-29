@@ -129,10 +129,6 @@ class LancamentosFinanceirosApiTests {
         return call("POST", "/financas/lancamentos", dados, conta.token, UUID.randomUUID().toString());
     }
 
-    Map<String, Object> lancamentoValido(Conta conta, long contaId, long categoriaId) {
-        return dadosLancamento(contaId, categoriaId);
-    }
-
     long espacoDe(long usuarioId) {
         return jdbc.queryForObject("select id from espacos where dono_usuario_id = ?", Long.class, usuarioId);
     }

@@ -194,14 +194,6 @@ class LancamentosBaseTests {
 
     // ---------------------------------------------------------------- apoio
 
-    static int ocorrencias(String texto, String trecho) {
-        int total = 0;
-        for (int posicao = texto.indexOf(trecho); posicao >= 0; posicao = texto.indexOf(trecho, posicao + 1)) {
-            total++;
-        }
-        return total;
-    }
-
     /** Trecho de cada {@code CREATE POLICY}, sem os comandos seguintes. */
     static Map<String, String> politicas(String ddl) {
         Map<String, String> politicas = new HashMap<>();
