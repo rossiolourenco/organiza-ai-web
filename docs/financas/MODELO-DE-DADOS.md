@@ -6,6 +6,7 @@ Convenções (padrão do Organiza Aí + ADRs do módulo):
 - Dinheiro: `valor_centavos BIGINT NOT NULL CHECK (valor_centavos >= 0)` + `moeda CHAR(3) NOT NULL DEFAULT 'BRL'` (ADR-0003).
 - Datas de negócio (`data`, `pago_em`, vencimentos): `DATE`, sem fuso. Instantes (`criado_em`, `atualizado_em`): `TIMESTAMPTZ`.
 - Toda tabela financeira: `espaco_id BIGINT NOT NULL REFERENCES espacos(id)` + índice começando por `espaco_id` + política RLS (ADR-0005, ADR-0006).
+- RLS vigente desde a `V007__financas_rls.sql`: contexto de sessão `app.usuario_id` (usuário autenticado) e `app.espaco_id` (espaço ativo), definidos por `ContextoEspacoRls` na transação; `espacos` (raiz, sem `espaco_id`) usa política de bootstrap por `dono_usuario_id` e `espaco_membros` lê por `espaco_id` **ou** `usuario_id`. `FORCE ROW LEVEL SECURITY` nas duas: a aplicação conecta com role não-dono e sem `BYPASSRLS` (`docs/DEPLOY-VM-POSTGRESQL.md`). Aplicação: H2 é no-op (não tem RLS).
 - `arquivado_em` = arquivamento visível ao usuário (não é exclusão).
 - Migrations: `database/migrations/V006__financas_base.sql` em diante.
 

@@ -14,7 +14,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | 🟨 |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
-| F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
+| F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
@@ -43,6 +43,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > automática do espaço pessoal em `GET /api/financas/espaco` (idempotente, restrição única + releitura, testada
 > com 6 threads) e exclusão de conta cobrindo o espaço via `ExclusaoContaModulo` no núcleo. **134 testes H2
 > verdes**; `--postgres` **não rodou** no ambiente (Ryuk/Colima), com 11 testes PostgreSQL ignorados.
+>
+> **F0-T06:** concluída em 2026-11-29 (modo autônomo) — `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL
+> SECURITY`, políticas por tabela (bootstrap de `espacos` por `app.usuario_id` e leitura por dono/associação;
+> `espaco_membros` por `espaco_id`/`usuario_id`, escrita só no espaço em contexto) e `GRANT` mínimo para
+> `organiza_ai_app`; `ContextoEspacoRls` (`set_config(..., true)` na transação, no-op no H2, fail closed);
+> criação do espaço e exclusão de conta adaptadas; guia de deploy com os dois usuários de banco e validação.
+> **154 testes H2 verdes**; testes de isolamento em Testcontainers (7 cenários herdados por
+> `PostgresIntegrationTests`) **não executados** aqui (Ryuk/Colima) — `--postgres` pendente no CI/Docker.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

@@ -1,10 +1,12 @@
 package br.com.organizaai.backend.financas.service;
 
+import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
 import java.util.Locale;
@@ -16,8 +18,12 @@ import java.util.concurrent.locks.LockSupport;
  *
  * <p>Idempotente e seguro sob concorrência: a autoridade é a restrição única
  * {@code uk_espacos_dono_usuario}. A requisição que perde a corrida recebe
- * {@link DataIntegrityViolationException} de {@link CriacaoEspacoPessoal} e relê o espaço da vencedora. Não é
- * {@code @Transactional} de propósito: a releitura não pode herdar a transação abortada.</p>
+ * {@link DataIntegrityViolationException} de {@link CriacaoEspacoPessoal} e relê o espaço da vencedora.</p>
+ *
+ * <p>{@link #garantirPessoal(Long)} roda em transação própria, somente leitura, para a leitura enxergar o
+ * contexto de RLS (F0-T06) — as variáveis de sessão valem por transação. A releitura após a corrida continua
+ * segura porque {@link CriacaoEspacoPessoal} grava em {@code REQUIRES_NEW}: o conflito aborta apenas aquela
+ * transação e o {@code SELECT} seguinte, em {@code READ COMMITTED}, enxerga o commit da vencedora.</p>
  *
  * <p>Só a violação da restrição única é tratada como corrida. Violação de outro tipo (FK de usuário inexistente,
  * CHECK, PK de {@code espaco_membros}) é relançada — não pode virar "espaço criado" em silêncio.</p>
@@ -40,10 +46,13 @@ public class EspacoPessoalService {
 
     private final EspacoRepository espacos;
     private final CriacaoEspacoPessoal criacao;
+    private final ContextoEspacoRls contextoRls;
 
-    public EspacoPessoalService(EspacoRepository espacos, CriacaoEspacoPessoal criacao) {
+    public EspacoPessoalService(EspacoRepository espacos, CriacaoEspacoPessoal criacao,
+                                ContextoEspacoRls contextoRls) {
         this.espacos = espacos;
         this.criacao = criacao;
+        this.contextoRls = contextoRls;
     }
 
     /**
@@ -53,10 +62,13 @@ public class EspacoPessoalService {
      *                                   conflito de criação (estado inconsistente) — ambos viram 500 genérico
      * @throws DataIntegrityViolationException violação de integridade que **não** é a corrida de criação
      */
+    @Transactional(readOnly = true)
     public Espaco garantirPessoal(Long usuarioId) {
         if (usuarioId == null) {
             throw new IllegalStateException("usuário obrigatório para resolver o espaço pessoal");
         }
+        // A política de bootstrap de `espacos` (dono_usuario_id = app.usuario_id) depende deste contexto.
+        contextoRls.definirUsuario(usuarioId);
         return espacos.findByDonoUsuarioId(usuarioId).orElseGet(() -> criarOuRecuperar(usuarioId));
     }
 

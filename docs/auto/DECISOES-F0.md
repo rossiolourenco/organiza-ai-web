@@ -376,3 +376,138 @@
   política de leitura de `espaco_membros` usa `usuario_id`; além disso `FORCE ROW LEVEL SECURITY`, usuário de
   banco não-dono (sem `BYPASSRLS`) e teste de isolamento conectando **como o usuário da aplicação** (não como
   owner) — hoje o `SET LOCAL app.espaco_id` sozinho é inócuo se a aplicação for dona das tabelas.
+  *(Implementado na F0-T06: ver D31–D38.)*
+
+## F0-T06-api (2026-11-29) — RLS: políticas, `ContextoEspacoRls` e usuário de banco
+
+### D31 — Escopo: V007 nova, V006 intocada
+- **Contexto:** a V006 foi publicada como arquivo (ainda não aplicada em produção) e a F0-T05 a deixou sem
+  política por decisão explícita (D21). A F0-T06 é a dona da RLS.
+- **Opções:** (a) editar a V006 para incluir as políticas; (b) migration `V007__financas_rls.sql` aditiva; (c)
+  colocar as políticas no `schema.sql`.
+- **Escolha:** (b). A V006 permanece como está; a V007 aplica `ENABLE`/`FORCE`, políticas e `GRANT`s.
+- **Motivo:** a V006 já pode ter sido aplicada em algum ambiente de ensaio e migration aplicada não é reescrita
+  (`database/migrations/README.md`); uma migration própria mantém o histórico e permite reverter só a RLS, se
+  necessário. (c) misturaria Tarefas e Finanças e quebraria o H2.
+
+### D32 — Política de `espacos`: bootstrap por usuário + associação, nunca só pelo contexto
+- **Contexto:** `espacos` é a raiz do isolamento e não tem `espaco_id`. A criação automática (D23) precisa
+  inserir e ler a própria linha **sem** espaço em contexto; a exclusão de conta precisa alcançar a linha já
+  pertencente a outro dono depois da transferência; e um `app.espaco_id` apontando para o espaço de outra pessoa
+  **não** pode revelar a linha.
+- **Opções:** (a) só `dono_usuario_id = app.usuario_id`; (b) dono **ou** `id = app.espaco_id`; (c) dono **ou**
+  `EXISTS` de vínculo do usuário em `espaco_membros`.
+- **Escolha:** (c) — `SELECT`/`UPDATE`/`DELETE` por `dono_usuario_id = app.usuario_id` **ou** existência de
+  vínculo do usuário; `INSERT` com `WITH CHECK (dono_usuario_id = app.usuario_id)` (bootstrap: ninguém cria
+  espaço em nome de outro — o `id` ainda não existe no `INSERT`).
+- **Motivo:** (a) não lê o espaço compartilhado do qual a pessoa é membro (Fase 4); (b) deixaria um contexto
+  apontando para o espaço de outra pessoa revelar nome/moeda/fuso dele — justamente o cenário que a revisão pediu
+  para provar. A subconsulta em `espaco_membros` não cria recursão porque a política dessa tabela só usa
+  `espaco_id`/`usuario_id` do contexto (D33).
+
+### D33 — Política de `espaco_membros`: leitura por espaço ou usuário, escrita só no espaço em contexto
+- **Contexto:** "meus espaços" (Fase 4) é resolvido por `usuario_id`; o fluxo de exclusão de conta precisa que o
+  titular liste os membros do espaço ativo (outros `DONO`/`LEITOR`); a Fase 4 também vai inserir vínculos de
+  outras pessoas no espaço compartilhado.
+- **Opções:** (a) tudo por `espaco_id`; (b) leitura por `espaco_id` **ou** `usuario_id` e escrita por
+  `espaco_id`; (c) leitura por `usuario_id` e escrita por `usuario_id`.
+- **Escolha:** (b). `SELECT`/`DELETE` por `espaco_id = app.espaco_id` **ou** `usuario_id = app.usuario_id`;
+  `INSERT`/`UPDATE` com `WITH CHECK (espaco_id = app.espaco_id)`.
+- **Motivo:** (a) esconderia os vínculos do usuário em espaços de terceiros e o fluxo de exclusão de conta não
+  os removeria, além de impedir o titular de ver os outros membros (a regra "único dono" deixaria de funcionar);
+  (c) impediria o titular de listar os membros do próprio espaço. A escrita restrita ao espaço em contexto
+  mantém a RLS como barreira de *tenant*; papel (`DONO`/`EDITOR`/`LEITOR`) é regra de aplicação. **Limite
+  consciente:** o `app.espaco_id` é definido pelo servidor depois de conferir a associação (`EspacoAtual`,
+  F1-T01); a RLS não revalida a associação em `espaco_membros` — ela protege contra filtro esquecido, não contra
+  contexto forjado por um servidor comprometido (mesmo modelo da ADR-0006). Por isso `espacos` (que não depende
+  do contexto para ler) é o que barra a leitura do espaço alheio.
+
+### D34 — `ContextoEspacoRls`: `set_config` parametrizado, no-op no H2, fail closed sem transação
+- **Contexto:** a ARQUITETURA pede `SET LOCAL app.espaco_id`. `SET LOCAL` não aceita parâmetro; concatenar o
+  valor seria injeção de SQL. Também não há como aplicar RLS no H2 e o H2 é o banco do gate `--backend`.
+- **Opções:** (a) `SET LOCAL` com literal concatenado; (b) `select set_config(nome, valor, true)` com bind;
+  (c) `set_config` via `JdbcTemplate` (outra conexão, fora da transação — errado).
+- **Escolha:** (b), com `DataSourceUtils.getConnection` (devolve a conexão da transação) e
+  `TransactionSynchronizationManager.isActualTransactionActive()` antes de qualquer coisa; se
+  `DataSourceUtils.isConnectionTransactional` disser que a conexão **não** é a da transação, falha fechado em vez de
+  aplicar o `SET` em outra conexão do pool. Detecção do banco por `DatabaseMetaData.getDatabaseProductName()`
+  cacheada; fora de PostgreSQL (H2) é no-op. `definirUsuario`/`definirEspaco` com id nulo ou sem transação lançam
+  `IllegalStateException` (fail closed).
+- **Motivo:** (a) é o único caminho para injeção e o valor nunca é literal; (c) aplicaria o `SET` numa conexão
+  arbitrária do pool. O fail closed garante que esquecer o `@Transactional` aparece no teste, não em produção
+  como leitura vazia silenciosa. Sem AOP/`spring-boot-starter-aop` (dependência nova proibida): os
+  `service`s chamam o componente explicitamente e o teste verifica a chamada.
+
+### D35 — Leitura do espaço pessoal em transação `readOnly`
+- **Contexto:** `garantirPessoal` fazia a leitura fora de transação (D24 dizia "não é `@Transactional` de
+  propósito"). Sem transação não há onde definir o contexto de RLS: em produção com role não-dono a leitura
+  voltaria vazia e criaria um segundo espaço (violando a unicidade) em vez de devolver o existente.
+- **Opções:** (a) manter sem transação e ler via `JdbcTemplate` com contexto; (b) `@Transactional(readOnly =
+  true)` em `garantirPessoal`, com o `REQUIRES_NEW` da criação como antes; (c) mover a leitura para um
+  componente novo.
+- **Escolha:** (b). O contexto é definido no início da transação de leitura; a criação continua em
+  `REQUIRES_NEW` (a transação que falha na unicidade é só a dela) e a releitura, em `READ COMMITTED`, enxerga o
+  commit da vencedora. Javadoc explicando por que a asserção antiga mudou.
+- **Motivo:** menor mudança possível e a mesma semântica de corrida provada pelos testes (6 threads e conflito
+  determinístico). (c) criaria classe/indireção sem ganho; (a) duplicaria acesso a dados fora do repositório.
+
+### D36 — Dois usuários de banco: `organiza_ai` (existente) como dono/migrador e `organiza_ai_app` como runtime
+- **Contexto:** hoje a aplicação conecta como `organiza_ai`, dona das tabelas; dono com `FORCE` fica sujeito às
+  políticas e sem `FORCE` as ignora. Criar dois roles novos e transferir a posse seria mais disruptivo.
+- **Opções:** (a) criar `organiza_ai_migracoes` e `organiza_ai_app` e transferir a posse de todas as tabelas;
+  (b) manter `organiza_ai` como dono/migrador e criar `organiza_ai_app` para a aplicação; (c) só documentar.
+- **Escolha:** (b), com o runbook em `docs/DEPLOY-VM-POSTGRESQL.md`: `CREATE ROLE organiza_ai_app LOGIN ...
+  NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`, `GRANT USAGE ON SCHEMA public`, DML em todas as tabelas
+  existentes, `USAGE, SELECT` nas sequences e `ALTER DEFAULT PRIVILEGES` para as futuras; `DB_USERNAME=organiza_ai_app`
+  no backend. Validação com `SELECT rolname, rolsuper, rolbypassrls ... FROM pg_roles`, `pg_tables.tableowner`,
+  `pg_class.relrowsecurity/relforcerowsecurity` e `pg_policies`. Senhas só como `<segredo>`.
+- **Motivo:** (a) exigiria `ALTER TABLE ... OWNER TO` em 16 tabelas no meio do deploy, com risco de janela sem
+  permissão; (b) é a menor mudança que separa os papéis e mantém o migrador atual, já dono dos objetos.
+  (c) não resolveria nada: a RLS continuaria inócua.
+- **Ordem de deploy (obrigatória):** roles/`GRANT`s → backend novo com `DB_USERNAME=organiza_ai_app` → V006 (se
+  ainda não aplicada) → **V007**. Aplicar a V007 com o backend antigo (dono, sem contexto) faria
+  `GET /api/financas/espaco` e a exclusão de conta falharem; a flag continua `false` até a Fase 1.
+
+### D37 — Testes: role de aplicação no Testcontainers, guarda estática no H2
+- **Contexto:** o teste existente conecta como o usuário do container, que é superusuário e ignora RLS. Sem
+  Docker neste ambiente, é preciso ter também evidência que rode no gate `--backend`.
+- **Opções:** (a) um único teste Testcontainers reutilizando `PostgresIntegrationTests`; (b) classe dedicada com
+  papel de aplicação criado no `initdb`; (c) só teste estático.
+- **Escolha:** (b) `PostgresRlsIsolationTests` (7 cenários: atributos do role, sem contexto, contexto próprio,
+  contexto alheio, bootstrap, `INSERT` de espaço alheio e de vínculo alheio) como classe-base abstrata herdada
+  por `PostgresIntegrationTests` — assim rodam no gate `--postgres`, que filtra por essa classe — + (c) `RlsMigrationTests` lendo a
+  V007 (5 testes) + `ContextoEspacoRlsTests` no H2 (4 testes) + verificação de chamada nos serviços. A V007
+  também entra no `initdb` de `PostgresIntegrationTests` (roda como superusuário, provando que a migration não
+  quebra o runbook).
+- **Motivo:** (a) misturaria dois data sources e a conexão do Spring é superusuária; (b) é o único jeito de
+  provar a RLS de verdade. (c) sozinho não prova comportamento. Limitação registrada: sem Docker o
+  `--postgres` não roda neste ambiente e os testes Testcontainers são ignorados.
+
+### D38 — Efeito no comportamento atual (H2 e produção)
+- **Contexto:** a tarefa mexe em isolamento e no usuário de banco; é preciso deixar explícito o que muda.
+- **Escolha:** **H2:** nada muda funcionalmente — `ContextoEspacoRls` é no-op e a V007 não é aplicada (o H2 não
+  tem RLS); as rotas e corpos são os mesmos. **Produção:** nenhuma rota, contrato ou status muda; o que muda é
+  que a API passa a conectar com `organiza_ai_app` (não dono, sem `BYPASSRLS`) e as duas tabelas financeiras
+  passam a ser filtradas por políticas, mas **só** depois de a V007 ser aplicada junto do backend novo.
+  Tarefas/Admin não têm RLS: nenhum comportamento delas muda, apenas os `GRANT`s do novo role.
+- **Motivo:** cumprir o "nenhum contrato alterado" e não deixar dúvida sobre a janela de deploy; qualquer leitura
+  de `espacos`/`espaco_membros` fora do contexto passa a devolver vazio em produção (fail closed), o que é o
+  objetivo — e é por isso que os únicos fluxos existentes foram adaptados.
+
+## Pendências registradas para o release (F0-T06)
+
+- **`--postgres` não validado no ambiente:** o Ryuk/Colima continua impedindo o Testcontainers; os testes de RLS
+  (`PostgresRlsIsolationTests`, 7) e os de `PostgresIntegrationTests` (agora com a V007 no `initdb`) **não foram
+  executados aqui**. É a única evidência de que as políticas e o `FORCE` funcionam em PostgreSQL 17 — rodar no
+  CI/na máquina com Docker antes do PR da fase.
+- **Janela de deploy:** a V007 exige o backend com `ContextoEspacoRls` e `DB_USERNAME=organiza_ai_app` no ar. Sem
+  isso, `FORCE` + dono/sem contexto quebra `GET /api/financas/espaco` e a exclusão de conta (FK). Ordem no
+  `docs/DEPLOY-VM-POSTGRESQL.md`; smoke test obrigatório antes de encerrar a janela.
+- **`espacos`/`espaco_membros` sem política por papel:** a RLS é de *tenant*, não de RBAC. `EDITOR`/`LEITOR`
+  (Fase 4) precisam de regra no serviço e, se necessário, política própria na tabela do recurso.
+- **Tabelas financeiras da Fase 1:** cada uma precisa de `espaco_id`, índice, política por `app.espaco_id`,
+  `ENABLE`/`FORCE` e `GRANT` na própria migration; `auditoria_financeira` só `INSERT`/`SELECT` (F0-T07).
+- **Append-only por privilégio:** hoje o `GRANT` é DML uniforme nas tabelas; quando `auditoria_financeira` nascer,
+  separar os privilégios (sem `UPDATE`/`DELETE`) e considerar `ALTER DEFAULT PRIVILEGES` por tabela.
+- **`ALTER DEFAULT PRIVILEGES`:** o runbook cobre as tabelas futuras do owner/migrador; se a Fase 1 criar tabelas
+  com outro owner, repetir o passo.

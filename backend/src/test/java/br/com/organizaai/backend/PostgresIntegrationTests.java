@@ -27,17 +27,22 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção).
+ * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
+ * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql` e as migrations V002–V006, exatamente
- * como o runbook de produção. O Hibernate sobe com `ddl-auto=validate`, portanto qualquer
- * divergência entre entidade e schema real quebra o teste. H2 continua sendo usado nos testes
- * rápidos; este teste é a validação de paridade exigida para o release.</p>
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V007 e o script de papéis de teste
+ * (para a V007 conceder os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
+ * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
+ * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
+ * release.</p>
+ *
+ * <p>A conexão do Spring é o superusuário do container (a RLS não filtra), então os fluxos de API seguem
+ * exercitados; o isolamento de verdade é provado pelos testes herdados, que conectam como `organiza_ai_app`.</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("postgres-it")
 @Testcontainers(disabledWithoutDocker = true)
-class PostgresIntegrationTests {
+class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
     private static final Path DATABASE = scriptDir();
 
@@ -48,6 +53,8 @@ class PostgresIntegrationTests {
         .withDatabaseName("organizaai")
         .withUsername("organizaai")
         .withPassword("organizaai")
+        // A ordem dos nomes define a ordem de execução no initdb: papéis antes das migrations.
+        .withCopyFileToContainer(papeis(), "/docker-entrypoint-initdb.d/00-papeis.sql")
         .withCopyFileToContainer(script("schema.sql"), "/docker-entrypoint-initdb.d/01-schema.sql")
         .withCopyFileToContainer(script("migrations/V002__mobile_produtividade.sql"),
             "/docker-entrypoint-initdb.d/02-v002.sql")
@@ -58,10 +65,17 @@ class PostgresIntegrationTests {
         .withCopyFileToContainer(script("migrations/V005__planejamento_foco.sql"),
             "/docker-entrypoint-initdb.d/05-v005.sql")
         .withCopyFileToContainer(script("migrations/V006__financas_base.sql"),
-            "/docker-entrypoint-initdb.d/06-v006.sql");
+            "/docker-entrypoint-initdb.d/06-v006.sql")
+        .withCopyFileToContainer(script("migrations/V007__financas_rls.sql"),
+            "/docker-entrypoint-initdb.d/07-v007.sql");
 
     @Value("${local.server.port}")
     int port;
+
+    @Override
+    String urlJdbc() {
+        return POSTGRES.getJdbcUrl();
+    }
 
     final HttpClient client = HttpClient.newHttpClient();
     final JsonMapper json = JsonMapper.builder().build();
@@ -506,6 +520,15 @@ class PostgresIntegrationTests {
 
     private static MountableFile script(String relative) {
         return MountableFile.forHostPath(DATABASE.resolve(relative).toAbsolutePath());
+    }
+
+    /** Script de papéis de teste (cria `organiza_ai_app` antes da V007). Só existe no container do teste. */
+    private static MountableFile papeis() {
+        Path relativo = Path.of("src", "test", "resources", "rls", "00-papeis-teste.sql");
+        if (Files.isRegularFile(relativo)) {
+            return MountableFile.forHostPath(relativo.toAbsolutePath());
+        }
+        return MountableFile.forHostPath(Path.of("backend").resolve(relativo).toAbsolutePath());
     }
 
     /** Resolve ../database tanto rodando de `backend/` quanto da raiz do repositório. */

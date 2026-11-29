@@ -65,6 +65,10 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 - Migrations SQL numeradas no padrão existente (`database/migrations/V006__...`), aditivas, com `IF NOT EXISTS`, aplicadas manualmente conforme `database/migrations/README.md`, `ddl-auto=validate`. Destrutivas: expand/contract com aprovação.
 - IDs `BIGSERIAL` (padrão do projeto). Dinheiro `BIGINT` em centavos + `CHAR(3)` (ADR-0003). Datas de negócio `DATE`; instantes `TIMESTAMPTZ`.
 - RLS em todas as tabelas financeiras (ADR-0006); políticas criadas na mesma migration da tabela.
+- `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (políticas de bootstrap por
+  `app.usuario_id`, leitura de `espacos` por dono/associação e dados por `app.espaco_id`,
+  `FORCE ROW LEVEL SECURITY`); o contexto é aplicado por `ContextoEspacoRls` na transação corrente e é no-op no
+  H2. A aplicação usa role não-dono e sem `BYPASSRLS` (`docs/DEPLOY-VM-POSTGRESQL.md`).
 - Detalhes em `MODELO-DE-DADOS.md`.
 
 ## 4. Web — `frontend/src/app/financas/`

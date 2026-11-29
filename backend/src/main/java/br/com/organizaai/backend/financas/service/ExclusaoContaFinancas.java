@@ -1,6 +1,7 @@
 package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.config.ExclusaoContaModulo;
+import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
@@ -16,23 +17,32 @@ import java.util.List;
  * <p>Espaço cujo dono é o titular e que não tem outro {@code DONO} é apagado com os vínculos. Espaço com outro
  * {@code DONO} (Fase 4) passa a posse para o {@code DONO} mais antigo e o titular sai. Em todos os espaços o
  * vínculo do titular é removido. Roda na transação da {@code ContaService}.</p>
+ *
+ * <p>Com a RLS (F0-T06), o contexto é definido em duas etapas: o usuário do titular antes de listar os próprios
+ * espaços e o espaço de cada iteração antes de ler/transferir/apagar — o espaço em contexto é o que permite
+ * alcançar a linha de {@code espacos} e os vínculos de um espaço que já não será do titular.</p>
  */
 @Service
 public class ExclusaoContaFinancas implements ExclusaoContaModulo {
 
     private final EspacoRepository espacos;
     private final MembroEspacoRepository membros;
+    private final ContextoEspacoRls contextoRls;
 
-    public ExclusaoContaFinancas(EspacoRepository espacos, MembroEspacoRepository membros) {
+    public ExclusaoContaFinancas(EspacoRepository espacos, MembroEspacoRepository membros,
+                                 ContextoEspacoRls contextoRls) {
         this.espacos = espacos;
         this.membros = membros;
+        this.contextoRls = contextoRls;
     }
 
     @Override
     @Transactional
     public void excluirDadosDoUsuario(Long usuarioId) {
+        contextoRls.definirUsuario(usuarioId);
         List<Espaco> proprios = espacos.findAllByDonoUsuarioId(usuarioId);
         for (Espaco espaco : proprios) {
+            contextoRls.definirEspaco(espaco.getId());
             List<Long> outrosDonos = membros.buscarOutrosComPapel(espaco.getId(), PapelEspaco.DONO, usuarioId);
             if (outrosDonos.isEmpty()) {
                 membros.removerVinculosDoEspaco(espaco.getId());

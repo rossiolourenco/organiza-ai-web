@@ -11,10 +11,15 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 5. Executar **uma vez** `V005__planejamento_foco.sql` (3.3.1; se ainda não aplicada).
 6. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
    `ddl-auto=validate`; sem a V006 o backend não inicia).
-7. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
+7. Criar o usuário de banco da aplicação (`organiza_ai_app`, sem dono e sem `BYPASSRLS`) e conceder os
+   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. Subir o backend com `DB_USERNAME=organiza_ai_app`.
+8. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+   LEVEL SECURITY`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
+9. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
    as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-8. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-9. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência e console `/admin`.
+10. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+11. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco` (com a flag ligada no ensaio) e a exclusão de conta.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -126,6 +131,7 @@ coordenados; não há script destrutivo de rollback de V004.
   `DONO/EDITOR/LEITOR` e FKs `ON DELETE CASCADE`.
 - **Sem política RLS nesta migration.** A RLS, o `ContextoEspacoRls` e o usuário de banco sem `BYPASSRLS` são da
   F0-T06 (ADR-0006); as tabelas financeiras de negócio nascem na Fase 1, cada uma com sua política.
+  **(Atualização F0-T06: as políticas de `espacos`/`espaco_membros` chegaram na `V007__financas_rls.sql`.)**
 - Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. O `MigrationTests` aplica
   `schema.sql` + V002…V006 em H2 modo PostgreSQL e **exercita `espacos`/`espaco_membros`** (`UNIQUE`,
   `CHECK` de `papel` e `ON DELETE CASCADE`); a checagem explícita de existência de cada tabela é do
@@ -136,3 +142,31 @@ coordenados; não há script destrutivo de rollback de V004.
   iniciar (`ddl-auto=validate`). A branch `release/3.3.1` não contém essa mudança.
 - Consumida por `GET /api/financas/espaco` (cria no primeiro acesso) e por `DELETE /api/usuarios/conta`
   (remove os espaços em que o titular é o único dono e o retira dos demais).
+
+## V007 — RLS do espaço financeiro (4.0, F0-T06)
+
+- **Só PostgreSQL 17.** O H2 dos testes rápidos não implementa RLS nem `GRANT` de role: esta migration **não** é
+  aplicada no `MigrationTests` (o guarda de conteúdo é o `RlsMigrationTests`, que lê o arquivo) e os testes de
+  comportamento usam Testcontainers (`PostgresIntegrationTests`, que herda os cenários de
+  `PostgresRlsIsolationTests` e conecta como `organiza_ai_app`).
+- `ALTER TABLE espacos|espaco_membros ENABLE ROW LEVEL SECURITY` **e** `FORCE ROW LEVEL SECURITY` — o dono
+  também fica sujeito às políticas, por isso a aplicação usa um usuário não-dono (ADR-0006).
+- Contexto de sessão por transação (definido pelo `ContextoEspacoRls`, com `set_config(..., true)`):
+  `app.usuario_id` (usuário autenticado) e `app.espaco_id` (espaço ativo). Sem contexto, as políticas não casam
+  nenhuma linha (fail closed).
+- Políticas idempotentes (`DROP POLICY IF EXISTS` antes de `CREATE POLICY`), quatro por tabela:
+  - `espacos`: leitura/atualização/exclusão por `dono_usuario_id = app.usuario_id` **ou** existência de vínculo
+    do usuário no espaço (`EXISTS` em `espaco_membros`, Fase 4) — **não** por `app.espaco_id`, para um contexto
+    apontando para o espaço de outra pessoa não revelar a linha; inserção com `WITH CHECK` de
+    `dono_usuario_id = app.usuario_id` (bootstrap do próprio espaço).
+  - `espaco_membros`: leitura/exclusão por `espaco_id = app.espaco_id` **ou** `usuario_id = app.usuario_id`
+    ("meus espaços"); inserção/atualização com `WITH CHECK` de `espaco_id = app.espaco_id` (não dá para inserir
+    vínculo em espaço alheio). O contexto é definido pelo servidor depois de conferir a associação — a RLS é a
+    segunda camada de *tenant*, não substitui o `EspacoAtual`.
+- `GRANT SELECT, INSERT, UPDATE, DELETE` nas duas tabelas e `USAGE, SELECT` na `espacos_id_seq` ao role
+  `organiza_ai_app`, **se ele existir** (o role é criado pelo DBA no runbook
+  `docs/DEPLOY-VM-POSTGRESQL.md` §2). Sem DDL, `TRUNCATE`, `REFERENCES` ou `BYPASSRLS`.
+- **Aditiva e idempotente**; não altera coluna nem remove dado. Reverter a aplicação sem reverter a RLS exige o
+  backend com `ContextoEspacoRls` (as políticas ficam).
+- **Ordem:** depois do backend com `DB_USERNAME=organiza_ai_app` no ar — ver `docs/DEPLOY-VM-POSTGRESQL.md` §3.1.
+- No H2 dos testes nada muda: `ContextoEspacoRls` é no-op e as rotas/contratos são os mesmos da V006.

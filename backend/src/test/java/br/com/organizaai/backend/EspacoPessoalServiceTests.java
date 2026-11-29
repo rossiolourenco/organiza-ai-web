@@ -3,6 +3,7 @@ package br.com.organizaai.backend;
 import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.MembroEspaco;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
+import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
 import br.com.organizaai.backend.financas.repository.MembroEspacoRepository;
 import br.com.organizaai.backend.financas.service.CriacaoEspacoPessoal;
@@ -36,8 +37,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 
 /**
  * F0-T05 — idempotência e concorrência do espaço pessoal (RC-03, CA1–CA3), sem HTTP.
@@ -66,6 +69,9 @@ class EspacoPessoalServiceTests {
 
     @MockitoSpyBean
     CriacaoEspacoPessoal criacao;
+
+    @MockitoSpyBean
+    ContextoEspacoRls contextoRls;
 
     @Autowired
     PlatformTransactionManager transacoes;
@@ -180,6 +186,17 @@ class EspacoPessoalServiceTests {
     @DisplayName("RC-04 — usuário nulo é erro de programação, não consulta ampla")
     void usuarioNuloFalha() {
         assertThrows(IllegalStateException.class, () -> servico.garantirPessoal(null));
+    }
+
+    @Test
+    @DisplayName("RF-08/CA8 — o usuário e o espaço criado entram no contexto de RLS")
+    void defineContextoRls() {
+        Usuario dono = usuario();
+
+        Espaco espaco = servico.garantirPessoal(dono.getId());
+
+        verify(contextoRls, atLeastOnce()).definirUsuario(dono.getId());
+        verify(contextoRls, atLeastOnce()).definirEspaco(espaco.getId());
     }
 
     /**

@@ -1,5 +1,6 @@
 package br.com.organizaai.backend;
 
+import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -20,6 +22,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 
 /**
  * F0-T05 — exclusão de conta em espaço compartilhado (RC-06, CA9): o titular sai, a posse passa para o outro
@@ -42,6 +46,9 @@ class ExclusaoContaEspacoTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @MockitoSpyBean
+    ContextoEspacoRls contextoRls;
 
     record Resultado(int status, JsonNode body) {
     }
@@ -109,6 +116,10 @@ class ExclusaoContaEspacoTests {
             String.class, espacoId, leitor.id), "os demais membros continuam");
         assertEquals(0, jdbc.queryForObject("select count(*) from usuarios where id = ?",
             Integer.class, titular.id));
+
+        // RLS (F0-T06): o fluxo define o usuário e o espaço antes de ler/transferir/apagar.
+        verify(contextoRls, atLeastOnce()).definirUsuario(titular.id);
+        verify(contextoRls, atLeastOnce()).definirEspaco(espacoId);
 
         // O espaço transferido continua acessível para o novo dono.
         assertEquals(200, call("GET", "/financas/espaco", null, outroDono.token).status);

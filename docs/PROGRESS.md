@@ -9,7 +9,8 @@ _Última atualização: 2026-11-29_
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
   Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details), a
   F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura, a F0-T04-web o seletor de módulo e a casca
-  de Finanças no Angular e a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta).
+  de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta) e a
+  F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento).
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -38,6 +39,15 @@ _Última atualização: 2026-11-29_
   threads e com conflito real determinístico) e exclusão de conta cobrindo o espaço via interface
   `ExclusaoContaModulo` no núcleo, inclusive com a flag desligada; **144 testes H2 verdes** no gate `--backend`.
   `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados) — validação em PostgreSQL 17 **pendente**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T06** (API) — RLS (ADR-0006): `V007__financas_rls.sql` com
+  `ENABLE`/`FORCE ROW LEVEL SECURITY`, 4 políticas idempotentes por tabela (`espacos` por dono/associação —
+  bootstrap por `app.usuario_id`; `espaco_membros` por `espaco_id`/`usuario_id`) e `GRANT` mínimo ao role
+  `organiza_ai_app`; `ContextoEspacoRls` com `set_config(..., true)` na transação (no-op no H2, fail closed sem
+  transação); criação do espaço e exclusão de conta usam o contexto; testes de isolamento com Testcontainers
+  conectando **como o usuário da aplicação** (7 cenários herdados por `PostgresIntegrationTests`) e guarda
+  estática da V007; guia de deploy com os dois usuários de banco e validação. **154 testes H2 verdes**;
+  `--postgres` segue bloqueado pelo ambiente (18 testes ignorados: 11 + 7 de RLS) e é **pré-requisito do
+  release**.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -47,8 +57,10 @@ _Última atualização: 2026-11-29_
    `GET /api/modulos`, com a flag desligada escondendo o módulo. A tarefa só fecha quando essa parte estiver pronta.
    Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
 2. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
-   (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado.
-3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+   (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado. **Concluída em
+   2026-11-29** (ver acima); a validação em PostgreSQL real fica pendente de CI/Docker.
+3. F0-T07 — base financeira: `Dinheiro`, arredondamento, `auditoria_financeira`, `Idempotency-Key` e `@Version`.
+4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -87,6 +99,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T05: exclusão de conta remove espaços em que o titular é o único `DONO` e o retira dos demais; núcleo chama a interface `ExclusaoContaModulo` implementada por `financas` (núcleo não importa o módulo); FK de `dono_usuario_id` sem cascade | ADR-0005, spec F0-T05, DECISOES-F0 (D25) |
 | 2026-11-29 | F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) + `EspacoMapeamentoTests`, porque `columnDefinition` não protege o `ddl-auto=validate` contra `bpchar`/`int2` | spec F0-T05, DECISOES-F0 (D28) |
 | 2026-11-29 | F0-T05 (revisão): só `uk_espacos_dono_usuario` com evidência positiva (nome/texto da unicidade + 23505) é corrida — constraint desconhecida/FK/CHECK/PK relançam; releitura com 3 tentativas e 10 ms de pausa; teste determinístico do conflito; README registra PostgreSQL 17 como pendente e a V005 entra na ordem | spec F0-T05, DECISOES-F0 (D29/D30) |
+| 2026-11-29 | F0-T06: `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL SECURITY` e 4 políticas idempotentes por tabela; `espacos` lê por dono/associação (bootstrap por `app.usuario_id`, nunca só pelo contexto) e `espaco_membros` lê por `espaco_id`/`usuario_id` com escrita restrita ao espaço em contexto | ADR-0006, spec F0-T06, DECISOES-F0 (D31–D33) |
+| 2026-11-29 | F0-T06: `ContextoEspacoRls` usa `set_config(..., true)` na transação corrente (equivalente a `SET LOCAL`), é no-op no H2 e falha fechado sem transação/conexão transacional; criação do espaço e exclusão de conta definem usuário e espaço | ADR-0006, spec F0-T06, DECISOES-F0 (D34) |
+| 2026-11-29 | F0-T06: dois usuários de banco — `organiza_ai` (dono/migração) e `organiza_ai_app` (runtime, `NOSUPERUSER NOBYPASSRLS`, só DML + sequences); V007 só depois do backend novo com `DB_USERNAME=organiza_ai_app`, com validação por `pg_roles`/`pg_class`/`pg_policies` no guia de deploy | ADR-0006, spec F0-T06, DECISOES-F0 (D36) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -99,6 +114,8 @@ _Última atualização: 2026-11-29_
   deploy da 4.0).
 - Deploy da API com Problem Details (F0-T02) só depois do 3.3.1 publicado.
 - **Alto (latente):** RLS inócuo se a aplicação for owner das tabelas; `FORCE RLS`/role de migração antes da V006 (F0-T06).
+  **Resolvido na F0-T06** (`V007` + `FORCE` + `organiza_ai_app` sem `BYPASSRLS`); resta validar em PostgreSQL real
+  (CI/Docker) e executar a janela de deploy na ordem do guia.
 - **Médios pré-existentes:** enumeração no login, lockout remoto, cadastro sem rate limit/oráculo de e-mail; threat model F0-T09.
 - **Baixos:** IAE refletida, 500 loga stack trace, `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
 - F0-T02: validar o CA-compat no navegador/app (login + Tarefas); o dono confirma no `/wrap-up`.
@@ -145,6 +162,17 @@ _Última atualização: 2026-11-29_
   `current_setting('app.usuario_id', true)::bigint`, leitura de `espaco_membros` por `usuario_id`,
   `FORCE ROW LEVEL SECURITY`, usuário de banco **não-dono** (sem `BYPASSRLS`) e teste conectando **como o
   usuário da aplicação** — hoje o `SET LOCAL` sozinho é inócuo se a aplicação for dona das tabelas.
+  **Implementado na F0-T06** (`V007`, `ContextoEspacoRls`, `organiza_ai_app`, `PostgresRlsIsolationTests`).
+- **F0-T06 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
+  **18 testes** (11 de `PostgresIntegrationTests` + 7 de RLS herdados) e todos ficam ignorados. É a única evidência
+  de que as políticas e o `FORCE` funcionam em PostgreSQL 17; rodar no CI/na máquina com Docker antes do PR da
+  fase. `ddl-auto=validate` com a V007 também só é provado ali.
+- **F0-T06 — janela de deploy:** a V007 exige o backend com `ContextoEspacoRls` no ar e `DB_USERNAME=organiza_ai_app`;
+  aplicá-la antes quebra `GET /api/financas/espaco` e a exclusão de conta (ordem no
+  `docs/DEPLOY-VM-POSTGRESQL.md` §3.1). Smoke test obrigatório na janela.
+- **F0-T06 — contexto é do servidor:** a RLS é a segunda camada de *tenant*; a associação do usuário ao espaço
+  (`EspacoAtual`) entra na F1-T01 e é o que impede um `app.espaco_id` forjado. `espaco_membros` confia no
+  contexto para listar os membros do espaço ativo (necessário ao fluxo de exclusão de conta).
 - **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
   pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
 
@@ -213,6 +241,19 @@ _Última atualização: 2026-11-29_
   espaço de dono único, transfere a posse quando há outro `DONO` e remove o vínculo do titular dos demais.
 - F0-T05: `--postgres` segue bloqueado pelo Ryuk/Colima (11 testes ignorados). Antes da F0-T06, rodar o gate
   `--postgres` no CI para validar `ddl-auto=validate` contra a V006.
+- F0-T06 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T06-rls.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D31–D38). Arquivos: `database/migrations/V007__financas_rls.sql`;
+  `financas/config/ContextoEspacoRls`; `financas/service/{EspacoPessoalService,CriacaoEspacoPessoal,
+  ExclusaoContaFinancas}`; `docs/DEPLOY-VM-POSTGRESQL.md` (roles, grants, ordem, validação); comentário do
+  `DB_USERNAME` em `application.properties`; testes `ContextoEspacoRlsTests` (4), `RlsMigrationTests` (5),
+  `PostgresRlsIsolationTests` (base abstrata com 7 cenários herdados por `PostgresIntegrationTests`), verificação
+  de chamada do contexto em `EspacoPessoalServiceTests`/`ExclusaoContaEspacoTests` e `00-papeis-teste.sql` no
+  `initdb`. **154 testes H2 verdes**.
+- F0-T06: `set_config(nome, valor, true)` é o equivalente parametrizável de `SET LOCAL`; o componente só age em
+  PostgreSQL (H2 é no-op), exige transação e conexão transacional (fail closed) e a associação ao espaço é
+  responsabilidade do servidor (`EspacoAtual`, F1-T01) — a RLS é a segunda camada.
+- F0-T06: `--postgres` executou 18 testes e todos foram ignorados (Ryuk/Colima). Rodar no CI/na máquina com Docker
+  antes do PR da fase; é a única evidência das políticas e do `FORCE` em PostgreSQL 17.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.
