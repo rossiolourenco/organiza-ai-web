@@ -13,9 +13,10 @@
 - **Fora de escopo:** código de Tarefas/Admin (só o risco de regressão é considerado), operação da VM/Nginx/SSH,
   fornecedor de e-mail, app mobile ainda sem Finanças (a parte `F0-T09-mobile` revisa e assina a seção 8 no
   repositório `organiza-ai`), integrações futuras (IA, Open Finance) — tratadas como ameaças de fase futura.
-- **Evidência usada:** gate `--backend` **385 testes H2 verdes** em 2026-11-29 e gate `--frontend`
+- **Evidência usada:** gate `--backend` **388 testes H2 verdes** em 2026-11-29 (verificação final) e gate `--frontend`
   **234 testes Karma verdes**;
-  a suíte PostgreSQL (`PostgresIntegrationTests` + base RLS) **não roda neste ambiente** (Ryuk/Colima) —
+  a suíte PostgreSQL (`PostgresIntegrationTests` + base RLS, **36 testes**) **não roda neste ambiente**
+  (Ryuk/Colima) —
   os itens marcados **PG/CI** têm código e guarda estática, mas a prova em PostgreSQL 17 é pré-requisito do release.
 - **Como ler o status:** `Mitigado` = implementado e provado no gate local · `Mitigado (PG/CI)` = implementado,
   prova depende de PostgreSQL real/CI · `Parcial (fase)` = parte implementada, resto tem fase dona ·
