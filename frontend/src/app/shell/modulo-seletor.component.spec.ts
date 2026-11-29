@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { Router, provideRouter } from "@angular/router";
-import { computed, signal } from "@angular/core";
+import { WritableSignal, signal } from "@angular/core";
 import { of } from "rxjs";
 
 import { ModuloSeletorComponent } from "./modulo-seletor.component";
@@ -9,7 +9,7 @@ import { ModuloId, ModulosService } from "../services/modulos.service";
 describe("ModuloSeletorComponent", () => {
   let fixture: ComponentFixture<ModuloSeletorComponent>;
   let router: Router;
-  let habilitado = signal(false);
+  let habilitado: WritableSignal<boolean>;
   let ultimo: ModuloId = "tarefas";
   let escolhas: ModuloId[] = [];
 
@@ -29,7 +29,7 @@ describe("ModuloSeletorComponent", () => {
         {
           provide: ModulosService,
           useValue: {
-            financasHabilitado: computed(() => habilitado()),
+            financasHabilitado: habilitado.asReadonly(),
             carregar: () => of({ tarefas: true, financas: habilitado() }),
             ultimoModulo: () => ultimo,
             definirUltimoModulo: (modulo: ModuloId) => {
@@ -73,6 +73,38 @@ describe("ModuloSeletorComponent", () => {
     await montar(true);
 
     expect(botoes().map((botao) => botao.textContent?.trim())).toEqual(["Tarefas", "Finanças"]);
+  });
+
+  it("reage quando Finanças chega depois da montagem", async () => {
+    await montar(false);
+    const host = elemento();
+    expect(host.querySelector(".modulo-seletor")).toBeNull();
+    expect(getComputedStyle(host).display).toBe("none");
+
+    habilitado.set(true);
+    fixture.detectChanges();
+
+    expect(getComputedStyle(host).display).not.toBe("none");
+    expect(botoes().map((botao) => botao.textContent?.trim())).toEqual(["Tarefas", "Finanças"]);
+  });
+
+  it("mantém os botões acessíveis e sem texto transbordando na sidebar colapsada", async () => {
+    await montar(true);
+    (elemento().parentElement as HTMLElement).classList.add("collapsed");
+    fixture.detectChanges();
+
+    const botoesColapsados = botoes();
+    expect(botoesColapsados.length).toBe(2);
+    expect(botoesColapsados[0].getAttribute("aria-label")).toBe("Tarefas");
+    expect(botoesColapsados[0].getAttribute("title")).toBe("Tarefas");
+    expect(botoesColapsados[1].getAttribute("aria-label")).toBe("Finanças");
+    expect(botoesColapsados[1].getAttribute("title")).toBe("Finanças");
+
+    const rotulos = Array.from(elemento().querySelectorAll(".modulo-seletor .rotulo")) as HTMLElement[];
+    expect(rotulos.length).toBe(2);
+    expect(rotulos.every((rotulo) => getComputedStyle(rotulo).display === "none")).toBeTrue();
+    expect(getComputedStyle(botoesColapsados[0], "::after").content).toContain("T");
+    expect(getComputedStyle(botoesColapsados[1], "::after").content).toContain("F");
   });
 
   it("navega para Finanças e grava a preferência", async () => {

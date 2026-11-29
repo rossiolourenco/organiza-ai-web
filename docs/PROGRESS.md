@@ -26,7 +26,7 @@ _Última atualização: 2026-11-29_
 - Concluída em 2026-11-29 (modo autônomo): **F0-T04-web** — `ModulosService` lê `GET /api/modulos` uma vez por
   sessão (falha fechada e timeout de 5 s), seletor "Tarefas | Finanças" no topo da sidebar só com a flag ligada,
   rota lazy `/financas` dentro do `AppShellComponent` com casca honesta, `financasGuard` redirecionando para
-  `/home` com a flag desligada e preferência local do último módulo por aparelho; **69 testes frontend verdes**.
+  `/home` com a flag desligada e preferência local do último módulo por aparelho; **73 testes frontend verdes**.
   Rodada de correções da revisão: host do seletor sem espaço/deslocamento com a flag desligada, estado limpo no
   `ngOnDestroy` do shell, preferência gravada no "Voltar para Tarefas", item Finanças na navegação inferior
   (≤980 px) e subscrições canceladas no `ngOnDestroy`.
@@ -97,7 +97,7 @@ _Última atualização: 2026-11-29_
 - **F0-T04-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa do seletor, da casca de
   Finanças e da preferência local; a F0-T04 fica 🟨 até lá. Para exercitar o web localmente, ligar
   `MODULOS_FINANCAS_HABILITADO=true` no backend.
-- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 655,53 kB
+- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 656,43 kB
   contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
   quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
 - **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
@@ -136,9 +136,10 @@ _Última atualização: 2026-11-29_
   em `docs/auto/DECISOES-F0.md` (D10–D20). Arquivos: `services/modulos.service.ts`,
   `shell/modulo-seletor.component.{ts,html,css}` (novos), `financas/financas.guard.ts`,
   `financas/financas.routes.ts`, `financas/pages/financas-placeholder/*` (novos), `app.routes.ts` e
-  `shell/app-shell.component.{ts,html,css}` (alterados). Testes: `modulos.service.spec.ts` (9),
-  `modulo-seletor.component.spec.ts` (8), `financas.guard.spec.ts` (3), `financas.routes.spec.ts` (2),
-  `financas-placeholder.component.spec.ts` (2) + shell spec (8); gate `--frontend` com **69 testes verdes**.
+  `shell/app-shell.component.{ts,html,css}` (alterados). Testes: **30 novos nesta tarefa**; totais por arquivo:
+  `modulos.service.spec.ts` (10), `modulo-seletor.component.spec.ts` (10), `financas.guard.spec.ts` (3),
+  `financas.routes.spec.ts` (2), `financas-placeholder.component.spec.ts` (2) + shell spec (9); gate
+  `--frontend` com **73 testes verdes**.
 - F0-T04-web: `GET /api/modulos` é lido uma vez por sessão com `shareReplay` e falha fechada; `financasGuard`
   redireciona `/financas` para `/home` com a flag desligada (mesma leitura do seletor, sem requisição duplicada);
   a preferência `organiza-modulo-ativo` é local por aparelho. A parte `-mobile` continua pendente no `organiza-ai`.
@@ -146,7 +147,10 @@ _Última atualização: 2026-11-29_
   `AppShellComponent.ngOnDestroy` (logout, 401 e saída do shell) e nova sessão relê o endpoint; margem do seletor
   movida para o elemento renderizado com `:host(:empty) { display:none }` (sem deslocar Tarefas); "Voltar para
   Tarefas" grava a preferência; bottom nav ganha "Finanças" antes de Perfil só com a flag ligada; subscrições do
-  seletor canceladas no `ngOnDestroy`. 69 testes no gate `--frontend`.
+  seletor canceladas no `ngOnDestroy`. 2ª rodada: token de geração impede resposta em voo de repovoar o estado
+  depois de `limpar()`; stubs de teste passam a usar `signal` e cobrem a chegada tardia da flag; na sidebar
+  colapsada os rótulos completos são ocultados e os botões mantêm `aria-label`/`title`. 73 testes no gate
+  `--frontend`.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

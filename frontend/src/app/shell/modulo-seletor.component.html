@@ -1,12 +1,14 @@
 @if (modulos.financasHabilitado()) {
   <div class="modulo-seletor" role="group" aria-label="Módulo">
-    <button type="button" [class.active]="moduloAtivo === 'tarefas'"
+    <button type="button" aria-label="Tarefas" title="Tarefas"
+      [class.active]="moduloAtivo === 'tarefas'"
       [attr.aria-pressed]="moduloAtivo === 'tarefas'" (click)="selecionarModulo('tarefas')">
-      Tarefas
+      <span class="rotulo">Tarefas</span>
     </button>
-    <button type="button" [class.active]="moduloAtivo === 'financas'"
+    <button type="button" aria-label="Finanças" title="Finanças"
+      [class.active]="moduloAtivo === 'financas'"
       [attr.aria-pressed]="moduloAtivo === 'financas'" (click)="selecionarModulo('financas')">
-      Finanças
+      <span class="rotulo">Finanças</span>
     </button>
   </div>
 }

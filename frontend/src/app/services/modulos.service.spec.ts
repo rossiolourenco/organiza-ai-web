@@ -90,6 +90,25 @@ describe("ModulosService", () => {
     expect(service.carregado()).toBeTrue();
   }));
 
+  it("não deixa resposta em voo repovoar o estado depois de limpar()", fakeAsync(() => {
+    service.carregar().subscribe();
+    const emVoo = http.expectOne(url);
+
+    service.limpar();
+    expect(service.financasHabilitado()).toBeFalse();
+
+    emVoo.flush({ tarefas: true, financas: true });
+
+    expect(service.financasHabilitado()).toBeFalse();
+    expect(service.carregado()).toBeFalse();
+
+    const novaSessao = ler();
+    http.expectOne(url).flush({ tarefas: true, financas: false });
+
+    expect(novaSessao).toEqual([{ tarefas: true, financas: false }]);
+    expect(service.carregado()).toBeTrue();
+  }));
+
   it("relê GET /api/modulos depois de limpar o estado da sessão", () => {
     service.definirUltimoModulo("financas");
     const primeira = ler();

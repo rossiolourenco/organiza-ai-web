@@ -47,7 +47,21 @@
   grid-template-columns: 1fr;
 }
 
+/* Na sidebar colapsada o rótulo completo é escondido; a inicial fica visível e o nome acessível vem de
+   aria-label/title, evitando texto transbordando nos ~48 px úteis. */
+:host-context(.collapsed) .modulo-seletor .rotulo {
+  display: none;
+}
+
 :host-context(.collapsed) .modulo-seletor button {
   padding: 6px 2px;
-  font-size: 10.5px;
+  font-size: 11px;
+}
+
+:host-context(.collapsed) .modulo-seletor button:first-child::after {
+  content: "T";
+}
+
+:host-context(.collapsed) .modulo-seletor button:last-child::after {
+  content: "F";
 }

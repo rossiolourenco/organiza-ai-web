@@ -209,7 +209,10 @@ atual.
 | Falha (5xx/rede) → `financas=false` (falha fechada) | Web | Jasmine + `HttpTestingController` | RF-06, CA4, RC-02 |
 | Sem resposta em 5 s → `financas=false` (timeout, falha fechada) | Web | Jasmine + `fakeAsync`/`tick` | RF-06, CA11 |
 | Após `limpar()`, nova leitura de `GET /api/modulos` (segunda requisição) e preferência preservada | Web | Jasmine + `HttpTestingController` | RF-01/RF-07, CA10 |
+| Resposta em voo que chega depois de `limpar()` não repovoa o estado; a nova sessão relê | Web | Jasmine + `fakeAsync` | RF-01, CA10 |
 | Seletor visível com a flag ligada e oculto com a flag desligada | Web | componente | RF-02, CA1/CA2 |
+| Flag chega depois da montagem (`signal` false → true) e a bottom nav/seletor reagem | Web | componente | RF-02, CA1/CA12 |
+| Sidebar colapsada mantém os botões acessíveis (aria-label/title) e esconde o rótulo completo | Web | componente/DOM | RC-07 |
 | Com a flag desligada, o host do seletor não ocupa espaço (display none, margem 0, altura 0) | Web | componente/DOM | RF-02, CA8 |
 | "Voltar para Tarefas" na casca grava `tarefas` na preferência | Web | componente | RF-07, CA9 |
 | Navegação inferior com 5 itens com a flag desligada e com Finanças antes de Perfil com a flag ligada | Web | componente | RF-02, CA12 |
@@ -222,14 +225,15 @@ atual.
 | Seletor e regra da flag no app | Mobile | Jest / RN Testing Library (na F0-T04-mobile) | RF-09, CA-mobile |
 | Gate `--frontend` (tsc, build, testes) | repo | script | DoD |
 
-Execução final da parte web em 2026-11-29, já com a rodada de correções do `reviewer`:
-`bash scripts/verify-premium.sh --frontend` verde — **69 testes** Karma/Jasmine, 0 falhas (26 novos entre
+Execução final da parte web em 2026-11-29, já com as duas rodadas de correções do `reviewer`:
+`bash scripts/verify-premium.sh --frontend` verde — **73 testes** Karma/Jasmine, 0 falhas (30 novos entre
 serviço, seletor, guard, rota, casca e shell; o restante é a suíte existente), `tsc --noEmit` e `ng build` sem
-erro. A rodada acrescentou timeout de 5 s e `limpar()` no serviço, host sem espaço com a flag desligada, gravação
-da preferência no "Voltar", limpeza do estado no `ngOnDestroy` do shell e o item Finanças na navegação inferior.
-O build emite **WARNING** de budget do chunk inicial (655,53 kB contra o aviso de 650 kB; o erro só em 1 MB) — o
-gate passa e o aviso ficou registrado no `PROGRESS.md`. A parte `-mobile` **não** foi executada neste repositório
-(ver CA-mobile); a tarefa permanece 🟨 no roadmap até lá.
+erro. As rodadas acrescentaram timeout de 5 s e `limpar()` com token de geração no serviço, host sem espaço com a
+flag desligada, gravação da preferência no "Voltar", limpeza do estado no `ngOnDestroy` do shell, item Finanças na
+navegação inferior, stubs reativos com `signal` e rótulos acessíveis na sidebar colapsada. O build emite
+**WARNING** de budget do chunk inicial (656,43 kB contra o aviso de 650 kB; o erro só em 1 MB) — o gate passa e o
+aviso ficou registrado no `PROGRESS.md`. A parte `-mobile` **não** foi executada neste repositório (ver
+CA-mobile); a tarefa permanece 🟨 no roadmap até lá.
 
 ## 11. Questões em aberto
 

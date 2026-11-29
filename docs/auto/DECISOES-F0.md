@@ -177,7 +177,7 @@
   jogada fora na Fase 1. (a) viola "sem placeholder silencioso"/mock em produção; (c) deixaria o seletor apontando
   para uma rota inexistente.
 
-### Correções da revisão da F0-T04-web (2026-11-29)
+## Correções da revisão da F0-T04-web (2026-11-29)
 
 ### D17 — Limpeza do estado de módulos ao sair da área autenticada
 - **Contexto:** o `ModulosService` é `providedIn: "root"` e mantinha o estado em memória depois do logout; uma

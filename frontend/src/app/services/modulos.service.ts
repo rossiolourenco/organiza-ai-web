@@ -28,6 +28,7 @@ export class ModulosService {
   private readonly estado = signal<Modulos>({ tarefas: true, financas: false });
   private readonly carregadoInterno = signal(false);
   private requisicao?: Observable<Modulos>;
+  private geracao = 0;
 
   /** Último estado conhecido; o padrão é Tarefas ligado e Finanças desligado. */
   readonly modulos = this.estado.asReadonly();
@@ -45,11 +46,14 @@ export class ModulosService {
    */
   carregar(): Observable<Modulos> {
     if (!this.requisicao) {
+      const geracaoDaRequisicao = this.geracao;
       this.requisicao = this.http.get<Modulos>(this.apiUrl).pipe(
         map((resposta) => ({ tarefas: true, financas: resposta?.financas === true })),
         timeout(5_000),
         catchError(() => of<Modulos>({ tarefas: true, financas: false })),
         tap((modulos) => {
+          // Uma resposta que estava em voo quando a sessão foi limpa não pode repovoar o estado.
+          if (geracaoDaRequisicao !== this.geracao) return;
           this.estado.set(modulos);
           this.carregadoInterno.set(true);
         }),
@@ -66,6 +70,7 @@ export class ModulosService {
    * aparelho **não** é apagada, porque é uma escolha de dispositivo e não da sessão.
    */
   limpar(): void {
+    this.geracao += 1;
     this.requisicao = undefined;
     this.estado.set({ tarefas: true, financas: false });
     this.carregadoInterno.set(false);

@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from "@angular/core/testing";
+import { WritableSignal, signal } from "@angular/core";
 import { Router, provideRouter } from "@angular/router";
 import { of } from "rxjs";
 
@@ -12,10 +13,12 @@ describe("AppShellComponent", () => {
   let router: Router;
   let limparChamado: boolean;
   let limparModulos: boolean;
+  let financasHabilitado: WritableSignal<boolean>;
 
   async function montar(papel: "USER" | "ADMIN" | "SUPER_ADMIN" = "USER", financas = false): Promise<void> {
     limparChamado = false;
     limparModulos = false;
+    financasHabilitado = signal(financas);
     await TestBed.configureTestingModule({
       imports: [AppShellComponent],
       providers: [
@@ -33,8 +36,8 @@ describe("AppShellComponent", () => {
         {
           provide: ModulosService,
           useValue: {
-            financasHabilitado: () => financas,
-            carregar: () => of({ tarefas: true, financas }),
+            financasHabilitado: financasHabilitado.asReadonly(),
+            carregar: () => of({ tarefas: true, financas: financasHabilitado() }),
             ultimoModulo: () => "tarefas",
             definirUltimoModulo: () => undefined,
             limpar: () => {
@@ -95,6 +98,23 @@ describe("AppShellComponent", () => {
     ]);
     expect(itens.some((a) => a.getAttribute("href") === "/financas")).toBeTrue();
     expect(nav.classList.contains("com-financas")).toBeTrue();
+  });
+
+  it("reage quando Finanças chega depois da montagem", async () => {
+    await montar("USER", false);
+
+    const antes = elemento().querySelector(".user-bottom-nav") as HTMLElement;
+    expect(antes.querySelectorAll("a").length).toBe(5);
+    expect(antes.classList.contains("com-financas")).toBeFalse();
+
+    financasHabilitado.set(true);
+    fixture.detectChanges();
+
+    const depois = elemento().querySelector(".user-bottom-nav") as HTMLElement;
+    expect(Array.from(depois.querySelectorAll("a")).map((a) => a.textContent?.trim())).toEqual([
+      "Início", "Tarefas", "Planejar", "Foco", "Finanças", "Perfil",
+    ]);
+    expect(depois.classList.contains("com-financas")).toBeTrue();
   });
 
   it("limpa o estado de módulos ao sair da área autenticada", async () => {

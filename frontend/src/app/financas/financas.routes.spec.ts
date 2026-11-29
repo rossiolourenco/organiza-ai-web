@@ -32,7 +32,10 @@ describe("rotas de Finanças", () => {
         provideRouter(rotas()),
         {
           provide: ModulosService,
-          useValue: { carregar: () => of({ tarefas: true, financas: habilitado }) },
+          useValue: {
+            carregar: () => of({ tarefas: true, financas: habilitado }),
+            definirUltimoModulo: () => undefined,
+          },
         },
       ],
     });
