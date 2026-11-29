@@ -48,7 +48,8 @@ Navegador (Angular)                         App Expo (organiza-ai)
         organiza_ai (dono/migração) · organiza_ai_backup (BYPASSRLS, só SELECT) ──► pg_dump
 ```
 
-1. Web/app → HTTPS → Nginx → `127.0.0.1:8080` (API nunca exposta direto; PostgreSQL só em loopback).
+1. Web/app → HTTPS → Nginx → `127.0.0.1:8080` (a porta 8080 não responde externamente; PostgreSQL só em
+   loopback).
 2. `AutorizacaoFilter` autentica o Bearer, barra conta inativa e `usuarioId` divergente; aplica `no-store` e
    headers de segurança na resposta.
 3. `ModuloFinancasInterceptor` responde 404 com a flag desligada, **depois** da autenticação.
@@ -130,7 +131,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | REP2 | Uma ação importante pode ser negada? | Negar que consultou/exportou dados financeiros | Não há trilha de leitura (minimização); acesso a dados fica no log de aplicação, não em trilha de negócio | Aceito (**R4**) |
 | REP3 | Uma ação importante pode ser negada? | Negar a exclusão de conta (LGPD) | `DELETE /api/usuarios/conta` roda a remoção financeira na mesma transação e responde 204; espaço de dono único sai com vínculos/trilha | Parcial — `ContaApiTests`, `ExclusaoContaEspacoTests`, `EspacoFinanceiroFlagDesligadaTests`; prova de exclusão da trilha é decisão de retenção (**R2**) |
 | REP4 | Uma ação importante pode ser negada? | Negar autoria de ação administrativa | `auditoria_admin` do núcleo (fora do módulo) permanece inalterada | Fora de escopo (núcleo) |
-| REP5 | Uma ação importante pode ser negada? | Atribuir ação a outro IP (X-Forwarded-For forjado) | `RequisicaoInfo` usa o primeiro XFF, confiando no Nginx local; API escuta em loopback; IP é dado acessório da trilha | Aceito (**R5**) — revisar na F1-T01 |
+| REP5 | Uma ação importante pode ser negada? | Atribuir ação a outro IP (X-Forwarded-For forjado) | `RequisicaoInfo` usa o primeiro XFF; a API fica atrás do Nginx (8080 fechada externamente); IP é dado acessório da trilha | Aceito (**R5**) — revisar na F1-T01 |
 
 ### Information disclosure
 
@@ -186,7 +187,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | R2 | Retenção da `auditoria_financeira` (e da PII IP/UA) sem prazo definido | A trilha nasce na V008; o escritor entra na F1-T01 e a retenção é da F3-T07 (ADR-0008). Hoje a exclusão de conta apaga a trilha do espaço pessoal em cascata | F3-T07 |
 | R3 | Backup com `BYPASSRLS`, sem criptografia em repouso definida | É a única forma de dump completo sob `FORCE`; a role é dedicada, só de leitura e fora da aplicação. Criptografia/retenção do arquivo é decisão de operação | Janela de deploy da 4.0 / F3-T07 |
 | R4 | Sem auditoria de leitura, exportação e respostas 401/403 | Minimização de dados e custo; a trilha cobre escrita (ADR-0008) | F3-T07 (exportação/retenção) |
-| R5 | `X-Forwarded-For` forjável na trilha (primeiro valor) | A API só escuta em loopback, mas o Nginx acrescenta o IP do proxy ao header e o primeiro valor pode vir do cliente; IP é acessório e truncado | F1-T01 (quando a trilha gravar IP/UA) e hardening do Nginx (`real_ip`/`X-Real-IP`) |
+| R5 | `X-Forwarded-For` forjável na trilha (primeiro valor) | A API fica atrás do Nginx e a porta 8080 não responde externamente, mas o Nginx acrescenta o IP do proxy ao header e o primeiro valor pode vir do cliente; IP é acessório e truncado | F1-T01 (quando a trilha gravar IP/UA) e hardening do Nginx (`real_ip`/`X-Real-IP`) |
 | R6 | Sem rate limit nas rotas de escrita financeira | Não há escrita real até a F1-T01; o mecanismo de tentativas de login é a referência. Exige conta válida, transação curta e a PK de idempotência limita o efeito | F1-T01 (primeira escrita real) |
 | R7 | 405/415 revelam que a rota `/api/financas/**` existe com a flag desligada | O guard é `HandlerInterceptor` e só roda com handler mapeado; corrigir mexe no desenho do guard e foi adiado explicitamente | F1-T01 (primeira rota de negócio) |
 | R8 | O contexto de RLS é confiado ao servidor; papel (`DONO`/`EDITOR`/`LEITOR`) no espaço é regra de aplicação | A RLS protege *tenant*; um bug que abra contexto de espaço ao qual o usuário pertence não é revalidado por política dentro do espaço | F4-T01 (espaço compartilhado) |
