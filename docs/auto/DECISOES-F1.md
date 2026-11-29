@@ -730,11 +730,15 @@
   para a busca de filhas/`RESTRICT`. A V010 ainda não foi aplicada em nenhum ambiente.
 - **Opções:** (a) validar só no serviço; (b) FK composta + `UNIQUE (espaco_id, id)` + `CHECK` de auto-referência +
   índice; (c) trigger/`WITH CHECK` com subconsulta.
-- **Escolha:** (b), mantendo a FK simples do pai (a composta não é verificada com `categoria_pai_id` nulo —
-  `MATCH SIMPLE`). Nomes de constraint terminam em `_fkey` para a detecção por SQLState; o `CHECK` também é
-  espelhado no mapeamento (`@Check`) para o H2. O H2 continua sem a FK composta (o Hibernate não mapeia
-  associação só de coluna); o serviço e a guarda estática cobrem o caminho rápido e o PostgreSQL prova a
-  constraint no gate `--postgres`.
+- **Escolha:** (b). A FK composta é a camada que exige o mesmo espaço; a FK simples é mantida como defesa em
+  profundidade **redundante** à composta (a composta já exige o mesmo id e espaço, e não é verificada com
+  `categoria_pai_id` nulo — `MATCH SIMPLE`), pelo nome explícito do erro (`fk_categorias_financeiras_pai_fkey`)
+  e para o SQL manual continuar legível. Nomes de constraint terminam em `_fkey` para a detecção por SQLState; o
+  `CHECK` também é espelhado no mapeamento (`@Check`) para o H2. O índice de apoio é `(categoria_pai_id)` — o
+  trigger da FK simples filtra só o id do pai, então `(espaco_id, categoria_pai_id)` (que é prefixo da unicidade
+  de nome) não apoia esse `RESTRICT`. O H2 continua sem a FK composta (o Hibernate não mapeia associação só de
+  coluna); o serviço e a guarda estática cobrem o caminho rápido e o PostgreSQL prova a constraint no gate
+  `--postgres`.
 - **Motivo:** o banco vira a autoridade do isolamento também no caminho de SQL manual, sem trigger, sem
   subconsulta em política e sem mudar o contrato. O índice evita varredura global no `DELETE` de uma raiz.
 
@@ -758,14 +762,17 @@
   `GET /financas/espaco`); e a RC-04 passa a ser cumprida também para `null`, sem quebrar o cliente que reenvia o
   formulário completo.
 
-### D59 — Semeadura em lote e idempotente sob corrida
-- **Contexto:** 13 `saveAndFlush` (um por raiz) faziam 14 flushes na criação do espaço; a guarda por `count` é
-  vencível por um chamador futuro concorrente.
-- **Escolha:** todas as raízes/filhas usam `save` (o `IDENTITY` já devolve o id da raiz) e um único `flush` no
-  fim; a violação de unicidade de nome do catálogo é tratada como "já semeado" (no-op), enquanto FK/`CHECK`/outra
-  unicidade sobem. Teste unitário com repositório mockado cobre os quatro caminhos.
-- **Motivo:** menos idas ao banco, mesma atomicidade; uma semeadura concorrente não vira 500 nem duplica, e um
-  erro de verdade não é mascarado.
+### D59 — Semeadura com um único flush explícito e falha fechada
+- **Contexto:** 13 `saveAndFlush` (um por raiz) faziam 14 flushes na criação do espaço; o `flush` não é o que
+  reduz idas ao banco com `IDENTITY` (cada `save` já executa o INSERT para obter o id).
+- **Escolha:** todas as raízes/filhas usam `save` (o `IDENTITY` já devolve o id da raiz) e um único `flush`
+  explícito fecha o lote no fim. A guarda por `count` é a proteção de idempotência; `CriacaoEspacoPessoal` é o
+  único chamador. Se um chamador futuro vencer a guarda, **qualquer** violação de integridade (inclusive a
+  unicidade de nome do catálogo) propaga e a transação do chamador é desfeita por inteiro (espaço e categorias):
+  duplicidade é erro de programação e falha fechado. Teste unitário com repositório mockado (lançando no
+  `save`, o caminho real com `IDENTITY`) cobre guarda, lote e propagação.
+- **Motivo:** um checkpoint explícito no fim do lote, sem mascarar erro; no PostgreSQL uma violação já aborta a
+  transação e um `catch` de "no-op" só trocaria a causa por `TransactionSystemException` no commit.
 
 ### D60 — Evidência PostgreSQL ampliada e pendências de produto
 - **Contexto:** a revisão pediu prova de corrida de raiz em PostgreSQL e o auditor A3 registrou teto/paginação;
@@ -776,6 +783,26 @@
   o nome arquivado reservado visível no `-web` fica para a F1-T02-web.
 - **Motivo:** o gate rápido não substitui a evidência real; e as duas pendências são de produto/UX, não de
   contrato da API — resolvê-las agora ampliaria o escopo sem critério aprovado.
+
+### D61 — Trava pessimista fecha a corrida arquivar raiz × criar filha
+- **Contexto (reviewer B2):** o arquivamento de uma raiz conferia as filhas ativas sem trava e a criação de uma
+  filha conferia o pai ativo sem trava. Intercaladas, as duas transações podiam commitar com uma filha ativa sob
+  raiz arquivada (filha visível, sem perda de dado, mas violando a invariante da RC-05).
+- **Opções:** (a) aceitar a corrida e documentar; (b) travas pessimistas nos dois caminhos; (c) `SERIALIZABLE`
+  ou constraint/trigger no banco.
+- **Escolha:** (b). `definirArquivamento` carrega a própria linha com `PESSIMISTIC_WRITE` (`SELECT ... FOR
+  UPDATE`) antes de conferir as filhas; `paiDaCriacao` carrega o pai com `PESSIMISTIC_READ` (`FOR SHARE` no
+  PostgreSQL; o dialeto do H2 usa `FOR UPDATE`) antes de conferir arquivamento. O desarquivamento de filha
+  também trava o pai com `PESSIMISTIC_READ`, fechando a variante simétrica. A ordem de aquisição é sempre
+  pai/raiz antes de filha na criação e a própria linha no arquivamento, sem ciclo de travas. O teste de
+  concorrência segura a transação de arquivamento aberta enquanto a criação tenta o pai e prova o 409
+  `CATEGORIA_ARQUIVADA`, com zero filhas e a raiz arquivada.
+- **Motivo:** é a menor mudança que restaura a invariante no caminho concorrente, sem `SERIALIZABLE` (novo modo
+  de falha para toda escrita) e sem trigger. A pré-checagem continua existindo para o caminho comum; a trava é
+  a decisão da corrida e o `RESTRICT`/FK composta seguem como redes do SQL manual.
+- **Risco residual:** duas criações de filhas diferentes sob o mesmo pai serializam no H2 (trava de leitura
+  vira `FOR UPDATE`); no PostgreSQL elas compartilham `FOR SHARE` e seguem concorrentes. A duplicidade de nome
+  continua decidida pelo índice (409), coberta por teste.
 
 ## Pendências registradas para a Fase 1/release (F1-T02)
 
@@ -802,6 +829,7 @@
   não está disponível (ex.: mostrar arquivadas na edição) para o usuário não receber 409 sem explicação.
 - **Evidência PostgreSQL (CA12/CA13) é condição de merge:** os critérios dependem de `bash
   scripts/verify-premium.sh --postgres` no CI/Docker; continuam **pendentes de CI**, não concluídos.
-- **Semeação/robustez (auditor A4):** o no-op de unicidade da semeadura é defensivo para um chamador futuro; se
-  a transação do chamador ficar inutilizável após o `flush` com violação (depende do provedor), o efeito é o
-  rollback do conjunto — o fluxo atual (espaço novo) não é alcançado e o no-op é coberto por teste unitário.
+- **Semeadura/robustez (auditor A4):** a guarda por `count` é a proteção e `CriacaoEspacoPessoal` é o único
+  chamador; uma duplicidade só ocorreria por erro de programação e agora **propaga** (fail closed), desfazendo a
+  transação inteira — não há no-op de "já semeado". O `flush` único é um checkpoint do lote, não uma redução de
+  idas ao banco com `IDENTITY`, e o teste mockado lança no `save` (caminho real).

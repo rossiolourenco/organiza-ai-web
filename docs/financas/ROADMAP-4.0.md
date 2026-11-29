@@ -153,10 +153,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > sem recriar depois de excluído. A exclusão de conta remove as categorias (filhas antes das raízes; FK do pai
 > `RESTRICT`, sem cascata silenciosa). A rodada de revisão acrescentou FK composta `(espaco_id, categoria_pai_id)`
 > + `UNIQUE (espaco_id, id)` + `CHECK` de auto-referência, detecção de constraint por SQLState + nome, validação
-> antecipada da `Idempotency-Key`, `null` explícito recusado no `PUT` de filha e semeadura em lote tolerante a
-> corrida. **305 testes H2 verdes**; `--postgres` executa 30 testes e ficou ignorado no ambiente (Ryuk/Colima) —
+> antecipada da `Idempotency-Key`, `null` explícito recusado no `PUT` de filha e semeadura com um único `flush`
+> explícito e falha fechada (violação propaga e desfaz espaço + categorias). **306 testes H2 verdes**; `--postgres` executa 30 testes e ficou ignorado no ambiente (Ryuk/Colima) —
 > **pendente no CI/Docker** (job `web-postgres`), com CA12/CA13 da spec (condição de merge). `-web` e `-mobile`
-> pendentes; a tarefa fica 🟨 até lá. Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões D45–D60 em
+> pendentes; a tarefa fica 🟨 até lá. Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões D45–D61 em
 > `docs/auto/DECISOES-F1.md`.
 
 ## Fase 2 — Planejamento (4.1)

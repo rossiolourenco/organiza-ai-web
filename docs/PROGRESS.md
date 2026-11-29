@@ -193,13 +193,15 @@ _Última atualização: 2026-11-29_
   acrescentou a FK composta `(espaco_id, categoria_pai_id)` + `UNIQUE (espaco_id, id)`, o `CHECK` de
   auto-referência e o índice de apoio; a detecção de constraint passou a exigir SQLState + nome (`23503`/`_fkey`,
   `23505` de nome); a chave de idempotência é validada antes de criar espaço/categorias; o `PUT` recusa
-  `categoriaPaiId` `null` explícito numa filha; e a semeadura usa lote com um `flush` e no-op em corrida.
-  **305 testes H2 verdes** (17 de `CategoriasFinanceirasApiTests`, 4 de concorrência, 3 de flag desligada, 2 de
+  `categoriaPaiId` `null` explícito numa filha; a semeadura usa um único `flush` explícito e falha fechado; e o
+  arquivamento da raiz e a criação/desarquivamento de filha usam travas pessimistas (`PESSIMISTIC_WRITE` na
+  raiz; `PESSIMISTIC_READ` no pai), sem filha ativa sob raiz arquivada.
+  **306 testes H2 verdes** (17 de `CategoriasFinanceirasApiTests`, 5 de concorrência, 3 de flag desligada, 2 de
   mapeamento, 4 de guarda estática + 1 da FK composta, 5 do catálogo, 4 de detecção, 5 da semeadura e o caso de
   categoria no teste do rate limit). `--postgres` executa **30 testes** e ficou **ignorado pelo ambiente**
   (Ryuk/Colima) — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`), onde ficam
   CA12/CA13 (pendentes de CI). Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões em
-  `docs/auto/DECISOES-F1.md` (D45–D60). `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+  `docs/auto/DECISOES-F1.md` (D45–D61). `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a

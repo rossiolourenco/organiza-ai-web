@@ -99,10 +99,11 @@ outro usuário não enxerga nada; Tarefas/Admin não regridem.
     não é pai de si mesma); a FK simples do pai é mantida porque a composta não é verificada quando
     `categoria_pai_id` é nulo (`MATCH SIMPLE`).
     Índice de listagem `(espaco_id, natureza, categoria_pai_id, nome)` e índice de apoio
-    `(espaco_id, categoria_pai_id)` para a busca de filhas e o `RESTRICT` do DELETE; único
-    `(espaco_id, categoria_pai_id, nome, natureza)` para filhas e único parcial
+    `(categoria_pai_id)` para a busca de filhas e o `RESTRICT` da FK simples do DELETE (o trigger filtra só o id
+    do pai); único `(espaco_id, categoria_pai_id, nome, natureza)` para filhas e único parcial
     `(espaco_id, nome, natureza) WHERE categoria_pai_id IS NULL` para raízes (PostgreSQL trata `NULL` como
-    distinto em índice único).
+    distinto em índice único). A FK simples do pai é defesa em profundidade redundante à composta, mantida pelo
+    nome explícito do erro (`fk_categorias_financeiras_pai_fkey`).
   - **RC-02** rotas sob `/api/financas/categorias`; `espaco_id` nunca vem do cliente; 404 é a resposta para
     "não é seu" e "não existe". Lista padrão só ativas (`arquivado_em IS NULL`).
   - **RC-03** `natureza` é enum (`NaturezaCategoria`) — json desconhecido é 400 `DADOS_INVALIDOS`;
@@ -120,10 +121,12 @@ outro usuário não enxerga nada; Tarefas/Admin não regridem.
     sempre permitido; desarquivar filha com a raiz arquivada → 409 `CATEGORIA_ARQUIVADA` com a mensagem do pai.
   - **RC-06** conjunto padrão: catálogo fixo no código (8 raízes de despesa com 22 filhas e 5 raízes de receita
     com 1 filha = **36 categorias**; 30 de despesa e 6 de receita), criado na mesma transação da criação do
-    espaço, em lote (todas as linhas salvas, um único `flush`). Não é semeado de novo se o espaço já tem
-    categoria (guarda de idempotência); se um chamador futuro vencer essa guarda, a violação de unicidade do nome
-    do catálogo é tratada como "já semeado" (no-op), sem mascarar FK/CHECK; excluir todas as padrão **não** as
-    recria. Espaços criados
+    espaço, com todas as linhas salvas e um único `flush` explícito no fim (com `IDENTITY` cada `save` já executa
+    o INSERT; o flush não reduz idas ao banco). Não é semeado de novo se o espaço já tem categoria (guarda de
+    idempotência, com `CriacaoEspacoPessoal` como único chamador); se um chamador futuro vencer essa guarda, a
+    violação de integridade — inclusive a unicidade do nome do catálogo — **propaga** e desfaz a transação do
+    chamador inteira (espaço e categorias): duplicidade é erro de programação e a semeadura falha fechado, sem
+    mascarar FK/CHECK. Excluir todas as padrão **não** as recria. Espaços criados
     antes desta migration (apenas ambientes de desenvolvimento — a 4.0 não foi publicada) não recebem o conjunto
     automaticamente; o web/app pode oferecer o cadastro manual.
   - **RC-07** rate limit: as escritas de categorias entram no limite existente de 60/min por conta (DD-02), sem
@@ -352,7 +355,7 @@ excluíveis; excluir uma padrão não a recria.
 - **API**
   - `database/migrations/V010__financas_categorias.sql` (novo): tabela, FK composta espaço/pai + `UNIQUE
     (espaco_id, id)` + `CHECK` de auto-referência, FK do pai `RESTRICT`, índices únicos (raiz e filha), índice de
-    listagem, índice de apoio `(espaco_id, categoria_pai_id)`, RLS `FORCE`, 4 políticas por `app.espaco_id`,
+    listagem, índice de apoio `(categoria_pai_id)`, RLS `FORCE`, 4 políticas por `app.espaco_id`,
     `GRANT SELECT/INSERT/UPDATE/DELETE` + sequence + `REVOKE TRUNCATE` ao `organiza_ai_app`, `SELECT` ao
     `organiza_ai_backup` (se existirem). Aditiva e idempotente.
   - `financas/model/CategoriaFinanceira`, `NaturezaCategoria` (novos); `EntidadeAuditada` ganha
@@ -381,7 +384,7 @@ excluíveis; excluir uma padrão não a recria.
   `ds-testing`, `ds-api`.
 - **Threat model:** atualizar a linha de tabelas financeiras (V010) e a cobertura de isolamento.
 - **ADR:** nenhuma nova — ADR-0005/0006/0007/0008 decidem o desenho; as escolhas de contrato e implementação
-  ficam em `docs/auto/DECISOES-F1.md` (D45–D60).
+  ficam em `docs/auto/DECISOES-F1.md` (D45–D61).
 
 ## 10. Testes esperados
 
@@ -400,10 +403,11 @@ excluíveis; excluir uma padrão não a recria.
 | Validações de nome/natureza/cor/ícone/pai/versão/duplicidade → 400/409/422 sem gravar | API | HTTP H2 | RC-03/RC-04, CA9 |
 | Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-13, CA10 |
 | Concorrência: duas criações do mesmo nome → 201/409; dois PUTs com a mesma versão → 200/409; arquivar/excluir sem 500 | API | H2 transações reais | RN-103/CA5, CA7 |
+| Corrida arquivar raiz × criar filha: a criação espera a trava, recebe 409 e não nasce filha ativa sob raiz arquivada | API | H2 transações reais | RF-08, RN-070, CA6 |
 | Tipos JDBC do mapeamento e DDL da V010 | API | JUnit | RF-01, RC-01 |
 | Guarda estática da V010 (colunas, CHECK, índice único, RLS, `GRANT`, lista de startup, sem destrutivo) | Repo | JUnit | RF-02/14 |
 | Catálogo padrão: 2 níveis, naturezas coerentes, nomes únicos, slug/cor válidos | Repo | JUnit | RF-12, RC-06 |
-| Semeadura: lote com um `flush`, guarda por contagem, unicidade vencida = no-op e FK/outra unicidade sobem | Service | JUnit | RF-12, RC-06, A4 |
+| Semeadura: lote com um `flush`, guarda por contagem e violações (incluindo unicidade de nome) propagam — fail closed | Service | JUnit | RF-12, RC-06, A4 |
 | Detecção de constraint por SQLState + nome (`23503`/`_fkey`, `23505` de nome) sem substring genérica | Service | JUnit | RF-05/07, CA7 |
 | Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Contas/Idempotência) verde | API | suíte | RF-15, CA-tarefas |
 | RLS/`FORCE`/índice parcial/FK composta/`CHECK`/cascade e fluxo de categorias no PostgreSQL | Banco | Testcontainers | RF-02/14, CA12/CA13 |
@@ -411,37 +415,43 @@ excluíveis; excluir uma padrão não a recria.
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
 Execução em 2026-11-29 (rodada de correções da revisão/auditoria): `bash scripts/verify-premium.sh` **full verde**
-— **305 testes H2**, 0 falhas/erros/skips, e frontend/Admin verdes. Destaques: `CategoriasFinanceirasApiTests`
+— **306 testes H2**, 0 falhas/erros/skips, e frontend/Admin verdes. Destaques: `CategoriasFinanceirasApiTests`
 (17 — criação/`Location`/trilha, replay/422, filha/terceiro nível/natureza/pai alheio, conjunto padrão de 36 e
 exclusão que não recria, `PUT` com versão e campos imutáveis (inclusive `null` explícito na filha), arquivamento
 com subcategorias, exclusão com filhas, isolamento, validações, NFC, ordem despesa/receita e raiz/filha, 405/415,
-snapshot JSON), `CategoriasFinanceirasConcorrenciaTests` (4 — duplicidade de filha 201/409, dois `PUT` 200/409,
-arquivamento e exclusão sem 500), `CategoriasFinanceirasFlagDesligadaTests` (3 — 404 em todas as rotas, 405/415
+snapshot JSON), `CategoriasFinanceirasConcorrenciaTests` (5 — duplicidade de filha 201/409, dois `PUT` 200/409,
+arquivamento e exclusão sem 500, arquivar raiz × criar filha com trava pessimista → 409 e zero filha ativa),
+`CategoriasFinanceirasFlagDesligadaTests` (3 — 404 em todas as rotas, 405/415
 sem `Allow`/`Accept`, 401), `CategoriasFinanceirasMapeamentoTests` (2), `CategoriasBaseTests` (4),
 `CategoriasPadraoTests` (5), `RlsCoberturaMigracoesTests` (5 — a FK composta espaço/pai),
 `CategoriaFinanceiraDeteccaoTests` (4 — SQLState + nome, sem substring), `CategoriasPadraoServiceTests` (5 —
-lote/guarda/no-op) e o caso de categorias no `LimiteEscritasFinanceirasApiTests` (a 4ª escrita com limite 3 vira
-429 e o GET continua liberado). O gate PostgreSQL continua **pendente de CI/Docker** (Testcontainers/Ryuk no
-Colima), como nas tarefas anteriores; a evidência de RLS/`FORCE`/índice parcial/FK composta/`CHECK`/cascade e da
-corrida de raiz da V010 fica no job `web-postgres` (`bash scripts/verify-premium.sh --postgres`), que executa
+guarda/lote/propagação fail closed) e o caso de categorias no `LimiteEscritasFinanceirasApiTests` (a 4ª escrita
+com limite 3 vira 429 e o GET continua liberado). O gate PostgreSQL continua **pendente de CI/Docker**
+(Testcontainers/Ryuk no Colima), como nas tarefas anteriores; a evidência de RLS/`FORCE`/índice parcial/FK
+composta/`CHECK`/cascade e da corrida de raiz da V010 fica no job `web-postgres`
+(`bash scripts/verify-premium.sh --postgres`), que executa
 **30 testes** e os mantém ignorados no ambiente local.
 
 ## 12. Entrega da parte `-api` (F1-T02-api)
 
 - **Migration:** `V010__financas_categorias.sql` com RLS `FORCE`/4 políticas, índices únicos (inclusive o parcial
   das raízes), `GRANT` mínimo, `versao`, FK do pai `RESTRICT`, FK composta `(espaco_id, categoria_pai_id)` +
-  `UNIQUE (espaco_id, id)`, `CHECK` de auto-referência e índice de apoio `(espaco_id, categoria_pai_id)`; a
+  `UNIQUE (espaco_id, id)`, `CHECK` de auto-referência e índice de apoio `(categoria_pai_id)`; a
   exclusão de conta remove filhas e raízes antes do espaço (H2 e PostgreSQL).
 - **API:** CRUD e arquivamento em `/api/financas/categorias`, `Idempotency-Key` validada antes de resolver o
   espaço (sem efeito quando ausente/inválida) com replay de `Location`, `versao` no `PUT` (e `categoriaPaiId`
   `null` explícito recusado na filha), erros novos (409/422) e trilha `auditoria_financeira`
   (`CATEGORIA_FINANCEIRA`).
-- **Conjunto padrão:** catálogo fixo de 36 categorias (30 de despesa, 6 de receita) semeado em lote na criação do
-  espaço, sem trilha, sem recriar depois de excluído e tolerante a uma semeadura concorrente (no-op).
+- **Conjunto padrão:** catálogo fixo de 36 categorias (30 de despesa, 6 de receita) semeado na criação do
+  espaço, sem trilha, sem recriar depois de excluído e com falha fechada: uma violação de integridade propaga e
+  desfaz espaço + categorias (não há no-op de "já semeado").
+- **Concorrência da hierarquia:** arquivar raiz × criar filha (e desarquivar filha) usam travas pessimistas
+  (`PESSIMISTIC_WRITE` na raiz no arquivamento; `PESSIMISTIC_READ` no pai na criação/desarquivamento), provadas
+  por teste de concorrência — sem filha ativa sob raiz arquivada.
 - **Fora de escopo:** telas web/app (sub-tarefas próprias), lançamentos/orçamentos, teto/paginação de categorias
   (A3, decisão de produto com gatilho F1-T06/Fase 4) e backfill de espaços antigos de desenvolvimento.
-- **Decisões:** D45–D60 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Evidência:** 305 testes H2 verdes no gate `full` (2026-11-29); PostgreSQL 17 **pendente de CI/Docker**
+- **Decisões:** D45–D61 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** 306 testes H2 verdes no gate `full` (2026-11-29); PostgreSQL 17 **pendente de CI/Docker**
   (CA12/CA13), condição de merge.
 
 ## 11. Questões em aberto

@@ -61,8 +61,9 @@ inteiro JSON dentro de `long` (decimal/string/fora do intervalo → 400, D18), `
 Único: `(espaco_id, categoria_pai_id, nome, natureza)` (filhas) e único parcial `(espaco_id, nome, natureza) WHERE categoria_pai_id IS NULL` (raízes; o PostgreSQL trata `NULL` como distinto em índice único comum). Separadas das `categorias` de tarefas.
 (`V010__financas_categorias.sql`, F1-T02): RLS `FORCE` com quatro políticas por `app.espaco_id`, índice
 `(espaco_id, natureza, categoria_pai_id, nome)`, FK do pai `ON DELETE RESTRICT` (simples **e** composta
-`(espaco_id, categoria_pai_id) → (espaco_id, id)`: o pai é do mesmo espaço), `CHECK` de auto-referência,
-índice de apoio `(espaco_id, categoria_pai_id)` e `@Version` (RN-103). No máximo
+`(espaco_id, categoria_pai_id) → (espaco_id, id)`: o pai é do mesmo espaço; a simples é defesa em profundidade
+redundante à composta, mantida pelo nome explícito do erro), `CHECK` de auto-referência,
+índice de apoio `(categoria_pai_id)` e `@Version` (RN-103). No máximo
 dois níveis (RN-070) e a filha herda a natureza da raiz (RN-071), validado no serviço. O conjunto padrão (36
 categorias: 30 de despesa e 6 de receita, em dois níveis) é semeado na criação do espaço, sem trilha, e é
 editável/arquivável/excluível; excluir uma padrão não a recria. A exclusão de conta remove filhas e raízes antes
