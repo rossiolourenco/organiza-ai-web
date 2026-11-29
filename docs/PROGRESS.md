@@ -308,7 +308,8 @@ _Última atualização: 2026-11-29_
   e a tela não pagina (volume típico pequeno); o 429 exibe a mensagem do servidor e o `Retry-After` não vira timer.
   Ajustes de produto se o volume/uso crescer.
 - **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 178 testes
-  Karma) cobre o diff. Nenhum arquivo de backend/banco/migration foi tocado.
+  Karma) cobre o diff, e o gate completo (`bash scripts/verify-premium.sh`) rodou verde no fim da tarefa (backend H2 +
+  package + frontend). Nenhum arquivo de backend/banco/migration foi tocado.
 - **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
   `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
   conversão fracionária que a F0-T08 removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa atualizar

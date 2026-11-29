@@ -449,6 +449,10 @@ direto `/financas/contas`). O build mantém o `WARNING` de budget inicial já co
 erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de Finanças. `--backend`/`--postgres` não se aplicam:
 nenhum arquivo de backend, banco, migration ou SQL foi tocado nesta parte.
 
+O **gate completo** do repositório (`bash scripts/verify-premium.sh`, sem modo) também rodou **verde** no fim da
+tarefa: backend H2 + `package`, `tsc`, build e os 178 testes Karma; `--postgres` não se aplica (sem mudança de
+backend/banco).
+
 Validação humana pendente: conferir no navegador digitação/cola do saldo, máscara de data, checkbox de saldo
 negativo, cor/ícone e anúncio de erro com leitor de tela (não há teste visual).
 
