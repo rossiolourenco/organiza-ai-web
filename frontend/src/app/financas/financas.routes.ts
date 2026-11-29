@@ -1,12 +1,14 @@
 import { Routes } from "@angular/router";
 
-import { FinancasPlaceholderComponent } from "./pages/financas-placeholder/financas-placeholder.component";
+import { ContasComponent } from "./pages/contas/contas.component";
 
 /**
  * Rotas lazy do módulo Finanças dentro do `AppShellComponent`.
  *
- * Nesta fase só existe a casca honesta; as telas de negócio chegam na Fase 1.
+ * A primeira tela de negócio é a de contas (F1-T01): `/financas` abre a lista de contas do espaço e as demais
+ * telas (lançamentos, resumo, cartões…) entram nas próximas tarefas da Fase 1.
  */
 export const FINANCAS_ROUTES: Routes = [
-  { path: "", component: FinancasPlaceholderComponent },
+  { path: "", pathMatch: "full", redirectTo: "contas" },
+  { path: "contas", component: ContasComponent },
 ];

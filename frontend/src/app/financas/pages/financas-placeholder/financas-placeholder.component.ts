@@ -6,7 +6,8 @@ import { ModulosService } from "../../../services/modulos.service";
 /**
  * Casca do módulo Finanças (F0-T04): honesta e sem dado fictício.
  *
- * Não chama `/api/financas/**` nem renderiza valores; as telas de negócio chegam na Fase 1.
+ * Sem rota desde a F1-T01: `/financas` redireciona para `contas`, a primeira tela real do módulo. O arquivo é
+ * mantido apenas como histórico desta entrega; a remoção do arquivo é feita no wrap-up da fase.
  */
 @Component({
   selector: "app-financas-placeholder",

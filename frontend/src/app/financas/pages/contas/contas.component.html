@@ -1,0 +1,224 @@
+<main class="admin-content">
+  <div class="page-head">
+    <div>
+      <span class="eyebrow">FINANÇAS · CONTAS</span>
+      <h1 class="page-title">Contas</h1>
+      <p class="page-sub">
+        Cadastre onde o seu dinheiro fica. O saldo inicial é a base dos saldos que chegam nas próximas versões; nada
+        é calculado no navegador.
+      </p>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn ghost" (click)="carregar()" [disabled]="carregando">Atualizar</button>
+    </div>
+  </div>
+
+  @if (feedback) {
+    <div class="card flash" role="status">{{ feedback }}</div>
+  }
+  @if (erro) {
+    <div class="card flash danger" role="alert">{{ erro }}</div>
+  }
+
+  <section class="grid cols-2">
+    <article class="card" aria-labelledby="titulo-form-conta">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">{{ contaEditando ? "EDITAR" : "NOVA" }}</span>
+          <h2 class="card-title" id="titulo-form-conta">{{ contaEditando ? "Editar conta" : "Criar conta" }}</h2>
+        </div>
+      </div>
+
+      <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate>
+        <div class="field full">
+          <label for="conta-nome">Nome</label>
+          <input
+            id="conta-nome"
+            class="input"
+            type="text"
+            formControlName="nome"
+            maxlength="80"
+            autocomplete="off"
+            placeholder="Ex.: Conta corrente"
+            [attr.aria-invalid]="erroNome ? 'true' : null"
+            [attr.aria-describedby]="erroNome ? 'erro-conta-nome' : null"
+          />
+          @if (erroNome) {
+            <small class="erro-campo" id="erro-conta-nome" role="alert">{{ erroNome }}</small>
+          }
+        </div>
+
+        <div class="field">
+          <label for="conta-tipo">Tipo</label>
+          <select
+            id="conta-tipo"
+            class="input"
+            formControlName="tipo"
+            [attr.aria-invalid]="erroTipo ? 'true' : null"
+            [attr.aria-describedby]="erroTipo ? 'erro-conta-tipo' : null"
+          >
+            @for (tipo of tipos; track tipo) {
+              <option [value]="tipo">{{ rotuloDoTipo(tipo) }}</option>
+            }
+          </select>
+          @if (erroTipo) {
+            <small class="erro-campo" id="erro-conta-tipo" role="alert">{{ erroTipo }}</small>
+          }
+        </div>
+
+        <div class="field">
+          <span class="rotulo-campo">Data do saldo inicial</span>
+          <app-campo-data
+            formControlName="dataSaldoInicial"
+            rotulo="Data do saldo inicial"
+            [erro]="erroData"
+            [invalido]="dataInvalida"
+          />
+        </div>
+
+        <div class="field full">
+          <span class="rotulo-campo">Saldo inicial</span>
+          <app-campo-dinheiro
+            formControlName="saldoInicialCentavos"
+            rotulo="Saldo inicial"
+            [moeda]="moeda"
+            [erro]="erroSaldo"
+            [invalido]="saldoInvalido"
+          />
+          <label class="checkbox-row">
+            <input type="checkbox" formControlName="saldoNegativo" />
+            <span>Saldo inicial negativo (ex.: conta com cheque especial)</span>
+          </label>
+          @if (saldoPreview) {
+            <small class="hint">Saldo informado: <strong>{{ saldoPreview }}</strong></small>
+          }
+        </div>
+
+        <div class="field">
+          <label for="conta-cor">Cor</label>
+          <div class="linha-cor">
+            <input id="conta-cor" class="input campo-cor" type="color" formControlName="cor" />
+            <label class="checkbox-row">
+              <input type="checkbox" formControlName="usarCor" />
+              <span>Destacar com cor</span>
+            </label>
+          </div>
+          @if (erroCor) {
+            <small class="erro-campo" role="alert">{{ erroCor }}</small>
+          }
+        </div>
+
+        <div class="field">
+          <label for="conta-icone">Ícone</label>
+          <select id="conta-icone" class="input" formControlName="icone">
+            @for (icone of iconesDisponiveis; track icone.valor) {
+              <option [value]="icone.valor">{{ icone.rotulo }}</option>
+            }
+          </select>
+          @if (erroIcone) {
+            <small class="erro-campo" role="alert">{{ erroIcone }}</small>
+          }
+        </div>
+
+        <div class="field full acoes">
+          <button type="submit" class="btn" [disabled]="salvando">
+            {{ salvando ? "Salvando…" : contaEditando ? "Salvar alterações" : "Criar conta" }}
+          </button>
+          @if (contaEditando) {
+            <button type="button" class="btn ghost" (click)="cancelarEdicao()">Cancelar</button>
+          }
+        </div>
+      </form>
+    </article>
+
+    <article class="card" aria-labelledby="titulo-lista-contas">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">SUAS CONTAS</span>
+          <h2 class="card-title" id="titulo-lista-contas">{{ resumoContas }}</h2>
+        </div>
+      </div>
+
+      @if (carregando) {
+        <p class="loading" role="status">Carregando contas…</p>
+      } @else if (erroDeCarga) {
+        <div class="erro-lista">
+          <p class="small muted">Não foi possível carregar as contas.</p>
+          <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
+        </div>
+      } @else if (contas.length === 0) {
+        <p class="small muted">Nenhuma conta ainda. Crie a primeira ao lado.</p>
+      } @else {
+        <h3 class="lista-titulo">Ativas</h3>
+        <ul class="conta-list" aria-label="Contas ativas">
+          @for (conta of ativas; track conta.id) {
+            <li class="conta-item">
+              <span class="swatch" [style.background]="corDaConta(conta)" aria-hidden="true"></span>
+              <div class="conta-info">
+                <div class="conta-titulo">
+                  <strong>{{ conta.nome }}</strong>
+                  <span class="badge info">{{ rotuloDoTipo(conta.tipo) }}</span>
+                </div>
+                <span class="conta-meta">
+                  Saldo inicial <strong class="valor">{{ formatarSaldo(conta) }}</strong> em
+                  {{ formatarData(conta) }}
+                </span>
+              </div>
+              <div class="conta-actions">
+                <button type="button" class="btn ghost small" (click)="editar(conta)">Editar</button>
+                <button type="button" class="btn ghost small" (click)="arquivar(conta)" [disabled]="ocupado">
+                  Arquivar
+                </button>
+                @if (confirmandoExclusao !== conta.id) {
+                  <button type="button" class="btn ghost small" (click)="pedirExclusao(conta)">Excluir</button>
+                } @else {
+                  <button type="button" class="btn danger small" (click)="excluir(conta)" [disabled]="ocupado">
+                    Confirmar
+                  </button>
+                  <button type="button" class="btn ghost small" (click)="cancelarExclusao()">Cancelar</button>
+                }
+              </div>
+            </li>
+          } @empty {
+            <li class="small muted">Nenhuma conta ativa.</li>
+          }
+        </ul>
+
+        @if (arquivadas.length > 0) {
+          <h3 class="lista-titulo">Arquivadas</h3>
+          <ul class="conta-list" aria-label="Contas arquivadas">
+            @for (conta of arquivadas; track conta.id) {
+              <li class="conta-item arquivada">
+                <span class="swatch" [style.background]="corDaConta(conta)" aria-hidden="true"></span>
+                <div class="conta-info">
+                  <div class="conta-titulo">
+                    <strong>{{ conta.nome }}</strong>
+                    <span class="badge info">{{ rotuloDoTipo(conta.tipo) }}</span>
+                    <span class="badge warning">Arquivada</span>
+                  </div>
+                  <span class="conta-meta">
+                    Saldo inicial <strong class="valor">{{ formatarSaldo(conta) }}</strong> em
+                    {{ formatarData(conta) }}
+                  </span>
+                </div>
+                <div class="conta-actions">
+                  <button type="button" class="btn ghost small" (click)="desarquivar(conta)" [disabled]="ocupado">
+                    Desarquivar
+                  </button>
+                  @if (confirmandoExclusao !== conta.id) {
+                    <button type="button" class="btn ghost small" (click)="pedirExclusao(conta)">Excluir</button>
+                  } @else {
+                    <button type="button" class="btn danger small" (click)="excluir(conta)" [disabled]="ocupado">
+                      Confirmar
+                    </button>
+                    <button type="button" class="btn ghost small" (click)="cancelarExclusao()">Cancelar</button>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      }
+    </article>
+  </section>
+</main>

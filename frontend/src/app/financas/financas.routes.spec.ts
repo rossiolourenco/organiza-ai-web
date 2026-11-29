@@ -7,6 +7,7 @@ import { of } from "rxjs";
 import { financasGuard } from "./financas.guard";
 import { FINANCAS_ROUTES } from "./financas.routes";
 import { ModulosService } from "../services/modulos.service";
+import { ContaFinanceiraService } from "./services/conta-financeira.service";
 
 @Component({
   standalone: true,
@@ -37,17 +38,23 @@ describe("rotas de Finanças", () => {
             definirUltimoModulo: () => undefined,
           },
         },
+        {
+          provide: ContaFinanceiraService,
+          useValue: { listar: () => of([]) },
+        },
       ],
     });
   }
 
-  it("renderiza a casca honesta em /financas com a flag ligada", async () => {
+  it("abre a tela de contas em /financas com a flag ligada", async () => {
     configurar(true);
     const harness = await RouterTestingHarness.create();
 
     await harness.navigateByUrl("/financas");
 
-    expect(harness.routeNativeElement?.textContent).toContain("Finanças ainda não tem telas nesta versão");
+    expect(TestBed.inject(Router).url).toBe("/financas/contas");
+    expect(harness.routeNativeElement?.textContent).toContain("Contas");
+    expect(harness.routeNativeElement?.textContent).toContain("Nenhuma conta ainda");
   });
 
   it("redireciona /financas para /home com a flag desligada, sem quebrar o app", async () => {
@@ -55,6 +62,16 @@ describe("rotas de Finanças", () => {
     const harness = await RouterTestingHarness.create();
 
     await harness.navigateByUrl("/financas");
+
+    expect(TestBed.inject(Router).url).toBe("/home");
+    expect(harness.routeNativeElement?.textContent).toContain("Início");
+  });
+
+  it("protege também o link direto para /financas/contas com a flag desligada", async () => {
+    configurar(false);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/contas");
 
     expect(TestBed.inject(Router).url).toBe("/home");
     expect(harness.routeNativeElement?.textContent).toContain("Início");

@@ -57,6 +57,19 @@ export function lerDataApi(texto: string | null | undefined): string | null {
   return `${encontrado[3]}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 }
 
+/**
+ * Data civil de "hoje" no fuso do aparelho, no formato da API (`AAAA-MM-DD`).
+ *
+ * É o padrão do saldo inicial na tela de contas. Usa `Date` apenas para ler o calendário local (ano/mês/dia) —
+ * nunca para converter uma string `AAAA-MM-DD`, que deslocaria um dia em fuso negativo (F0-T08).
+ */
+export function dataHojeApi(agora: Date = new Date()): string {
+  const ano = String(agora.getFullYear()).padStart(4, "0");
+  const mes = String(agora.getMonth() + 1).padStart(2, "0");
+  const dia = String(agora.getDate()).padStart(2, "0");
+  return `${ano}-${mes}-${dia}`;
+}
+
 /** Aplica a máscara `dd/mm/aaaa` sobre os dígitos informados (máximo 8), preservando o parcial. */
 export function mascararData(texto: string | null | undefined): string {
   const digitos = typeof texto === "string" ? texto.replace(/\D/g, "").slice(0, 8) : "";
