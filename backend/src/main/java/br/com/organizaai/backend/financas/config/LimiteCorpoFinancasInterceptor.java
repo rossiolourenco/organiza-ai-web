@@ -58,4 +58,21 @@ public class LimiteCorpoFinancasInterceptor implements HandlerInterceptor {
         ProblemDetail problema = ProblemasApi.criar(413, CODIGO, TITULO, MENSAGEM, request.getRequestURI());
         response.getOutputStream().write(json.writeValueAsBytes(problema));
     }
+
+    /**
+     * Escreve o 429 canônico do módulo (compartilhado com o filtro de chunked, que também consome a cota).
+     *
+     * <p>Quando a cota já está esgotada, o corpo grande não pode virar 413 "de graça": a resposta é a mesma do
+     * rate limit ({@code MUITAS_REQUISICOES} + {@code Retry-After}), provando que o caminho sem
+     * {@code Content-Length} passa pela mesma decisão das demais escritas.</p>
+     */
+    void responder429(HttpServletRequest request, HttpServletResponse response,
+                      LimiteEscritasFinancas.Decisao decisao) throws IOException {
+        response.setHeader("Retry-After", Long.toString(decisao.retryAfterSegundos()));
+        response.setStatus(429);
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        ProblemDetail problema = ProblemasApi.criar(429, "MUITAS_REQUISICOES", "Muitas requisições",
+            "Muitas requisições. Aguarde e tente novamente.", request.getRequestURI());
+        response.getOutputStream().write(json.writeValueAsBytes(problema));
+    }
 }

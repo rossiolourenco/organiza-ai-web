@@ -30,9 +30,10 @@ import java.util.Set;
  * <p>O {@link LimiteCorpoFinancasInterceptor} recusa pelo {@code Content-Length} antes do controller; sem esse
  * cabeçalho (chunked), o volume só era contido pelas constraints do parser. Este filtro fecha o residual: drena
  * no máximo {@link LimiteCorpoFinancasInterceptor#LIMITE_BYTES} + 1 bytes do corpo e, se passar do limite,
- * responde o <b>mesmo</b> 413 {@code CORPO_MUITO_GRANDE} (Problem Details) e consome uma escrita da cota (o
- * corpo grande não pode ser um caminho livre para floodar o servidor). Dentro do limite, o corpo é entregue ao
- * MVC por um wrapper em memória — nenhuma requisição normal muda de comportamento.</p>
+ * consulta a <b>mesma</b> cota das escritas — com cota livre responde o 413 {@code CORPO_MUITO_GRANDE} (Problem
+ * Details) e consome uma escrita; com a cota esgotada responde 429 {@code MUITAS_REQUISICOES} +
+ * {@code Retry-After} (o corpo grande não pode ser um caminho livre nem furar o rate limit). Dentro do limite, o
+ * corpo é entregue ao MVC por um wrapper em memória — nenhuma requisição normal muda de comportamento.</p>
  *
  * <p><b>Ordem:</b> roda depois do {@code AutorizacaoFilter} (o filtro de autorização tem ordem explícita), então
  * sem token a resposta continua 401 antes de qualquer leitura do corpo; com a flag desligada o filtro não age e
@@ -76,7 +77,9 @@ public class LimiteCorpoFinancasFiltro extends OncePerRequestFilter {
             }
         }
         if (lidos > LimiteCorpoFinancasInterceptor.LIMITE_BYTES) {
-            contabilizar(request);
+            if (!consumirCota(request, response)) {
+                return;
+            }
             limiteCorpo.responder413(request, response);
             return;
         }
@@ -92,16 +95,32 @@ public class LimiteCorpoFinancasFiltro extends OncePerRequestFilter {
         return COM_CORPO.contains(metodo) && request.getContentLengthLong() < 0;
     }
 
-    /** O 413 de um corpo sem tamanho declarado também consome uma escrita (nunca é caminho livre). */
-    private void contabilizar(HttpServletRequest request) {
+    /**
+     * O 413 de um corpo sem tamanho declarado também consome uma escrita (nunca é caminho livre).
+     *
+     * <p>A decisão é a mesma das demais escritas: se a cota já estourou, a resposta é 429 com {@code Retry-After}
+     * (e não um 413 "de graça"). Como o filtro responde e não chama a cadeia, o interceptor não roda de novo —
+     * a requisição conta <b>uma</b> vez.</p>
+     *
+     * @return {@code true} quando a requisição pode seguir para o 413; {@code false} quando já respondeu 429
+     */
+    private boolean consumirCota(HttpServletRequest request, HttpServletResponse response) throws IOException {
         Object autenticado = request.getAttribute(ATRIBUTO_USUARIO);
-        if (autenticado instanceof Long usuarioId) {
-            try {
-                limiteEscritas.registrar(usuarioId);
-            } catch (RuntimeException ignorada) {
-                // O contador é acessório da resposta: uma falha nele não pode trocar o 413 por 500.
-            }
+        if (!(autenticado instanceof Long usuarioId)) {
+            return true;
         }
+        LimiteEscritasFinancas.Decisao decisao;
+        try {
+            decisao = limiteEscritas.registrar(usuarioId);
+        } catch (RuntimeException ignorada) {
+            // O contador é acessório da resposta: uma falha nele não pode trocar o 413 por 500.
+            return true;
+        }
+        if (decisao.permitido()) {
+            return true;
+        }
+        limiteCorpo.responder429(request, response, decisao);
+        return false;
     }
 
     /**

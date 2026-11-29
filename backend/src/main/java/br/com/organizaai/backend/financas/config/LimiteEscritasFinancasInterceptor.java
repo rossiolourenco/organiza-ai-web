@@ -1,13 +1,9 @@
 package br.com.organizaai.backend.financas.config;
 
-import br.com.organizaai.backend.config.ProblemasApi;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -28,11 +24,12 @@ public class LimiteEscritasFinancasInterceptor implements HandlerInterceptor {
     private static final Set<String> LEITURAS = Set.of("GET", "HEAD", "OPTIONS");
 
     private final LimiteEscritasFinancas limite;
-    private final JsonMapper json;
+    private final LimiteCorpoFinancasInterceptor respostas;
 
-    public LimiteEscritasFinancasInterceptor(LimiteEscritasFinancas limite, JsonMapper json) {
+    public LimiteEscritasFinancasInterceptor(LimiteEscritasFinancas limite,
+                                             LimiteCorpoFinancasInterceptor respostas) {
         this.limite = limite;
-        this.json = json;
+        this.respostas = respostas;
     }
 
     @Override
@@ -51,12 +48,7 @@ public class LimiteEscritasFinancasInterceptor implements HandlerInterceptor {
         if (decisao.permitido()) {
             return true;
         }
-        response.setHeader("Retry-After", Long.toString(decisao.retryAfterSegundos()));
-        response.setStatus(429);
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        ProblemDetail problema = ProblemasApi.criar(429, "MUITAS_REQUISICOES", "Muitas requisições",
-            "Muitas requisições. Aguarde e tente novamente.", request.getRequestURI());
-        response.getOutputStream().write(json.writeValueAsBytes(problema));
+        respostas.responder429(request, response, decisao);
         return false;
     }
 }
