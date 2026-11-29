@@ -46,7 +46,8 @@ public class CriacaoEspacoPessoal {
         Espaco salvo = espacos.saveAndFlush(espaco);
         contextoRls.definirEspaco(salvo.getId());
         membros.save(new MembroEspaco(salvo.getId(), usuarioId, PapelEspaco.DONO));
-        // RF-021: o conjunto padrão nasce com o espaço e é editável como qualquer categoria (F1-T02).
+        // RF-021: o conjunto padrão nasce com o espaço e é editável como qualquer categoria (F1-T02). Qualquer
+        // violação na semeadura é erro real e desfaz esta transação inteira (espaço, vínculo e categorias).
         categoriasPadrao.criarParaEspaco(salvo.getId());
         return salvo;
     }

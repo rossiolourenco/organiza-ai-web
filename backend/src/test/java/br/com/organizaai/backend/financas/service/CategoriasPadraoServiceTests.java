@@ -9,7 +9,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -24,9 +23,9 @@ import static org.mockito.Mockito.when;
  * F1-T02/RF-021 — semeadura do conjunto padrão sem banco.
  *
  * <p>Cobre as garantias que o teste HTTP não alcança: (a) a guarda por contagem não grava nada num espaço já
- * populado; (b) as 36 categorias entram em lote com um único {@code flush}; (c) se o guard for vencido por um
- * chamador futuro, a violação de unicidade de nome é tratada como "já semeado" (no-op); (d) outras violações
- * (FK, unicidade que não é a de nome) sobem — a semeadura não mascara erro.</p>
+ * populado; (b) as 36 categorias entram com um único {@code flush} explícito; (c) qualquer violação de
+ * integridade — inclusive duplicidade de nome — <b>propaga</b> (fail closed), sem virar "já semeado". O mock
+ * lança no {@code save}, que é o caminho real com {@code IDENTITY} (o INSERT acontece na hora, não no flush).</p>
  */
 class CategoriasPadraoServiceTests {
 
@@ -41,6 +40,10 @@ class CategoriasPadraoServiceTests {
             categoria.setId(ids.incrementAndGet());
             return categoria;
         }).when(repositorio).save(any(CategoriaFinanceira.class));
+    }
+
+    private static DataIntegrityViolationException violacao(String mensagem, String sqlState) {
+        return new DataIntegrityViolationException(mensagem, new SQLException(mensagem, sqlState));
     }
 
     @Test
@@ -66,37 +69,33 @@ class CategoriasPadraoServiceTests {
     }
 
     @Test
-    @DisplayName("A4 — unicidade de nome vencida por outro chamador é 'já semeado' (no-op)")
-    void unicidadeDeNomeViraNoOp() {
+    @DisplayName("A4 — duplicidade de nome na semeadura propaga (fail closed, sem no-op)")
+    void duplicidadeDeNomePropaga() {
         prepararEspacoVazio();
-        doThrow(new DataIntegrityViolationException("duplicada",
-            new SQLException("duplicate key value violates unique constraint "
-                + "\"uk_categorias_financeiras_nome\"", "23505")))
-            .when(repositorio).flush();
-
-        assertDoesNotThrow(() -> servico.criarParaEspaco(7L));
-    }
-
-    @Test
-    @DisplayName("A4 — chave estrangeira na semeadura NÃO vira no-op (erro de verdade sobe)")
-    void chaveEstrangeiraSobe() {
-        prepararEspacoVazio();
-        doThrow(new DataIntegrityViolationException("fk",
-            new SQLException("violates foreign key constraint \"fk_categorias_financeiras_espaco_fkey\"",
-                "23503")))
-            .when(repositorio).flush();
+        doThrow(violacao("duplicate key value violates unique constraint "
+            + "\"uk_categorias_financeiras_nome\"", "23505"))
+            .when(repositorio).save(any(CategoriaFinanceira.class));
 
         assertThrows(DataIntegrityViolationException.class, () -> servico.criarParaEspaco(7L));
     }
 
     @Test
-    @DisplayName("A4 — unicidade que não é a de nome (ex.: destino da FK composta) sobe")
-    void outraUnicidadeSobe() {
+    @DisplayName("A4 — chave estrangeira na semeadura propaga (erro de verdade sobe)")
+    void chaveEstrangeiraPropaga() {
         prepararEspacoVazio();
-        doThrow(new DataIntegrityViolationException("unica",
-            new SQLException("duplicate key value violates unique constraint "
-                + "\"uk_categorias_financeiras_espaco_id\"", "23505")))
-            .when(repositorio).flush();
+        doThrow(violacao("violates foreign key constraint \"fk_categorias_financeiras_espaco_fkey\"", "23503"))
+            .when(repositorio).save(any(CategoriaFinanceira.class));
+
+        assertThrows(DataIntegrityViolationException.class, () -> servico.criarParaEspaco(7L));
+    }
+
+    @Test
+    @DisplayName("A4 — unicidade que não é a de nome (ex.: destino da FK composta) propaga")
+    void outraUnicidadePropaga() {
+        prepararEspacoVazio();
+        doThrow(violacao("duplicate key value violates unique constraint "
+            + "\"uk_categorias_financeiras_espaco_id\"", "23505"))
+            .when(repositorio).save(any(CategoriaFinanceira.class));
 
         assertThrows(DataIntegrityViolationException.class, () -> servico.criarParaEspaco(7L));
     }
