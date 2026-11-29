@@ -34,14 +34,25 @@ para o isolamento.
    `auditoria_financeira_expurgo_pii FOR UPDATE TO organiza_ai_app` com
    `USING (espaco_id = app.espaco_id AND ocorrido_em < now() - interval '6 months' AND (ip IS NOT NULL OR
    user_agent IS NOT NULL))` e `WITH CHECK (ip IS NULL AND user_agent IS NULL)`.
-   `UPDATE` de qualquer outra coluna, `DELETE` e `TRUNCATE` continuam negados; a trilha segue imutável no resto.
+   **Defesa em profundidade:** o trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`, `FOR EACH ROW`)
+   recusa qualquer coluna diferente de `ip`/`user_agent` (comparação `IS DISTINCT FROM`, inclusive os JSONB
+   `antes`/`depois`) e recusa escrever uma PII nova (só anular) — mesmo um role com `UPDATE` de tabela não
+   consegue reescrever o conteúdo. `UPDATE` de qualquer outra coluna, `DELETE` e `TRUNCATE` continuam negados; a
+   trilha segue imutável no resto.
 4. **Sem linha de trilha para o expurgo** (manutenção de sistema; a trilha não audita a si mesma) e sem log de
    IP/UA/valor/descrição — só a contagem quando houver linha anonimizada.
 5. **Corte de 6 meses em dois pontos:** `RETENCAO_MESES` no serviço e `interval '6 months'` na política. Mudar a
    retenção exige migration (política) + alteração do serviço + teste; o banco é a autoridade (um desvio de
-   relógio da aplicação só adia uma linha, nunca antecipa).
-6. **Duas instâncias:** o UPDATE é condicional e idempotente; a segunda execução encontra 0 linhas. A trava
+   relógio da aplicação só adia uma linha, nunca antecipa). O serviço **recusa corte nulo ou posterior a
+   agora − 6 meses**: um corte errado de operação/teste não antecipa a anonimização; ampliar a retenção é
+   migration/ADR.
+6. **Uma transação por espaço:** o job lista usuários → espaços e, para cada espaço, abre uma transação própria
+   (`REQUIRES_NEW`) com o contexto de RLS. Um espaço com problema desfaz só a própria transação, o run continua
+   e a contagem agregada vai para o log — antes o run inteiro era uma transação.
+7. **Duas instâncias:** o UPDATE é condicional e idempotente; a segunda execução encontra 0 linhas. A trava
    distribuída da F2-T05 não é necessária para este job.
+8. **Bean do job condicional:** além do `@EnableScheduling` com a flag, o próprio `ExpurgoPiiAuditoriaJob` é
+   `@ConditionalOnProperty` — com o módulo desligado não existe job nem `@Scheduled` remanescente.
 
 ## Alternativas consideradas
 
@@ -57,11 +68,12 @@ para o isolamento.
 ## Consequências
 
 - **Positivas:** cumpre a DD-03 sem contexto privilegiado; a RLS e o privilégio de coluna continuam isolando o
-  tenant; o job é observável e testável; nenhuma dependência nova.
+  tenant; o trigger impede até um role com `UPDATE` de tabela de reescrever a trilha; o job é observável e
+  testável; um espaço com problema não derruba o run; nenhuma dependência nova.
 - **Negativas / débito assumido:** exceção estreita ao "append-only" do ADR-0008 (documentada aqui e no modelo);
-  o job percorre todos os usuários/espaços numa transação (volume do MVP; se crescer, processar por lote/espaço
-  numa tarefa de performance); a retenção está em dois lugares (serviço + política) e precisa mudar junta; a
-  leitura de `usuarios` ids é uma tabela do núcleo (sem PII financeira).
+  o job percorre usuários/espaços e abre uma transação por espaço (volume do MVP; se crescer, processar em lote é
+  tarefa de performance); a retenção está em dois lugares (serviço + política) e precisa mudar junta; a leitura de
+  `usuarios` ids é uma tabela do núcleo (sem PII financeira).
 - **O que fica mais difícil de mudar:** remover a exceção depois que a política/grants existirem exige migration e
   revisão de retenção; o F4-T01 revisa a trilha do espaço compartilhado (quem é o dono dos espaços listados).
 - **Segurança:** um comprometimento da aplicação pode anular a PII antiga (isso é o objetivo), mas não alterar
@@ -70,11 +82,13 @@ para o isolamento.
 ## Regras para o agente de IA
 
 - O job/expurgo só pode tocar `ip` e `user_agent`, linhas do espaço em contexto e com mais de 6 meses; qualquer
-  outra alteração na `auditoria_financeira` é proibida.
+  outra alteração na `auditoria_financeira` é proibida (a política, o `GRANT` de coluna e o trigger
+  `trg_auditoria_financeira_somente_pii` são as três camadas).
 - Não criar role nova, `BYPASSRLS`, contexto global/GUC de manutenção ou função `SECURITY DEFINER` para este fim.
 - O corte de 6 meses é uma decisão do dono (DD-03); mudá-lo exige nova decisão em `DECISOES-DONO.md`, migration e
-  teste.
-- O job não pode logar IP, user-agent, valor, descrição, e-mail, senha ou token.
+  teste. O serviço nunca aceita corte posterior a agora − 6 meses.
+- O job não pode logar IP, user-agent, valor, descrição, e-mail, senha ou token; um espaço com falha é logado sem
+  dado do titular e o run continua.
 
 ## Referências
 

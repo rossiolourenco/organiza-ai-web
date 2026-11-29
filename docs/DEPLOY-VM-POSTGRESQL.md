@@ -91,6 +91,30 @@ BEGIN
                        AND ocorrido_em < now() - interval ''6 months''
                        AND (ip IS NOT NULL OR user_agent IS NOT NULL))
                 WITH CHECK (ip IS NULL AND user_agent IS NULL)';
+            EXECUTE 'CREATE OR REPLACE FUNCTION auditoria_financeira_somente_pii() RETURNS trigger AS $funcao$
+                BEGIN
+                    IF NEW.id IS DISTINCT FROM OLD.id
+                       OR NEW.espaco_id IS DISTINCT FROM OLD.espaco_id
+                       OR NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
+                       OR NEW.ocorrido_em IS DISTINCT FROM OLD.ocorrido_em
+                       OR NEW.entidade IS DISTINCT FROM OLD.entidade
+                       OR NEW.entidade_id IS DISTINCT FROM OLD.entidade_id
+                       OR NEW.operacao IS DISTINCT FROM OLD.operacao
+                       OR NEW.antes IS DISTINCT FROM OLD.antes
+                       OR NEW.depois IS DISTINCT FROM OLD.depois THEN
+                        RAISE EXCEPTION ''auditoria_financeira e append-only: somente ip e user_agent podem ser anulados'';
+                    END IF;
+                    IF (NEW.ip IS DISTINCT FROM OLD.ip AND NEW.ip IS NOT NULL)
+                       OR (NEW.user_agent IS DISTINCT FROM OLD.user_agent AND NEW.user_agent IS NOT NULL) THEN
+                        RAISE EXCEPTION ''auditoria_financeira: ip e user_agent somente podem ser anulados'';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $funcao$ LANGUAGE plpgsql';
+            EXECUTE 'DROP TRIGGER IF EXISTS trg_auditoria_financeira_somente_pii ON auditoria_financeira';
+            EXECUTE 'CREATE TRIGGER trg_auditoria_financeira_somente_pii
+                BEFORE UPDATE ON auditoria_financeira
+                FOR EACH ROW EXECUTE FUNCTION auditoria_financeira_somente_pii()';
             EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE auditoria_financeira_id_seq TO organiza_ai_app';
         END IF;
         IF to_regclass('public.chaves_idempotencia') IS NOT NULL THEN
@@ -118,7 +142,8 @@ END $$;
 
 - `auditoria_financeira` é append-only: `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. A única exceção
   é o expurgo de PII (DD-03/ADR-0012): `UPDATE (ip, user_agent)` (coluna, não tabela) + política
-  `auditoria_financeira_expurgo_pii` por espaço/6 meses. Nunca troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` —
+  `auditoria_financeira_expurgo_pii` por espaço/6 meses + trigger `trg_auditoria_financeira_somente_pii` (recusa
+  qualquer outra coluna e PII nova). Nunca troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` —
   reabriria a trilha (ADR-0008).
 - `chaves_idempotencia` não tem sequence (PK `(espaco_id, chave)`) e recebe `DELETE` para o expurgo de 24 h.
 - `contas_financeiras`, `categorias_financeiras` e `lancamentos` recebem DML completo e `REVOKE TRUNCATE` (não

@@ -231,12 +231,19 @@ _Última atualização: 2026-11-29_
   de conta remove lançamentos → categorias → espaço. Limite de corpo 64 KB (413 `CORPO_MUITO_GRANDE`, sem consumir
   cota), descrição 200/observação 2000 e guarda estática de log financeiro. **Primeiro job agendado**
   (DD-03/ADR-0012): IP/UA anonimizados após 6 meses por espaço, com `GRANT UPDATE (ip,user_agent)` + política de
-  RLS restrita (a trilha continua append-only no resto). **351 testes H2 verdes** (23 de
-  `LancamentosFinanceirosApiTests`, 1 de concorrência, 3 de flag, 2 de mapeamento, 5 da guarda da V011, 2 de
-  propriedades, 1 de expurgo, 4 da guarda de log, 2 novos de payload/limite e os ajustes de `RlsCobertura`/
-  `IdempotenciaBase`); `--postgres` executa **33 testes** e ficou ignorado no ambiente (Ryuk/Colima) — rodar no
-  CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D84
-  em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+  RLS restrita (a trilha continua append-only no resto). **351 testes H2 verdes** na primeira entrega; a rodada
+  de correções da revisão (2026-11-29) adicionou o **409 do `DELETE` × edição** com barreira no repositório, o
+  **trigger** `trg_auditoria_financeira_somente_pii` (a trilha só permite anular `ip`/`user_agent`), a **autoria
+  técnica** amarrada a `app.usuario_id` nas políticas, o **expurgo um espaço por transação** (falha isolada,
+  corte futuro recusado e bean do job condicionado à flag), o **teto de R$ 100 bi** por lançamento, `observacao`
+  sem `<`/`>`, o **limite real de 64 KB para `chunked`** (filtro com o mesmo 413, consumindo cota) e a guarda de
+  log por instrução multilinha incluindo o handler do núcleo; o índice global de expurgo na trilha foi removido
+  (o `(espaco_id, ocorrido_em)` da V008 serve). **366 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
+  1 de concorrência, 1 de exclusão concorrente, 3 de flag, 2 de mapeamento, 7 da guarda da V011, 3 de
+  propriedades, 2 de expurgo, 4 de unidade do expurgo, 2 do job, 6 da guarda de log, 5 de payload/limite e 7 de
+  `RlsCobertura`); `--postgres` executaria os testes PG e ficou ignorado no ambiente (Ryuk/Colima) — rodar no
+  CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões
+  D72–D96 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -338,6 +345,11 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-api: lançamentos com FK composta por espaço `RESTRICT`, `pagoEm` como status, validação de conta/categoria/natureza/moeda, limites de texto/corpo (64 KB → 413) e guarda estática de log | RF-030/031/033, ADR-0003/0008, DECISOES-F1 (D72–D79/D81/D82) |
 | 2026-11-29 | F1-T03-api: expurgo de IP/UA após 6 meses **por espaço**, com `GRANT UPDATE (ip,user_agent)` + política de RLS e job `@Scheduled` (DD-03/ADR-0012); a trilha continua append-only no resto | DD-03, ADR-0012, DECISOES-F1 (D80) |
 | 2026-11-29 | F1-T03-api: **351 testes H2 verdes**; `--postgres` executa 33 e fica ignorado no ambiente (Ryuk/Colima) — CI/Docker antes do merge | spec F1-T03 §12 |
+| 2026-11-29 | F1-T03-api (revisão): 409 do `DELETE` × edição concorrente provado com barreira no repositório (sem trilha na perdedora); expurgo de PII **um espaço por transação** com falha isolada, corte futuro recusado e bean do job condicionado à flag | RN-103, DD-03/ADR-0012, DECISOES-F1 (D85–D88) |
+| 2026-11-29 | F1-T03-api (revisão): trigger `trg_auditoria_financeira_somente_pii` + autoria técnica (`criado_por`/`atualizado_por`) amarrada a `app.usuario_id`; índice global de expurgo removido (o `(espaco_id, ocorrido_em)` da V008 serve) | ADR-0008/0012, DECISOES-F1 (D90/D91) |
+| 2026-11-29 | F1-T03-api (revisão): teto de **R$ 100 bi** por lançamento, `observacao` sem `<`/`>` e **limite real de 64 KB no chunked** (filtro com o mesmo 413); o 413 passou a consumir cota (rate limit antes do limite de corpo) | RN-001/RC-05/RC-08, D1, DECISOES-F1 (D89/D92/D93) |
+| 2026-11-29 | F1-T03-api (revisão): guarda de log por instrução (multilinha + handler do núcleo); lista sem paginação fica como **risco aceito** com dono F1-T06 (único freio: `60 escritas/min`) e PII do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`) registrada como R16 (F3-T07) | DECISOES-F1 (D94–D96), THREAT-MODEL R16 |
+| 2026-11-29 | F1-T03-api (revisão): **366 testes H2 verdes**, 0 falhas/erros/skips; os testes PG ficam ignorados no ambiente (40 reportados) — `--postgres` no CI/Docker antes do merge | spec F1-T03 §12 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -366,13 +378,18 @@ _Última atualização: 2026-11-29_
   no início da Fase 4). Quando a lista paginar, `montarSecoes` precisa anexar a filha cuja raiz ficou fora da página
   (hoje ela seria órfã e sumiria) — a tela atual não pagina. O nome arquivado reservado já é explicado no `-web`.
 - **F1-T03-api — `--postgres` pendente (condição de merge):** a V011, as FKs compostas por espaço, a RLS de
-  `lancamentos`, o cascade da exclusão de conta e o expurgo de PII só ficam provados no PostgreSQL 17 real
-  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); **33 testes** PG ficam ignorados no ambiente
-  local (Ryuk/Colima). CA14 da spec segue pendente de CI, não concluído.
-- **F1-T03 — pendências baixas:** corpo sem `Content-Length` (chunked) fica com o residual do parser/campos; teto
-  de parcelas é F2-T04; reatribuição automática de lançamentos ao excluir categoria é F1-T06; a lista não pagina
-  (F1-T06); o job percorre usuários/espaços numa transação (volume do MVP; lote é tarefa de performance); a
-  retenção completa da trilha/espaço compartilhado é F3-T07/F4-T01. As telas `-web`/`-mobile` continuam pendentes.
+  `lancamentos`, a autoria técnica, o trigger da trilha, o cascade da exclusão de conta e o expurgo de PII (job
+  rodando com o role restrito em dois espaços) só ficam provados no PostgreSQL 17 real
+  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); os testes PG ficam ignorados no ambiente
+  local (Ryuk/Colima; **40 reportados** como ignorados). CA14 da spec segue pendente de CI, não concluído.
+- **F1-T03 — pendências baixas:** teto de parcelas é F2-T04; reatribuição automática de lançamentos ao excluir
+  categoria é F1-T06; a lista não pagina (**risco aceito**, dono F1-T06, ver abaixo); a retenção completa da
+  trilha/espaço compartilhado e a PII das tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`,
+  R16) são F3-T07/F4-T01. As telas `-web`/`-mobile` continuam pendentes.
+- **F1-T03 — lista sem paginação (risco aceito, D94):** a API devolve todos os lançamentos do espaço, sem
+  `limit`, e as leituras ficam fora do rate limit; o único freio atual é o **`60 escritas/min`** (DD-02). Gatilho
+  **F1-T06** (dona de filtros/paginação), que deve entrar com teste de volume. Um `limit` defensivo opcional
+  não foi adicionado para não fixar contrato antes da tarefa dona.
 - F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
   `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
   comportamento atual e não exige variável.
@@ -526,17 +543,22 @@ _Última atualização: 2026-11-29_
   `PostgresIntegrationTests` (fluxo de lançamentos com `Location`/replay/409, FKs compostas por espaço, RLS de
   `lancamentos` e expurgo de PII por espaço) e ficam ignorados neste ambiente (Ryuk/Colima). Rodar
   `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`); CA14 da spec pendente.
-- **F1-T03 — payload sem `Content-Length` (chunked):** o limite de 64 KB vale para o corpo declarado; chunked fica
-  limitado pelas constraints do parser e pelos campos (200/2000). Residual baixo (R6/D1); filtro de stream com
-  limite rígido é decisão futura se o risco crescer.
+- **F1-T03 — payload sem `Content-Length` (chunked): resolvido** — o `LimiteCorpoFinancasFiltro` drena 64 KB + 1
+  e responde o mesmo 413 (consumindo a cota quando há identidade); dentro do limite, o corpo vai ao MVC por um
+  wrapper em memória. Testes: `LancamentosFinanceirosApiTests.corpoChunkedAcimaDoLimiteEh413` (201 no chunked
+  normal) e o caso com a flag desligada (404).
 - **F1-T03 — teto de parcelas:** não há parcelamento nesta tarefa; o teto entra na F2-T04.
 - **F1-T03 — reatribuição automática (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
   reclassifica/exclui manualmente; a ação em lote é F1-T06.
-- **F1-T03 — lista sem paginação:** a API devolve todos os lançamentos; F1-T06 decide filtros/paginação.
-- **F1-T03 — job numa transação:** o expurgo percorre usuários/espaços numa transação única; com volume grande,
-  processar por lote/espaço é tarefa de performance (F1-T10/F2).
+- **F1-T03 — lista sem paginação (risco aceito, D94):** a API devolve todos os lançamentos, sem `limit`, e as
+  leituras ficam fora do rate limit; o único freio atual é o `60 escritas/min` (DD-02). Gatilho **F1-T06** (dona
+  de filtros/paginação), com teste de volume; um `limit` defensivo opcional não foi adicionado para não fixar
+  contrato antes da tarefa dona.
+- **F1-T03 — job de expurgo: resolvido** — uma transação por espaço (`REQUIRES_NEW`), falha isolada e corte
+  validado; com volume grande, processar em lote é tarefa de performance (F1-T10/F2).
 - **F1-T03 — retenção da trilha/espaço compartilhado (F3-T07/F4-T01):** só a PII é anonimizada; a trilha
-  (valor/descrição/operação) e a cascata do espaço compartilhado seguem nas tarefas donas.
+  (valor/descrição/operação) e a cascata do espaço compartilhado seguem nas tarefas donas. A PII guardada nas
+  tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`) é **R16** (threat model), também F3-T07.
 - **F1-T03 — web/mobile pendentes:** consumir o contrato da spec §8 (lista/formulário, `Idempotency-Key`,
   `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada/em uso, 413/429).
 

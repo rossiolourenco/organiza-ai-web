@@ -1128,3 +1128,131 @@
   (valor/descrição/operação) e a cascata do espaço compartilhado continuam nas tarefas donas.
 - **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
   `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada/em uso e 413/429).
+
+## Rodada de correções da revisão (F1-T03-api, 2026-11-29)
+
+> Achados do `reviewer` (1 médio de evidência PG/CI e baixos 1–12) e do `security-auditor` (sem bloqueante/alto).
+> Cada decisão abaixo segue o critério do `AGENTS.md`: menor mudança que preserve contrato/ADR e não enfraqueça
+> teste.
+
+### D85 — Teste do 409 no `DELETE` de lançamento (editar × excluir)
+- **Contexto:** a tradução de `OptimisticLockingFailureException` no `excluir` não tinha teste; só o `PUT` tinha.
+- **Opções:** (a) teste de repositório com duas transações e `latch`; (b) requisições HTTP concorrentes sem
+  barreira (resultado não determinístico); (c) decorador `@Primary` do repositório que para a thread da exclusão
+  entre o carregamento e o `delete`.
+- **Escolha:** (c) em `LancamentosFinanceirosExclusaoConcorrenciaTests`: a exclusão HTTP para no `delete`, a
+  edição concorrente é confirmada por outra conexão (`update ... versao = versao + 1`) e a exclusão segue. A
+  resposta é 409 `CONFLITO_CONCORRENCIA` (nunca 500), o lançamento continua com a edição, a versão é 1 e **não há
+  trilha `EXCLUIR`** da perdedora.
+- **Motivo:** determinístico (sem `sleep`), exercita o serviço/handler HTTP de verdade e não altera código de
+  produção; (b) deixaria a asserção frouxa — justamente o que o achado apontou.
+
+### D86 — Expurgo de PII em uma transação por espaço
+- **Contexto:** o job percorria usuários/espaços em **uma** transação; um espaço com problema abortava o run.
+- **Opções:** (a) `@Transactional(REQUIRES_NEW)` com auto-injeção; (b) `TransactionTemplate` com
+  `PROPAGATION_REQUIRES_NEW` no laço; (c) manter uma transação e capturar por espaço (não desfaria a transação
+  suja).
+- **Escolha:** (b): `ExpurgoPiiAuditoriaService` usa dois `TransactionTemplate` (leitura para listar espaços e
+  `REQUIRES_NEW` para cada `expurgarEspaco`), expõe `expurgarEspaco(usuarioId, espacoId, corte)` com
+  `@Transactional(REQUIRES_NEW)` para chamadas externas, agrega a contagem e loga um aviso sem PII quando um
+  espaço falha (o run continua).
+- **Motivo:** o `set_config(..., true)` exige transação e o contexto não pode vazar entre espaços; (a) depende de
+  auto-proxy e esconde a fronteira; (c) não isola a falha. Testes: unidade (`ExpurgoPiiAuditoriaServiceTests`,
+  com um espaço falhando) + H2 + PG com o role restrito.
+
+### D87 — `ExpurgoPiiAuditoriaService.expurgar(corte)` recusa corte futuro
+- **Contexto:** o método com corte explícito é usado por teste/operador; um corte futuro anonimizaria tudo.
+- **Opções:** (a) tornar o método *package-private*; (b) validar `corte <= agora(UTC) − 6 meses`.
+- **Escolha:** (b), com `IllegalArgumentException` antes de qualquer leitura/UPDATE; o teste cobre nulo, agora,
+  `agora − 6 meses + 1 dia` e `agora + 1 ano`, provando que nada muda.
+- **Motivo:** (a) impediria o teste do serviço (pacote de teste diferente) e o operador legítimo; (b) mantém a
+  política do banco como autoridade (um desvio de relógio só adia) e ampliar a retenção segue exigindo
+  migration/ADR (ADR-0012).
+
+### D88 — Bean do job condicionado à flag
+- **Escolha:** `@ConditionalOnProperty(name = "app.modulos.financas.habilitado", havingValue = "true")` no
+  `ExpurgoPiiAuditoriaJob` (além do `@EnableScheduling` condicional). Teste com `ApplicationContextRunner`:
+  flag ligada cria o bean; desligada/ausente não cria.
+- **Motivo:** defesa em profundidade e boot limpo; com o módulo desligado não existe `@Scheduled` para expurgar.
+
+### D89 — Teto de valor do lançamento
+- **Contexto:** `Long.MAX_VALUE` era aceito (só não havia cálculo); um valor absurdo estouraria somas futuras e
+  perde precisão no JavaScript.
+- **Escolha:** teto de negócio de **R$ 100 bi** (`10_000_000_000_000` centavos) em
+  `LimiteValorLancamento.TETO_CENTAVOS`, aplicado na borda (`@CentavosInteiros.maximo`, aditivo — o saldo
+  inicial de conta mantém o padrão `long`) e no serviço (`VALOR_INVALIDO` com o campo). Acima do teto → 400;
+  `Long.MAX_VALUE` deixa de ser aceito (CA-limite atualizado).
+- **Motivo:** contrato simples e documentado, dentro do inteiro seguro do JS, muito acima de patrimônio pessoal
+  real; protege F1-T05/Fase 3 sem mudar a representação (centavos `long`).
+
+### D90 — Autoria técnica amarrada ao usuário do contexto
+- **Escolha:** a política de INSERT de `lancamentos` exige
+  `(criado_por IS NULL OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)`; a de UPDATE
+  exige o equivalente em `atualizado_por` no `WITH CHECK`. O serviço sempre grava o usuário autenticado e as
+  fixtures podem gravar `NULL`.
+- **Motivo:** defesa em profundidade da trilha (um lançamento não nasce nem é assinado por outro usuário), sem
+  ampliar o contrato; um INSERT direto com autor alheio é `42501` (`PostgresRlsIsolationTests`).
+
+### D91 — Defesa em profundidade da trilha: trigger + sem índice global
+- **Contexto:** o grant de coluna e a política protegem `organiza_ai_app`; um role com `UPDATE` de tabela
+  (configuração futura errada) poderia reescrever conteúdo. O índice global em `ocorrido_em` era redundante.
+- **Escolha:** trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`, `FOR EACH ROW`) que recusa
+  qualquer coluna diferente de `ip`/`user_agent` (comparação `IS DISTINCT FROM`, incluindo `antes`/`depois`) e
+  recusa escrever PII nova; teste PG com o superusuário. **Removido** o
+  `idx_auditoria_financeira_ocorrido_em` da V011 (ainda não aplicada): o job filtra `espaco_id + ocorrido_em` e
+  usa o `(espaco_id, ocorrido_em DESC)` da V008. Guarda estática de que não existe `GRANT UPDATE` de tabela e
+  teste PG de `has_table_privilege(... 'UPDATE') = false`.
+- **Motivo:** o trigger não substitui a política/coluna (primeira camada), apenas fecha o pior caso; o índice
+  novo só custaria escrita na tabela append-only.
+
+### D92 — Rate limit antes do limite de corpo; chunked com limite real
+- **Contexto:** o limite declarado rodava antes do rate limit, então um 413 não consumia cota (flood grátis); e
+  `Transfer-Encoding: chunked` só era contido pelo parser.
+- **Opções:** (a) rate limit antes do corpo (413 consome cota); (b) contador próprio de 413; (c) manter e
+  documentar o residual.
+- **Escolha:** (a) — `FinancasWebConfig` passa a registrar flag → rate limit → limite de corpo — **mais** um
+  filtro `LimiteCorpoFinancasFiltro` (`@Order(LOWEST_PRECEDENCE - 100)`, depois do `AutorizacaoFilter`, cuja
+  ordem ficou explícita em `LOWEST_PRECEDENCE - 1000`) que, para `POST/PUT/PATCH` sem `Content-Length`, drena no
+  máximo 64 KB + 1, responde o mesmo 413 e consome a cota quando há identidade; dentro do limite, entrega o corpo
+  ao MVC por um wrapper em memória. (b) criaria um segundo contador e mais um caminho de erro; (c) não fecha o
+  vetor.
+- **Motivo:** um corpo gigante nunca é caminho livre e o residual de chunked deixa de existir; custo para o
+  usuário legítimo é 1 escrita quando ele realmente envia um corpo acima do contrato.
+
+### D93 — `observacao` alinhada à `descricao` (sem `<`/`>`)
+- **Escolha:** a observação recusa `<`/`>` na borda e no serviço (400 `DADOS_INVALIDOS`/`VALOR_INVALIDO` com o
+  campo), mantendo NFC, 2000, sem controle (exceto `\n`/`\t`/`\r`) e sem invisíveis; teste HTTP e teste do
+  serviço (defesa em profundidade).
+- **Motivo:** o texto é devolvido cru para web/app; impedir HTML na borda evita depender de sanitização de cada
+  cliente e alinha o contrato das duas colunas (a spec e o threat model foram atualizados).
+
+### D94 — Lista sem paginação: risco aceito com dono (F1-T06)
+- **Contexto:** o reviewer (médio #7) e o `security-auditor` (#1) apontaram lista sem teto e leituras fora do
+  rate limit.
+- **Escolha:** **não** inventar um contrato agora. A lista continua devolvendo todos os lançamentos do espaço;
+  o risco fica registrado aqui, na spec (§11) e no PROGRESS com gatilho explícito **F1-T06**, que é dona de
+  filtros/paginação e deve entrar com teste de volume. O único freio atual é o **`60 escritas/min`** das
+  escritas (DD-02); leituras não consomem cota. Um `limit` defensivo opcional não foi adicionado para não fixar
+  semântica antes da tarefa dona.
+- **Motivo:** o volume do MVP é baixo (um espaço pessoal), a tarefa dona já está na fase e um campo novo sem
+  `next`/ordenação estável viraria dívida de contrato.
+
+### D95 — Guarda de log por instrução e com o handler do núcleo
+- **Escolha:** `LogFinanceiroGuardaTests` passa a unir chamadas multilinha (parênteses balanceados, ignorando
+  parênteses de string/char/text block/comentário) antes da checagem e a varrer também
+  `config/ErrosApi.java` (handler de erro do núcleo). Controles positivos para multilinha e para o núcleo
+  continuam obrigatórios.
+- **Motivo:** a varredura por linha deixava um termo proibido escapar na continuação de uma chamada; o núcleo
+  também loga e não pode receber dado financeiro. Nenhum teste foi afrouxado (o controle positivo e a contagem
+  de arquivos permanecem).
+
+### D96 — Evidência PG/CI e o que fica pendente
+- **Escolha:** `bash scripts/verify-premium.sh` completo verde no H2 (contagem na spec §12/PROGRESS);
+  `--postgres` continua **bloqueado no ambiente** (Ryuk/Colima) — **não** foi tentado nesta rodada. A evidência
+  PostgreSQL dos CAs 13/14 (incluindo o job com role restrita, o trigger e a autoria técnica) é **condição de
+  merge** no job `web-postgres`.
+- **Motivo:** rodar `--postgres` sem Docker produziria "tudo ignorado" e daria falsa evidência; o CI é o lugar
+  correto e já está configurado (`STACK.md`).
+- **Aceitos só documentados (item 14):** XFF forjável (R5/F1-T10), retenção de IP/UA em
+  `sessoes`/`auditoria_admin`/`tentativas_login` e o conteúdo da trilha (R16/R2, F3-T07) — conferidos no
+  threat model/PROGRESS; o que faltava (R16) foi registrado.

@@ -5,8 +5,8 @@
 > módulo (expurgo de IP/UA da trilha após 6 meses, DD-03). A parte `-api` entrega o contrato; `-web` e `-mobile`
 > ficam para as respectivas sub-tarefas.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29 (CAs que dependem de
-  PostgreSQL **pendentes de CI**, ver CA13/CA14)
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29, com a rodada de
+  correções da revisão aplicada (CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T03 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-030, RF-031, RF-033, RF-022 (categoria em uso), RF-001 (espaço), RNF-16 (isolamento) ·
@@ -98,8 +98,18 @@ histórico não pode ser apagada por acidente.
   `ip`/`user_agent` de linhas **do espaço em contexto** (`app.espaco_id`) com mais de 6 meses. A política de
   UPDATE é `TO organiza_ai_app`, exige `espaco_id = app.espaco_id`, `ocorrido_em < now() - interval '6 months'` e
   `WITH CHECK (ip IS NULL AND user_agent IS NULL)`; o grant é de coluna (`UPDATE (ip, user_agent)`), sem UPDATE
-  de tabela. O job percorre usuários → espaços, define o contexto de cada espaço e executa o UPDATE escopado.
-  DELETE/TRUNCATE continuam negados.
+  de tabela. Um trigger `BEFORE UPDATE` (`trg_auditoria_financeira_somente_pii`) recusa qualquer mudança fora de
+  `ip`/`user_agent` (comparando com `IS DISTINCT FROM`) e qualquer escrita de PII nova, como defesa em
+  profundidade para um role com UPDATE de tabela. O job percorre usuários → espaços, define o contexto de cada
+  espaço e executa o UPDATE escopado **um espaço por transação** (`REQUIRES_NEW`); um espaço com problema não
+  aborta o run. `DELETE`/`TRUNCATE` da trilha continuam negados.
+- **RN-001 (teto)** o `valorCentavos` do lançamento é positivo **e limitado a `10_000_000_000_000` centavos
+  (R$ 100 bi)** — teto de negócio em `LimiteValorLancamento`, acima do qual a resposta é 400 (`DADOS_INVALIDOS`
+  na borda, `VALOR_INVALIDO` no serviço). Protege as somas de saldo/relatório (F1-T05/Fase 3) e a precisão dos
+  clientes (o teto cabe no inteiro seguro do JavaScript).
+- **Autoria técnica** `lancamentos.criado_por`/`atualizado_por` não podem contradizer o usuário do contexto:
+  a política de INSERT exige `criado_por IS NULL OR criado_por = app.usuario_id` e a de UPDATE exige o
+  equivalente em `atualizado_por` (defesa em profundidade da trilha; o serviço sempre grava o autenticado).
 - Regras de contrato (RC) desta spec:
   - **RC-01** `lancamentos` (F1-T03): `id`, `espaco_id` (FK `ON DELETE CASCADE`), `tipo VARCHAR(20)` com `CHECK`
     (`RECEITA`,`DESPESA` — os demais tipos entram com F1-T04/F1-T07/F2/F3 por migration aditiva),
@@ -116,15 +126,19 @@ histórico não pode ser apagada por acidente.
     único já existe desde a V010. As colunas ficam `NULL` no banco (compra no cartão/transferência futuras), mas
     o CHECK do tipo atual exige conta/categoria para `RECEITA`/`DESPESA`; o serviço sempre exige as duas.
   - **RC-03** índices: `(espaco_id, data DESC, id DESC)` para a lista, `(espaco_id, conta_id, data)` e
-    `(espaco_id, categoria_id, data)` para as FKs compostas/saldo/categoria, `(ocorrido_em)` em
-    `auditoria_financeira` para o expurgo global.
+    `(espaco_id, categoria_id, data)` para as FKs compostas/saldo/categoria. **Sem índice novo na trilha:** o
+    expurgo filtra `espaco_id + ocorrido_em` e usa o `idx_auditoria_financeira_espaco_data (espaco_id,
+    ocorrido_em DESC)` da V008; um índice global em `(ocorrido_em)` seria redundante para o job e custaria
+    escrita na tabela append-only.
   - **RC-04** rotas sob `/api/financas/lancamentos`; `espaco_id` nunca vem do cliente; 404 é a resposta para
     "não é seu" e "não existe" (lançamento, conta ou categoria). A lista não expõe espaço/dono nem dados internos.
   - **RC-05** `tipo` é enum (`TipoLancamento` só `RECEITA`/`DESPESA` nesta tarefa); json desconhecido é 400
     `DADOS_INVALIDOS`. `descricao` segue a defesa de texto das contas (NFC, sem controle/invisíveis/`<`/`>`, ao
-    menos uma letra/número, até 200). `observacao` é opcional, até 2000, NFC, aceita `<`/`>`, sem controle (exceto
-    `\n`/`\t`/`\r`) nem invisíveis. `valorCentavos` é número inteiro JSON > 0 (`@CentavosInteiros(positivo=true)`);
-    decimal, string, zero, negativo e fora do `long` são 400 com o campo (sem coerção do Jackson).
+    menos uma letra/número, até 200). `observacao` é opcional, até 2000, NFC, sem controle (exceto
+    `\n`/`\t`/`\r`), sem invisíveis e **sem `<`/`>`** (mesma defesa da descrição: o texto é devolvido cru para
+    web/app e não pode virar HTML). `valorCentavos` é número inteiro JSON `> 0` e `<= 10_000_000_000_000`
+    (`@CentavosInteiros(positivo=true, maximo=...)`); decimal, string, zero, negativo, acima do teto e fora do
+    `long` são 400 com o campo (sem coerção do Jackson).
     `data`/`pagoEm` são `AAAA-MM-DD` no ano 0001–9999 (`@DataCalendarioIso`); `pagoEm` nulo = pendente.
   - **RC-06** `PUT` é substituição completa (tipo, descrição, valor, data, `pagoEm`, conta, categoria,
     observação) + `versao`; `moeda` é opcional e precisa ser igual à da conta. Conta/categoria arquivada: novo
@@ -133,15 +147,23 @@ histórico não pode ser apagada por acidente.
   - **RC-07** exclusão: lançamento → 204 + trilha; segundo → 404; conta/categoria com lançamento → 409
     `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`; sem lançamento continua 204. Exclusão de conta
     (`DELETE /usuarios/conta`) remove lançamentos → categorias (filhas/raízes) → espaço.
-  - **RC-08** limites: corpo declarado acima de **64 KB** → 413 `CORPO_MUITO_GRANDE` (antes do rate limit e
-    depois do guard da flag); requisições sem `Content-Length` (chunked) ficam limitadas pelas constraints do
-    parser e pelos campos — residual documentado no threat model (R6/D1). O rate limit existente (DD-02) conta
-    as escritas de lançamento; leituras não.
+  - **RC-08** limites: corpo declarado acima de **64 KB** → 413 `CORPO_MUITO_GRANDE` (depois do guard da flag e
+    **depois do rate limit**: o 413 consome uma escrita da cota, para um cliente não floodar o servidor com
+    corpos gigantes sem limite). Corpo sem `Content-Length` (`Transfer-Encoding: chunked`) é limitado de verdade
+    pelo `LimiteCorpoFinancasFiltro` (drena 64 KB + 1 e responde o mesmo 413, também consumindo a cota quando há
+    identidade); dentro do limite, o corpo é entregue ao MVC por um wrapper em memória. O rate limit existente
+    (DD-02) conta as escritas de lançamento; leituras não.
+  - **RC-11** autoria técnica: a política de INSERT de `lancamentos` exige
+    `criado_por IS NULL OR criado_por = app.usuario_id` e a de UPDATE o equivalente em `atualizado_por`; o
+    serviço sempre grava o usuário autenticado e um SQL direto com o autor de outro usuário é `42501`.
   - **RC-09** expurgo de PII: job `@Scheduled` (primeira execução após 1 h, depois a cada 24 h) condicionado à
-    flag; percorre usuários → espaços e, no contexto de cada espaço, executa `UPDATE auditoria_financeira SET
-    ip = NULL, user_agent = NULL WHERE espaco_id = ? AND ocorrido_em < corte AND (ip IS NOT NULL OR user_agent
-    IS NOT NULL)`. Sem linha de trilha para o próprio expurgo (manutenção de sistema). O corte de 6 meses existe
-    no serviço (`RETENCAO_MESES`) e na política; mudar a retenção exige migration + teste.
+    flag **no `@EnableScheduling` e no bean do job** (`@ConditionalOnProperty`); percorre usuários → espaços e, no
+    contexto de cada espaço, executa `UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id
+    = ? AND ocorrido_em < corte AND (ip IS NOT NULL OR user_agent IS NOT NULL)` em **transação própria por espaço**
+    (`REQUIRES_NEW`), com a contagem agregada no log; um espaço com problema não aborta o run. Sem linha de trilha
+    para o próprio expurgo (manutenção de sistema). O corte de 6 meses existe no serviço (`RETENCAO_MESES`) e na
+    política; mudar a retenção exige migration + teste. O serviço recusa corte nulo ou posterior a agora − 6
+    meses (a política do banco é a autoridade em produção).
   - **RC-10** sem dependência nova; sem cache; migrations manuais e aditivas; nenhum arquivo de Tarefas/Admin.
 
 ## 5. Fora de escopo
@@ -185,26 +207,34 @@ histórico não pode ser apagada por acidente.
   categoria → 200; excluir o lançamento e então a conta/categoria → 204; `DELETE /usuarios/conta` remove os
   lançamentos junto do espaço (lançamentos → categorias → contas).
 - [x] **CA9** — validações: tipo desconhecido; descrição vazia/maior que 200/controle/invisíveis/`<`/`>`;
-  valor decimal/string/zero/negativo/fora do `long` → 400 com campo; data/pagoEm impossível/fora do ISO →
-  400; observação > 2000 ou com invisível/controle → 400; `versao` ausente no `PUT`; todos sem gravar.
-- [x] **CA10** — corpo declarado > 64 KB → 413 `CORPO_MUITO_GRANDE` (Problem Details), sem consumir cota do rate
-  limit; corpo normal não é afetado; com a flag desligada a mesma requisição gigante → 404 do guard.
+  valor decimal/string/zero/negativo/acima do teto/fora do `long` → 400 com campo; data/pagoEm impossível/fora do
+  ISO → 400; observação > 2000 ou com invisível/controle/`<`/`>` → 400; `versao` ausente no `PUT`; todos sem
+  gravar. A observação é recusada também pelo serviço (`VALOR_INVALIDO`, defesa em profundidade).
+- [x] **CA10** — corpo declarado > 64 KB → 413 `CORPO_MUITO_GRANDE` (Problem Details), consumindo uma escrita da
+  cota; corpo normal não é afetado; corpo em `chunked` (sem `Content-Length`) acima de 64 KB → o mesmo 413 (e um
+  chunked normal continua 201); com a flag desligada a mesma requisição gigante (declarada ou chunked) → 404 do
+  guard.
 - [x] **CA11** — rate limit: escritas de lançamento contam no limite de 60/min (DD-02); a 61ª (aqui a 4ª com
   limite 3) → 429 `MUITAS_REQUISICOES` com `Retry-After`; `GET` não consome.
 - [x] **CA12** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e 405/415 respondem o mesmo 404 de rota inexistente,
   sem `Allow`/`Accept`; sem token → 401.
 - [x] **CA13** — expurgo de PII: em H2, linha com `ocorrido_em` de 7 meses tem `ip`/`user_agent` anulados e
   `entidade`/`antes`/`depois` intactos; linha recente e de outro espaço recente ficam; a segunda execução não
-  altera nada. Em PostgreSQL, a política restringe a atualização a linhas antigas **do espaço em contexto**, o
-  grant é só de coluna e `UPDATE` de outra coluna/DELETE continuam `42501`.
+  altera nada; corte nulo/futuro é recusado e nada é anonimizado; um espaço com falha não aborta o run (unidade).
+  Em PostgreSQL, a política restringe a atualização a linhas antigas **do espaço em contexto**, o grant é só de
+  coluna, o `UPDATE` de outra coluna/DELETE continuam `42501` e o trigger recusa reescrever conteúdo/PII. O job
+  roda **de verdade** com o role restrito (`organiza_ai_app`) na aplicação secundária: linha antiga de **dois
+  espaços**, linha recente intacta, outro espaço não tocado no contexto alheio e anonimizado no run completo.
 - [ ] **CA14** — PostgreSQL 17: `ddl-auto=validate` sobe com a V011, `FORCE`/4 políticas em `lancamentos`, a FK
-  composta recusa conta/categoria de outro espaço por SQL direto, o cascade da exclusão de conta remove os
-  lançamentos, a exclusão de conta/categoria com lançamento é 409 e a política de expurgo/colunas se comporta
-  como em CA13. **Pendente de CI — não concluído** (`bash scripts/verify-premium.sh --postgres`, job
-  `web-postgres`): os testes PG ficam ignorados neste ambiente (Ryuk/Colima); é condição de merge.
-- [x] **CA-limite** — `Long.MAX_VALUE` em `valorCentavos` é aceito e devolvido/gravado sem truncar (nenhum
-  cálculo); `0`/negativo → 400; descrição com 200 e observação com 2000 são aceitas; 201/2001 → 400; data
-  `0001-01-01`/`9999-12-31` aceita e `+999999999-12-31` → 400; pago/pendente (`pagoEm` nulo) ida e volta.
+  composta recusa conta/categoria de outro espaço por SQL direto, a autoria (`criado_por`/`atualizado_por`) de
+  outro usuário é `42501`, o cascade da exclusão de conta remove os lançamentos, a exclusão de conta/categoria
+  com lançamento é 409 e a política/trigger de expurgo se comportam como em CA13. **Pendente de CI — não
+  concluído** (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`): os testes PG ficam ignorados
+  neste ambiente (Ryuk/Colima); é condição de merge.
+- [x] **CA-limite** — o teto de R$ 100 bi em centavos (`10_000_000_000_000`) é aceito e devolvido/gravado sem
+  truncar; `teto + 1` e `Long.MAX_VALUE` → 400 com o campo (nenhum cálculo); `0`/negativo → 400; descrição com
+  200 e observação com 2000 são aceitas; 201/2001 → 400; data `0001-01-01`/`9999-12-31` aceita e
+  `+999999999-12-31` → 400; pago/pendente (`pagoEm` nulo) ida e volta.
 - [x] **CA-isolamento** — nenhum id de espaço no request; listagem/busca/escrita filtram pelo espaço; a RLS é a
   segunda camada (CA14/CI).
 - [x] **CA-flag** — CA12.
@@ -221,7 +251,8 @@ histórico não pode ser apagada por acidente.
   IP/UA da trilha são anonimizados após 6 meses (DD-03/ADR-0012); a trilha em si segue na F3-T07; a exclusão de
   conta remove lançamentos e trilha (hoje espaço pessoal; F4-T01 revisa).
 - **Performance:** lista por `(espaco_id, data DESC, id DESC)`; criação/edição por PK; FKs apoiadas por índice;
-  expurgo por `(ocorrido_em)`; sem N+1; a lista não pagina (volume do MVP; F1-T06 decide paginação).
+  expurgo por `(espaco_id, ocorrido_em DESC)` da V008 (um espaço por transação); sem N+1; a lista não pagina
+  (volume do MVP; F1-T06 decide paginação — risco aceito registrado em `DECISOES-F1`/PROGRESS).
 - **Concorrência:** `@Version` (RN-103) e 409 explícito; idempotência com uma linha por `(espaco_id, chave)`;
   expurgo idempotente por natureza (UPDATE condicional).
 - **Compatibilidade:** rotas novas e aditivas; Tarefas/Admin intocadas; V011 aditiva, sem DDL destrutivo
@@ -346,19 +377,22 @@ sem `Allow`/`Accept` (mesmo corpo da F1-T02 §8).
 
 ### 8.3 Expurgo de PII (DD-03/ADR-0012)
 
-Não há rota. O job roda na aplicação com a flag ligada, em transação própria, uma vez a cada 24 h (primeira
-execução 1 h após o start): percorre os espaços no contexto de RLS e executa
+Não há rota. O job roda na aplicação com a flag ligada, em transação própria **por espaço**, uma vez a cada 24 h
+(primeira execução 1 h após o start): percorre os espaços no contexto de RLS e executa
 `UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id = ? AND ocorrido_em < corte AND
 (ip IS NOT NULL OR user_agent IS NOT NULL)`, corte = agora − 6 meses. A política de RLS (espaço + idade +
-`WITH CHECK` nulo) e o `GRANT` de coluna impedem qualquer outra alteração.
+`WITH CHECK` nulo), o `GRANT` de coluna e o trigger `trg_auditoria_financeira_somente_pii` impedem qualquer outra
+alteração; um espaço com falha não aborta o run e a contagem agregada vai para o log.
 
 ## 9. Impacto por camada
 
 - **API**
   - `database/migrations/V011__financas_lancamentos.sql` (novo): tabela, CHECKs, FKs compostas por espaço
     `RESTRICT`, `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices, RLS `FORCE`, 4 políticas por
-    `app.espaco_id`, `GRANT` mínimo, `SELECT` ao backup, índice de expurgo, exceção de PII (grant de coluna +
-    política `TO organiza_ai_app` limitada a 6 meses) — aditiva e idempotente.
+    `app.espaco_id` (INSERT/UPDATE com autoria amarrada a `app.usuario_id`), `GRANT` mínimo, `SELECT` ao backup,
+    exceção de PII (grant de coluna + política `TO organiza_ai_app` limitada a 6 meses) e trigger
+    `trg_auditoria_financeira_somente_pii` (defesa em profundidade) — aditiva e idempotente, sem índice novo na
+    trilha.
   - `financas/model/LancamentoFinanceiro`, `TipoLancamento` (novos); `EntidadeAuditada` ganha
     `LANCAMENTO_FINANCEIRO`; `ContaFinanceira` espelha `UNIQUE (espaco_id, id)`.
   - `financas/repository/LancamentoFinanceiroRepository` (novo): por espaço, por id+espaço, existência por
@@ -372,15 +406,21 @@ execução 1 h após o start): percorre os espaços no contexto de RLS e executa
   - `ContaFinanceiraService`/`CategoriaFinanceiraService`: 409 com lançamento (pré-checagem + FK nomeada);
     `ExclusaoContaFinancas`: remove lançamentos antes de categorias/contas.
   - `financas/service/ExpurgoPiiAuditoriaService` + `financas/config/ExpurgoPiiAuditoriaJob` +
-    `FinancasAgendamentoConfig` (novos): `@Scheduled` condicionado à flag; sem dependência nova.
-  - `financas/config/LimiteCorpoFinancasInterceptor` (novo) registrado no `FinancasWebConfig` entre a flag e o
-    rate limit; `VerificacaoUsuarioRls` ganha `lancamentos`.
+    `FinancasAgendamentoConfig` (novos): `@Scheduled` condicionado à flag (no agendador **e** no bean do job),
+    um espaço por transação, corte validado; sem dependência nova.
+  - `financas/config/LimiteCorpoFinancasInterceptor` + `LimiteCorpoFinancasFiltro` (novos) registrados/ordenados
+    no `FinancasWebConfig`/filtros (o rate limit antes do limite declarado; o filtro de chunked depois da
+    autorização); `VerificacaoUsuarioRls` ganha `lancamentos`.
+  - `financas/dominio/LimiteValorLancamento` (novo): teto de R$ 100 bi em centavos para o lançamento; o
+    `@CentavosInteiros` ganha `maximo()` (aditivo — contas mantêm o padrão `long`).
   - `financas/controller/LancamentoFinanceiroController` (novo): rotas, `@Valid`, `IdempotenciaFinanceira` na
     criação.
   - `src/test`: `LancamentosFinanceirosApiTests`, `LancamentosFinanceirosConcorrenciaTests`,
+    `LancamentosFinanceirosExclusaoConcorrenciaTests` (editar × excluir com barreira no repositório),
     `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
-    `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests` e os casos de
-    413/cota em `LancamentosFinanceirosApiTests`/`LimiteEscritasFinanceirasApiTests`; ajustes em
+    `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `ExpurgoPiiAuditoriaServiceTests`,
+    `ExpurgoPiiAuditoriaJobTests`, `LogFinanceiroGuardaTests` e os casos de 413/cota/chunked em
+    `LancamentosFinanceirosApiTests`/`LimiteEscritasFinanceirasApiTests`; ajustes em
     `IdempotenciaBaseTests`, `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`,
     `PostgresRlsIsolationTests` e `PostgresIntegrationTests`.
 - **Web:** pendente (`F1-T03-web`) — lista e formulário de lançamento, `Idempotency-Key` por envio, `versao`,
@@ -402,22 +442,25 @@ execução 1 h após o start): percorre os espaços no contexto de RLS e executa
 | `PUT` com a versão atual → 200 + `versao+1` + trilha `ALTERAR`; versão antiga → 409 sem gravar | API | HTTP H2 | RN-103, CA3 |
 | Duas edições concorrentes → 200/409 (sem 500 nem perda silenciosa) | API | H2 transações reais | RN-103, CA3 |
 | `DELETE` → 204 + trilha `EXCLUIR`; segundo → 404 | API | HTTP H2 | RF-06, CA4 |
+| Editar × excluir concorrentes (barreira entre carregar e excluir) → 409, sem 500 e sem trilha na perdedora | API | H2 transações reais | RN-103, CA4/CA3 |
 | Lista ordenada (data desc/id desc), sem espaço; outro usuário não vê nem altera | API | HTTP H2 | RF-03, CA5 |
 | Conta/categoria de outro espaço/inexistente → 404; natureza divergente → 422; moeda divergente → 422 | API | HTTP H2 | RF-08, CA6 |
 | Conta/categoria arquivada: novo → 409; manter na edição → 200; trocar para arquivada → 409 | API | HTTP H2 | RF-09, CA7 |
 | Excluir conta/categoria com lançamento → 409; arquivar → 200; excluir lançamento e então a conta/categoria → 204 | API | HTTP H2 | RF-10, CA8 |
 | Exclusão de conta remove lançamentos → categorias → espaço (ordem) | API | HTTP H2 + JUnit | RF-10, CA8 |
 | Validações de tipo/descrição/valor/data/pagoEm/observação/`versao` → 400 sem gravar | API | HTTP H2 | RC-05, CA9 |
-| `Long.MAX_VALUE` preservado; 0/negativo/decimal/string → 400; datas nos limites | API | HTTP H2 | RC-05, CA-limite |
-| Corpo > 64 KB → 413; não consome cota; flag desligada → 404 | API | HTTP H2 | RC-08, CA10 |
+| Teto de R$ 100 bi aceito; `teto+1`/`Long.MAX_VALUE`/0/negativo/decimal/string → 400; datas nos limites | API | HTTP H2 | RC-05, CA-limite |
+| Corpo > 64 KB → 413 e consome cota; chunked > 64 KB → 413; chunked normal → 201; flag desligada → 404 | API | HTTP H2 | RC-08, CA10 |
 | Escritas de lançamento contam no rate limit; 4ª com limite 3 → 429 + `Retry-After`; GET livre | API | HTTP H2 | DD-02, CA11 |
 | Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-14, CA12 |
-| Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente | Service | H2 + JUnit | RF-12, CA13 |
-| Política de expurgo/grant de coluna e append-only no PostgreSQL | Banco | Testcontainers | RF-12, CA13/CA14 |
-| Guarda estática de log financeiro (inclui controle positivo) | Repo | JUnit | RF-13 |
+| Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente, corte futuro recusado | Service | H2 + JUnit | RF-12, CA13 |
+| Um espaço com falha não aborta o run (transação por espaço) e o job só existe com a flag ligada | Service/Config | JUnit | ADR-0012, RF-12 |
+| Política de expurgo/grant de coluna, trigger da trilha e autoria técnica no INSERT/UPDATE | Banco | Testcontainers | RF-12, RC-11, CA13/CA14 |
+| Job rodando com o role restrito (`organiza_ai_app`) em dois espaços | Banco | Testcontainers | RF-12, CA13/CA14 |
+| Guarda estática de log financeiro (inclui controle positivo, multilinha e o handler do núcleo) | Repo | JUnit | RF-13 |
 | Propriedade de representação monetária: 1.000 `long` aleatórios preservados no JSON/validação | Domínio | JUnit | RN-001, CA-limite |
 | Tipos JDBC do mapeamento e DDL da V011 | API | JUnit | RF-01, RC-01 |
-| Guarda estática da V011 (colunas, CHECKs, FKs compostas, índices, RLS, grants, PII, sem destrutivo) | Repo | JUnit | RF-01/02/12/15 |
+| Guarda estática da V011 (colunas, CHECKs, FKs compostas, índices, RLS, autoria, trigger de PII, sem destrutivo) | Repo | JUnit | RF-01/02/12/15 |
 | `lancamentos` no initdb/PG e no cenário de RLS; FK composta recusa outro espaço; cascade por API | Banco | Testcontainers | RF-15, CA14 |
 | Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Contas/Categorias/Idempotência) verde | API | suíte | RF-16, CA-tarefas |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
@@ -427,48 +470,53 @@ Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** (
 
 ## 11. Questões em aberto
 
-Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões D72–D84 em `docs/auto/DECISOES-F1.md` e
+Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões D72–D96 em `docs/auto/DECISOES-F1.md` e
 pendências no fim do mesmo arquivo.
 
 **Pendências registradas (sem código nesta parte):**
 
 - **CA14 — evidência PostgreSQL:** pendente de CI/Docker (job `web-postgres`); é condição de merge, não
   critério concluído.
-- **Residual de payload sem `Content-Length` (chunked):** o limite de 64 KB vale para o corpo declarado; um
-  cliente que use `Transfer-Encoding: chunked` fica limitado pelas constraints do parser (strings/bytes) e pelos
-  tamanhos de campo (200/2000), não pelo interceptor. Aceito como baixo no threat model (R6/D1) nesta tarefa;
-  um filtro de stream com limite rígido é decisão futura se o risco crescer.
+- **Job de expurgo por espaço:** resolvido nesta rodada (uma transação por espaço, falha isolada e corte
+  validado); duas instâncias continuam seguras pelo UPDATE condicional (a trava distribuída é da F2-T05).
 - **Teto de parcelas:** não se aplica à F1-T03 (não há parcelamento); o teto entra com a F2-T04 e o limite de
   payload desta tarefa já cobre o corpo. Registrado no threat model.
 - **Reatribuição automática ao excluir categoria (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o
   usuário reclassifica/exclui manualmente; a ação em lote é F1-T06.
-- **Lista sem paginação:** a API devolve todos os lançamentos do espaço; F1-T06 decide filtros/paginação.
+- **Lista sem paginação (risco aceito, F1-T06):** a API devolve todos os lançamentos do espaço, sem `limit`, e
+  as leituras ficam fora do rate limit; o único freio atual é o `60/min` das escritas (DD-02). A F1-T06 é dona
+  do contrato de paginação/filtros e deve entrar com teste de volume. Registrado em `DECISOES-F1` (D94) e no
+  PROGRESS; um `limit` defensivo opcional não foi adicionado para não inventar contrato antes da tarefa dona.
 - **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
   `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada e de exclusão em uso).
 
 ## 12. Entrega da parte `-api` (F1-T03-api)
 
 - **Migration:** `V011__financas_lancamentos.sql` com a tabela, CHECKs, FKs compostas por espaço `RESTRICT`,
-  `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices (lista/FKs/expurgo), RLS `FORCE`/4 políticas,
-  `GRANT` mínimo e a exceção de PII (grant de coluna + política `TO organiza_ai_app` de 6 meses).
+  `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices (lista/FKs), RLS `FORCE`/4 políticas com autoria
+  amarrada ao usuário do contexto, `GRANT` mínimo, a exceção de PII (grant de coluna + política `TO
+  organiza_ai_app` de 6 meses) e o trigger `trg_auditoria_financeira_somente_pii`; sem índice novo na trilha.
 - **API:** CRUD em `/api/financas/lancamentos`, `Idempotency-Key` validada antes de resolver o espaço (sem
   efeito quando ausente/inválida) com replay de `Location`, `versao` no `PUT`, 409/422/413, trilha
   `LANCAMENTO_FINANCEIRO` (`CRIAR`/`ALTERAR`/`EXCLUIR`), conta/categoria do espaço com natureza/moeda e
-  arquivamento tratados, e limites de texto/valor/corpo.
+  arquivamento tratados, limites de texto/valor/corpo e a defesa de `observacao`/teto de valor.
 - **Exclusões protegidas:** conta/categoria com lançamento → 409 (`CONTA_COM_LANCAMENTOS`/
-  `CATEGORIA_COM_LANCAMENTOS`); exclusão de conta remove lançamentos → categorias → espaço.
-- **PII/DD-03:** `ExpurgoPiiAuditoriaService` + job `@Scheduled` (1 h/24 h, condicionado à flag) percorre os
-  espaços no contexto de RLS e anonimiza IP/UA com mais de 6 meses; a política de RLS (espaço + idade) impede
-  qualquer outra alteração; ADR-0012.
-- **Guarda de log:** `LogFinanceiroGuardaTests` reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA no
-  pacote `financas` e confere `show-sql=false`/`format_sql=false`.
+  `CATEGORIA_COM_LANCAMENTOS`); exclusão de conta remove lançamentos → categorias → espaço; exclusão × edição
+  concorrentes → 409 sem trilha na perdedora.
+- **PII/DD-03:** `ExpurgoPiiAuditoriaService` + job `@Scheduled` (1 h/24 h, condicionado à flag no agendador e
+  no bean) percorre os espaços no contexto de RLS, **um espaço por transação**, e anonimiza IP/UA com mais de 6
+  meses; a política de RLS (espaço + idade) e o trigger impedem qualquer outra alteração; ADR-0012.
+- **Guarda de log:** `LogFinanceiroGuardaTests` une chamadas multilinha, varre o pacote `financas` e o handler
+  de erro do núcleo, reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA e confere
+  `show-sql=false`/`format_sql=false`.
 - **Fora de escopo:** telas web/app, filtros/paginação (F1-T06), transferência/ajuste/cartão/parcelamento/
   recorrência/importação, reatribuição automática e retenção completa da trilha (F3-T07/F4-T01).
-- **Decisões:** D72–D84 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **351 testes H2**, 0 falhas/
-  erros/skips: `LancamentosFinanceirosApiTests` (23), `LancamentosFinanceirosConcorrenciaTests` (1),
-  `LancamentosFinanceirosFlagDesligadaTests` (3), `LancamentosFinanceirosMapeamentoTests` (2),
-  `LancamentosBaseTests` (5), `LancamentoValorPropriedadesTests` (2), `ExpurgoPiiAuditoriaTests` (1),
-  `LogFinanceiroGuardaTests` (4), +2 em `LimiteEscritasFinanceirasApiTests` (5), +2 em
-  `RlsCoberturaMigracoesTests` (7) e os ajustes de `IdempotenciaBaseTests`/`ContasBaseTests`/`CategoriasBaseTests`.
-  PostgreSQL 17 **pendente de CI/Docker** (33 testes em `PostgresIntegrationTests`; CA14), condição de merge.
+- **Decisões:** D72–D96 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **366 testes H2**, 0 falhas/
+  erros/skips: `LancamentosFinanceirosApiTests` (25), `LancamentosFinanceirosConcorrenciaTests` (1),
+  `LancamentosFinanceirosExclusaoConcorrenciaTests` (1), `LancamentosFinanceirosFlagDesligadaTests` (3),
+  `LancamentosFinanceirosMapeamentoTests` (2), `LancamentosBaseTests` (7), `LancamentoValorPropriedadesTests` (3),
+  `ExpurgoPiiAuditoriaTests` (2), `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2),
+  `LogFinanceiroGuardaTests` (6), `LimiteEscritasFinanceirasApiTests` (5) e `RlsCoberturaMigracoesTests` (7).
+  PostgreSQL 17 **pendente de CI/Docker** (40 testes PG reportados como ignorados: `PostgresIntegrationTests` +
+  base RLS; CA14), condição de merge.

@@ -16,7 +16,9 @@
    **Atualização F1-T03 (2026-11-29, DD-03/ADR-0012):** a única exceção é o expurgo de PII — a aplicação pode
    anular **somente** `ip`/`user_agent` de linhas do espaço em contexto com mais de 6 meses, via `GRANT UPDATE
    (ip, user_agent)` e a política `auditoria_financeira_expurgo_pii` (V011). Qualquer outra coluna, `DELETE` e
-   `TRUNCATE` continuam negados.
+   `TRUNCATE` continuam negados. Um trigger `BEFORE UPDATE` (`trg_auditoria_financeira_somente_pii`, V011) recusa
+   mudanças fora de `ip`/`user_agent` e a escrita de PII nova — mesmo para um role com `UPDATE` de tabela
+   (defesa em profundidade; a política/coluna é a primeira camada para `organiza_ai_app`).
 4. Imutáveis (correção só por estorno ligado ao original): lançamentos importados/sincronizados já conciliados e lançamentos de fatura fechada ou paga → `LancamentoImutavelException`.
 5. O usuário vê o histórico de alterações de um lançamento.
 
