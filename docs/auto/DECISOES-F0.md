@@ -906,3 +906,77 @@
   gate.
 - **Motivo:** a ARQUITETURA é a fonte do desenho do web e passaria a mentir sobre a estrutura; o roadmap já usa 🟨
   para tarefa com parte pendente (F0-T04), mantendo a leitura consistente.
+
+## Correções da revisão da F0-T08-web (2026-11-29)
+
+### D67 — Problem Details: só 4xx de verdade, com texto higienizado e limitado
+- **Contexto:** `status > 0 && status < 500` tratava 1xx/2xx/3xx como erro da API e podia exibir `message` de uma
+  resposta que não é erro; `campos` como objeto literal ainda herdava `toString`/`valueOf`, e texto do servidor
+  podia vir com caracteres de controle/bidi ou ser arbitrariamente longo.
+- **Opções:** (a) manter e confiar no backend; (b) exigir `400 <= status < 500` para qualquer texto do corpo,
+  protótipo nulo em `campos`, remover controles/bidi e limitar 50 campos/300 caracteres; (c) bloquear todo
+  `message` e usar só texto local.
+- **Escolha:** (b). `code` conhecido continua com texto local; `message` de 4xx é exibida após `limparTexto` (bidi,
+  C0/C1, separadores de linha removidos; espaços normalizados; 300 caracteres). `campos` usa `Object.create(null)`,
+  ignora `__proto__`/`constructor`/`prototype`, corta em 50 e sanitiza cada mensagem.
+- **Motivo:** o cliente não deve decidir que 200/302 é erro nem confiar em tamanho/caracteres do corpo; (a) mantém
+  spoofing visual e colisão de protótipo; (c) perderia mensagens de validação úteis em 4xx, que o ADR-0007 manda
+  manter. Coberto por testes de 200/302 (`message` e `SyntaxError`), bidi/controle, truncamento, 60 campos,
+  `toString` e protótipo nulo.
+
+### D68 — Moeda: normalização na borda e escala de 2 casas
+- **Contexto:** `formatarCentavos` lançava para moeda vazia/minúscula/símbolo, e o `CampoDinheiro` chamava a função
+  em `ngOnChanges`/`writeValue`/`desenhar` — uma configuração errada derrubava o formulário. Além disso, `JPY` era
+  formatada com 2 casas (`R$ 0,01` conceitualmente errado).
+- **Opções:** (a) confiar no chamador; (b) `normalizarMoeda` (ISO, uppercase, escala 2, fallback `BRL`) no campo e
+  `formatarCentavos` recusando escala ≠ 2; (c) exibir vazio para qualquer moeda inválida.
+- **Escolha:** (b). `normalizarMoeda`/`moedaValida` ficam em `dinheiro.ts`; o campo usa `moedaEfetiva` (getter) em
+  exibição e colagem e `desenhar` tem fallback vazio. A escala é lida de um `Intl.NumberFormat` **sem** casas fixas
+  (`resolvedOptions().maximumFractionDigits`), porque o formatador de exibição sempre responde 2.
+- **Motivo:** o campo é borda de UI e não pode lançar; o fallback `BRL` mantém o valor visível e é o padrão do
+  produto. (c) esconderia o valor por erro de configuração. `JPY`/`KWD` ficam para a Fase 4 (multi-moeda), quando a
+  escala por moeda existir no modelo.
+
+### D69 — Colagem coerente: símbolo da moeda, mesmo teto e dígitos puros documentados
+- **Contexto:** `lerCentavos` só removia `R$`, então colar `US$ ...` num campo USD falhava; a colagem não aplicava
+  o teto de 15 dígitos da digitação; e `1234` colado virava R$ 1.234,00 enquanto digitado virava R$ 12,34 — sem
+  registro.
+- **Opções:** (a) manter `R$` fixo; (b) `lerCentavos(texto, moeda?)` removendo o símbolo da moeda informada,
+  aplicando o teto de centavos (15 dígitos) também na colagem e documentando a diferença digitar × colar; (c)
+  proibir colar dígitos puros.
+- **Escolha:** (b). O símbolo é obtido de `formatToParts` e a moeda passa por `normalizarMoeda`; o campo recusa a
+  colagem inteira quando o valor tem mais de 15 dígitos de centavos; o símbolo de outra moeda não é removido e o
+  texto cai como inválido. A semântica de `1234` = R$ 1.234,00 está em D69, RC-04 e teste de componente.
+- **Motivo:** colar deve funcionar como digitar no que é comum (limite e moeda), sem aceitar valor 10× maior e
+  depois "corrigir" em silêncio; (a) quebra campos USD; (c) surpreende quem cola um valor de planilha (reais
+  inteiros).
+
+### D70 — Comentário de formatação corrigido
+- **Contexto:** o comentário dizia que a formatação "não usa `centavos / 100`", mas a divisão inteira é usada para
+  separar reais e centavos.
+- **Escolha:** o texto passa a dizer que a divisão é inteira (`Math.trunc`/`%`) e que o valor **não** é convertido
+  para um `number` fracionário de reais. Sem mudança de comportamento.
+- **Motivo:** documentação não pode negar o próprio algoritmo; a proibição real é ponto flutuante/`toFixed`.
+
+### D71 — Campo de data: colagem e validação no Enter
+- **Contexto:** colar uma data completa não passava pelo parsing e o `Enter` só marcava tocado, sem validar como o
+  `blur`.
+- **Opções:** (a) deixar o `input` mascarar a colagem; (b) tratar `paste` com `dataApiValida`/`lerDataApi`,
+  `preventDefault` e extrair `validar()` compartilhado entre `blur` e `Enter`; (c) duplicar a validação no Enter.
+- **Escolha:** (b). Colar aceita `AAAA-MM-DD`, `dd/mm/aaaa` e `d/m/aaaa`; colagem inválida não altera o valor;
+  `validar()` é chamado por `aoSair` e `aoConfirmar`, sem lógica duplicada.
+- **Motivo:** o formulário confirma com Enter e precisa do mesmo estado do `blur`; (c) criaria duas regras que
+  divergem com o tempo.
+
+### D72 — Divergência UI × `FormControl` e documentação
+- **Contexto:** `writeValue` descarta valor fora do contrato, mas o `FormControl` continua com o valor original
+  (o componente não pode alterar o modelo). No dinheiro o valor inválido era descartado em silêncio; na data já
+  havia teste, mas sem registro.
+- **Escolha:** o campo de dinheiro passa a mostrar "Valor inválido." quando o `writeValue` recebe valor fora do
+  contrato (`erroInterno`), sem alterar o controle; a divergência fica na spec §5 como requisito da F1-T01
+  (validador/consumidor deve limpar ou tratar `controle.invalid`). `PROGRESS.md` registra o requisito e que o
+  snippet da skill protegida `organiza-financas-dominio` ainda mostra `valorCentavos / 100` e precisa ser
+  atualizado **pelo dono** (`.opencode/` não é editado pelo agente). F0-T06 sai de "Próximas tarefas" (já concluída).
+- **Motivo:** mostrar o erro é honesto e barato; alterar o controle a partir do `writeValue` quebraria o contrato do
+  `ControlValueAccessor` e criaria loop com o formulário. O snippet da skill é documentação de terceiro protegido;
+  corrigi-lo exigiria mudança em `.opencode/`, fora do permitido no modo autônomo.

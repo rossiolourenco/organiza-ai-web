@@ -101,9 +101,36 @@ export class CampoDataComponent implements ControlValueAccessor, AfterViewInit {
     this.aplicar(lerDataApi(mascarado));
   }
 
+  aoColar(evento: ClipboardEvent): void {
+    const texto = evento.clipboardData?.getData("text")?.trim() ?? "";
+    if (!texto) return;
+
+    evento.preventDefault();
+    const api = dataApiValida(texto) ? texto : lerDataApi(texto);
+    if (!api) {
+      this.desenhar();
+      return;
+    }
+
+    this.erroInterno = null;
+    this.aplicar(api);
+    this.desenhar();
+  }
+
   aoSair(): void {
     this.tocado = true;
+    this.validar();
+    this.aoTocar();
+  }
 
+  /** `Enter`/`Tab` não mudam o valor; `Enter` confirma o toque e valida como o `blur`. */
+  aoConfirmar(): void {
+    this.tocado = true;
+    this.validar();
+    this.aoTocar();
+  }
+
+  private validar(): void {
     const texto = this.entrada?.nativeElement.value ?? "";
     const digitos = texto.replace(/\D/g, "");
 
@@ -122,14 +149,6 @@ export class CampoDataComponent implements ControlValueAccessor, AfterViewInit {
         this.aplicar(null);
       }
     }
-
-    this.aoTocar();
-  }
-
-  /** `Enter`/`Tab` não mudam o valor; `Enter` só confirma o toque para o formulário. */
-  aoConfirmar(): void {
-    this.tocado = true;
-    this.aoTocar();
   }
 
   private aplicar(valor: string | null): void {

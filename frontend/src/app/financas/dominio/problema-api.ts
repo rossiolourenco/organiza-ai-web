@@ -37,33 +37,44 @@ const MENSAGENS_POR_CODIGO = new Map<string, string>([
 
 const CHAVES_PROIBIDAS = new Set(["__proto__", "constructor", "prototype"]);
 const MENSAGEM_GENERICA = "Não foi possível concluir a ação. Tente novamente.";
+const MAX_CAMPOS = 50;
+const MAX_CARACTERES = 300;
+
+// C0/C1, separadores de linha e controles bidirecionais (spoofing visual no formulário).
+const CARACTERES_INVISIVEIS =
+  /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * Converte um `HttpErrorResponse` no que o formulário precisa: uma mensagem pt-BR e as mensagens por campo.
  *
- * - `message` só é usado em 4xx (compatibilidade com o contrato atual);
+ * - `message` e `errors[]` só são usados em 4xx de verdade (`status >= 400 && status < 500`) — 1xx/2xx/3xx,
+ *   5xx, status 0 (rede) e corpo inválido caem em texto fixo;
  * - `code` conhecido tem texto próprio;
- * - 5xx, status 0 (rede) e corpo inválido caem em texto fixo — `detail`, `message` e `errors[]` do servidor
- *   nunca são exibidos em erro interno (ADR-0007 e `security-core.md`);
- * - `detail` nunca é lido, porque em 4xx ele é cópia de `message`.
+ * - `detail` nunca é lido, porque em 4xx ele é cópia de `message` (ADR-0007 e `security-core.md`);
+ * - o texto exibido é higienizado (controles/bidi removidos) e limitado a 300 caracteres; no máximo 50 campos.
  */
 export function traduzirErroApi(erro: HttpErrorResponse): ErroDeFormulario {
   const status = typeof erro?.status === "number" ? erro.status : 0;
   const corpo = lerCorpo(erro);
-  const erroExterno = status > 0 && status < 500;
+  const erroExterno = status >= 400 && status < 500;
 
-  const campos = erroExterno ? lerCampos(corpo?.errors) : {};
+  const campos = erroExterno ? lerCampos(corpo?.errors) : criarCampos();
 
   if (erroExterno) {
     const codigo = typeof corpo?.code === "string" ? corpo.code : "";
     const mensagemDoCodigo = MENSAGENS_POR_CODIGO.get(codigo);
     if (mensagemDoCodigo) return { mensagem: mensagemDoCodigo, campos };
 
-    const mensagem = typeof corpo?.message === "string" ? corpo.message.trim() : "";
+    const mensagem = limparTexto(corpo?.message);
     if (mensagem) return { mensagem, campos };
   }
 
   return { mensagem: mensagemPorStatus(status), campos };
+}
+
+function criarCampos(): Record<string, string> {
+  // Protótipo nulo: uma chave `toString`/`valueOf` vinda do servidor não colide com o Object.prototype.
+  return Object.create(null) as Record<string, string>;
 }
 
 function lerCorpo(erro: HttpErrorResponse): ProblemaApi | null {
@@ -73,20 +84,30 @@ function lerCorpo(erro: HttpErrorResponse): ProblemaApi | null {
 }
 
 function lerCampos(erros: unknown): Record<string, string> {
-  const campos: Record<string, string> = {};
+  const campos = criarCampos();
   if (!Array.isArray(erros)) return campos;
 
+  let aceitos = 0;
   for (const item of erros) {
+    if (aceitos >= MAX_CAMPOS) break;
     if (typeof item !== "object" || item === null) continue;
+
     const { campo, mensagem } = item as ErroCampoApi;
     if (typeof campo !== "string" || typeof mensagem !== "string") continue;
 
     const chave = campo.trim();
-    const texto = mensagem.trim();
+    const texto = limparTexto(mensagem);
     if (!chave || !texto || CHAVES_PROIBIDAS.has(chave)) continue;
     campos[chave] = texto;
+    aceitos += 1;
   }
   return campos;
+}
+
+/** Remove caracteres de controle/bidi, normaliza espaços e limita o texto ao que o formulário exibe. */
+function limparTexto(valor: unknown): string {
+  if (typeof valor !== "string") return "";
+  return valor.replace(CARACTERES_INVISIVEIS, "").replace(/\s+/g, " ").trim().slice(0, MAX_CARACTERES);
 }
 
 function mensagemPorStatus(status: number): string {

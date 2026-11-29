@@ -58,7 +58,7 @@ describe("traduzirErroApi", () => {
     );
 
     expect(resposta.mensagem).toBe("Informe um nome para a conta.");
-    expect(resposta.campos).toEqual({});
+    expect(Object.keys(resposta.campos)).toEqual([]);
   });
 
   it("4xx sem message cai no texto do status", () => {
@@ -84,7 +84,7 @@ describe("traduzirErroApi", () => {
     expect(resposta.mensagem).toBe(
       "Não foi possível concluir a ação agora. Tente novamente em alguns instantes.",
     );
-    expect(resposta.campos).toEqual({});
+    expect(Object.keys(resposta.campos)).toEqual([]);
     expect(resposta.mensagem).not.toContain("SQL");
     expect(resposta.mensagem).not.toContain("NullPointer");
   });
@@ -96,7 +96,7 @@ describe("traduzirErroApi", () => {
       "Não foi possível concluir a ação agora. Tente novamente em alguns instantes.",
     );
     expect(resposta.mensagem).not.toContain("Gateway");
-    expect(resposta.campos).toEqual({});
+    expect(Object.keys(resposta.campos)).toEqual([]);
   });
 
   it("status 0 (rede) devolve mensagem de conexão", () => {
@@ -129,7 +129,7 @@ describe("traduzirErroApi", () => {
 
   it("errors[] que não é lista é ignorado", () => {
     const resposta = traduzirErroApi(erro(400, { code: "DADOS_INVALIDOS", errors: "campo=valor" }));
-    expect(resposta.campos).toEqual({});
+    expect(Object.keys(resposta.campos)).toEqual([]);
   });
 
   it("code com chave de protótipo cai no message do 4xx, nunca no Object.prototype", () => {
@@ -137,5 +137,61 @@ describe("traduzirErroApi", () => {
       const resposta = traduzirErroApi(erro(400, { code: codigo, message: "Dados recusados." }));
       expect(resposta.mensagem).withContext(codigo).toBe("Dados recusados.");
     }
+  });
+
+  it("status 200 e 302 com message/SyntaxError nunca exibem o corpo do servidor", () => {
+    const naoErro = traduzirErroApi(
+      erro(200, { message: "Resposta tratada como erro", code: "DADOS_INVALIDOS" }),
+    );
+    expect(naoErro.mensagem).toBe("Não foi possível concluir a ação. Tente novamente.");
+    expect(Object.keys(naoErro.campos)).toEqual([]);
+
+    const redirecionamento = new HttpErrorResponse({
+      status: 302,
+      error: new SyntaxError("Unexpected token < em /api/x"),
+    });
+    expect(traduzirErroApi(redirecionamento).mensagem).toBe(
+      "Não foi possível concluir a ação. Tente novamente.",
+    );
+  });
+
+  it("higieniza controles/bidi e limita message e campos a 300 caracteres", () => {
+    const resposta = traduzirErroApi(
+      erro(400, {
+        message: "\u202EConfira\u0007  o\n valor\u202C",
+        errors: [{ campo: "valor", mensagem: "\u200F" + "x".repeat(400) }],
+      }),
+    );
+
+    expect(resposta.mensagem).toBe("Confira o valor");
+    expect(resposta.campos["valor"].length).toBe(300);
+
+    const longa = traduzirErroApi(erro(400, { message: "a".repeat(400) }));
+    expect(longa.mensagem.length).toBe(300);
+  });
+
+  it("limita a leitura a 50 campos e mantém o protótipo nulo", () => {
+    const erros = Array.from({ length: 60 }, (_, indice) => ({
+      campo: `campo${indice}`,
+      mensagem: "erro",
+    }));
+    const resposta = traduzirErroApi(
+      erro(400, { errors: [...erros, { campo: "toString", mensagem: "texto seguro" }] }),
+    );
+
+    expect(Object.getPrototypeOf(resposta.campos)).toBeNull();
+    expect(Object.keys(resposta.campos).length).toBe(50);
+    expect(resposta.campos["campo49"]).toBe("erro");
+    expect(resposta.campos["campo50"]).toBeUndefined();
+    expect(resposta.campos["toString"]).toBeUndefined();
+  });
+
+  it("aceita chave toString sem vazar a função do Object.prototype", () => {
+    const resposta = traduzirErroApi(
+      erro(400, { errors: [{ campo: "toString", mensagem: "texto seguro" }] }),
+    );
+
+    expect(Object.getPrototypeOf(resposta.campos)).toBeNull();
+    expect(resposta.campos["toString"]).toBe("texto seguro");
   });
 });

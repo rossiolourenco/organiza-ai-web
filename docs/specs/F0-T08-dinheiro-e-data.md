@@ -51,14 +51,14 @@ pt-BR e os `errors[]` viram mensagens por campo; um 500 mostra mensagem genéric
 |---|---|---|
 | RF-01 | `formatarCentavos(centavos, moeda)` devolve a moeda em pt-BR (`R$ 1.234,56`, negativo `-R$ 1.234,56`) a partir de inteiro de centavos, **sem** `centavos / 100` em ponto flutuante e sem arredondar | Must |
 | RF-02 | A formatação aceita moeda diferente de `BRL` (ISO 4217) e falha de forma explícita para centavos não inteiros/fora do intervalo seguro ou moeda inválida | Must |
-| RF-03 | `lerCentavos(texto)` aceita `1.234,56`, `1234,56`, `1234`, `R$ 1.234,56` e a forma decimal com ponto da RN-002 (`1234.56`); devolve inteiro de centavos; rejeita letras, vazio, mais de 2 casas, negativos e valores fora do intervalo seguro | Must |
-| RF-04 | `CampoDinheiroComponent` é standalone e `ControlValueAccessor`; o valor do formulário é **inteiro de centavos** (`number`) ou `null` quando vazio; `@Input() moeda` (padrão `BRL`) | Must |
+| RF-03 | `lerCentavos(texto, moeda?)` aceita `1.234,56`, `1234,56`, `1234`, o símbolo da moeda informada (`R$`/`US$`) e a forma decimal com ponto da RN-002 (`1234.56`); devolve inteiro de centavos; rejeita letras, vazio, mais de 2 casas, negativos e valores fora do intervalo seguro | Must |
+| RF-04 | `CampoDinheiroComponent` é standalone e `ControlValueAccessor`; o valor do formulário é **inteiro de centavos** (`number`) ou `null` quando vazio; `@Input() moeda` (padrão `BRL`, normalizada/validada com fallback para `BRL`, nunca lança no render) | Must |
 | RF-05 | O campo exibe `R$ 1.234,56` e aplica máscara de digitação da direita para a esquerda em centavos; aceita colar, `Backspace`, `Tab` e `Enter` sem quebrar o valor | Must |
 | RF-06 | O campo expõe estados desabilitado, inválido e tocado, `aria-label` (rótulo), `aria-invalid` e `aria-describedby` apontando para a mensagem de erro (`role="alert"`); nenhum `innerHTML` | Must |
 | RF-07 | `formatarDataApi("AAAA-MM-DD")` devolve `dd/mm/aaaa` **sem** `new Date("AAAA-MM-DD")` e sem deslocar fuso; `lerDataApi("dd/mm/aaaa")` devolve `AAAA-MM-DD`; datas impossíveis (29/02 não bissexto, 31/04, mês 13) são inválidas | Must |
-| RF-08 | `CampoDataComponent` é standalone e `ControlValueAccessor` com valor `AAAA-MM-DD` ou `null`, exibe/mascara `dd/mm/aaaa`, valida no `blur` e mostra "Data inválida." com os mesmos atributos de acessibilidade do campo de dinheiro | Must |
+| RF-08 | `CampoDataComponent` é standalone e `ControlValueAccessor` com valor `AAAA-MM-DD` ou `null`, exibe/mascara `dd/mm/aaaa`, aceita colar `AAAA-MM-DD`/`dd/mm/aaaa`/`d/m/aaaa`, valida no `blur` e no `Enter` e mostra "Data inválida." com os mesmos atributos de acessibilidade do campo de dinheiro | Must |
 | RF-09 | `ProblemaApi` tipa `type`, `title`, `status`, `detail`, `message`, `code` e `errors[]` (`campo`/`mensagem`) | Must |
-| RF-10 | `traduzirErroApi(HttpErrorResponse)` devolve `{ mensagem, campos }`: usa `message` em 4xx (compatibilidade), traduz `DADOS_INVALIDOS`, `CONFLITO`, `CHAVE_IDEMPOTENCIA_REUTILIZADA` e `NAO_AUTENTICADO`, mapeia `errors[]` para `campos` e cai em mensagem genérica em 5xx/rede/corpo inválido | Must |
+| RF-10 | `traduzirErroApi(HttpErrorResponse)` devolve `{ mensagem, campos }`: usa `message` só em 4xx de verdade (compatibilidade), traduz `DADOS_INVALIDOS`, `CONFLITO`, `CHAVE_IDEMPOTENCIA_REUTILIZADA` e `NAO_AUTENTICADO`, mapeia `errors[]` para `campos` (protótipo nulo, até 50 campos/300 caracteres, sem controles/bidi) e cai em mensagem genérica em 1xx/2xx/3xx, 5xx/rede/corpo inválido | Must |
 | RF-11 | Erro 5xx nunca expõe `detail`, `message`, `errors[]` ou texto técnico do servidor; `detail` nunca é usado como texto de UI | Must |
 | RF-12 | Nenhuma tela, rota, texto ou fluxo de Tarefas/Admin é alterado; nenhuma chamada a `/api/financas/**`; nenhuma dependência nova | Must |
 | RF-13 | Testes Karma/Jasmine cobrem formatação, leitura, máscara/cola/backspace/acessibilidade, data (bissexto e sem fuso) e Problem Details (400/422/500, campos e fallback) | Must |
@@ -76,22 +76,28 @@ pt-BR e os `errors[]` viram mensagens por campo; um 500 mostra mensagem genéric
 
 **Regras de contrato desta spec (RC), rastreadas nos nomes dos testes:**
 
-- **RC-01** A formatação monta o texto a partir de `Math.trunc(centavos / 100)` e do resto (`centavos % 100`),
-  usando `Intl` apenas para o símbolo da moeda e o agrupamento de milhar. Nunca converte o valor para
-  `centavos / 100` e nunca usa `toFixed`.
-- **RC-02** A leitura remove apenas o prefixo `R$` e valida o formato completo antes de converter; não usa
-  `parseFloat`. A forma `1234.56` (ponto decimal da RN-002) é aceita somente quando não há vírgula e o ponto é
-  único com 1–2 dígitos depois; `1.234` é lido como milhar pt-BR (1234,00), nunca como 1,234.
+- **RC-01** A formatação separa a parte inteira e o resto com divisão inteira (`Math.trunc` e `%`) e monta o texto
+  por string; usa `Intl` apenas para o símbolo da moeda e o agrupamento de milhar. A divisão por 100 **não**
+  converte o valor para um `number` fracionário de reais e nunca usa `toFixed`. A moeda precisa ter escala de 2
+  casas: `JPY`/`KWD` são recusados na formatação e normalizados para `BRL` na borda (Fase 4).
+- **RC-02** A leitura remove o símbolo da moeda informada (`R$` em `BRL`, `US$` em `USD`) e valida o formato
+  completo antes de converter; não usa `parseFloat`. A forma `1234.56` (ponto decimal da RN-002) é aceita somente
+  quando não há vírgula e o ponto é único com 1–2 dígitos depois; `1.234` é lido como milhar pt-BR (1234,00),
+  nunca como 1,234. Colar `US$ ...` num campo `USD` funciona; o símbolo de outra moeda é recusado.
 - **RC-03** O campo de valor só aceita valor **não negativo** (a criação de lançamento usa valor `>= 0`, ADR-0003);
   o leitor rejeita sinal. A formatação aceita negativo para exibição (saldo/devolução).
 - **RC-04** O valor do formulário do campo de dinheiro é inteiro de centavos; vazio vira `null`; nenhum estado
-  intermediário em reais é emitido. A digitação é limitada a 15 dígitos (R$ 9.999.999.999.999,99) para não perder
-  precisão de `number`.
+  intermediário em reais é emitido. Digitar e colar têm o mesmo teto de 15 dígitos de centavos
+  (R$ 9.999.999.999.999,99) para não perder precisão de `number`. **Colar dígitos puros é diferente de digitar**:
+  o texto `1234` vira `R$ 1.234,00` (123400 centavos), enquanto digitar `1234` produz `R$ 12,34` (1234 centavos),
+  porque a digitação entra pela direita em centavos. Um valor colado acima do teto é recusado por inteiro (sem
+  descartar dígitos em silêncio).
 - **RC-05** A data do formulário é a string da API (`AAAA-MM-DD`); a exibição é `dd/mm/aaaa`. Nenhuma conversão usa
   `new Date(string)` nem fuso; a validação de calendário é manual (bissexto incluído).
-- **RC-06** Mensagens conhecidas de `code` valem só em status < 500. Em 5xx, status 0 (rede) e corpo não-objeto a
-  mensagem é fixa e genérica. `campos` só é preenchido a partir de `errors[]` bem formado de 4xx, ignorando chaves
-  perigosas (`__proto__`, `constructor`, `prototype`).
+- **RC-06** Mensagens conhecidas de `code` valem só em **4xx de verdade** (`400 <= status < 500`); 1xx/2xx/3xx,
+  5xx, status 0 (rede) e corpo não-objeto usam mensagem fixa e genérica. `campos` só é preenchido a partir de
+  `errors[]` bem formado de 4xx, com protótipo nulo (nem `toString`/`valueOf` colidem), no máximo 50 campos e 300
+  caracteres por mensagem; controles/bidi são removidos do texto exibido.
 - **RC-07** Nomes em português sem acento no código; textos de UI em pt-BR.
 
 ## 5. Fora de escopo
@@ -105,6 +111,10 @@ pt-BR e os `errors[]` viram mensagens por campo; um 500 mostra mensagem genéric
 - Implementação da parte `-mobile` neste repositório (a spec registra o comportamento esperado; a tarefa fica 🟨
   até a `F0-T08-mobile`).
 - Alterar Problem Details, `ErroDominio` ou qualquer rota da API.
+- **Divergência UI × `FormControl`:** quando o `writeValue` recebe valor fora do contrato (`1.5`, string, fora do
+  intervalo seguro), o campo mostra "Valor inválido." e exibe vazio, mas o `FormControl` **mantém** o valor
+  original — o componente não pode alterar o modelo. A F1-T01 deve adicionar validador/consumidor que limpe o valor
+  (ou trate `controle.invalid`) antes de enviar. O mesmo vale para a data fora de `AAAA-MM-DD`.
 
 ## 6. Critérios de aceite
 
@@ -132,6 +142,16 @@ pt-BR e os `errors[]` viram mensagens por campo; um 500 mostra mensagem genéric
 - [x] **CA-tarefas** — suíte existente de Tarefas/Admin/shell passa sem alteração; nenhum arquivo de Tarefas/Admin
   é modificado.
 - [x] **CA-gate** — `bash scripts/verify-premium.sh --frontend` verde (tsc, build e testes), sem enfraquecer teste.
+- [x] **CA9** — `formatarCentavos` recusa `JPY`/`KWD` (escala ≠ 2); `normalizarMoeda` transforma `brl`/` usd ` em
+  `BRL`/`USD` e cai em `BRL` para vazio, símbolo ou escala inválida, sem quebrar o render; o campo cola
+  `US$ 1.234,56` em `USD`, recusa o símbolo de outra moeda e recusa colagem acima do teto.
+- [x] **CA10** — Colar `1234` no campo de dinheiro produz `R$ 1.234,00` (123400 centavos), enquanto digitar `1234`
+  produz `R$ 12,34` (1234 centavos); `writeValue` com `1.5` mostra "Valor inválido." e o controle mantém `1.5`.
+- [x] **CA11** — Status 200/302 com `message`/`SyntaxError` devolvem texto genérico; `message`/campos de 4xx são
+  higienizados (controles/bidi), limitados a 300 caracteres e 50 campos, com protótipo nulo; `toString` como campo
+  não vaza função.
+- [x] **CA12** — O campo de data cola `AAAA-MM-DD`, `dd/mm/aaaa` e `d/m/aaaa`; colagem inválida não altera o valor;
+  `Enter` aplica a mesma validação do `blur` e mostra "Data inválida." para data impossível.
 
 ## 7. Requisitos não-funcionais
 
@@ -181,7 +201,7 @@ novamente.", campos: { valorCentavos: "Valor inválido" } }`.
   - `frontend/src/app/financas/components/campo-dinheiro/` e `.../campo-data/` — componentes standalone + CSS.
   - Testes `*.spec.ts` ao lado de cada arquivo.
 - **Docs:** `docs/financas/ARQUITETURA.md` §4 (pasta `dominio/` e componentes), `docs/PROGRESS.md`,
-  `docs/financas/ROADMAP-4.0.md`, esta spec e `docs/auto/DECISOES-F0.md` (D59–D66).
+  `docs/financas/ROADMAP-4.0.md`, esta spec e `docs/auto/DECISOES-F0.md` (D59–D72).
 - **Mobile:** parte `-mobile` pendente no repositório `organiza-ai` (mesmas regras de formatação/leitura e
   Problem Details).
 - **Skills:** `ds-financial` + `organiza-financas-dominio`, `ds-frontend` + `organiza-financas-web`, `ds-testing`,
@@ -192,24 +212,26 @@ novamente.", campos: { valorCentavos: "Valor inválido" } }`.
 
 | Cenário | Camada | Tipo | Regra |
 |---|---|---|---|
-| Formatação (0, 1, 1234567, negativo, USD/EUR, limites) e ida e volta de 1.000 casos | Web | Jasmine (puro) | RF-01/02, CA1/CA2, RC-01 |
-| Leitura (formatos da RN-002, prefixo `R$`, NBSP, inválidos, estouro) | Web | Jasmine (puro) | RF-03, CA3, RC-02/03 |
-| Campo de dinheiro: digitação, cola, backspace, limpar, moeda, desabilitado, erro/tocado/aria, enter/tab | Web | Karma/TestBed | RF-04..06, CA4/CA5, RC-04 |
+| Formatação (0, 1, 1234567, negativo, USD/EUR, limites), escala da moeda e ida e volta de 1.000 casos | Web | Jasmine (puro) | RF-01/02, CA1/CA2/CA9, RC-01 |
+| Leitura (formatos da RN-002, símbolo da moeda, NBSP, inválidos, estouro, dígitos puros) | Web | Jasmine (puro) | RF-03, CA3/CA10, RC-02/03/04 |
+| Campo de dinheiro: digitação, cola (símbolo/teto), backspace, limpar, moeda, desabilitado, erro/tocado/aria, enter/tab | Web | Karma/TestBed | RF-04..06, CA4/CA5/CA9/CA10, RC-04 |
 | Data: formatação sem fuso, bissexto, inválidos, ida e volta, máscara | Web | Jasmine (puro) | RF-07, CA6, RC-05 |
-| Campo de data: máscara, emissão de `AAAA-MM-DD`, inválida, vazio, acessibilidade | Web | Karma/TestBed | RF-08, CA7, RC-05 |
-| Problem Details 400/422/401/409/500/rede, campos e fallback | Web | Jasmine (puro) | RF-09..11, CA8, RC-06 |
+| Campo de data: máscara, cola (`AAAA-MM-DD`/`dd/mm/aaaa`), Enter, inválida, vazio, acessibilidade | Web | Karma/TestBed | RF-08, CA7/CA12, RC-05 |
+| Problem Details 400/422/401/409/200/302/500/rede, campos, sanitização e fallback | Web | Jasmine (puro) | RF-09..11, CA8/CA11, RC-06 |
 | Suíte existente de Tarefas/Admin | Web | Karma | RF-12, CA-tarefas |
 
 ### Resultado real da execução (2026-11-29)
 
-- `bash scripts/verify-premium.sh --frontend`: **verde** — `tsc --noEmit`, build do Angular e **129 testes
-  Karma/Jasmine**, 0 falhas (73 anteriores + 56 desta tarefa: 13 de dinheiro, 11 de data, 11 de Problem Details,
-  11 do campo de dinheiro e 10 do campo de data).
+- `bash scripts/verify-premium.sh --frontend`: **verde** — `tsc --noEmit`, build do Angular e **145 testes
+  Karma/Jasmine**, 0 falhas (73 anteriores + 72 desta tarefa: 17 de dinheiro, 11 de data, 15 de Problem Details,
+  16 do campo de dinheiro e 13 do campo de data). Inclui a rodada de correções da revisão.
 - O build emite o `WARNING` de budget inicial já conhecido (656,43 kB contra o limite de aviso de 650 kB; erro em
   1 MB) — mesmo comportamento da F0-T04, sem relação com esta tarefa.
 - **Provado:** formatação/leitura de centavos (incluindo 1.000 casos de ida e volta com seed fixa e o limite de
-  `Number.MAX_SAFE_INTEGER`), datas bissextas/inválidas sem deslocamento de fuso, máscara/cola/backspace/enter/
-  desabilitado/erro acessível dos dois campos e o tratamento de 400/401/409/422/500/rede no formulário.
+  `Number.MAX_SAFE_INTEGER`), escala de moeda e normalização da borda, colagem com símbolo/teto, datas
+  bissextas/inválidas sem deslocamento de fuso, colagem/Enter no campo de data, máscara/backspace/desabilitado/
+  erro acessível dos dois campos e o tratamento de 400/401/409/422/200/302/500/rede no formulário, com
+  sanitização e limites.
 - **Fora desta execução:** validação visual no navegador (não há tela consumindo os componentes até a F1-T01) e a
   parte `-mobile`.
 

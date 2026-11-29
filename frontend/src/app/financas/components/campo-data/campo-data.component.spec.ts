@@ -64,6 +64,14 @@ describe("CampoDataComponent", () => {
     fixture.detectChanges();
   }
 
+  function colarData(texto: string): Event {
+    const evento = new Event("paste", { cancelable: true });
+    Object.defineProperty(evento, "clipboardData", { value: { getData: () => texto } });
+    entrada().dispatchEvent(evento);
+    fixture.detectChanges();
+    return evento;
+  }
+
   it("exibe a data da API como dd/mm/aaaa sem deslocar o fuso", async () => {
     await montar();
     hospedeiro.controle.setValue("2026-01-01");
@@ -90,6 +98,36 @@ describe("CampoDataComponent", () => {
 
     expect(entrada().value).toBe("31/12/2026");
     expect(hospedeiro.controle.value).toBe("2026-12-31");
+  });
+
+  it("aceita colar AAAA-MM-DD, dd/mm/aaaa e d/m/aaaa", async () => {
+    await montar();
+
+    const iso = colarData("2026-12-31");
+    expect(iso.defaultPrevented).toBeTrue();
+    expect(entrada().value).toBe("31/12/2026");
+    expect(hospedeiro.controle.value).toBe("2026-12-31");
+
+    colarData("1/2/2026");
+    expect(entrada().value).toBe("01/02/2026");
+    expect(hospedeiro.controle.value).toBe("2026-02-01");
+
+    colarData("31/12/2026");
+    expect(entrada().value).toBe("31/12/2026");
+    expect(hospedeiro.controle.value).toBe("2026-12-31");
+  });
+
+  it("recusa colagem inválida sem alterar o valor", async () => {
+    await montar();
+    hospedeiro.controle.setValue("2026-01-01");
+    fixture.detectChanges();
+
+    const evento = colarData("31/02/2026");
+
+    expect(evento.defaultPrevented).toBeTrue();
+    expect(entrada().value).toBe("01/01/2026");
+    expect(hospedeiro.controle.value).toBe("2026-01-01");
+    expect((fixture.nativeElement as HTMLElement).querySelector("p.erro")).toBeNull();
   });
 
   it("mostra 'Data inválida.' e emite null para data impossível no blur", async () => {
@@ -179,6 +217,21 @@ describe("CampoDataComponent", () => {
     expect(host().classList).toContain("campo-data-tocado");
     expect(hospedeiro.controle.value).toBe("2026-01-01");
     expect(entrada().value).toBe("01/01/2026");
+  });
+
+  it("valida no Enter e mostra 'Data inválida.' como no blur", async () => {
+    await montar();
+
+    digitarTexto("31/02/2026");
+    entrada().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    fixture.detectChanges();
+
+    const erro = (fixture.nativeElement as HTMLElement).querySelector("p.erro") as HTMLElement;
+
+    expect(hospedeiro.controle.value).toBeNull();
+    expect(entrada().getAttribute("aria-invalid")).toBe("true");
+    expect(erro.textContent).toContain("Data inválida.");
+    expect(host().classList).toContain("campo-data-tocado");
   });
 
   it("descarta valor fora do contrato AAAA-MM-DD na escrita", async () => {

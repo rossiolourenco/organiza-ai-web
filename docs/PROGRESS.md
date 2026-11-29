@@ -89,7 +89,7 @@ _Última atualização: 2026-11-29_
   (`message` só em 4xx, códigos conhecidos em pt-BR, `errors[]` → `campos` e 5xx/rede genéricos). Componentes
   standalone `app-campo-dinheiro` (CVA em centavos, máscara da direita para a esquerda, cola/backspace/enter,
   15 dígitos, `moeda`/`erro`/`invalido`, aria) e `app-campo-data` (CVA em `AAAA-MM-DD`, máscara `dd/mm/aaaa`,
-  "Data inválida." no blur). **129 testes frontend verdes** (73 anteriores + 56 novos), build com o WARNING de
+  "Data inválida." no blur). **145 testes frontend verdes** (73 anteriores + 72 novos), build com o WARNING de
   budget já conhecido. Sem API, sem migration, sem dependência e sem alteração em Tarefas/Admin.
 
 ## Em andamento
@@ -103,10 +103,7 @@ _Última atualização: 2026-11-29_
    Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
 2. F0-T08 — parte **`-mobile`** (repositório `organiza-ai`): funções de dinheiro/data, campos equivalentes e
    leitura de Problem Details; a `-web` está concluída (ver acima) e a tarefa fica 🟨 até lá.
-3. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
-   (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado. **Concluída em
-   2026-11-29** (ver acima); a validação em PostgreSQL real fica pendente de CI/Docker.
-4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -158,6 +155,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T08-web: funções puras em `financas/dominio` — formatação por `Math.trunc`/`% 100` com `Intl` só no símbolo/agrupamento (nunca `centavos / 100`); leitura pt-BR + ponto decimal da RN-002, sem `parseFloat` e sem negativos no campo; data por parse manual, sem `Date`/fuso | ADR-0003, ADR-0009, spec F0-T08, DECISOES-F0 (D60–D64) |
 | 2026-11-29 | F0-T08-web: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a esquerda, 15 dígitos, aria) e `app-campo-data` (`AAAA-MM-DD` ↔ `dd/mm/aaaa`, "Data inválida." no blur); erro/tocado dirigidos pelo formulário | spec F0-T08, DECISOES-F0 (D63/D64) |
 | 2026-11-29 | F0-T08-web: `traduzirErroApi(HttpErrorResponse)` usa `message` só em 4xx, traduz `DADOS_INVALIDOS`/`CONFLITO`/`CHAVE_IDEMPOTENCIA_REUTILIZADA`/`NAO_AUTENTICADO`, mapeia `errors[]` para `campos` e devolve texto genérico em 5xx/rede, sem `detail` nem texto interno | ADR-0007, spec F0-T08, DECISOES-F0 (D65) |
+| 2026-11-29 | F0-T08-web (revisão): Problem Details só para `400–499`, `campos` com protótipo nulo/50 itens/300 caracteres e texto sem controles/bidi; moeda normalizada com fallback `BRL` e escala 2 (`JPY` recusada); colagem usa o símbolo da moeda e o mesmo teto da digitação; data aceita colar `AAAA-MM-DD`/`dd/mm/aaaa` e valida no Enter | spec F0-T08, DECISOES-F0 (D67–D72) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -199,6 +197,16 @@ _Última atualização: 2026-11-29_
 - **F0-T08-web — `Intl` e moedas (baixo):** o símbolo/agrupamento vêm do `Intl` do navegador; moedas além de
   `BRL`/`USD`/`EUR` são formatadas com o código quando o runtime não tem símbolo próprio. A escala é sempre 2
   casas (modelo de centavos da ADR-0003); moedas sem centavos (JPY) ficam para a Fase 4.
+- **F0-T08-web — divergência UI × `FormControl` (F1-T01):** `writeValue` com valor fora do contrato (ex.: `1.5`,
+  data fora de `AAAA-MM-DD`) mostra erro e exibe vazio, mas o `FormControl` mantém o valor original — o componente
+  não pode alterar o modelo. A F1-T01 precisa de validador/consumidor que limpe o valor (ou trate
+  `controle.invalid`) antes de enviar; registrado na spec §5.
+- **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
+  `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
+  conversão fracionária que esta tarefa removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa
+  atualizar o exemplo para a formatação por centavos.
+- **F0-T08-web — `--postgres` não se aplica:** a tarefa é só frontend, sem chamada de API, migration ou SQL; o
+  gate `--frontend` cobre o diff.
 - **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
   aparelho; o teste automatizado cobre o comportamento, a confirmação visual fica no `/wrap-up` da fase.
 - **F0-T03 — latente (médio), gatilho explícito:** o guard da flag é `HandlerInterceptor`, então uma rota
@@ -376,15 +384,17 @@ _Última atualização: 2026-11-29_
 - F0-T08-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T08-dinheiro-e-data.md`, decisões em
   `docs/auto/DECISOES-F0.md` (D59–D66). Arquivos novos em `frontend/src/app/financas/`: `dominio/{dinheiro,data,
   problema-api}.ts` com specs; `components/campo-dinheiro/` e `components/campo-data/` (standalone + CVA + CSS +
-  specs). **129 testes frontend verdes** (56 novos), `tsc` e build ok; `WARNING` de budget inicial inalterado
+  specs). **145 testes frontend verdes** (72 novos), `tsc` e build ok; `WARNING` de budget inicial inalterado
   (656,43 kB contra 650 kB de aviso).
 - F0-T08-web: a formatação monta `R$ 1.234,56` a partir de `Math.trunc(centavos / 100)` + resto e usa `Intl` só
   para símbolo e agrupamento; o `Intl` de `style: "currency"` **não** recebe `centavos / 100`. A leitura aceita a
   RN-002 (`1234.56`) além do pt-BR e não usa `parseFloat`; a data usa parsing manual (nunca `new Date("AAAA-MM-DD")`)
   e o campo mantém `AAAA-MM-DD` como valor.
 - F0-T08-web: o leitor de Problem Details fica como função pura (`traduzirErroApi`) para ser usada em qualquer
-  formulário sem serviço global; `message` só é exibido em 4xx, `detail` nunca é lido e 5xx/rede devolvem texto fixo
-  — o teste de 500 inclui SQL/NPE no corpo e garante que nada vaza.
+  formulário sem serviço global; `message` só é exibido em 4xx de verdade (`400–499`), `detail` nunca é lido e
+  5xx/rede devolvem texto fixo — o teste de 500 inclui SQL/NPE no corpo e garante que nada vaza. Na revisão,
+  `campos` passou a ter protótipo nulo, limite de 50 itens/300 caracteres e remoção de controles/bidi; 200/302 com
+  `message`/`SyntaxError` também caem no texto genérico.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

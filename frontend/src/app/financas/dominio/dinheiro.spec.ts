@@ -1,4 +1,4 @@
-import { formatarCentavos, lerCentavos } from "./dinheiro";
+import { formatarCentavos, lerCentavos, moedaValida, normalizarMoeda } from "./dinheiro";
 
 describe("formatarCentavos", () => {
   it("formata zero, um centavo e milhares em pt-BR", () => {
@@ -56,6 +56,25 @@ describe("formatarCentavos", () => {
     expect(() => formatarCentavos(0, "brl")).toThrowError(TypeError);
     expect(() => formatarCentavos(0, "REAL")).toThrowError(TypeError);
   });
+
+  it("recusa moeda cuja escala não é 2 casas (JPY/KWD exibiriam centavos inexistentes)", () => {
+    expect(() => formatarCentavos(1, "JPY")).toThrowError(TypeError);
+    expect(() => formatarCentavos(1, "KWD")).toThrowError(TypeError);
+    expect(moedaValida("BRL")).toBeTrue();
+    expect(moedaValida("USD")).toBeTrue();
+    expect(moedaValida("JPY")).toBeFalse();
+    expect(moedaValida("brl")).toBeFalse();
+    expect(moedaValida("R$")).toBeFalse();
+  });
+
+  it("normaliza a moeda da borda e cai em BRL quando ausente/inválida", () => {
+    expect(normalizarMoeda("brl")).toBe("BRL");
+    expect(normalizarMoeda(" usd ")).toBe("USD");
+    expect(normalizarMoeda("JPY")).toBe("BRL");
+    expect(normalizarMoeda("")).toBe("BRL");
+    expect(normalizarMoeda("R$")).toBe("BRL");
+    expect(normalizarMoeda(null)).toBe("BRL");
+  });
 });
 
 describe("lerCentavos", () => {
@@ -66,6 +85,22 @@ describe("lerCentavos", () => {
     expect(lerCentavos("R$ 1.234,56")).toBe(123456);
     expect(lerCentavos("R$1234,56")).toBe(123456);
     expect(lerCentavos("1234.56")).toBe(123456);
+  });
+
+  it("aceita o símbolo da moeda informada (US$ no campo USD; R$ no campo BRL)", () => {
+    expect(lerCentavos("US$ 1.234,56", "USD")).toBe(123456);
+    expect(lerCentavos("US$ 1.234,56", "usd")).toBe(123456);
+    expect(lerCentavos("1.234,56", "USD")).toBe(123456);
+    expect(lerCentavos("R$ 1.234,56", "BRL")).toBe(123456);
+    expect(lerCentavos("R$ 1.234,56", "USD")).toBeNull();
+    expect(lerCentavos("US$ 1.234,56", "BRL")).toBeNull();
+  });
+
+  it("trata dígitos puros como reais inteiros (1234 vira R$ 1.234,00)", () => {
+    expect(lerCentavos("1234")).toBe(123400);
+    expect(lerCentavos("0")).toBe(0);
+    expect(lerCentavos("1234567890123")).toBe(123456789012300);
+    expect(lerCentavos("123456789012345")).toBeNull();
   });
 
   it("tolera espaços, NBSP e zeros à esquerda", () => {

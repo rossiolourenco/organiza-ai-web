@@ -11,6 +11,7 @@
   [attr.aria-describedby]="mostrarErro ? idErro : null"
   [disabled]="desabilitado"
   (input)="aoDigitar($event)"
+  (paste)="aoColar($event)"
   (blur)="aoSair()"
   (keydown.enter)="aoConfirmar()"
 />

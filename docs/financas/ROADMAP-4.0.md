@@ -68,8 +68,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > centavos (sem ponto flutuante, sem `parseFloat`/`toFixed`, sem arredondar), datas `AAAA-MM-DD` ↔ `dd/mm/aaaa`
 > sem `Date`/fuso e leitura de Problem Details (`message` só em 4xx, `code` conhecido, `errors[]` → campos, 5xx
 > genérico); componentes standalone `app-campo-dinheiro` (CVA em centavos, máscara, cola/backspace, aria) e
-> `app-campo-data` (máscara e "Data inválida."). **129 testes frontend verdes** no gate `--frontend`; sem API,
-> migration ou dependência. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa fica 🟨 até lá.
+> `app-campo-data` (máscara e "Data inválida."). **145 testes frontend verdes** no gate `--frontend`; sem API,
+> migration ou dependência. Correções da revisão: Problem Details só para 4xx com sanitização/limites, moeda
+> normalizada com escala 2, colagem com símbolo da moeda e mesmo teto, data com colagem/Enter e divergência
+> UI × `FormControl` registrada para a F1-T01. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa
+> fica 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

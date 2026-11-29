@@ -207,6 +207,77 @@ describe("CampoDinheiroComponent", () => {
     expect(entrada().value).toBe("US$ 1.234,56");
   });
 
+  it("normaliza moeda vazia, minúscula, símbolo ou escala diferente sem quebrar o render", async () => {
+    await montar();
+    hospedeiro.controle.setValue(123456);
+    fixture.detectChanges();
+
+    for (const moeda of ["", "brl", "R$", "JPY"]) {
+      hospedeiro.moeda = moeda;
+      fixture.detectChanges();
+      expect(entrada().value).withContext(`moeda "${moeda}"`).toBe("R$ 1.234,56");
+    }
+  });
+
+  it("cola o símbolo da moeda do campo (US$ em USD) e recusa o de outra moeda", async () => {
+    await montar();
+    hospedeiro.moeda = "USD";
+    fixture.detectChanges();
+
+    colar("US$ 1.234,56");
+    expect(hospedeiro.controle.value).toBe(123456);
+    expect(entrada().value).toBe("US$ 1.234,56");
+
+    colar("R$ 9,99");
+    expect(hospedeiro.controle.value).toBe(123456);
+    expect(entrada().value).toBe("US$ 1.234,56");
+  });
+
+  it("aplica o mesmo teto da digitação ao colar valor grande", async () => {
+    await montar();
+    hospedeiro.controle.setValue(1);
+    fixture.detectChanges();
+
+    colar("90071992547409,91");
+
+    expect(hospedeiro.controle.value).toBe(1);
+    expect(entrada().value).toBe("R$ 0,01");
+  });
+
+  it("cola dígitos puros como reais inteiros (1234 = R$ 1.234,00), diferente de digitar 1234", async () => {
+    await montar();
+
+    colar("1234");
+    expect(hospedeiro.controle.value).toBe(123400);
+    expect(entrada().value).toBe("R$ 1.234,00");
+
+    hospedeiro.controle.setValue(null);
+    fixture.detectChanges();
+    digitar("1", "2", "3", "4");
+    expect(hospedeiro.controle.value).toBe(1234);
+    expect(entrada().value).toBe("R$ 12,34");
+  });
+
+  it("mostra 'Valor inválido.' quando o formulário traz valor fora do contrato", async () => {
+    await montar();
+
+    hospedeiro.controle.setValue(1.5);
+    fixture.detectChanges();
+
+    const erro = (fixture.nativeElement as HTMLElement).querySelector("p.erro") as HTMLElement;
+
+    expect(entrada().value).toBe("");
+    expect(hospedeiro.controle.value).toBe(1.5);
+    expect(erro.textContent).toContain("Valor inválido.");
+    expect(entrada().getAttribute("aria-invalid")).toBe("true");
+
+    hospedeiro.controle.setValue(100);
+    fixture.detectChanges();
+
+    expect(entrada().value).toBe("R$ 1,00");
+    expect((fixture.nativeElement as HTMLElement).querySelector("p.erro")).toBeNull();
+  });
+
   it("limita a 15 dígitos e mantém o valor anterior no excesso", async () => {
     await montar();
     hospedeiro.controle.setValue(1);

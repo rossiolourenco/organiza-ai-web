@@ -96,10 +96,12 @@ financas/
 ```
 - Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
 - Formatação de dinheiro e datas centralizada em `dominio/` (F0-T08): `formatarCentavos`/`lerCentavos` montam o
-  texto a partir do inteiro de centavos (sem `centavos / 100`, sem `parseFloat`/`toFixed`, sem arredondar) e as
-  datas `AAAA-MM-DD` ↔ `dd/mm/aaaa` são convertidas por parsing manual, sem `Date`/fuso.
+  texto a partir do inteiro de centavos (divisão inteira, sem `parseFloat`/`toFixed`, sem arredondar) e as datas
+  `AAAA-MM-DD` ↔ `dd/mm/aaaa` são convertidas por parsing manual, sem `Date`/fuso. A moeda é ISO 4217 com escala de
+  2 casas, normalizada na borda com fallback `BRL`; moedas de outra escala (JPY) ficam para a Fase 4.
 - Campos de formulário: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a
-  esquerda) e `app-campo-data` (valor `AAAA-MM-DD`), ambos `ControlValueAccessor` e acessíveis.
+  esquerda, colagem com o símbolo da moeda e o mesmo teto da digitação) e `app-campo-data` (valor `AAAA-MM-DD`,
+  colagem `AAAA-MM-DD`/`dd/mm/aaaa` e validação no `blur`/`Enter`), ambos `ControlValueAccessor` e acessíveis.
 - Erros: `traduzirErroApi(HttpErrorResponse)` em `dominio/problema-api.ts` lê `code`/`errors[]` do Problem Details
   e devolve `{ mensagem, campos }`; `message` só em 4xx e nada de 5xx/`detail` na tela.
 

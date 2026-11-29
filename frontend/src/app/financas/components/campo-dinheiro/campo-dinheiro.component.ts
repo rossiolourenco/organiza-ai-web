@@ -10,7 +10,7 @@ import {
 } from "@angular/core";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 
-import { formatarCentavos, lerCentavos } from "../../dominio/dinheiro";
+import { formatarCentavos, lerCentavos, normalizarMoeda } from "../../dominio/dinheiro";
 
 let proximoIdentificador = 0;
 
@@ -38,7 +38,7 @@ const MAX_DIGITOS = 15;
   ],
   host: {
     "[class.campo-dinheiro-desabilitado]": "desabilitado",
-    "[class.campo-dinheiro-invalido]": "invalido || !!erro",
+    "[class.campo-dinheiro-invalido]": "invalido || mostrarErro",
     "[class.campo-dinheiro-tocado]": "tocado",
   },
 })
@@ -58,9 +58,15 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
   valor: number | null = null;
   desabilitado = false;
   tocado = false;
+  erroInterno: string | null = null;
 
   private aoMudar: (valor: number | null) => void = () => {};
   private aoTocar: () => void = () => {};
+
+  /** Moeda efetiva para exibição/leitura; valor ausente ou inválido cai em `BRL` em vez de quebrar o render. */
+  get moedaEfetiva(): string {
+    return normalizarMoeda(this.moeda);
+  }
 
   ngOnChanges(mudancas: SimpleChanges): void {
     if (mudancas["moeda"]) this.desenhar();
@@ -70,9 +76,18 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
     this.desenhar();
   }
 
-  writeValue(valor: number | null): void {
-    this.valor =
-      typeof valor === "number" && Number.isInteger(valor) && Number.isSafeInteger(valor) ? valor : null;
+  writeValue(valor: number | null | undefined): void {
+    if (valor === null || valor === undefined) {
+      this.valor = null;
+      this.erroInterno = null;
+    } else if (typeof valor === "number" && Number.isInteger(valor) && Number.isSafeInteger(valor)) {
+      this.valor = valor;
+      this.erroInterno = null;
+    } else {
+      // O controle mantém o valor recusado; a divergência é registrada para a F1-T01 (validador/consumidor).
+      this.valor = null;
+      this.erroInterno = "Valor inválido.";
+    }
     this.desenhar();
   }
 
@@ -89,7 +104,11 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
   }
 
   get mostrarErro(): boolean {
-    return !!this.erro;
+    return !!this.mensagemErro;
+  }
+
+  get mensagemErro(): string | null {
+    return this.erro || this.erroInterno;
   }
 
   aoDigitar(evento: Event): void {
@@ -121,8 +140,8 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
     if (!texto) return;
 
     evento.preventDefault();
-    const centavos = lerCentavos(texto);
-    if (centavos === null) {
+    const centavos = lerCentavos(texto, this.moedaEfetiva);
+    if (centavos === null || String(centavos).length > MAX_DIGITOS) {
       this.desenhar();
       return;
     }
@@ -143,6 +162,7 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
 
   private aplicar(valor: number | null): void {
     this.valor = valor;
+    this.erroInterno = null;
     this.desenhar();
     this.aoMudar(valor);
   }
@@ -151,7 +171,15 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
     const elemento = this.entrada?.nativeElement;
     if (!elemento) return;
 
-    const texto = this.valor === null ? "" : formatarCentavos(this.valor, this.moeda);
+    let texto = "";
+    if (this.valor !== null) {
+      try {
+        texto = formatarCentavos(this.valor, this.moedaEfetiva);
+      } catch {
+        // Moeda/valor recusado pela borda: exibe vazio em vez de derrubar o formulário.
+        texto = "";
+      }
+    }
     if (elemento.value !== texto) elemento.value = texto;
   }
 }
