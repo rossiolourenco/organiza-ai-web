@@ -165,4 +165,47 @@ class LimiteEscritasFinanceirasApiTests {
 
         assertEquals(201, outra.status, "cota independente por conta");
     }
+
+    @Test
+    @DisplayName("DD-02/F1-T03 — escritas de lançamento contam no mesmo limite; a 4ª é 429")
+    void escritasDeLancamentoContamNoLimite() throws Exception {
+        Conta conta = conta();
+        Map<String, Object> lancamento = Map.of(
+            "tipo", "DESPESA", "descricao", "Limite", "valorCentavos", 1,
+            "data", "2026-11-29", "contaId", 1, "categoriaId", 1);
+
+        for (int escrita = 0; escrita < 3; escrita++) {
+            var resultado = call("POST", "/financas/lancamentos", lancamento, conta.token,
+                UUID.randomUUID().toString());
+            assertFalse(resultado.status == 429, "as 3 primeiras escritas passam pelo limitador");
+        }
+        var bloqueada = call("POST", "/financas/lancamentos", lancamento, conta.token,
+            UUID.randomUUID().toString());
+
+        assertEquals(429, bloqueada.status);
+        assertEquals("MUITAS_REQUISICOES", bloqueada.body.get("code").asString());
+        assertFalse(bloqueada.response.headers().firstValue("Retry-After").orElse("").isBlank());
+        assertEquals(200, call("GET", "/financas/lancamentos", null, conta.token, null).status,
+            "leitura continua liberada");
+    }
+
+    @Test
+    @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e não consome cota do rate limit")
+    void corpoGrandeNaoConsomeCota() throws Exception {
+        Conta conta = conta();
+        String gigante = json.writeValueAsString(Map.of(
+            "tipo", "DESPESA", "descricao", "Grande", "valorCentavos", 1,
+            "data", "2026-11-29", "contaId", 1, "categoriaId", 1,
+            "observacao", "x".repeat(70 * 1024)));
+
+        var corpo = chamar("POST", "/financas/lancamentos", gigante, conta.token,
+            UUID.randomUUID().toString());
+        assertEquals(413, corpo.status);
+        assertEquals("CORPO_MUITO_GRANDE", corpo.body.get("code").asString());
+
+        // O limite é 3: se o 413 tivesse consumido cota, a 3ª categoria viria 429.
+        assertEquals(201, criarCategoria(conta, "Categoria 1").status);
+        assertEquals(201, criarCategoria(conta, "Categoria 2").status);
+        assertEquals(201, criarCategoria(conta, "Categoria 3").status);
+    }
 }

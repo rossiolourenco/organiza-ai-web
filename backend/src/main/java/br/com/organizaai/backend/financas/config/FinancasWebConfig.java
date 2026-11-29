@@ -8,24 +8,27 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import java.util.List;
 
 /**
- * Configuração MVC do módulo Finanças: guard da feature flag em todas as rotas, rate limit das escritas e a
- * correção de 405/415 com o módulo desligado.
+ * Configuração MVC do módulo Finanças: guard da feature flag em todas as rotas, limite de corpo e rate limit das
+ * escritas, e a correção de 405/415 com o módulo desligado.
  *
- * <p>Ordem dos interceptores = ordem de registro: flag (404) antes do rate limit (429) — com o módulo desligado
- * a resposta é 404 e nenhuma cota é consumida. Novas rotas sob {@code /api/financas/**} já nascem protegidas,
- * sem checagem no controller.</p>
+ * <p>Ordem dos interceptores = ordem de registro: flag (404) antes do limite de corpo (413) e do rate limit (429)
+ * — com o módulo desligado a resposta é 404, nenhuma cota é consumida e um corpo gigante não vaza o caminho.
+ * Novas rotas sob {@code /api/financas/**} já nascem protegidas, sem checagem no controller.</p>
  */
 @Configuration(proxyBeanMethods = false)
 public class FinancasWebConfig implements WebMvcConfigurer {
 
     private final ModuloFinancasInterceptor moduloFinancas;
+    private final LimiteCorpoFinancasInterceptor limiteCorpo;
     private final LimiteEscritasFinancasInterceptor limiteEscritas;
     private final ModuloFinancasErrosResolver errosDoModulo;
 
     public FinancasWebConfig(ModuloFinancasInterceptor moduloFinancas,
+                             LimiteCorpoFinancasInterceptor limiteCorpo,
                              LimiteEscritasFinancasInterceptor limiteEscritas,
                              FinancasDesligado desligado) {
         this.moduloFinancas = moduloFinancas;
+        this.limiteCorpo = limiteCorpo;
         this.limiteEscritas = limiteEscritas;
         this.errosDoModulo = new ModuloFinancasErrosResolver(desligado);
     }
@@ -34,6 +37,8 @@ public class FinancasWebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         // A raiz e os subcaminhos: uma rota futura em /api/financas não pode escapar do guard.
         registry.addInterceptor(moduloFinancas)
+            .addPathPatterns("/api/financas", "/api/financas/**");
+        registry.addInterceptor(limiteCorpo)
             .addPathPatterns("/api/financas", "/api/financas/**");
         registry.addInterceptor(limiteEscritas)
             .addPathPatterns("/api/financas", "/api/financas/**");

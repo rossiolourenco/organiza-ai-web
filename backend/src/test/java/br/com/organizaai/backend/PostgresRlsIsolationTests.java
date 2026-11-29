@@ -50,8 +50,8 @@ abstract class PostgresRlsIsolationTests {
             assertFalse(booleano(app, "select rolsuper from pg_roles where rolname = current_user"),
                 "a aplicação não pode ser superusuária");
             java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
-                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3,
-                "contas_financeiras", 4, "categorias_financeiras", 4);
+                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 3, "chaves_idempotencia", 3,
+                "contas_financeiras", 4, "categorias_financeiras", 4, "lancamentos", 4);
             assertEquals(new java.util.HashSet<>(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS),
                 politicasPorTabela.keySet(),
                 "a lista única da verificação de startup precisa cobrir as mesmas tabelas do teste");
@@ -349,7 +349,16 @@ abstract class PostgresRlsIsolationTests {
                 "select has_table_privilege(current_user, 'auditoria_financeira', 'INSERT')"));
             assertFalse(booleano(app,
                 "select has_table_privilege(current_user, 'auditoria_financeira', 'UPDATE')"),
-                "a trilha não pode ser alterada pela aplicação");
+                "a trilha não pode ser alterada pela aplicação em nível de tabela");
+            assertTrue(booleano(app,
+                "select has_column_privilege(current_user, 'auditoria_financeira', 'ip', 'UPDATE')"),
+                "a exceção de PII permite anular ip");
+            assertTrue(booleano(app,
+                "select has_column_privilege(current_user, 'auditoria_financeira', 'user_agent', 'UPDATE')"),
+                "a exceção de PII permite anular user_agent");
+            assertFalse(booleano(app,
+                "select has_column_privilege(current_user, 'auditoria_financeira', 'entidade', 'UPDATE')"),
+                "nenhuma outra coluna da trilha é atualizável");
             assertFalse(booleano(app,
                 "select has_table_privilege(current_user, 'auditoria_financeira', 'DELETE')"),
                 "a trilha não pode ser apagada pela aplicação");
@@ -500,6 +509,107 @@ abstract class PostgresRlsIsolationTests {
         }
     }
 
+    @Test
+    @DisplayName("F1-T03 — lancamentos: leitura/escrita só no espaço em contexto (FORCE + política)")
+    void lancamentosFinanceirosPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long contaA;
+        long categoriaA;
+        long lancamentoA;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta A");
+            categoriaA = inserirCategoria(admin, f.espacoA(), null, "Categoria A", "DESPESA");
+            lancamentoA = inserirLancamento(admin, f.espacoA(), contaA, categoriaA, "Lançamento A");
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, numero(app, "select count(*) from lancamentos"));
+            assertEquals(lancamentoA, numero(app, "select id from lancamentos"));
+            assertEquals(0, numero(app, "select count(*) from lancamentos where espaco_id = " + f.espacoB()),
+                "lançamento de outro espaço não é visível mesmo com o id explícito");
+            assertEquals(1, executar(app,
+                "update lancamentos set descricao = 'Editado no teste' where id = " + lancamentoA),
+                "escrita no próprio lançamento é permitida");
+            assertEquals(0, executar(app,
+                "update lancamentos set descricao = 'Invasão' where espaco_id = " + f.espacoB()),
+                "escrita em lançamento de outro espaço não afeta nenhuma linha");
+            assertEquals(0, executar(app,
+                "delete from lancamentos where espaco_id = " + f.espacoB()),
+                "exclusão em lançamento de outro espaço não afeta nenhuma linha");
+        });
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException alheia = assertThrows(SQLException.class,
+                    () -> inserirLancamento(app, f.espacoB(), contaA, categoriaA, "Lançamento em espaço alheio"));
+                assertTrue(alheia.getSQLState().startsWith("42501"),
+                    "inserir lançamento em espaço alheio é violação de política: " + alheia.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("F1-T03/DD-03/ADR-0012 — a aplicação só anula IP/UA de linha antiga da trilha; o resto continua negado")
+    void expurgoDePiiDaTrilhaPorIdade() throws Exception {
+        Fixtures f = fixtures();
+        long antigaA;
+        long antigaB;
+        long recenteA;
+        java.time.OffsetDateTime agora = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            antigaA = inserirTrilha(admin, f.espacoA(), f.usuarioA(), agora.minusMonths(7),
+                "203.0.113.10", "Agente antigo A");
+            antigaB = inserirTrilha(admin, f.espacoB(), f.usuarioB(), agora.minusMonths(7),
+                "203.0.113.20", "Agente antigo B");
+            recenteA = inserirTrilha(admin, f.espacoA(), f.usuarioA(), agora.minusDays(1),
+                "203.0.113.30", "Agente recente A");
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, executar(app, "update auditoria_financeira set ip = null, user_agent = null"
+                + " where id = " + antigaA), "linha antiga do próprio espaço é anonimizada");
+            assertEquals(0, executar(app, "update auditoria_financeira set ip = null, user_agent = null"
+                + " where id = " + recenteA), "a política recusa linha recente");
+            assertEquals(0, executar(app, "update auditoria_financeira set ip = null, user_agent = null"
+                + " where id = " + antigaB), "a política recusa linha de outro espaço");
+            assertEquals(0, numero(app, "select count(*) from auditoria_financeira where id = " + recenteA
+                + " and ip is null"), "a linha recente mantém a PII");
+            assertEquals(0, numero(app, "select count(*) from auditoria_financeira where id = " + antigaA
+                + " and ip is not null"), "a linha antiga ficou sem IP");
+        });
+
+        // O job percorre os espaços: no contexto do espaço B, a linha antiga de B é anonimizada.
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioB());
+            definir(app, "app.espaco_id", f.espacoB());
+            assertEquals(1, executar(app, "update auditoria_financeira set ip = null, user_agent = null"
+                + " where id = " + antigaB), "o expurgo roda no contexto de cada espaço");
+        });
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException exclusao = assertThrows(SQLException.class,
+                    () -> executar(app, "delete from auditoria_financeira where id = " + antigaA));
+                assertTrue(exclusao.getSQLState().startsWith("42501"),
+                    "DELETE na trilha continua negado: " + exclusao.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
@@ -630,6 +740,41 @@ abstract class PostgresRlsIsolationTests {
                 + "data_saldo_inicial) values (?, ?, 'CORRENTE', 0, DATE '2026-11-01') returning id")) {
             comando.setLong(1, espacoId);
             comando.setString(2, nome);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static long inserirLancamento(Connection conexao, long espacoId, long contaId, long categoriaId,
+                                  String descricao) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id, "
+                + "categoria_id) values (?, 'DESPESA', ?, 1000, 'BRL', DATE '2026-11-29', ?, ?) returning id")) {
+            comando.setLong(1, espacoId);
+            comando.setString(2, descricao);
+            comando.setLong(3, contaId);
+            comando.setLong(4, categoriaId);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static long inserirTrilha(Connection conexao, long espacoId, long usuarioId,
+                              java.time.OffsetDateTime ocorridoEm, String ip, String userAgent)
+        throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into auditoria_financeira(espaco_id, ator_usuario_id, ocorrido_em, ip, user_agent, "
+                + "entidade, entidade_id, operacao) values (?, ?, ?, ?, ?, 'LANCAMENTO_FINANCEIRO', 1, 'CRIAR') "
+                + "returning id")) {
+            comando.setLong(1, espacoId);
+            comando.setLong(2, usuarioId);
+            comando.setObject(3, ocorridoEm);
+            comando.setString(4, ip);
+            comando.setString(5, userAgent);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);

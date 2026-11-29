@@ -2,8 +2,9 @@
 -- Espelha o runbook (docs/DEPLOY-VM-POSTGRESQL.md §2.1) para o teste que sobe a aplicação conectada como
 -- `organiza_ai_app`: DML nas tabelas de Tarefas/conta/Admin, sequences para BIGSERIAL. As tabelas financeiras
 -- recebem o mínimo da própria V007 (`espacos`: S/I/U/D; `espaco_membros`: S/I/D), da V008
--- (`auditoria_financeira`: S/I; `chaves_idempotencia`: S/I/D) e da V009 (`contas_financeiras`: S/I/U/D), portanto
--- não são listadas aqui. O arquivo é montado como `11-privilegios.sql` no initdb (depois da V010).
+-- (`auditoria_financeira`: S/I; `chaves_idempotencia`: S/I/D), da V009 (`contas_financeiras`: S/I/U/D), da V010
+-- (`categorias_financeiras`: S/I/U/D) e da V011 (`lancamentos`: S/I/U/D e a exceção de PII na trilha), portanto
+-- não são listadas aqui. O arquivo é montado como `12-privilegios.sql` no initdb (depois da V011).
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     usuarios, categorias, tarefas, sessoes, tarefa_conclusoes, habitos, habito_registros,

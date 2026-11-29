@@ -17,6 +17,9 @@ import java.lang.annotation.Target;
  * mesmo valor e um hash de idempotência diferente para o mesmo formulário (RN-100). A constraint é aplicada sobre
  * o {@code JsonNode} bruto, antes da coerção, e rejeita decimal, string, {@code null} explícito e inteiro fora do
  * intervalo de {@code long} com 400 {@code DADOS_INVALIDOS} (ADR-0003).</p>
+ *
+ * <p>{@link #positivo()} restringe o valor a {@code > 0} (lançamento: o sinal vem do tipo, RN-012); o padrão
+ * {@code false} mantém o saldo inicial de conta, que aceita negativo e zero (RN-010).</p>
  */
 @Documented
 @Constraint(validatedBy = CentavosInteirosValidator.class)
@@ -25,6 +28,9 @@ import java.lang.annotation.Target;
 public @interface CentavosInteiros {
 
     String message() default "Informe o valor em centavos inteiros (sem casas decimais).";
+
+    /** {@code true} exige valor positivo ({@code > 0}), como no lançamento de receita/despesa. */
+    boolean positivo() default false;
 
     Class<?>[] groups() default {};
 

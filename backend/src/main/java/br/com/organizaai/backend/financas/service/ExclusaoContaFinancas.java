@@ -6,6 +6,7 @@ import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
 import br.com.organizaai.backend.financas.repository.CategoriaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
+import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository;
 import br.com.organizaai.backend.financas.repository.MembroEspacoRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,13 +30,17 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
     private final EspacoRepository espacos;
     private final MembroEspacoRepository membros;
     private final CategoriaFinanceiraRepository categorias;
+    private final LancamentoFinanceiroRepository lancamentos;
     private final ContextoEspacoRls contextoRls;
 
     public ExclusaoContaFinancas(EspacoRepository espacos, MembroEspacoRepository membros,
-                                 CategoriaFinanceiraRepository categorias, ContextoEspacoRls contextoRls) {
+                                 CategoriaFinanceiraRepository categorias,
+                                 LancamentoFinanceiroRepository lancamentos,
+                                 ContextoEspacoRls contextoRls) {
         this.espacos = espacos;
         this.membros = membros;
         this.categorias = categorias;
+        this.lancamentos = lancamentos;
         this.contextoRls = contextoRls;
     }
 
@@ -48,8 +53,10 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
             contextoRls.definirEspaco(espaco.getId());
             List<Long> outrosDonos = membros.buscarOutrosComPapel(espaco.getId(), PapelEspaco.DONO, usuarioId);
             if (outrosDonos.isEmpty()) {
-                // A FK autorreferente de categorias_financeiras é RESTRICT (V010): as filhas saem antes das
-                // raízes, cobrindo também o H2 (sem FK) e a LGPD. Contas/trilha caem pelo CASCADE do banco.
+                // As FKs de lancamentos para conta/categoria são RESTRICT (V011): os lançamentos saem antes das
+                // filhas/raízes de categoria e do espaço (que apaga as contas por CASCADE). A ordem filhas →
+                // raízes da FK autorreferente (V010) é mantida; cobre também o H2 (sem FK) e a LGPD.
+                lancamentos.removerDoEspaco(espaco.getId());
                 categorias.removerTodasDoEspaco(espaco.getId());
                 membros.removerVinculosDoEspaco(espaco.getId());
                 espacos.delete(espaco);

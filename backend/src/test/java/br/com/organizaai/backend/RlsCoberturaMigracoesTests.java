@@ -80,6 +80,35 @@ class RlsCoberturaMigracoesTests {
     }
 
     @Test
+    @DisplayName("M5/F1-T03 — as FKs de lançamento para conta/categoria são compostas com espaco_id")
+    void lancamentoTemFkCompostaPorEspaco() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("UNIQUE (ESPACO_ID, ID)"),
+            "a FK composta da conta precisa do único (espaco_id, id) como destino");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CONTA_ID)"
+                + " REFERENCES CONTAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede conta de outro espaço");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CATEGORIA_ID)"
+                + " REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede categoria de outro espaço");
+    }
+
+    @Test
+    @DisplayName("M5/F1-T03 — a exceção de PII da trilha é por coluna e limitada por idade")
+    void excecaoDePiiPorColunaEIdade() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("GRANT UPDATE (IP, USER_AGENT) ON AUDITORIA_FINANCEIRA TO ORGANIZA_AI_APP"));
+        assertFalse(ddl.contains("GRANT UPDATE ON AUDITORIA_FINANCEIRA"),
+            "a trilha não recebe UPDATE de tabela");
+        assertTrue(ddl.contains("ESPACO_ID = NULLIF(CURRENT_SETTING(''APP.ESPACO_ID'', TRUE), '''')::BIGINT"));
+        assertTrue(ddl.contains("OCORRIDO_EM < NOW() - INTERVAL ''6 MONTHS''"));
+    }
+
+    @Test
     @DisplayName("M5 — tabela com espaco_id fora da lista de startup falha nomeando a tabela")
     void tabelaComEspacoIdForaDaListaFalha() {
         String ddl = "CREATE TABLE IF NOT EXISTS contas_financeiras ("

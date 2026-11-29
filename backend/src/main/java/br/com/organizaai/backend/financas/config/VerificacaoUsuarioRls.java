@@ -34,7 +34,7 @@ public class VerificacaoUsuarioRls implements ApplicationRunner {
      */
     public static final List<String> TABELAS_FINANCEIRAS = List.of(
         "espacos", "espaco_membros", "auditoria_financeira", "chaves_idempotencia", "contas_financeiras",
-        "categorias_financeiras");
+        "categorias_financeiras", "lancamentos");
 
     private static final String TABELAS_SQL = TABELAS_FINANCEIRAS.stream()
         .map(tabela -> "'" + tabela + "'")

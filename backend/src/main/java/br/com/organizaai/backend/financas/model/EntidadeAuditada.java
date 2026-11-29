@@ -12,5 +12,8 @@ public enum EntidadeAuditada {
     CONTA_FINANCEIRA,
 
     /** Categoria financeira de receita/despesa (RF-020..022, F1-T02). */
-    CATEGORIA_FINANCEIRA
+    CATEGORIA_FINANCEIRA,
+
+    /** Lançamento de receita/despesa (RF-030/031/033, F1-T03). */
+    LANCAMENTO_FINANCEIRO
 }

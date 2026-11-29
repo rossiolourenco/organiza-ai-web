@@ -42,9 +42,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V010 e o script de papéis de teste
- * (para a V007/V008/V009/V010 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de
- * produção. O
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V011 e o script de papéis de teste
+ * (para a V007/V008/V009/V010/V011 concederem os privilégios ao usuário da aplicação), exatamente como o runbook
+ * de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
  * release.</p>
@@ -87,8 +87,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/09-v009.sql")
         .withCopyFileToContainer(script("migrations/V010__financas_categorias.sql"),
             "/docker-entrypoint-initdb.d/10-v010.sql")
+        .withCopyFileToContainer(script("migrations/V011__financas_lancamentos.sql"),
+            "/docker-entrypoint-initdb.d/11-v011.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/11-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/12-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -284,7 +286,8 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
             "planejamentos", "sessoes_foco", "espacos", "espaco_membros",
-            "auditoria_financeira", "chaves_idempotencia", "contas_financeiras", "categorias_financeiras")) {
+            "auditoria_financeira", "chaves_idempotencia", "contas_financeiras", "categorias_financeiras",
+            "lancamentos")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
@@ -577,6 +580,94 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from categorias_financeiras where espaco_id = ?", Integer.class, espacoId),
             "a exclusão de conta remove o conjunto padrão e as categorias do espaço");
+    }
+
+    @Test
+    @DisplayName("F1-T03 — lançamentos persistem, preservam histórico e a FK composta impede conta/categoria de outro espaço")
+    void lancamentosFinanceirosPersistemComAuditoriaECascadeNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        var contaCriada = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta dos lançamentos", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, contaCriada.status, contaCriada.body == null ? "" : contaCriada.body.toString());
+        long contaA = contaCriada.body.get("id").asLong();
+        long categoriaA = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+
+        String chave = UUID.randomUUID().toString();
+        Map<String, Object> corpo = Map.of(
+            "tipo", "DESPESA", "descricao", "Almoço PG", "valorCentavos", 4290,
+            "data", "2026-11-29", "pagoEm", "2026-11-29", "contaId", contaA,
+            "categoriaId", categoriaA, "observacao", "PostgreSQL");
+        var criado = criarComChave("/financas/lancamentos", corpo, a.token, chave);
+        assertEquals(201, criado.status, criado.body == null ? "" : criado.body.toString());
+        long lancamentoId = criado.body.get("id").asLong();
+        assertEquals("BRL", criado.body.get("moeda").asString());
+        assertEquals("/api/financas/lancamentos/" + lancamentoId,
+            criado.response.headers().firstValue("Location").orElse(""), "Location da criação");
+
+        var replay = criarComChave("/financas/lancamentos", corpo, a.token, chave);
+        assertEquals(201, replay.status);
+        assertEquals(lancamentoId, replay.body.get("id").asLong());
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA));
+
+        var atualizado = call("PUT", "/financas/lancamentos/" + lancamentoId, Map.of(
+            "tipo", "DESPESA", "descricao", "Almoço PG editado", "valorCentavos", 5990,
+            "data", "2026-11-29", "contaId", contaA, "categoriaId", categoriaA, "versao", 0), a.token);
+        assertEquals(200, atualizado.status);
+        assertEquals(1, atualizado.body.get("versao").asInt());
+        var conflito = call("PUT", "/financas/lancamentos/" + lancamentoId, Map.of(
+            "tipo", "DESPESA", "descricao", "Versão velha", "valorCentavos", 1,
+            "data", "2026-11-29", "contaId", contaA, "categoriaId", categoriaA, "versao", 0), a.token);
+        assertEquals(409, conflito.status);
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'CRIAR'", Integer.class, espacoA));
+
+        var contaBloqueada = call("DELETE", "/financas/contas/" + contaA, null, a.token);
+        assertEquals(409, contaBloqueada.status);
+        assertEquals("CONTA_COM_LANCAMENTOS", contaBloqueada.body.get("code").asString());
+        var categoriaBloqueada = call("DELETE", "/financas/categorias/" + categoriaA, null, a.token);
+        assertEquals(409, categoriaBloqueada.status);
+        assertEquals("CATEGORIA_COM_LANCAMENTOS", categoriaBloqueada.body.get("code").asString());
+
+        // A FK composta recusa conta/categoria de outro espaço mesmo por SQL direto (a RLS não participa do INSERT).
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, b.id);
+        long contaB;
+        long categoriaB;
+        try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaB = inserirConta(admin, espacoB, "Conta B");
+            categoriaB = inserirCategoria(admin, espacoB, null, "Categoria B", "DESPESA");
+        }
+        var contaDeOutroEspaco = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, categoria_id) values (?, 'DESPESA', 'Alheio', 1000, 'BRL',"
+                    + " DATE '2026-11-29', ?, ?)", espacoA, contaB, categoriaA));
+        assertTrue(causaProfunda(contaDeOutroEspaco).contains("fk_lancamentos_conta_espaco_fkey"),
+            causaProfunda(contaDeOutroEspaco));
+        var categoriaDeOutroEspaco = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, categoria_id) values (?, 'DESPESA', 'Alheio', 1000, 'BRL',"
+                    + " DATE '2026-11-29', ?, ?)", espacoA, contaA, categoriaB));
+        assertTrue(causaProfunda(categoriaDeOutroEspaco).contains("fk_lancamentos_categoria_espaco_fkey"),
+            causaProfunda(categoriaDeOutroEspaco));
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
+            "a exclusão de conta remove os lançamentos antes do espaço");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
     }
 
     @Test

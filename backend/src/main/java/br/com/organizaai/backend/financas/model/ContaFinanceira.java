@@ -8,6 +8,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -32,7 +33,11 @@ import java.time.LocalDate;
  * calculado aqui — saldo realizado/previsto é a F1-T05.</p>
  */
 @Entity
-@Table(name = "contas_financeiras")
+@Table(name = "contas_financeiras", uniqueConstraints = {
+    // Destino da FK composta de lancamentos.conta_id (V011): a conta precisa ser do mesmo espaço.
+    @UniqueConstraint(name = "uk_contas_financeiras_espaco_id",
+        columnNames = {"espaco_id", "id"})
+})
 public class ContaFinanceira {
 
     @Id

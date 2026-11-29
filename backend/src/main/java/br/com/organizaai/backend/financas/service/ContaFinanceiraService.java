@@ -2,6 +2,7 @@ package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
+import br.com.organizaai.backend.financas.dominio.ContaComLancamentosException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
@@ -15,6 +16,8 @@ import br.com.organizaai.backend.financas.model.OperacaoAuditoria;
 import br.com.organizaai.backend.financas.model.TipoConta;
 import br.com.organizaai.backend.financas.repository.ContaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
+import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,13 +69,16 @@ public class ContaFinanceiraService {
 
     private final ContaFinanceiraRepository contas;
     private final EspacoRepository espacos;
+    private final LancamentoFinanceiroRepository lancamentos;
     private final ContextoEspacoRls contextoRls;
     private final AuditoriaFinanceiraService auditoria;
 
     public ContaFinanceiraService(ContaFinanceiraRepository contas, EspacoRepository espacos,
+                                  LancamentoFinanceiroRepository lancamentos,
                                   ContextoEspacoRls contextoRls, AuditoriaFinanceiraService auditoria) {
         this.contas = contas;
         this.espacos = espacos;
+        this.lancamentos = lancamentos;
         this.contextoRls = contextoRls;
         this.auditoria = auditoria;
     }
@@ -163,13 +169,18 @@ public class ContaFinanceiraService {
     }
 
     /**
-     * Exclui a conta (204). Não há lançamentos ainda; a partir da F1-T03 a FK de {@code lancamentos.conta_id}
-     * será {@code RESTRICT} e este caminho passará a responder 409 quando houver histórico (RC-05).
+     * Exclui a conta (204). Com lançamentos, responde 409 {@code CONTA_COM_LANCAMENTOS} (RC-07/D15): o histórico
+     * financeiro não é apagado e o caminho é arquivar (RF-013) ou excluir/reclassificar os lançamentos. A FK
+     * composta da V011 é {@code ON DELETE RESTRICT}; a pré-checagem cobre o caminho comum (e o H2 sem FK) e a
+     * violação nomeada cobre a corrida.
      */
     @Transactional
     public void excluir(Long usuarioId, Long espacoId, Long id) {
         definirContexto(usuarioId, espacoId);
         ContaFinanceira conta = carregar(id, espacoId);
+        if (lancamentos.existsByEspacoIdAndContaId(espacoId, id)) {
+            throw new ContaComLancamentosException();
+        }
         Map<String, Object> antes = retrato(conta);
         try {
             contas.delete(conta);
@@ -178,6 +189,12 @@ public class ContaFinanceiraService {
             // Outra transação excluiu/alterou a conta entre o carregamento e o flush: o @Version evita o
             // DELETE cego (0 linhas) e a resposta é 409, nunca 500.
             throw new ConflitoConcorrenciaException();
+        } catch (DataIntegrityViolationException integridade) {
+            if (RestricoesBanco.chaveEstrangeira(integridade, "fk_lancamentos_conta_espaco_fkey")) {
+                // Um lançamento foi criado entre a pré-checagem e o DELETE (FK composta RESTRICT da V011).
+                throw new ContaComLancamentosException();
+            }
+            throw integridade;
         }
         auditoria.registrar(usuarioId, espacoId, EntidadeAuditada.CONTA_FINANCEIRA, id,
             OperacaoAuditoria.EXCLUIR, antes, null);
