@@ -499,6 +499,34 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(componente.ocupado).toBeFalse();
   });
 
+  it("bloqueia editar e enviar até a recarga pós-escrita terminar (D38/D42)", async () => {
+    await montar();
+    const recarga = new Subject<CategoriaFinanceira[]>();
+    listar.and.returnValue(recarga);
+
+    clicar(13, "Arquivar");
+
+    const enviarFormulario = elemento().querySelector("form button[type=submit]") as HTMLButtonElement;
+    expect(componente.ocupado).toBeFalse();
+    expect(componente.carregando).toBeTrue();
+    expect(componente.acoesBloqueadas).toBeTrue();
+    expect(enviarFormulario.disabled).toBeTrue();
+    // A lista dá lugar ao "Carregando" e nenhum "Editar" sobra; chamar a ação por código também não passa.
+    expect(elemento().querySelector("#categoria-item-12")).toBeNull();
+    componente.editar(moradia);
+    expect(componente.categoriaEditando).toBeNull();
+
+    recarga.next(categorias);
+    recarga.complete();
+    fixture.detectChanges();
+
+    expect(componente.carregando).toBeFalse();
+    expect(componente.acoesBloqueadas).toBeFalse();
+    expect(enviarFormulario.disabled).toBeFalse();
+    clicar(12, "Editar");
+    expect(componente.categoriaEditando?.id).toBe(12);
+  });
+
   it("em 401 descarta o formulário e a chave pendente, sem persistir nada (W4)", async () => {
     await montar();
     preencher({ nome: "Mercado", usarCor: false });
