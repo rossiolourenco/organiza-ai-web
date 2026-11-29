@@ -401,8 +401,8 @@ export class ContasComponent implements OnInit {
     this.erro = null;
     this.errosServidor = {};
 
-    if (erro.status === 409) {
-      // Versão vencida ou conta arquivada em outra sessão: a edição não pode continuar com a versão velha (D32).
+    if (erro.status === 409 || erro.status === 404) {
+      // Versão vencida, conta arquivada ou excluída em outra sessão: a edição não continua com estado velho (D32).
       this.contaEditando = null;
       this.resetarFormulario();
       this.carregar();
@@ -417,7 +417,7 @@ export class ContasComponent implements OnInit {
     this.ocupado = false;
     this.confirmandoExclusao = null;
 
-    if (erro.status === 409) {
+    if (erro.status === 409 || erro.status === 404) {
       this.removerEdicaoSeFor(contaId);
       this.carregar();
     }

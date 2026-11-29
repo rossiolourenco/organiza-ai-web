@@ -413,6 +413,21 @@ describe("ContasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
   });
 
+  it("sai da edição e recarrega quando a conta não existe mais (404)", async () => {
+    await montar();
+    clicar("Editar");
+    atualizar.and.returnValue(
+      throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Conta não encontrada." })),
+    );
+
+    enviar();
+
+    expect(texto()).toContain("Conta não encontrada.");
+    expect(componente.contaEditando).toBeNull();
+    expect(componente.form.controls.nome.value).toBe("");
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
   it("mostra os erros de campo do Problem Details no formulário (ADR-0007, CA7)", async () => {
     await montar();
     preencherContaNova();
