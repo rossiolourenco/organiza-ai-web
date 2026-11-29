@@ -217,6 +217,64 @@
   tarefa é armazenamento/contrato. O teste de propriedades existente (`DinheiroTests`, 3.000 casos) continua sendo
   a prova do cálculo financeiro do módulo e roda no mesmo gate.
 
+## Correções da revisão/auditoria da F1-T01-api (rodada 1)
+
+### D18 — Centavos estritamente inteiros na borda (sem coerção do Jackson)
+- **Contexto:** o campo `saldoInicialCentavos` era `Long`; o Jackson convertia `1234.56` em `1234` (truncando) e
+  aceitava `"1234"` como string. O hash de idempotência era calculado depois dessa coerção: a mesma chave enviada
+  com `1234.56` e depois com `1234` podia virar replay do valor truncado (RN-100).
+- **Opções:** (a) desligar `ACCEPT_FLOAT_AS_INT`/coerção de escalares no `JsonMapper` global; (b) ler o campo como
+  `JsonNode` e validar com uma constraint específica antes do hash; (c) deserializador customizado por campo.
+- **Escolha:** (b). `ContaFinanceiraCriacaoRequest`/`ContaFinanceiraAtualizacaoRequest` usam `JsonNode` +
+  `@CentavosInteiros` (validador que exige `isIntegralNumber()` e `canConvertToLong()`); o serviço tem o mesmo
+  guard (`ValorInvalidoException`) para chamadas internas. `1234.56`, `1234.0`, `"1234"`, `null` explícito e
+  inteiro fora do `long` são 400 `DADOS_INVALIDOS`; `Long.MAX_VALUE`/`MIN_VALUE` passam.
+- **Motivo:** é dirigido ao campo monetário, não muda a coerção dos demais inteiros da API (Tarefas/Admin) e o hash
+  só é calculado quando o valor já é válido; o 400 com `errors[].campo` é melhor que o 400 genérico de binding.
+  Coberto por `saldoNaoInteiroEh400`/`saldoLongMaxMinPreservados`.
+
+### D19 — `nome` sem controle/HTML e `icone` como slug
+- **Contexto:** `nome` era texto livre (até 80) e `icone` qualquer texto até 40; um `<`/controle no nome ou um
+  ícone arbitrário não são necessários para o produto e ampliam a superfície de spoofing/HTML no cliente.
+- **Opções:** (a) manter texto livre; (b) `nome` sem caracteres de controle nem `<`/`>` (acentos preservados) e
+  `icone` slug `[a-z0-9-]` (1–40); (c) proibir todo caractere não alfanumérico no nome.
+- **Escolha:** (b), no DTO e no serviço (defesa em profundidade); `icone` vazio/nulo continua aceito e vira nulo.
+- **Motivo:** mantém nomes reais em pt-BR (acentos, espaços, `&`, apóstrofo) e remove só o que não tem uso legítimo;
+  o slug é o formato que os clientes usarão para escolher o ícone. Contrato registrado na spec (RC-03/§8.2) e
+  coberto por `nomeComCaractereInvalidoEh400`/`iconeInvalidoEh400`.
+
+### D20 — `PUT` aceita `moeda` igual e rejeita divergente (422)
+- **Contexto:** a spec publicada promete 422 `MOEDA_INCOMPATIVEL` no `PUT`, mas o DTO de atualização não tinha
+  `moeda`; a moeda da conta é a do espaço e é imutável até a F4-T03.
+- **Opções:** (a) remover a promessa da spec e documentar o campo como ignorado; (b) aceitar `moeda` opcional,
+  igual à da conta, e recusar divergente com 422.
+- **Escolha:** (b). O DTO ganhou `moeda` opcional (`[A-Z]{3}`) e o serviço compara com `conta.getMoeda()` antes do
+  `@Version`; igual segue, divergente é `MoedaIncompativelException` (422).
+- **Motivo:** é a opção que menos muda o contrato já publicado (a spec já tinha o 422), é retrocompatível (campo
+  opcional) e dá ao cliente uma resposta clara em vez de ignorar o valor em silêncio. Coberto por
+  `putMoedaIgualAceitaEDivergenteRejeita`/`moedaForaDoFormatoEh400`.
+
+### D21 — `DELETE` concorrente vira 409, não 500
+- **Contexto:** `excluir` fazia `delete` + `flush`; se outra transação alterasse/excluísse a conta entre o
+  carregamento e o flush, o `@Version` lançava `OptimisticLockingFailureException` e o `ErrosApi` devolvia 500.
+- **Opções:** (a) capturar e devolver 409 `CONFLITO_CONCORRENCIA`; (b) reler e devolver 404.
+- **Escolha:** (a), igual ao `gravar` de PUT/arquivamento. Testes: caso determinístico (repositório lança no
+  `delete`) e duas transações reais com barreira (uma 204, a outra 409, sem 500).
+- **Motivo:** consistência de contrato com as demais escritas; 404 esconderia que a conta existia para a outra
+  transação e dificultaria o cliente decidir entre recarregar e considerar excluída. A conta só sai uma vez e a
+  trilha `EXCLUIR` é da vencedora.
+
+### D22 — Documentação honesta: ordem de deploy, CAs PG e escopo do payload
+- **Contexto:** a revisão apontou (i) a janela de deploy invertida (backend antes da V009 com `ddl-auto=validate`);
+  (ii) o threat model marcando "limite de payload/parcelas" como feito; (iii) CA11/CA12 marcados `[x]` sem
+  `--postgres`; (iv) referências D1–D15/D16/D17 divergentes.
+- **Escolha:** V006/V008/V009 **antes** do jar 4.0 e só a V007 depois do backend novo (runbooks §3.1 e README);
+  T1 atualizado (cascata testada, decisão do espaço compartilhado na F4); o item de 429 fica separado do limite de
+  payload/teto de parcelas, que são **F1-T03**; CA11/CA12 marcados como **pendentes de CI/Docker**
+  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); D1–D22 unificado em spec/roadmap/PROGRESS.
+- **Motivo:** documentação não pode afirmar evidência que não existe nem inverter a ordem que o `validate` exige;
+  a F1-T03 é a dona do lançamento e do seu limite de entrada.
+
 ## Pendências registradas para a Fase 1/release (F1-T01)
 
 - **Exclusão de conta com lançamentos (F1-T03):** hoje `DELETE /api/financas/contas/{id}` apaga qualquer conta
@@ -229,8 +287,14 @@
   Contador distribuído/lock é decisão futura (antes da F2-T05 ou no ADR de multi-instância).
 - **`--postgres` pendente no CI:** o gate executa **27 testes** de `PostgresIntegrationTests` (fluxo de contas com
   `Location`/replay/409/arquivamento/cascade e o cenário de RLS `contasFinanceirasPorEspaco`) e todos ficam
-  ignorados neste ambiente (Ryuk/Colima). Rodar no CI/Docker antes do PR da fase: é a única evidência de
-  `ddl-auto=validate` da V009, das políticas/`FORCE` e do cascade em PostgreSQL 17.
+  ignorados neste ambiente (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job
+  `web-postgres`) antes do PR da fase: é a única evidência de `ddl-auto=validate` da V009, das políticas/`FORCE` e
+  do cascade em PostgreSQL 17.
+- **Limite de payload (F1-T03):** a F1-T01 limita as escritas por conta (DD-02) e valida os inteiros de dinheiro,
+  mas não impõe tamanho máximo de corpo/descrição; o limite de payload e o teto de parcelas entram com o lançamento
+  (F1-T03), quando a descrição/parcela existir.
+- **Ordem da janela de deploy (D22):** V006/V008/V009 antes do jar 4.0 e somente a V007 depois do backend novo; se
+  o deploy for feito na ordem antiga, o `ddl-auto=validate` impede a subida do jar com `ContaFinanceira`.
 - **R5 — `X-Forwarded-For` (F1-T10):** a trilha passou a gravar IP/UA via `RequisicaoInfo`; o hardening do Nginx
   (`real_ip`/`X-Real-IP`) segue no checklist de release.
 - **R2/DD-03 — PII da trilha (F1-T03):** expurgo de IP/UA após 6 meses, com `@Scheduled` e teste; a cascata já tem

@@ -48,11 +48,13 @@ espaço explicitamente (ADR-0005).
 `espaco_id → espacos ON DELETE CASCADE, usuario_id → usuarios ON DELETE CASCADE, papel VARCHAR(10) CHECK IN ('DONO','EDITOR','LEITOR'), criado_em` — PK `(espaco_id, usuario_id)`.
 
 ### contas_financeiras
-`id, espaco_id, nome VARCHAR(80), tipo VARCHAR(20) CHECK IN ('CORRENTE','POUPANCA','CARTEIRA','INVESTIMENTO','OUTRA'), saldo_inicial_centavos BIGINT (pode ser negativo), data_saldo_inicial DATE, moeda CHAR(3), cor VARCHAR(7) (#RRGGBB), icone VARCHAR(40), arquivado_em TIMESTAMPTZ, criado_em, atualizado_em, versao INTEGER`
+`id, espaco_id, nome VARCHAR(80), tipo VARCHAR(20) CHECK IN ('CORRENTE','POUPANCA','CARTEIRA','INVESTIMENTO','OUTRA'), saldo_inicial_centavos BIGINT (pode ser negativo), data_saldo_inicial DATE, moeda CHAR(3), cor VARCHAR(7) (#RRGGBB), icone VARCHAR(40) (slug), arquivado_em TIMESTAMPTZ, criado_em, atualizado_em, versao INTEGER`
 (`V009__financas_contas.sql`, F1-T01): RLS `FORCE` com quatro políticas por `app.espaco_id`, índice
 `(espaco_id, arquivado_em, nome)` e `@Version` (RN-103). `arquivado_em` é arquivamento visível (RF-013), não
-exclusão. Sem unicidade de nome (o modelo não a define). Retrato da criação/edição/exclusão em
-`auditoria_financeira` (entidade `CONTA_FINANCEIRA`).
+exclusão. Sem unicidade de nome (o modelo não a define). **Borda:** `saldo_inicial_centavos` só aceita número
+inteiro JSON dentro de `long` (decimal/string/fora do intervalo → 400, D18), `nome` não aceita controle/`<`/`>` e
+`icone` é slug `[a-z0-9-]` (D19). Retrato da criação/edição/exclusão em `auditoria_financeira` (entidade
+`CONTA_FINANCEIRA`).
 
 ### categorias_financeiras
 `id, espaco_id, categoria_pai_id → categorias_financeiras (máx. 2 níveis), nome VARCHAR(60), natureza VARCHAR(10) CHECK IN ('RECEITA','DESPESA'), cor, icone, arquivado_em`

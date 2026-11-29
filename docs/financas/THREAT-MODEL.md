@@ -113,7 +113,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| T1 | Alguém pode alterar dado importante? | Reescrever, apagar ou truncar a `auditoria_financeira` para esconder uma ação | `GRANT SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE` para `organiza_ai_app`; nenhuma política de UPDATE/DELETE; `TRUNCATE` revogado porque não passa pela RLS. **Limite:** `auditoria_financeira.espaco_id` tem `ON DELETE CASCADE`, então apagar o espaço apaga a trilha — o append-only protege a aplicação, não a cascata (hoje o espaço pessoal; na Fase 4 apagaria a trilha de todos os membros) | Parcial (**R2**) — privilégio/`42501` provados em `PostgresRlsIsolationTests.trilhaAppendOnlyPorEspaco`/`IdempotenciaBaseTests`; a cascata precisa de decisão e teste (F1/F4) |
+| T1 | Alguém pode alterar dado importante? | Reescrever, apagar ou truncar a `auditoria_financeira` para esconder uma ação | `GRANT SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE` para `organiza_ai_app`; nenhuma política de UPDATE/DELETE; `TRUNCATE` revogado porque não passa pela RLS. **Limite:** `auditoria_financeira.espaco_id` tem `ON DELETE CASCADE`, então apagar o espaço apaga a trilha — o append-only protege a aplicação, não a cascata (hoje o espaço pessoal; na Fase 4 apagaria a trilha de todos os membros) | Parcial (**R2**) — privilégio/`42501` provados em `PostgresRlsIsolationTests.trilhaAppendOnlyPorEspaco`/`IdempotenciaBaseTests`; a cascata tem teste na F1-T01 (`ContasFinanceirasApiTests.exclusaoDeContaRemoveTrilhaDoEspaco`), a decisão do espaço compartilhado segue na F4-T01 |
 | T2 | Alguém pode alterar dado importante? | Trocar a resposta gravada de uma chave de idempotência para devolver outro conteúdo no replay | `chaves_idempotencia` sem privilégio de UPDATE; a linha nasce completa com `resposta NOT NULL`; RLS por `app.espaco_id`; o hash é conferido no replay | Mitigado (PG/CI) — `PostgresRlsIsolationTests.chavesIdempotenciaPorEspaco`, `IdempotenciaBaseTests` |
 | T3 | Alguém pode alterar parâmetro da requisição? | Duplo clique/reenvio aplica a criação duas vezes (lançamento, transferência, fatura) | `Idempotency-Key` 8–80 `[A-Za-z0-9._:-]`; hash SHA-256 de operação + corpo canônico; PK `(espaco_id, chave)` decide a corrida; replay devolve a resposta original **inclusive headers próprios** (`Location`, envelope `headers`); efeito e chave na mesma transação | Mitigado — `IdempotenciaFinanceiraApiTests` (replay, 422, 6 threads), `ContasFinanceirasApiTests.replayDaMesmaChaveNaoDuplica` (Location idêntico), `JsonFinanceiroTests`, `ChaveIdempotenciaTests` |
 | T4 | Alguém pode alterar parâmetro da requisição? | Reutilizar a mesma chave em outra rota para obter replay de outra operação | A operação entra no hash (`operacao + "\n" + canonico(corpo)`); mesma chave em outra operação é 422, não replay | Mitigado — `IdempotenciaFinanceiraApiTests.mesmaChaveEmOutraOperacaoFalha`, `JsonFinanceiroTests` |
@@ -159,7 +159,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio; capacidade inicial do parcelamento limitada; teto de parcelas e limite de payload são regra de borda da F1-T01 | Parcial (F1-T01) — `DinheiroTests`, `ErrosFinancasDominioTests` |
+| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio; capacidade inicial do parcelamento limitada; limite de payload e teto de parcelas são regra de borda do **lançamento** (F1-T03); contas não têm parcelamento | Parcial (F1-T03) — `DinheiroTests`, `ErrosFinancasDominioTests`; limite de payload/teto de parcelas entram com o lançamento |
 | D2 | Dá para esgotar recurso? | Importação gigante (OFX/CSV) | Futuro: limite de tamanho/linhas, processamento em lote assíncrono, lote desfazível | Futuro (F3-T04) |
 | D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Futuro: índices começando por `espaco_id`, paginação e limites de período/agregação | Futuro (F1-T06/F3) |
 | D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Rate limit em memória de 60 escritas/min por conta (DD-02) em `/api/financas/**`, 429 `MUITAS_REQUISICOES` + `Retry-After`; leituras fora; a PK de idempotência limita o efeito | Mitigado — `LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests` (429, `Retry-After`, GET fora, cota por conta); multi-instância é decisão futura (R6) |
@@ -334,8 +334,10 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   imutáveis bloqueados; 409 de `@Version` na segunda gravação — `ContasFinanceirasApiTests`, `ContasBaseTests`.
 - [x] **F1-T01 (API):** `405`/`415` com a flag desligada também respondem o 404 com os mesmos campos de contrato
   (apenas `instance` difere) — R7.
-- [x] **F1-T01 (API):** rate limit das escritas financeiras (429) e limite de payload/parcelas na borda (R6). O teto
-  de parcelas é da F1-T03 (lançamentos); contas não têm parcelamento.
+- [x] **F1-T01 (API):** rate limit das escritas financeiras (429 + `Retry-After`, R6) e validação dos inteiros de
+  dinheiro na borda (centavos estritamente inteiros). O limite de payload e o teto de parcelas são do **lançamento**
+  (F1-T03) — contas não têm parcelamento.
+- [ ] **F1-T03 (API):** limite de tamanho do corpo/descrição e teto de parcelas do lançamento (R6/D1), com teste.
 - [x] **F1-T01 (API):** replay idêntico ao original inclusive headers próprios (ex.: `Location`).
 - [ ] **F1-T01 (API):** guarda estática que reprove log de valor/descrição/e-mail (além do `show-sql=false`) — segue
   pendente para a F1-T03, quando a trilha passa a gravar antes/depois de lançamento (com descrição).
