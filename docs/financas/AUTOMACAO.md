@@ -4,6 +4,41 @@ Decisão do dono do produto (2026-11-28): **interagir uma vez por fase**. O scri
 fase inteira, sub-tarefa por sub-tarefa, nos dois repositórios, e no fim abre um PR `fase/<F>` → `main` em cada um
 para o dono revisar e aprovar. Nada é mergeado na `main` nem publicado sem ele.
 
+## Modo Desktop (padrão — tudo pelo OpenCode Desktop)
+
+Três momentos por fase, todos curtos:
+
+1. **Web:** abra o projeto `organiza-ai-web` no Desktop, escolha o agente **autonomo** e o modelo **DeepSeek V4 Pro**,
+   e rode `/auto-fase F0`. O orquestrador faz todas as partes `-api`/`-web` da fase, cada uma por um subagente
+   `executor` com contexto limpo, revisa cada parte com `reviewer` (+ `security-auditor` nas de risco), roda o gate
+   e faz commit local em `fase/F0`. Pode deixar rodando.
+2. **Mobile:** quando ele disser que terminou, abra o projeto `organiza-ai`, mesmo agente e modelo, e rode
+   `/auto-fase F0`. Ele faz as partes `-mobile` e marca no roadmap do web.
+3. **Fechar a fase:** revise o resumo e rode os comandos abaixo (push + um PR por repositório + merge).
+
+Se o Desktop pedir aprovação de algum comando durante a fase, recuse e me avise: o agente autônomo não deveria
+precisar de nada fora das regras dele.
+
+### Fechar a fase (você, no terminal)
+
+```bash
+F=F0
+cd ~/ProjetosFaama/organiza-ai-web
+git add docs/financas/ROADMAP-4.0.md docs/PROGRESS.md && git commit -m "docs(roadmap): registra as partes mobile da $F" || true
+bash scripts/verify-premium.sh
+git push -u origin fase/$F
+gh pr create --base main --head fase/$F --title "Fase $F — Organiza Aí 4.0 (web/API)" --body-file .auto/resumo-fase.md
+cd ~/ProjetosFaama/organiza-ai
+npm run verify
+git push -u origin fase/$F
+gh pr create --base main --head fase/$F --title "Fase $F — Organiza Aí 4.0 (app)" --body "Partes mobile da fase $F. Resumo e decisões no PR do organiza-ai-web."
+```
+
+Revise os PRs (ou cole o resumo para revisão), espere o CI e faça o merge com `gh pr merge <n> --merge`
+(merge comum, para manter o histórico por tarefa). Depois: `git switch main && git pull` nos dois.
+
+## Modo script (alternativo — exige a CLI do OpenCode)
+
 ## Como funciona
 
 ```

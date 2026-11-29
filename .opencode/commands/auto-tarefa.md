@@ -10,7 +10,8 @@ Branch atual:
 
 Siga a seção **"Modo autônomo"** do `AGENTS.md`. Não pergunte nada a ninguém. Etapas:
 
-0. A branch precisa ser `feature/$ARGUMENTS`. Se não for, grave o bloqueio e pare.
+0. A branch precisa ser `feature/$ARGUMENTS` (modo script) ou `fase/<fase>` (modo Desktop). Se não for, grave o bloqueio e pare.
+   No modo Desktop, pule a etapa 5 (o orquestrador revisa) e não grave `.auto/pr.md`.
 1. **Spec.** Se `docs/specs/<tarefa>-*.md` não existir ou não estiver "Aprovada", escreva-a seguindo
    `.opencode/commands/spec.md`, mas responda você mesmo às perguntas pelo critério do `AGENTS.md`, registrando cada
    decisão em `docs/auto/DECISOES-<fase>.md`. Marque o status como "Aprovada (modo autônomo, <data>)".
