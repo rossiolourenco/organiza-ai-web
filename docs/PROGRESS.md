@@ -33,6 +33,17 @@ _Última atualização: 2026-11-29_
   Rodada de correções da revisão: host do seletor sem espaço/deslocamento com a flag desligada, estado limpo no
   `ngOnDestroy` do shell, preferência gravada no "Voltar para Tarefas", item Finanças na navegação inferior
   (≤980 px) e subscrições canceladas no `ngOnDestroy`.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T04-mobile** (repositório `organiza-ai`) — `ModuloProvider` lê
+  `GET /api/modulos` **uma vez por sessão** (valores estáveis de `server`/`token`/`id`, sem reler em
+  `updateProfile`), falha fechada em erro/5xx/timeout/corpo inválido e encerramento da sessão no 401; seletor
+  "Tarefas | Finanças" no cabeçalho do Início só com `financas=true` (rótulo acessível de grupo e alvo de 48 px);
+  `app/(main)/financas/` com abas próprias **Resumo | Lançamentos | + | Planejar | Perfil** (Perfil reaproveita
+  `ProfileScreen`) e casca honesta sem dado fictício nem chamada a `/api/financas/**`; guard devolve para Tarefas
+  com a flag desligada, carregamento neutro (não revela o módulo) e preferência `organiza-modulo-ativo`
+  (`tarefas`/`financas`) por aparelho, sem sobrescrever escolha do usuário. **85 testes Jest (16 suítes)** e
+  `npm run verify` full verdes (typecheck, lint, export Web/iOS/Android). Sem dependência nova, sem migration,
+  sem cálculo financeiro; 5 abas e fluxos de Tarefas intactos. Upgrade do Expo SDK (P0 do 3.4) segue **pendente
+  para o dono** — fora do escopo da spec F0-T04.
 - Concluída em 2026-11-29 (modo autônomo): **F0-T05** (API) — `V006__financas_base.sql` com `espacos`
   (`dono_usuario_id` único, FK sem cascade) e `espaco_membros` (PK composta, `papel` com CHECK, FKs cascade),
   **sem RLS** (F0-T06 é a dona); tipos fixados por `@JdbcTypeCode` (`CHAR(3)`/`SMALLINT`) para o
@@ -91,6 +102,19 @@ _Última atualização: 2026-11-29_
   15 dígitos, `moeda`/`erro`/`invalido`, aria) e `app-campo-data` (CVA em `AAAA-MM-DD`, máscara `dd/mm/aaaa`,
   "Data inválida." no blur). **145 testes frontend verdes** (73 anteriores + 72 novos), build com o WARNING de
   budget já conhecido. Sem API, sem migration, sem dependência e sem alteração em Tarefas/Admin.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T08-mobile** (repositório `organiza-ai`) — `src/domain/financas/`
+  com `formatarCentavos`/`lerCentavos` (centavos inteiros, sem `parseFloat`/`toFixed`/arredondamento, moeda
+  normalizada com escala 2, teto de 15 dígitos), `formatarDataApi`/`lerDataApi`/`mascararData` (sem `Date`/fuso,
+  bissexto manual) e `ProblemaApi`/`traduzirErroApi` (`message` só em 4xx, códigos conhecidos, `errors[]` →
+  `campos` com protótipo nulo/limites/sanitização, 5xx genérico, `detail` nunca lido); parser genérico em
+  `src/services/problem-details.ts`, consumido também pelo `request()` do núcleo (4xx apenas) sem acoplar
+  `api.ts` ao módulo Finanças; campos `CampoDinheiro` (centavos, máscara, cola/backspace, seleção, negativo
+  rejeitado na coleta) e `CampoData` (máscara, colagem, "Data inválida.", parcial preservada ao editar). **172
+  testes Jest (21 suítes)** e `npm run verify` full verdes. Duas rodadas de correção: selecionar tudo + digitar
+  no dinheiro entra em centavos (não 100×), data preenchida não é apagada no Backspace, colagem inválida/símbolo
+  de outra moeda mantém o valor e `message` de 5xx não chega à UI. **Residuais não bloqueantes para a F1/F0-T09:**
+  corpo de 5xx ainda lido por completo em `request()`, teto de itens inválidos em `errors[]`, `code`/`campos` em
+  401/403/404 e `normalizeServer` morto (remover na 3.4).
 - Concluída em 2026-11-29 (modo autônomo): **F0-T09** (API + Web) — threat model STRIDE do módulo em
   `docs/financas/THREAT-MODEL.md`, com fluxo de dados, ativos, tabela S/T/R/I/D/E rastreável ao código da fase
   (isolamento + `V007`/RLS/`FORCE`, bootstrap do espaço, `ContextoEspacoRls`, `organiza_ai_app` sem dono/`BYPASSRLS`
@@ -109,23 +133,26 @@ _Última atualização: 2026-11-29_
   `RlsCoberturaMigracoesTests` exige `ENABLE`/`FORCE`/política e presença na lista de startup para toda tabela com
   `espaco_id`; texto corrigido (401×404, `instance`, 13 `@Test`, CSP pendente, supply chain, lost update, autor
   `NULL` em espaço compartilhado). **209 testes H2 verdes**; sem migration/dependência e Tarefas/Admin intactos.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T09-mobile** (repositório `organiza-ai`) — revisão e assinatura da
+  seção 8 (Mobile) em `docs/financas/THREAT-MODEL-MOBILE.md`: M1–M10 reclassificados contra o código e os testes
+  reais (**nenhum promovido a `Mitigado`**; M1 e M10 ficaram `Parcial`), SM1–SM14 e riscos aceitos RA1–RA7, lacunas
+  de teste com fase dona, itens do dono (linkar a assinatura no §8, ratificar R14, revisão humana antes do 4.0,
+  upgrade do Expo SDK) e regra de manutenção. Achados altos da auditoria resolvidos corrigindo a **assinatura**
+  (não o código, por ser tarefa documental): 401 nas chamadas diretas (SM10), backup do token no iOS (SM11/RA5),
+  caches locais de plano/foco após logout/exclusão (SM12/RA6), guarda de build da origem (M10) e falha ao limpar
+  sessão (SM14/RA7) ficam com a F1-T01-mobile/3.4/LGPD. **172 testes Jest (21 suítes)** e `npm run verify` full
+  verdes; nenhum arquivo do web editado por esta parte (o §8 continua pendente até o link do dono).
 
 ## Em andamento
-- **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
-- **F0-T08** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai` (formatação,
-  campo de valor/data e leitura de Problem Details equivalentes).
-- **F0-T09** em andamento: partes `-api` e `-web` concluídas no mesmo documento; falta a `-mobile` revisar e assinar
-  a seção 8 do `THREAT-MODEL.md` no repositório `organiza-ai`.
+- Nenhum. As partes `-api`, `-web` e `-mobile` da Fase 0 estão concluídas; falta o dono fechar a fase (linkar a
+  assinatura mobile no §8, ratificar R14, commit do web e PRs).
 
 ## Próximas tarefas
-1. F0-T04 — parte **`-mobile`** (repositório `organiza-ai`): seletor e casca de Finanças no app, consumindo o mesmo
-   `GET /api/modulos`, com a flag desligada escondendo o módulo. A tarefa só fecha quando essa parte estiver pronta.
-   Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
-2. F0-T08 — parte **`-mobile`** (repositório `organiza-ai`): funções de dinheiro/data, campos equivalentes e
-   leitura de Problem Details; a `-web` está concluída (ver acima) e a tarefa fica 🟨 até lá.
-3. F0-T09 — parte **`-mobile`** (repositório `organiza-ai`): revisar/assinar a seção Mobile do threat model
-   (SecureStore, deep links, offline, anexos, notificações, pinning) e fechar a tarefa.
-4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+1. Fechar a Fase 0 no web (commitar `ROADMAP-4.0.md`/`PROGRESS.md`, linkar `THREAT-MODEL-MOBILE.md` na seção 8 e
+   ratificar a linha R14) — comandos em `docs/financas/AUTOMACAO.md` ("Fechar a fase").
+2. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+3. Antes da F1-T01-mobile: tratar os gaps registrados na assinatura (401 em chamadas diretas, backup do token,
+   caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
 
 ## Decisões recentes
 | Data | Decisão | Registro |

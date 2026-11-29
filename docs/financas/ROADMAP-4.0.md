@@ -12,12 +12,12 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
-| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | 🟨 |
+| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ✅ |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ✅ |
-| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | 🟨 |
-| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | 🟨 |
+| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ✅ |
+| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ✅ |
 
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
 >
@@ -35,8 +35,15 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > redirecionamento para `/home` com a flag desligada e preferência local do último módulo por aparelho;
 > **73 testes frontend verdes** no gate `--frontend`. Correções da revisão: timeout de 5 s, limpeza do estado ao
 > sair da sessão com token de geração, sem deslocamento de layout com a flag desligada, preferência no "Voltar",
-> item Finanças na navegação inferior com a flag ligada e stubs reativos/colapso acessível nos testes. A `-mobile`
-> (repositório `organiza-ai`) está **pendente**: a tarefa fica 🟨 até lá.
+> item Finanças na navegação inferior com a flag ligada e stubs reativos/colapso acessível nos testes.
+> `-mobile` concluída em 2026-11-29 (modo autônomo, `organiza-ai`) — `ModuloProvider` lê `GET /api/modulos` uma vez
+> por sessão com falha fechada (e encerra a sessão no 401), seletor "Tarefas | Finanças" no cabeçalho do Início só
+> com a flag ligada, `app/(main)/financas/` com abas próprias (Resumo, Lançamentos, +, Planejar, Perfil
+> reaproveitando a tela existente) e casca honesta sem dados, guard voltando para Tarefas com a flag desligada e
+> preferência local `organiza-modulo-ativo` por aparelho; **85 testes Jest verdes** e gate `npm run verify` full
+> (typecheck, lint, export Web/iOS/Android). Correções da revisão/auditoria: leitura única por sessão também após
+> `updateProfile`, corrida da preferência × escolha do usuário, estado selecionado derivado da rota, rótulo
+> acessível do seletor (alvo 48 px), tela de carga neutra (não revela o módulo) e 401 encerrando a sessão.
 >
 > **F0-T05:** concluída em 2026-11-29 (modo autônomo) — `V006__financas_base.sql` (`espacos` com
 > `dono_usuario_id` único e `espaco_membros` com PK composta, **sem RLS** — a F0-T06 é a dona), criação
@@ -71,8 +78,17 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `app-campo-data` (máscara e "Data inválida."). **145 testes frontend verdes** no gate `--frontend`; sem API,
 > migration ou dependência. Correções da revisão: Problem Details só para 4xx com sanitização/limites, moeda
 > normalizada com escala 2, colagem com símbolo da moeda e mesmo teto, data com colagem/Enter e divergência
-> UI × `FormControl` registrada para a F1-T01. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa
-> fica 🟨 até lá.
+> UI × `FormControl` registrada para a F1-T01.
+> `-mobile` concluída em 2026-11-29 (modo autônomo, `organiza-ai`) — `src/domain/financas/` com formatação/leitura
+> de centavos (sem `parseFloat`/`toFixed`/arredondamento), data sem fuso, `ProblemaApi`/`traduzirErroApi` e parser
+> compartilhado `src/services/problem-details.ts` (o `request()` do núcleo lê `message`/`code`/`errors[]` **só em
+> 4xx**, com sanitização/limites, e 5xx/3xx/rede ficam genéricos); campos `CampoDinheiro` (centavos, máscara,
+> cola/backspace, teto de 15 dígitos, negativo rejeitado na coleta) e `CampoData` (máscara, colagem, "Data
+> inválida.", > 8 dígitos rejeitado) em `src/features/financas/`. **172 testes Jest verdes** (21 suítes) e gate
+> `npm run verify` full (typecheck, lint, export Web/iOS/Android). Duas rodadas de correção da revisão/auditoria:
+> selecionar tudo + digitar no campo de dinheiro entra em centavos (não 100×), data preenchida preserva o texto
+> parcial no Backspace, colagem inválida/símbolo de outra moeda não altera o valor, `message` de 5xx não chega à
+> UI e `api.ts` não depende do módulo Finanças. Residuais não bloqueantes registrados para a F1/threat model.
 >
 > **F0-T09:** `-api` e `-web` concluídas em 2026-11-29 (modo autônomo) — um único `docs/financas/THREAT-MODEL.md`
 > cobre API e Web: fluxo de dados, ativos, tabela STRIDE rastreável ao código da fase (RLS/`V007`, contexto,
@@ -81,9 +97,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > aceitos com "revisar em", 8 itens de decisão do dono e a lista de testes existentes × faltantes com fase.
 > **Sem contrato, migration ou dependência**; gate completo verde (204 H2 + 145 Karma). Correções da auditoria:
 > IP da trilha limitado a 45 em `RequisicaoInfo` (com teste), `RlsCoberturaMigracoesTests` para toda tabela com
-> `espaco_id`, T1 rebaixada (cascata da trilha) e riscos com severidade/"aberto no 4.0" — **209 testes H2**. A seção
-> Mobile está marcada como **pendente de revisão/assinatura** no repositório `organiza-ai` (`F0-T09-mobile`) — a
-> tarefa fica 🟨 até lá.
+> `espaco_id`, T1 rebaixada (cascata da trilha) e riscos com severidade/"aberto no 4.0" — **209 testes H2**.
+> A seção Mobile foi revisada e assinada na `F0-T09-mobile` no repositório `organiza-ai`, em
+> `docs/financas/THREAT-MODEL-MOBILE.md` (2026-11-29, modo autônomo): M1–M10 reclassificados contra o código/testes
+> reais (**nenhum promovido a `Mitigado`** sem prova), ameaças SM1–SM14 e riscos RA1–RA7, lacunas de teste com fase
+> dona e ação do dono de linkar a assinatura no §8 e ratificar a linha R14. O §8 deste documento **continua marcado
+> como pendente** até esse link; os achados altos da auditoria foram resolvidos corrigindo a assinatura (não o
+> código), e os gaps de código ficaram com a F1-T01-mobile/3.4/LGPD (401 em chamadas diretas, backup do token,
+> caches locais de plano/foco, guarda de build da origem).
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
@@ -97,7 +118,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
-| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 | ● | ● | ● | ⬜ |
+| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

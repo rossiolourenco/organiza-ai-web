@@ -208,7 +208,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R11 | Enumeração no login, lockout remoto e cadastro sem rate limit (núcleo) | Médio | Sim — depende de tarefa do núcleo | Pré-existentes e fora do módulo; login já devolve 401 sem revelar existência | Tarefa de segurança do núcleo (criar no roadmap até 2026-12-15) |
 | R12 | `IllegalArgumentException` refletida em 400 e stack trace no log de 500 | Baixo | Sim — depende de tarefa do núcleo | Pré-existentes do núcleo; nenhum valor financeiro passa por esse caminho hoje | Tarefa de segurança do núcleo (criar no roadmap até 2026-12-15) |
 | R13 | `app.rls.exigir-usuario-restrito=false` desliga a verificação de startup | Médio | Não — checklist de deploy (F1-T10) | Kill switch de diagnóstico; padrão `true` e runbooks proíbem em produção | F1-T10 / janela de deploy 4.0 (2026-12) |
-| R14 | App sem certificate pinning | Baixo | Não — F0-T09-mobile | Não há Finanças no app ainda; HTTPS + OS trust store é o padrão atual | F0-T09-mobile / F1-T01-mobile |
+| R14 | App sem certificate pinning | Baixo | **Sim (aceito até o 4.0)** — ratificado pelo dono em 2026-11-29 | HTTPS + trust store do SO é o padrão atual; pinning mal mantido derruba o app na renovação do certificado (Let's Encrypt, 90 dias); o app ainda não exibe dado financeiro real | **Revisão obrigatória no checklist de release 4.0 (F1-T10)** |
 | R15 | PostgreSQL 17 sem TLS entre API e banco | Baixo | Sim (aceito) | A conexão é loopback (`127.0.0.1`/`::1`) e o PostgreSQL não escuta fora da máquina (`DEPLOY-VM-SECURITY`); sniff exige root local. TLS e gestão de certificado/rotação têm custo operacional | F1-T10 / janela de deploy 4.0 (2026-12) e revisão de infraestrutura |
 
 ## 6. Itens que dependem de decisão do dono
@@ -249,7 +249,11 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 | W8 | Exportação (F3) vaza ou injeta fórmula | Futuro: mesma sessão/espaço, prefixo `'`, sem link público | Futuro (F3-T03) |
 | W9 | Extensão/malware no dispositivo lê `localStorage` | Fora do controle da aplicação; R1 e orientação de uso | Aceito (R1) |
 
-## 8. Mobile (`organiza-ai`) — **seção pendente de revisão/assinatura**
+## 8. Mobile (`organiza-ai`) — revisada e assinada na F0-T09-mobile
+
+> **Assinatura:** `organiza-ai/docs/financas/THREAT-MODEL-MOBILE.md` (revisão item a item com evidência no código e
+> nos testes do app; achados SM1–SM10 e gaps com fase dona). R14 ratificado pelo dono em 2026-11-29: aceito até o 4.0,
+> com revisão obrigatória na F1-T10. A nota abaixo descreve o estado **antes** da revisão e fica como histórico.
 
 > O app ainda **não tem Finanças**. A parte `F0-T04-mobile` (seletor e casca) e `F0-T08-mobile` (dinheiro/data) estão
 > pendentes no repositório `organiza-ai`; quando forem implementadas, a parte **`F0-T09-mobile`** revisa esta seção,
@@ -262,16 +266,16 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 
 | ID | Ameaça específica do app | Controle esperado | Status |
 |---|---|---|---|
-| M1 | Token em armazenamento inseguro (AsyncStorage/backup do aparelho) | Token só em `SecureStore` (Keychain/Keystore), nunca em `AsyncStorage`, log ou notificação; limpar no logout/401 | Planejado (F0-T09-mobile) |
+| M1 | Token em armazenamento inseguro (AsyncStorage/backup do aparelho) | Token só em `SecureStore` (Keychain/Keystore), nunca em `AsyncStorage`, log ou notificação; limpar no logout/401 | Parcial (F1-T01-mobile) — 401 nas chamadas diretas (SM10) |
 | M2 | Saldo/lançamento persistido no aparelho (perda/roubo, backup, shared device) | Dado financeiro só em memória/estado; nada em `AsyncStorage` sem ADR (SEGURANCA-LGPD §2) | Planejado (F1-T01-mobile) |
 | M3 | Deep link (`expo-router`) abre tela/ID de outra pessoa ou injeta `espacoId`/token | Deep link só com ids opacos; **nunca** aceitar `espacoId`/token por parâmetro; toda leitura resolve o espaço no servidor; rota protegida por sessão e flag | Planejado (F1-T01-mobile) |
 | M4 | Offline/retry cria lançamento duplicado ou "finge" sucesso | Escrita financeira só online; uma `Idempotency-Key` por envio, reutilizada no retry; sem fila offline de escrita; erro visível quando não há rede | Planejado (F1-T01-mobile) |
 | M5 | Screenshot/app switcher expõe valores | Proteção de tela sensível é decisão de UX/plataforma; por padrão, não persistir e não colocar valor em notificação | Futuro (F1-T01-mobile) |
 | M6 | Câmera/anexos (F2-T11) com URL pública, tipo falso ou EXIF | Futuro: armazenamento privado autenticado, validação de tipo real/tamanho, remoção de EXIF/GPS | Futuro (F2-T11) |
 | M7 | Notificação/lembrete (F2-T09) mostra valor/descrição na lock screen | Futuro: notificação sem valor/descrição; abrir o app para ver o detalhe | Futuro (F2-T09) |
-| M8 | MITM no app (Wi-Fi hostil, proxy) | HTTPS obrigatório em produção; sem pinning (**R14**) | Aceito (R14) — revisar F0-T09-mobile |
+| M8 | MITM no app (Wi-Fi hostil, proxy) | HTTPS obrigatório em produção; sem pinning (**R14**) | Aceito até o 4.0 (R14) — revisar na F1-T10; ATS efetivo no checklist do build 3.4 |
 | M9 | Aparelho com root/jailbreak ou malware | Fora do controle da aplicação; `SecureStore` e não persistir dado financeiro reduzem o impacto | Aceito (plataforma) |
-| M10 | App aponta para servidor arbitrário (dev/build errado) | `config.ts` com HTTPS em produção; sem campo livre de servidor no build de produção; revisar no repositório do app | Planejado (F0-T09-mobile) |
+| M10 | App aponta para servidor arbitrário (dev/build errado) | `config.ts` com HTTPS em produção; sem campo livre de servidor no build de produção; revisar no repositório do app | Parcial (3.4) — falta a guarda de build `!IS_PRODUCTION_API` |
 
 ## 9. Testes de segurança derivados
 
