@@ -165,9 +165,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > nome/cor/ícone com `versao` e 409 (sai da edição e recarrega), arquivar/desarquivar e exclusão com confirmação;
 > `PUT` sem `natureza`/`categoriaPaiId` (imutáveis, RC-04); o 409 `CATEGORIA_DUPLICADA` explica o nome reservado
 > por categoria arquivada (fecha a pendência do reviewer #9/D60) e a sub-navegação `app-financas-nav`
-> (Contas · Categorias) deixa a tela alcançável. **229 testes frontend verdes** no gate `--frontend` (200 + 29
-> novos); sem dependência, backend ou migration. A parte `-mobile` continua pendente e a tarefa segue 🟨.
-> Decisões D62–D67 em `docs/auto/DECISOES-F1.md`; spec §13.
+> (Contas · Categorias) deixa a tela alcançável. **234 testes frontend verdes** no gate `--frontend` (200 + 34
+> novos); sem dependência, backend ou migration. A rodada 1 da revisão renomeou o componente para
+> `CategoriasFinanceirasComponent`, ajustou o foco após salvar/exclusão, contou as subcategorias arquivadas e cobriu
+> a rota com a flag desligada. A parte `-mobile` continua pendente e a tarefa segue 🟨.
+> Decisões D62–D71 em `docs/auto/DECISOES-F1.md`; spec §13.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
