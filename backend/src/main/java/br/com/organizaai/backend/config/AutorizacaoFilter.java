@@ -15,6 +15,8 @@ import org.springframework.web.util.UrlPathHelper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 /**
@@ -24,6 +26,11 @@ import java.util.Optional;
  * ({@code LimiteCorpoFinancasFiltro}, {@code LOWEST_PRECEDENCE - 100}) precisa rodar <b>depois</b> desta
  * autenticação: sem sessão a resposta continua 401 antes de ler qualquer byte do corpo, e a cota só é consumida
  * com identidade. CORS e métricas rodam antes (ordens {@code HIGHEST_PRECEDENCE}/{@code HIGHEST_PRECEDENCE + 10}).</p>
+ *
+ * <p><b>Corpo:</b> este filtro nunca usa {@code getParameter}. O {@code FormContentFilter} do Spring está
+ * desligado ({@code spring.mvc.formcontent.filter.enabled=false}) e o parâmetro legado {@code usuarioId} é lido
+ * só da query string por {@link #usuarioIdDaQuery(String)} — um PUT/PATCH de formulário sem token não drena o
+ * corpo antes do 401 (DoS pré-autenticação).</p>
  */
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE - 1000)
@@ -89,7 +96,7 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         }
         Usuario usuario = encontrado.get();
 
-        String informado = request.getParameter("usuarioId");
+        String informado = usuarioIdDaQuery(request.getQueryString());
         if (informado != null && !informado.equals(usuario.getId().toString())) {
             erro(request, response, 403, "SEM_PERMISSAO", "Acesso negado", "Acesso não permitido.");
             return;
@@ -105,6 +112,39 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         request.setAttribute("papelAutenticado", usuario.getPapel());
         request.setAttribute("emailAutenticado", usuario.getEmail());
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Lê o primeiro {@code usuarioId} da query string sem usar {@code getParameter}.
+     *
+     * <p>{@code getParameter} (e o {@code FormContentFilter} que o alimenta em PUT/PATCH) pode disparar a leitura
+     * e a cópia do corpo {@code application/x-www-form-urlencoded} — antes da autenticação (401) e do limite de
+     * 64 KB (413), o que seria um DoS pré-autenticação. A API não usa formulários; o parâmetro legado de
+     * compatibilidade continua sendo honrado somente na query string. A decodificação é a mesma do container
+     * ({@code %XX} e {@code +} como espaço) e, como {@code getParameter}, vale a primeira ocorrência. Falha de
+     * decodificação devolve o texto bruto (não casa com o id e resulta em 403, fail closed).
+     */
+    static String usuarioIdDaQuery(String query) {
+        if (query == null || query.isEmpty()) {
+            return null;
+        }
+        for (String parte : query.split("&", -1)) {
+            int igual = parte.indexOf('=');
+            String nome = igual < 0 ? parte : parte.substring(0, igual);
+            if (!"usuarioId".equals(decodificar(nome))) {
+                continue;
+            }
+            return decodificar(igual < 0 ? "" : parte.substring(igual + 1));
+        }
+        return null;
+    }
+
+    private static String decodificar(String texto) {
+        try {
+            return URLDecoder.decode(texto, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException falha) {
+            return texto;
+        }
     }
 
     /** Falha fechada para paths que o MVC normalizaria de forma diferente do filtro. */

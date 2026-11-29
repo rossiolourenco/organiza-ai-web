@@ -11,10 +11,12 @@ import org.springframework.test.context.jdbc.Sql;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
 
@@ -74,6 +76,24 @@ class LimiteEscritasFinanceirasApiTests {
 
     Resultado call(String method, String path, Object body, String token, String chave) throws Exception {
         return chamar(method, path, body == null ? null : json.writeValueAsString(body), token, chave);
+    }
+
+    /** Requisição {@code application/x-www-form-urlencoded}; sem {@code Content-Length} quando pedido (chunked). */
+    Resultado form(String method, String path, String corpo, String token, boolean comTamanho) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", "application/x-www-form-urlencoded");
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        var publisher = comTamanho
+            ? HttpRequest.BodyPublishers.ofString(corpo)
+            : HttpRequest.BodyPublishers.ofInputStream(
+                () -> new ByteArrayInputStream(corpo.getBytes(StandardCharsets.UTF_8)));
+        var response = client.send(builder.method(method, publisher).build(),
+            HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response);
     }
 
     Conta conta() throws Exception {
@@ -190,9 +210,32 @@ class LimiteEscritasFinanceirasApiTests {
     }
 
     @Test
-    @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e consome uma escrita (não é caminho livre)")
-    void corpoGrandeConsomeCota() throws Exception {
+    @DisplayName("A2/D1 — POST de formulário acima de 64 KB autenticado é 413 (nem chega ao controller)")
+    void formGrandeAutenticadoEh413() throws Exception {
         Conta conta = conta();
+        String corpo = "usuarioId=" + conta.id + "&observacao=" + "x".repeat(70 * 1024);
+
+        var resultado = form("POST", "/financas/contas/1/arquivar", corpo, conta.token, true);
+
+        assertEquals(413, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("CORPO_MUITO_GRANDE", resultado.body.get("code").asString());
+    }
+
+    @Test
+    @DisplayName("A2/D1 — POST de formulário em chunked (sem Content-Length) também é 413")
+    void formChunkedEh413() throws Exception {
+        Conta conta = conta();
+        String corpo = "usuarioId=" + conta.id + "&observacao=" + "x".repeat(70 * 1024);
+
+        var resultado = form("POST", "/financas/contas/1/arquivar", corpo, conta.token, false);
+
+        assertEquals(413, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("CORPO_MUITO_GRANDE", resultado.body.get("code").asString());
+    }
+
+    @Test
+    @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e consome uma escrita (não é caminho livre)")
+    void corpoGrandeConsomeCota() throws Exception {        Conta conta = conta();
         String gigante = json.writeValueAsString(Map.of(
             "tipo", "DESPESA", "descricao", "Grande", "valorCentavos", 1,
             "data", "2026-11-29", "contaId", 1, "categoriaId", 1,
