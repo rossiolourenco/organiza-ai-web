@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * F1-T03/DD-03/ADR-0012 — expurgo de IP/UA da trilha após 6 meses, sem alterar o resto do registro.
@@ -107,5 +108,26 @@ class ExpurgoPiiAuditoriaTests {
             "select antes from auditoria_financeira where ocorrido_em < ? and espaco_id = ?",
             String.class, agora.minusMonths(6), espacoA));
         assertEquals(0, expurgo.expurgar(), "a segunda execução não encontra PII antiga");
+    }
+
+    @Test
+    @DisplayName("DD-03/ADR-0012 — corte futuro é recusado e nada é anonimizado")
+    void corteFuturoEhRecusado() {
+        long usuarioA = usuario("PII Corte");
+        long espacoA = espacos.garantirPessoal(usuarioA).getId();
+        OffsetDateTime agora = OffsetDateTime.now(ZoneOffset.UTC);
+        auditar(espacoA, usuarioA, agora.minusMonths(7), "203.0.113.50", "Agente do corte");
+
+        assertThrows(IllegalArgumentException.class, () -> expurgo.expurgar(agora));
+        assertThrows(IllegalArgumentException.class,
+            () -> expurgo.expurgar(agora.minusMonths(6).plusDays(1)));
+        assertThrows(IllegalArgumentException.class,
+            () -> expurgo.expurgarEspaco(usuarioA, espacoA, agora.plusYears(1)));
+
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ? and ip is not null",
+            Integer.class, espacoA), "corte inválido não antecipa a anonimização");
+        assertEquals(1, expurgo.expurgar(agora.minusMonths(6).minusDays(1)),
+            "o corte válido (mais de 6 meses) anonimiza a linha antiga");
     }
 }
