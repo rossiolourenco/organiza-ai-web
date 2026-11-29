@@ -26,6 +26,9 @@
     { "action": "read", "resource": "*id_rsa*", "effect": "deny" },
     { "action": "read", "resource": "*id_ed25519*", "effect": "deny" },
 
+    // ---------- Skills do projeto (sem pergunta; necessário no modo autônomo) ----------
+    { "action": "skill", "resource": "*", "effect": "allow" },
+
     // ---------- Edição: livre no projeto, com confirmação em arquivos sensíveis ----------
     { "action": "edit", "resource": "*", "effect": "allow" },
     { "action": "edit", "resource": "*.env", "effect": "deny" },

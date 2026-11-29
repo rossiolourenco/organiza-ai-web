@@ -84,3 +84,30 @@ de comportamento. **Na dúvida, trate como risco.** O gate, os testes e o `/revi
 | Specs nomeadas pelo ID do roadmap, com sub-tarefas por repositório | `00-bootstrap/prd-template.md` (`NNN`) | `docs/financas/METODOLOGIA.md` |
 
 Hierarquia em conflito: sua instrução explícita > `STACK.md`, ADRs e este arquivo > `AI-GUIDELINES.md` > módulos do dev-standards.
+
+## Modo autônomo (`scripts/auto-fase.sh`)
+
+Vale **somente** quando o agente é o `autonomo`, chamado pelo script (`docs/financas/AUTOMACAO.md`). Decisão do dono do
+produto em 2026-11-28: interagir uma vez por fase. Neste modo, estas regras **substituem** a regra 2, a parte "commit"
+da regra 5 e a seção "Quando o plano precisa da sua aprovação":
+
+- **Decisões:** não há humano para responder. Perguntas da spec e escolhas do plano são decididas pela opção que menos
+  muda o que existe e mais segue ADRs, `STACK.md` e as regras de negócio. Cada decisão vai para
+  `docs/auto/DECISOES-<fase>.md` (contexto, opções, escolha, motivo). Spec escrita assim fica "Aprovada (modo autônomo)".
+- **Plano de risco:** não espera aprovação. Salvaguardas obrigatórias no lugar: modelo de risco (o script escolhe),
+  subagentes `reviewer` **e** `security-auditor` sem achado bloqueante/alto, teste baseado em propriedades em cálculo
+  financeiro, gate completo (e `--postgres` quando toca backend/banco) — rodado pelo agente e de novo pelo script.
+- **Git:** commit local permitido na branch `feature/<ID>-<parte>` criada pelo script. Push, PR e merge são só do
+  script, e só para `fase/<F>`. O PR `fase/<F>` → `main` é aprovado pelo dono no fim da fase.
+- **ADR nova:** permitida quando não introduz dependência, serviço externo ou infraestrutura; status
+  "Aceita (modo autônomo)" e registro em `DECISOES-<fase>.md`.
+- **Escalonamento — pare e grave o bloqueio em `.auto/resultado.json` quando:**
+  1. gate ou testes continuam falhando depois de 3 rodadas de correção;
+  2. `reviewer` ou `security-auditor` mantém achado bloqueante/alto depois de 2 rodadas;
+  3. a solução contraria ADR, `STACK.md`, regra de negócio ou spec aprovada por humano;
+  4. precisa de dependência nova, serviço externo, infraestrutura ou mudança em CI, gate, `AGENTS.md`, `opencode.jsonc`, `.opencode/` ou `dev-standards/`;
+  5. migration destrutiva (DROP, remoção ou renomeação de coluna, mudança de tipo com perda) ou que altera tabela do módulo Tarefas;
+  6. precisa de segredo, credencial, acesso a produção ou dado real;
+  7. exigiria remover/enfraquecer teste existente ou mudar status, texto ou contrato existente de Tarefas/Admin;
+  8. a tarefa do roadmap é ambígua a ponto de duas leituras razoáveis levarem a produtos diferentes.
+- Continua valendo todo o resto: migrations nunca aplicadas pelo agente, nada de deploy, nunca ler `.env`, Tarefas não regride.

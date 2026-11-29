@@ -35,3 +35,6 @@ backend/src/main/resources/application-prod.properties
 
 # Artefatos de release (gerados por scripts/build-release.sh)
 dist-release/
+
+# Modo autônomo (estado local, logs e config com IDs de modelo)
+.auto/
