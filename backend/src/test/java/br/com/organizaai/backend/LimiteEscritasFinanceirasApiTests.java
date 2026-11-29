@@ -92,6 +92,11 @@ class LimiteEscritasFinanceirasApiTests {
             "dataSaldoInicial", "2026-11-01"), conta.token, UUID.randomUUID().toString());
     }
 
+    Resultado criarCategoria(Conta conta, String nome) throws Exception {
+        return call("POST", "/financas/categorias", Map.of(
+            "nome", nome, "natureza", "DESPESA"), conta.token, UUID.randomUUID().toString());
+    }
+
     @Test
     @DisplayName("DD-02 — 61ª escrita (aqui a 4ª) recebe 429 MUITAS_REQUISICOES com Retry-After; GET não consome")
     void escritaAcimaDoLimiteRecebe429() throws Exception {
@@ -125,6 +130,25 @@ class LimiteEscritasFinanceirasApiTests {
         for (int leitura = 0; leitura < 5; leitura++) {
             assertEquals(200, call("GET", "/financas/contas", null, conta.token, null).status);
         }
+    }
+
+    @Test
+    @DisplayName("DD-02/F1-T02 — escritas de categoria contam no mesmo limite; GET não consome")
+    void escritasDeCategoriaContamNoLimite() throws Exception {
+        Conta conta = conta();
+        assertEquals(200, call("GET", "/financas/espaco", null, conta.token, null).status,
+            "a criação do espaço (com o conjunto padrão) é leitura e não consome cota");
+
+        assertEquals(201, criarCategoria(conta, "Categoria 1").status);
+        assertEquals(201, criarCategoria(conta, "Categoria 2").status);
+        assertEquals(201, criarCategoria(conta, "Categoria 3").status);
+        var bloqueada = criarCategoria(conta, "Categoria 4");
+
+        assertEquals(429, bloqueada.status);
+        assertEquals("MUITAS_REQUISICOES", bloqueada.body.get("code").asString());
+        assertFalse(bloqueada.response.headers().firstValue("Retry-After").orElse("").isBlank());
+        assertEquals(200, call("GET", "/financas/categorias", null, conta.token, null).status,
+            "leitura continua liberada");
     }
 
     @Test

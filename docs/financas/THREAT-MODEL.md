@@ -123,13 +123,13 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | T8 | Alguém pode alterar dado em repouso? | Manipular backup/restauração ou o arquivo de dump | Backup/dump fora da aplicação, role dedicada de leitura, runbook de restauração; criptografia em repouso e retenção não estão definidas | Aceito (**R3**) + operação |
 | T9 | Alguém pode alterar dado importante? | Importação OFX/CSV ou exportação corromper/injetar conteúdo | Futuro: validação de tipo/tamanho, dedup, lote desfazível, prefixo `'` em células que começam com `=+-@` | Futuro (F3-T03/F3-T04) |
 | T10 | Alguém pode alterar dado importante? | Auto-promoção a `DONO`/troca de papel em `espaco_membros` | `INSERT`/`UPDATE` exigem espaço em contexto, o próprio usuário e que ele seja dono; `UPDATE` de `espacos` exige `app.transferencia_posse` | Mitigado (PG/CI) — `PostgresRlsIsolationTests` (auto-vínculo, vínculo em nome de outro, transferência) |
-| T11 | Alguém pode alterar dado importante? | Duas edições simultâneas sobrescrevem uma à outra (lost update) | `@Version` nas entidades editáveis financeiras, com 409 `CONFLITO_CONCORRENCIA` na segunda gravação; a primeira entidade (`contas_financeiras`) exige a `versao` no `PUT` e traduz o `OptimisticLockingFailureException` | Mitigado — `ContasFinanceirasApiTests.atualizacaoComControleOtimista` (versão vencida → 409 sem gravar), `ContasFinanceirasMapeamentoTests` (tipos), 409 do núcleo em `ErrosContratoComplementoTests` |
+| T11 | Alguém pode alterar dado importante? | Duas edições simultâneas sobrescrevem uma à outra (lost update) | `@Version` nas entidades editáveis financeiras, com 409 `CONFLITO_CONCORRENCIA` na segunda gravação; `contas_financeiras` (F1-T01) e `categorias_financeiras` (F1-T02) exigem a `versao` no `PUT` e traduzem o `OptimisticLockingFailureException` | Mitigado — `ContasFinanceirasApiTests.atualizacaoComControleOtimista`, `CategoriasFinanceirasApiTests.atualizacaoComControleOtimista`/`CategoriasFinanceirasConcorrenciaTests` (versão vencida → 409 sem gravar), mapeamento de tipos, 409 do núcleo em `ErrosContratoComplementoTests` |
 
 ### Repudiation
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| REP1 | Uma ação importante pode ser negada por falta de registro? | Negar criação/edição/exclusão de lançamento | `auditoria_financeira` com ator do contexto (`app.usuario_id`), operação, antes/depois, IP/UA, na mesma transação; append-only por privilégio. O escritor existe desde a F1-T01 (contas); lançamentos entram na F1-T03. **Limite:** em espaço compartilhado, `ON DELETE SET NULL` no ator apaga a autoria quando a conta sai (F4-T01 decide pseudonimização × preservar id) | Parcial (F1-T03/F4-T01) — `AuditoriaFinanceiraService` + `ContasFinanceirasApiTests` provam o escritor; tabela/políticas provadas no PostgreSQL |
+| REP1 | Uma ação importante pode ser negada por falta de registro? | Negar criação/edição/exclusão de lançamento | `auditoria_financeira` com ator do contexto (`app.usuario_id`), operação, antes/depois, IP/UA, na mesma transação; append-only por privilégio. O escritor existe desde a F1-T01 (contas) e cobre categorias desde a F1-T02; lançamentos entram na F1-T03. **Limite:** em espaço compartilhado, `ON DELETE SET NULL` no ator apaga a autoria quando a conta sai (F4-T01 decide pseudonimização × preservar id) | Parcial (F1-T03/F4-T01) — `AuditoriaFinanceiraService` + `ContasFinanceirasApiTests`/`CategoriasFinanceirasApiTests` provam o escritor; tabela/políticas provadas no PostgreSQL |
 | REP2 | Uma ação importante pode ser negada? | Negar que consultou/exportou dados financeiros | Não há trilha de leitura (minimização); acesso a dados fica no log de aplicação, não em trilha de negócio | Aceito (**R4**) |
 | REP3 | Uma ação importante pode ser negada? | Negar a exclusão de conta (LGPD) | `DELETE /api/usuarios/conta` roda a remoção financeira na mesma transação e responde 204; espaço de dono único sai com vínculos/trilha | Parcial — `ContaApiTests`, `ExclusaoContaEspacoTests`, `EspacoFinanceiroFlagDesligadaTests`; prova de exclusão da trilha é decisão de retenção (**R2**) |
 | REP4 | Uma ação importante pode ser negada? | Negar autoria de ação administrativa | `auditoria_admin` do núcleo (fora do módulo) permanece inalterada | Não aplicável (núcleo) |
@@ -218,7 +218,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 2. ✅ **Decidido em `DECISOES-DONO.md` (DD-03).** **Retenção da trilha e da PII (IP/UA), a cascata de `espaco_id` e o que deve acontecer com a trilha na
    exclusão de conta:** prazo, base legal e escolha entre `SET NULL`/pseudonimização (preserva a trilha
    anonimizada) × `RESTRICT` + expurgo explícito na exclusão; hoje o `ON DELETE CASCADE` apaga a trilha do espaço
-   pessoal e, na Fase 4, apagaria a de todos os membros. O escritor da trilha já existe (F1-T01) e o expurgo de
+   pessoal e, na Fase 4, apagaria a de todos os membros. O escritor da trilha já existe (F1-T01/F1-T02) e o expurgo de
    IP/UA após 6 meses é a F1-T03; a decisão completa é F3-T07/F4-T01.
 3. ✅ **Decidido em `DECISOES-DONO.md` (DD-02).** **Rate limit das escritas financeiras:** limite por conta/IP, janela, resposta 429 e bloqueio (F1-T01, R6).
 4. **TLS entre API e PostgreSQL e criptografia do backup em repouso:** custo/gestão de certificado e de chave (R15/R3
@@ -226,7 +226,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 5. **CSP da SPA:** a política citada no guia de Nginx **não está versionada** e não conta como mitigação ativa até
    existir e ser testada; decidir allowlist/nonce e se restringe `localStorage` (R1).
 6. **IA (F4-T02) e Open Finance (F4-T05):** fornecedor, base legal/consentimento, payload permitido e RIPD.
-7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → V006 → V008/V009 → backend 4.0 com
+7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → V006 → V008/V009/V010 → backend 4.0 com
    `organiza_ai_app` → V007 → smoke test, com backup validado (`docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
 8. ✅ **Decidido em `DECISOES-DONO.md` (DD-01): mantida a chave única por espaço.** **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
    mesma chave em operações diferentes (exigiria mudar a PK e a RN).
@@ -344,6 +344,12 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   pendente para a F1-T03, quando a trilha passa a gravar antes/depois de lançamento (com descrição).
 - [x] **F1-T01 (API):** tabelas novas entram automaticamente na guarda `RlsCoberturaMigracoesTests` e no teste de
   isolamento (`contas_financeiras`).
+- [x] **F1-T02 (API):** `categorias_financeiras` (V010) nasce com o mesmo `FORCE`/políticas por `app.espaco_id`,
+  `GRANT` mínimo e índices únicos (parcial para raízes); `CategoriasFinanceirasApiTests`/`CategoriasBaseTests`
+  cobrem isolamento, duplicidade, 409/422 e a guarda de RLS, e `PostgresIntegrationTests` cobre o PostgreSQL.
+- [x] **F1-T02 (API):** a criação de categoria usa `Idempotency-Key` e a edição exige `versao`; o conjunto padrão
+  é semeado sem trilha (inicialização de sistema) e a exclusão de conta remove as categorias antes do espaço
+  (FK autorreferente `RESTRICT`, sem cascata silenciosa).
 - [ ] **F1-T01/F4-T01 (API):** decidir e testar o comportamento da cascata de `auditoria_financeira` na exclusão de
   conta: `SET NULL`/pseudonimização × `RESTRICT` + expurgo explícito; o teste da cascata já existe
   (`ContasFinanceirasApiTests.exclusaoDeContaRemoveTrilhaDoEspaco`), a decisão segue na F4-T01 (DD-03).

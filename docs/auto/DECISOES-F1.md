@@ -580,3 +580,163 @@
   até lá o fallback é explícito no código e não há chamada extra a `GET /api/financas/espaco`.
 - **Limite de escritas por instância (DD-02):** o 429 é por instância; a tela só reage ao status (pendência de
   infraestrutura já registrada na API).
+
+## F1-T02-api (2026-11-29) — categorias financeiras, conjunto padrão e auditoria
+
+### D45 — Escopo: só a parte `-api`
+- **Contexto:** o roadmap marca `F1-T02` com API ●, Web ● e Mobile ●; a regra é sub-tarefas por repositório.
+- **Opções:** (a) entregar só a API; (b) adiantar a tela Angular; (c) compartilhar com o app.
+- **Escolha:** (a). O roadmap fica 🟨 até `-web`/`-mobile`; o contrato da spec §8 é a fonte para os clientes.
+- **Motivo:** mesma regra das F1-T01; adiantar cliente sem spec da parte criaria tela sem critério e ampliaria o
+  diff; o app vive em outro repositório.
+
+### D46 — `V010__financas_categorias.sql` com `versao`, timestamps e FK do pai `RESTRICT`
+- **Contexto:** o `MODELO-DE-DADOS.md` declara a tabela com `arquivado_em` mas omite `versao`/timestamps; a
+  ARQUITETURA §3 exige `@Version` em toda entidade financeira editável (RN-103). A FK autorreferente precisa de
+  uma política de exclusão compatível com a exclusão de conta (LGPD).
+- **Opções:** (a) seguir a linha do modelo ao pé da letra, sem `versao`; (b) acrescentar `versao` e
+  `criado_em`/`atualizado_em` como nas contas; (c) `ON DELETE CASCADE` na FK do pai; (d) `RESTRICT` com exclusão
+  explícita das filhas.
+- **Escolha:** (b) + (d). A tabela nasce com `versao INTEGER NOT NULL DEFAULT 0`, timestamps e FK
+  `categoria_pai_id → categorias_financeiras(id) ON DELETE RESTRICT`; índices único
+  `(espaco_id, categoria_pai_id, nome, natureza)` e único parcial
+  `(espaco_id, nome, natureza) WHERE categoria_pai_id IS NULL`; índice de listagem
+  `(espaco_id, natureza, categoria_pai_id, nome)`; RLS `FORCE` com quatro políticas por `app.espaco_id` e
+  `GRANT` mínimo (mesmo padrão da V009). `ExclusaoContaFinancas` passou a remover filhas e raízes do espaço antes
+  de apagar o espaço.
+- **Motivo:** `@Version` sem coluna não protege edição concorrente, e a ARQUITETURA prevalece sobre a omissão do
+  modelo (que foi atualizado). `RESTRICT` impede apagar uma raiz com filhas em SQL manual/erro de código; o
+  `CASCADE` só seria aceitável para a exclusão do espaço, mas apagaria filhas em silêncio numa exclusão de raiz.
+  A exclusão explícita cobre o H2 (sem FK) e o PostgreSQL, com ordem filhas → raízes.
+- **Efeito colateral aceito:** quem apagar um espaço direto no banco precisa remover as categorias antes (o
+  runbook documenta; o fluxo da API faz). No PostgreSQL o índice parcial é a prova de unicidade das raízes; no H2
+  o Hibernate não cria índice parcial, então a unicidade de raiz é pré-checada no serviço e a corrida de raiz é
+  coberta pelo índice parcial no gate `--postgres`.
+
+### D47 — Rotas e lista plana ordenada por natureza/raiz/nome
+- **Contexto:** RF-020 pede CRUD com subcategorias; RF-021 "editável"; o padrão da F1-T01 é `PUT` de substituição
+  + `/arquivar`/`/desarquivar` e `incluirArquivadas`.
+- **Opções:** (a) árvore aninhada na resposta; (b) lista plana com `categoriaPaiId`; (c) rotas separadas por
+  nível.
+- **Escolha:** (b) + `GET /api/financas/categorias?incluirArquivadas=`, `GET /{id}`, `POST`, `PUT /{id}`,
+  `DELETE /{id}`, `POST /{id}/arquivar|desarquivar`. A ordem é despesas antes de receitas, raízes por nome
+  (collator pt-BR) e cada filha logo depois da raiz, por nome. A resposta não expõe espaço/dono.
+- **Motivo:** a lista plana é a mesma forma dos DTOs e do `PUT`; o cliente agrupa com o `categoriaPaiId`. A árvore
+  aninhada complicaria o `PUT` e a ordenação; rotas por nível inventariam um contrato que o modelo não pede. A
+  ordem fixa evita que o cliente reordene e mantém a lista determinística nos testes.
+
+### D48 — Conjunto padrão na criação do espaço, sem trilha, uma única vez
+- **Contexto:** RF-021 "conjunto padrão criado no cadastro". O espaço pessoal é criado no primeiro acesso ao
+  módulo (F0-T05), não no `POST /usuarios`. A 4.0 ainda não foi publicada, então não há espaço de produção.
+- **Opções:** (a) semear no `POST /usuarios` (fora do módulo); (b) semear na criação do espaço; (c) semear no
+  primeiro `GET` de categorias enquanto a lista estiver vazia; (d) migration com linhas por espaço.
+- **Escolha:** (b), na mesma transação de `CriacaoEspacoPessoal`, via `CategoriasPadraoService`; catálogo fixo de
+  **36 categorias** (8 raízes de despesa com 22 filhas e 5 raízes de receita com 1 filha), sem linha em
+  `auditoria_financeira`. A guarda `countByEspacoId == 0` evita duplicar se o método for chamado num espaço já
+  populado; excluir as padrão depois não as recria. (c) recriaria o conjunto quando o usuário excluísse todas as
+  categorias — violaria "editável"; (a) acoplaria o núcleo ao módulo (proibido pela ARQUITETURA §2); (d) exigiria
+  expandir espaços em SQL, sem autor do espaço e sem o catálogo no código.
+- **Motivo:** o primeiro acesso já cria o espaço; semear ali é atômico com o espaço (falha desfaz os dois) e não
+  cria caminho privilegiado. Sem trilha porque é inicialização de sistema, não edição do usuário — a trilha
+  registra o que ele faz depois; isso também mantém as contagens de auditoria dos testes existentes.
+- **Limite registrado:** espaços criados antes desta migration (somente ambientes de desenvolvimento, pois a 4.0
+  não foi publicada) não recebem o conjunto automaticamente; o usuário pode cadastrar/editar manualmente. Se a
+  4.0 já estiver em produção quando a F1-T02 for aplicada, é preciso decidir um backfill/“restaurar padrão”.
+
+### D49 — `Idempotency-Key` na criação de categoria
+- **Contexto:** RN-100 cita lançamento/transferência/parcelamento/pagamento; a F1-T01 estendeu o mecanismo à
+  criação de conta. Duplo clique no cadastro de categoria também duplicaria a lista e a unicidade só barraria
+  depois de ir ao banco.
+- **Opções:** (a) não usar idempotência; (b) exigir `Idempotency-Key` como nas contas; (c) chave opcional.
+- **Escolha:** (b), reutilizando `IdempotenciaFinanceira` com a operação `categorias.criar` e `Location` no
+  envelope de replay.
+- **Motivo:** é o padrão do módulo para criação financeira, não muda o comportamento do cliente que já envia a
+  chave e evita duplicata por retentativa de rede. (c) deixaria o mecanismo pela metade e dois caminhos de
+  contrato na mesma API.
+
+### D50 — Hierarquia e natureza imutáveis; pai arquivado bloqueia filha
+- **Contexto:** RN-070 limita a dois níveis; RN-071 exige natureza compatível; mover categoria entre raízes não
+  está na PRD e poderia criar três níveis ou nomes duplicados no destino.
+- **Opções:** (a) permitir mover no `PUT`; (b) pai e natureza fixos na criação; (c) criar rota de “mover”.
+- **Escolha:** (b). No `PUT`, `natureza` e `categoriaPaiId` são opcionais e, se enviados, precisam ser iguais aos
+  atuais (`422 NATUREZA_INCOMPATIVEL`/`400 VALOR_INVALIDO` no campo). Filha de filha → `422
+  NIVEL_CATEGORIA_INVALIDO`; pai inexistente/outro espaço → `404 NAO_ENCONTRADO`; pai arquivado → `409
+  CATEGORIA_ARQUIVADA`.
+- **Motivo:** (a)/(c) ampliam o contrato e as regras de consistência sem uso no MVP; manter imutável é a menor
+  mudança e impede órfãos/níveis inconsistentes. Enviar o mesmo valor continua aceito (cliente que reenvia o
+  formulário inteiro não quebra).
+
+### D51 — Arquivar e excluir respeitam subcategorias
+- **Contexto:** o modelo tem `arquivado_em`; RF-022 fala em excluir categoria em uso, mas ainda não há
+  lançamentos. A raiz pode ter filhas ativas/arquivadas.
+- **Opções:** (a) cascata de arquivamento/exclusão; (b) bloquear com 409; (c) arquivar a raiz e deixar filhas
+  ativas.
+- **Escolha:** (b). Arquivar raiz com filha **ativa** → `409 CATEGORIA_COM_SUBCATEGORIAS` (mensagem de arquivar
+  primeiro); excluir raiz com qualquer filha (ativa ou arquivada) → o mesmo 409; desarquivar filha sob raiz
+  arquivada → `409 CATEGORIA_ARQUIVADA`. Arquivar/excluir filha é livre. A exclusão definitiva vale até a F1-T03,
+  que introduz `lancamentos.categoria_id` `RESTRICT` e o 409 de categoria em uso (mesma decisão da conta,
+  RC-05/D15 da F1-T01).
+- **Motivo:** cascata silenciosa apagaria histórico e escolhas do usuário; deixar filha ativa órfã quebraria a
+  lista. O 409 é acionável e o usuário decide a ordem. A mensagem do arquivamento não sugere excluir (só
+  arquivar); a da exclusão aceita arquivar como caminho.
+
+### D52 — Códigos de erro novos
+- **Contexto:** ADR-0007 mantém `message`/`code`; os erros da F1-T01 são a referência.
+- **Escolha:** `CategoriaNaoEncontradaException` (`404 NAO_ENCONTRADO`, "Categoria não encontrada."),
+  `CategoriaDuplicadaException` (`409 CATEGORIA_DUPLICADA`, campo `nome`), `CategoriaComSubcategoriasException`
+  (`409 CATEGORIA_COM_SUBCATEGORIAS`), `CategoriaArquivadaException` (`409 CATEGORIA_ARQUIVADA`),
+  `NaturezaIncompativelException` (`422 NATUREZA_INCOMPATIVEL`, campo `natureza`) e
+  `NivelCategoriaInvalidoException` (`422 NIVEL_CATEGORIA_INVALIDO`, campo `categoriaPaiId`). Erros de borda
+  continuam 400 `DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`/`CHAVE_IDEMPOTENCIA_INVALIDA`; 429 segue o interceptor.
+- **Motivo:** códigos específicos e sem colisão com Tarefas/Admin; 404 indistinguível impede enumeração; 409 para
+  conflitos de estado e 422 para regra semântica de estrutura/natureza. Nenhum status/código existente muda.
+
+### D53 — Concorrência: `versao` no `PUT` e unicidade por pré-checagem + índice
+- **Contexto:** RN-103 e a ARQUITETURA §3 pedem `@Version`; a unicidade de nome tem um caso especial (raiz com
+  `categoria_pai_id` nulo). O H2 não cria índice parcial pelo Hibernate.
+- **Opções:** (a) lock pessimista no espaço para serializar todas as escritas de categoria; (b) só o `@Version` +
+  pré-checagem + índice; (c) `SELECT ... FOR UPDATE` na categoria.
+- **Escolha:** (b). O `PUT` exige `versao` e o `saveAndFlush` traduz `OptimisticLockingFailureException` em 409;
+  a duplicidade é pré-checada (sequencial e sem ida ao banco no caso comum) e o índice único decide a corrida,
+  com `DataIntegrityViolationException` cujo nome de restrição contém `uk_categorias_financeiras` traduzida para
+  `409 CATEGORIA_DUPLICADA`; violação de FK vira 404 e outras integridades são relançadas (nunca "duplicada" por
+  engano). Arquivar/desarquivar são idempotentes (repetir o mesmo estado não gera trilha). O teste de corrida usa
+  uma **filha** (o H2 tem a unicidade não-parcial); a corrida de raiz fica provada pelo índice parcial no
+  PostgreSQL.
+- **Motivo:** (a) serializaria um recurso pequeno por um lock que não existe hoje e poderia virar 500 na corrida
+  com a exclusão de conta; (c) não cobre a criação concorrente de duas filhas (linhas diferentes). (b) é o
+  mínimo que usa o banco como autoridade e mantém o comportamento previsível nos dois bancos.
+
+### D54 — Sem cálculo financeiro: teste de propriedades não se aplica
+- **Contexto:** a salvaguarda do modo autônomo pede teste baseado em propriedades em cálculo financeiro.
+- **Escolha:** nenhum teste de propriedades novo. Categoria não tem valor, moeda, soma, divisão ou arredondamento;
+  o dinheiro do módulo continua coberto por `DinheiroTests` (3.000 casos) no mesmo gate. Os limites desta tarefa
+  (nome de 60, pai no `long`, duas naturezas, dois níveis) são de contrato/estrutura e têm testes de borda.
+- **Motivo:** um laço sobre "não há cálculo" testaria o próprio `long`; a regra de negócio desta tarefa é
+  hierarquia/unicidade/isolamento, coberta por HTTP, guardas e PostgreSQL.
+
+### D55 — Sem dependência nova, sem regressão de Tarefas/Admin
+- **Contexto:** a tarefa é de API/banco sobre a fundação da Fase 0.
+- **Escolha:** nenhuma dependência nova; nenhuma rota ou DTO de Tarefas/Admin alterado; o núcleo não passa a
+  importar `financas` (a chamada é na direção `financas → núcleo`, como já era). A criação do espaço passou a
+  semear categorias dentro da transação existente, e a exclusão de conta passou a remover categorias via o
+  repositório do módulo (`ExclusaoContaFinancas` já era a interface usada pelo núcleo).
+- **Motivo:** a feature flag e o módulo já isolam a dependência; nenhum comportamento de Tarefas foi alterado e a
+  suíte inteira segue verde.
+
+## Pendências registradas para a Fase 1/release (F1-T02)
+
+- **`--postgres` pendente no CI:** o gate executa **29 testes** de `PostgresIntegrationTests`
+  (V010, cenário de categorias, índice parcial, FORCE/políticas e cascade) e todos ficam ignorados neste ambiente
+  (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes do PR
+  da fase; é a evidência de `ddl-auto=validate` da V010 e da RLS real.
+- **Backfill do conjunto padrão:** espaços criados antes da V010 (somente desenvolvimento — a 4.0 não foi
+  publicada) não recebem as 36 categorias. Se houver ambiente com dados, decidir backfill ou “restaurar padrão”.
+- **Exclusão de categoria em uso (F1-T03):** `lancamentos.categoria_id` nasce `RESTRICT` e a exclusão com
+  lançamentos deve responder 409, com arquivamento como caminho (mesma RC-05 da conta). Orçamentos (F2-T07) e
+  relatórios (F3-T01) também passam a referenciar categoria.
+- **Categoria em espaço compartilhado (F4-T01):** a política de escrita de categorias continua por
+  `app.espaco_id`; papéis DONO/EDITOR/LEITOR e a transferência de posse precisam revisar quem pode editar
+  categorias (hoje o espaço pessoal tem um único dono).
+- **Web/Mobile:** `F1-T02-web`/`F1-T02-mobile` precisam consumir o contrato (lista plana ordenada, `versao` no
+  `PUT`, `Idempotency-Key`, 409/422, arquivamento e o conjunto padrão já existente).

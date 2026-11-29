@@ -79,7 +79,8 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
   `auditoria_financeira` (V008) é append-only por privilégio e é escrita por `AuditoriaFinanceiraService`.
 - `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (bootstrap por `app.usuario_id`, `espacos`
   lido/alterado **só pelo dono**, `espaco_membros` por usuário/dono do espaço e escrita no próprio usuário,
-  `FORCE ROW LEVEL SECURITY`); `contas_financeiras` (V009) segue o mesmo padrão com políticas por `app.espaco_id`;
+  `FORCE ROW LEVEL SECURITY`); `contas_financeiras` (V009) e `categorias_financeiras` (V010) seguem o mesmo
+  padrão com políticas por `app.espaco_id`;
   o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
   são no-op no H2. A aplicação usa role não-dono e sem `BYPASSRLS`; o backup, role dedicada com `BYPASSRLS`
   (`docs/DEPLOY-VM-POSTGRESQL.md`). A inicialização falha se o usuário ignorar a RLS

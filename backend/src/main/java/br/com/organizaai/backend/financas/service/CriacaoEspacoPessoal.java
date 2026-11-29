@@ -26,12 +26,14 @@ public class CriacaoEspacoPessoal {
     private final EspacoRepository espacos;
     private final MembroEspacoRepository membros;
     private final ContextoEspacoRls contextoRls;
+    private final CategoriasPadraoService categoriasPadrao;
 
     public CriacaoEspacoPessoal(EspacoRepository espacos, MembroEspacoRepository membros,
-                                ContextoEspacoRls contextoRls) {
+                                ContextoEspacoRls contextoRls, CategoriasPadraoService categoriasPadrao) {
         this.espacos = espacos;
         this.membros = membros;
         this.contextoRls = contextoRls;
+        this.categoriasPadrao = categoriasPadrao;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -44,6 +46,8 @@ public class CriacaoEspacoPessoal {
         Espaco salvo = espacos.saveAndFlush(espaco);
         contextoRls.definirEspaco(salvo.getId());
         membros.save(new MembroEspaco(salvo.getId(), usuarioId, PapelEspaco.DONO));
+        // RF-021: o conjunto padrão nasce com o espaço e é editável como qualquer categoria (F1-T02).
+        categoriasPadrao.criarParaEspaco(salvo.getId());
         return salvo;
     }
 }

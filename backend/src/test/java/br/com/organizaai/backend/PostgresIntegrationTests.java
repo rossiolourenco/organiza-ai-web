@@ -35,8 +35,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V009 e o script de papéis de teste
- * (para a V007/V008/V009 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V010 e o script de papéis de teste
+ * (para a V007/V008/V009/V010 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de
+ * produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
  * release.</p>
@@ -77,8 +78,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/08-v008.sql")
         .withCopyFileToContainer(script("migrations/V009__financas_contas.sql"),
             "/docker-entrypoint-initdb.d/09-v009.sql")
+        .withCopyFileToContainer(script("migrations/V010__financas_categorias.sql"),
+            "/docker-entrypoint-initdb.d/10-v010.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/10-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/11-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -425,6 +428,102 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoId),
             "a trilha do espaço sai junto (ON DELETE CASCADE)");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ?", Integer.class, espacoId),
+            "o conjunto padrão de categorias sai junto do espaço");
+    }
+
+    @Test
+    void categoriasFinanceirasPersistemComIndicesEDefaultNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoId = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        assertEquals((int) br.com.organizaai.backend.financas.service.CategoriasPadrao.total(),
+            jdbc.queryForObject("select count(*) from categorias_financeiras where espaco_id = ?",
+                Integer.class, espacoId), "RF-021: conjunto padrão criado com o espaço");
+
+        String chave = UUID.randomUUID().toString();
+        String corpo = json.writeValueAsString(Map.of(
+            "nome", "Categoria PostgreSQL",
+            "natureza", "DESPESA",
+            "cor", "#123456",
+            "icone", "tag"));
+        var criada = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/categorias"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + a.token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, criada.statusCode());
+        long categoriaId = json.readTree(criada.body()).get("id").asLong();
+        assertEquals("/api/financas/categorias/" + categoriaId,
+            criada.headers().firstValue("Location").orElse(""), "Location da criação");
+
+        var replayReal = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/categorias"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + a.token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, replayReal.statusCode());
+        assertEquals(categoriaId, json.readTree(replayReal.body()).get("id").asLong());
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and nome = ?",
+            Integer.class, espacoId, "Categoria PostgreSQL"));
+
+        // O índice parcial da V010 recusa uma raiz duplicada mesmo por SQL direto (o pré-check do serviço não
+        // participa deste caminho).
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+            "insert into categorias_financeiras(espaco_id, nome, natureza) values (?, ?, 'DESPESA')",
+            espacoId, "Categoria PostgreSQL"));
+
+        // Filha, duplicidade e controle otimista no PostgreSQL real.
+        var filha = call("POST", "/financas/categorias", Map.of(
+            "nome", "Filha PostgreSQL", "natureza", "DESPESA", "categoriaPaiId", categoriaId), a.token);
+        // A rota de criação exige Idempotency-Key: sem ela o retorno é 400 (o helper call não envia a chave).
+        assertEquals(400, filha.status);
+        assertEquals("CHAVE_IDEMPOTENCIA_INVALIDA", filha.body.get("code").asString());
+
+        var filhaComChave = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/categorias"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + a.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of(
+                "nome", "Filha PostgreSQL", "natureza", "DESPESA", "categoriaPaiId", categoriaId))))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, filhaComChave.statusCode());
+        long filhaId = json.readTree(filhaComChave.body()).get("id").asLong();
+
+        var atualizada = call("PUT", "/financas/categorias/" + categoriaId, Map.of(
+            "nome", "Categoria PostgreSQL editada", "versao", 0), a.token);
+        assertEquals(200, atualizada.status);
+        assertEquals(1, atualizada.body.get("versao").asInt());
+        var conflito = call("PUT", "/financas/categorias/" + categoriaId, Map.of(
+            "nome", "Versão velha", "versao", 0), a.token);
+        assertEquals(409, conflito.status);
+
+        // Arquiva a filha, depois a raiz; a lista padrão esconde as duas, com incluirArquivadas=true aparecem.
+        assertEquals(200, call("POST", "/financas/categorias/" + filhaId + "/arquivar", null, a.token).status);
+        assertEquals(200, call("POST", "/financas/categorias/" + categoriaId + "/arquivar", null, a.token).status);
+        var listaPadrao = call("GET", "/financas/categorias", null, a.token);
+        assertTrue(listaPadrao.body.findValues("id").stream()
+            .noneMatch(id -> id.asLong() == categoriaId), "arquivada não aparece na lista padrão");
+        var comArquivadas = call("GET", "/financas/categorias?incluirArquivadas=true", null, a.token);
+        assertTrue(comArquivadas.body.findValues("id").stream()
+            .anyMatch(id -> id.asLong() == categoriaId));
+
+        // Exclusão: filha antes da raiz; a exclusão de conta remove as restantes sem violar a FK RESTRICT.
+        assertEquals(204, call("DELETE", "/financas/categorias/" + filhaId, null, a.token).status);
+        assertEquals(204, call("DELETE", "/financas/categorias/" + categoriaId, null, a.token).status);
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ?", Integer.class, espacoId),
+            "a exclusão de conta remove o conjunto padrão e as categorias do espaço");
     }
 
     @Test
@@ -490,6 +589,11 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "insert into espaco_membros(espaco_id,usuario_id,papel) values (?,?,'ADMIN')",
             primeiro.getId(), a.id));
 
+        // A FK autorreferente das categorias é RESTRICT: a limpeza manual remove filhas e raízes antes do
+        // espaço (o fluxo de exclusão de conta faz isso em ExclusaoContaFinancas).
+        jdbc.update("delete from categorias_financeiras where espaco_id = ? and categoria_pai_id is not null",
+            primeiro.getId());
+        jdbc.update("delete from categorias_financeiras where espaco_id = ?", primeiro.getId());
         // ON DELETE CASCADE: apagar o espaço remove os vínculos.
         jdbc.update("delete from espacos where id = ?", primeiro.getId());
         assertEquals(0, jdbc.queryForObject("select count(*) from espaco_membros where espaco_id = ?",

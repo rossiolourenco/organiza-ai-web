@@ -13,8 +13,8 @@ Convenções (padrão do Organiza Aí + ADRs do módulo):
   os próprios vínculos ou os de um espaço que o usuário possui. `FORCE ROW LEVEL SECURITY`
   nas duas: a aplicação conecta com role não-dono e sem `BYPASSRLS` (`docs/DEPLOY-VM-POSTGRESQL.md`); o backup usa
   role dedicada com `BYPASSRLS`. A `contas_financeiras` (V009, F1-T01) nasceu com o mesmo `ENABLE`/`FORCE` e
-  quatro políticas por `app.espaco_id`. No H2 as variáveis de sessão são no-op (não há RLS), mas os guards do
-  componente continuam valendo.
+  quatro políticas por `app.espaco_id`; a `categorias_financeiras` (V010, F1-T02) segue o mesmo padrão. No H2 as
+  variáveis de sessão são no-op (não há RLS), mas os guards do componente continuam valendo.
 - `arquivado_em` = arquivamento visível ao usuário (não é exclusão).
 - Migrations: `database/migrations/V006__financas_base.sql` em diante.
 
@@ -57,8 +57,16 @@ inteiro JSON dentro de `long` (decimal/string/fora do intervalo → 400, D18), `
 `CONTA_FINANCEIRA`).
 
 ### categorias_financeiras
-`id, espaco_id, categoria_pai_id → categorias_financeiras (máx. 2 níveis), nome VARCHAR(60), natureza VARCHAR(10) CHECK IN ('RECEITA','DESPESA'), cor, icone, arquivado_em`
-Único: `(espaco_id, categoria_pai_id, nome, natureza)`. Separadas das `categorias` de tarefas.
+`id, espaco_id, categoria_pai_id → categorias_financeiras (máx. 2 níveis), nome VARCHAR(60), natureza VARCHAR(10) CHECK IN ('RECEITA','DESPESA'), cor VARCHAR(7), icone VARCHAR(40), arquivado_em, criado_em, atualizado_em, versao INTEGER`
+Único: `(espaco_id, categoria_pai_id, nome, natureza)` (filhas) e único parcial `(espaco_id, nome, natureza) WHERE categoria_pai_id IS NULL` (raízes; o PostgreSQL trata `NULL` como distinto em índice único comum). Separadas das `categorias` de tarefas.
+(`V010__financas_categorias.sql`, F1-T02): RLS `FORCE` com quatro políticas por `app.espaco_id`, índice
+`(espaco_id, natureza, categoria_pai_id, nome)`, FK do pai `ON DELETE RESTRICT` e `@Version` (RN-103). No máximo
+dois níveis (RN-070) e a filha herda a natureza da raiz (RN-071), validado no serviço. O conjunto padrão (36
+categorias: 30 de despesa e 6 de receita, em dois níveis) é semeado na criação do espaço, sem trilha, e é
+editável/arquivável/excluível; excluir uma padrão não a recria. A exclusão de conta remove filhas e raízes antes
+do espaço. **Borda:** nome igual ao da conta (60, NFC, sem controle/invisíveis/`<`/`>`), `cor #RRGGBB`, `icone`
+slug; `categoriaPaiId` só aponta para uma raiz do mesmo espaço/natureza (ou 404/422), e `natureza`/`categoriaPaiId`
+não mudam no `PUT`.
 
 ### cartoes_credito
 `id, espaco_id, nome, bandeira, limite_centavos, moeda, dia_fechamento SMALLINT (1–31), dia_vencimento SMALLINT (1–31), compra_no_dia_fechamento VARCHAR(10) CHECK IN ('PROXIMA','ATUAL') DEFAULT 'PROXIMA' (RN-030), conta_pagamento_padrao_id → contas_financeiras, arquivado_em, versao INTEGER`

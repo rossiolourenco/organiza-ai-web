@@ -10,11 +10,12 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 4. Executar **uma vez** `V004__admin_rbac_seguranca_firewall.sql`.
 5. Executar **uma vez** `V005__planejamento_foco.sql` (3.3.1; se ainda não aplicada).
 6. Criar o usuário de banco da aplicação (`organiza_ai_app`, sem dono e sem `BYPASSRLS`) e conceder os
-   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. **Antes da V006/V008/V009**: os `GRANT` dessas
-   migrations só rodam quando o role já existe (`IF EXISTS (pg_roles)`). Criar a role depois deixa
-   `contas_financeiras`, `auditoria_financeira` e `chaves_idempotencia` sem privilégio (erro `42501` no smoke
-   test) e induz a um `GRANT ALL` que reabre a trilha append-only. Se a V008/V009 já tiverem sido aplicadas sem a
-   role, repita o bloco idempotente de `GRANT`s da §2.1 antes de subir o backend.
+   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. **Antes da V006/V008/V009/V010**: os `GRANT`
+   dessas migrations só rodam quando o role já existe (`IF EXISTS (pg_roles)`). Criar a role depois deixa
+   `contas_financeiras`, `categorias_financeiras`, `auditoria_financeira` e `chaves_idempotencia` sem
+   privilégio (erro `42501` no smoke test) e induz a um `GRANT ALL` que reabre a trilha append-only. Se a
+   V008/V009/V010 já tiverem sido aplicadas sem a role, repita o bloco idempotente de `GRANT`s da §2.1 antes de
+   subir o backend.
 7. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
    `ddl-auto=validate`; sem a V006 o backend não inicia).
 8. Executar **uma vez** `V008__financas_idempotencia_auditoria.sql` (aditiva: `auditoria_financeira` e
@@ -22,18 +23,21 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 9. Executar **uma vez** `V009__financas_contas.sql` (aditiva: `contas_financeiras`, com RLS `FORCE`, políticas
    por `app.espaco_id` e `GRANT` próprio). **V009 antes do jar 4.0** — o jar com `ContaFinanceira` não sobe sem a
    tabela (`ddl-auto=validate`); pode entrar junto da V006/V008.
-10. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as V006/V008/V009
-    já aplicadas; a V007 ainda não).
-11. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+10. Executar **uma vez** `V010__financas_categorias.sql` (aditiva: `categorias_financeiras`, com RLS `FORCE`,
+    quatro políticas por `app.espaco_id`, índices únicos e `GRANT` próprio). **V010 antes do jar 4.0** — o jar
+    com `CategoriaFinanceira` não sobe sem a tabela (`ddl-auto=validate`); pode entrar junto da V006/V008/V009.
+11. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as V006/V008/V009/
+    V010 já aplicadas; a V007 ainda não).
+12. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
     LEVEL SECURITY` em `espacos`/`espaco_membros`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
     É a única migration que fica para o fim da janela.
-12. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
+13. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-13. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-14. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco` e o CRUD de contas (com a flag ligada no ensaio) e a exclusão de conta. Faça o
-    smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009) e repita espaço/CRUD/exclusão **depois**
-    dela.
+14. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+15. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco`, o CRUD de contas e o CRUD de categorias (com a flag ligada no ensaio) e a
+    exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009/V010) e repita
+    espaço/CRUD/exclusão **depois** dela.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -245,3 +249,29 @@ coordenados; não há script destrutivo de rollback de V004.
   (`ddl-auto=validate`); como a migration é aditiva, aplique-a antes do jar (junto da V006/V008) e deixe só a V007
   para depois do backend novo (§3.1 do guia de deploy). O saldo realizado/previsto (F1-T05) e os lançamentos
   (F1-T03) ainda não leem a tabela.
+
+## V010 — categorias financeiras (4.0, F1-T02)
+
+- Cria `categorias_financeiras` (`id`, `espaco_id` FK `ON DELETE CASCADE`, `categoria_pai_id` FK autorreferente
+  `ON DELETE RESTRICT`, `nome VARCHAR(60)`, `natureza VARCHAR(10)` com `CHECK` `RECEITA/DESPESA`,
+  `cor VARCHAR(7)`, `icone VARCHAR(40)`, `arquivado_em TIMESTAMPTZ`, `criado_em`/`atualizado_em TIMESTAMPTZ`,
+  `versao INTEGER DEFAULT 0`) e o índice `(espaco_id, natureza, categoria_pai_id, nome)`.
+- **Dois níveis (RN-070):** a raiz tem `categoria_pai_id` nulo; a filha aponta para uma raiz. A natureza da filha
+  é igual à da raiz (RN-071) e não muda. A FK do pai é `RESTRICT` — nenhuma exclusão de raiz apaga filhas em
+  cascata; a exclusão de conta remove primeiro as filhas e depois as raízes em `ExclusaoContaFinancas`.
+- **Unicidade (MODELO-DE-DADOS):** único `(espaco_id, categoria_pai_id, nome, natureza)` para filhas e único
+  **parcial** `(espaco_id, nome, natureza) WHERE categoria_pai_id IS NULL` para raízes (o PostgreSQL trata `NULL`
+  como distinto num índice único comum).
+- **RLS na mesma migration** (ADR-0006): `ENABLE` + `FORCE`, quatro políticas por `app.espaco_id`
+  (`SELECT`/`INSERT`/`UPDATE`/`DELETE`), `GRANT SELECT, INSERT, UPDATE, DELETE` ao `organiza_ai_app`,
+  `REVOKE TRUNCATE`, `USAGE, SELECT` na sequence e `SELECT` ao `organiza_ai_backup`, se existirem.
+- **Só PostgreSQL 17** na parte de RLS/`GRANT` (`DO $$`): o H2 dos testes rápidos usa o schema gerado pelo
+  Hibernate para `categorias_financeiras` e o espelho da V008 para a trilha; a paridade de tipos é guardada por
+  `CategoriasFinanceirasMapeamentoTests` e `CategoriasBaseTests`, e o comportamento real (políticas, `FORCE`,
+  índice parcial, cascade) pelo `PostgresIntegrationTests`.
+- **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
+  /api/financas/categorias` e por `/arquivar`/`/desarquivar` (F1-T02). O conjunto padrão (36 categorias) é
+  semeado pelo backend na criação do espaço pessoal, não pela migration.
+- **Efeito no deploy:** o jar 4.0 com `CategoriaFinanceira` exige a V010 aplicada **antes de subir**
+  (`ddl-auto=validate`), junto da V006/V008/V009; a V007 continua sendo a única que fica para depois do backend
+  novo (§3.1 do guia de deploy).

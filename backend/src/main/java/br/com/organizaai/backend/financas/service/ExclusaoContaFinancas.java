@@ -4,6 +4,7 @@ import br.com.organizaai.backend.config.ExclusaoContaModulo;
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
+import br.com.organizaai.backend.financas.repository.CategoriaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.EspacoRepository;
 import br.com.organizaai.backend.financas.repository.MembroEspacoRepository;
 import org.springframework.stereotype.Service;
@@ -27,12 +28,14 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
 
     private final EspacoRepository espacos;
     private final MembroEspacoRepository membros;
+    private final CategoriaFinanceiraRepository categorias;
     private final ContextoEspacoRls contextoRls;
 
     public ExclusaoContaFinancas(EspacoRepository espacos, MembroEspacoRepository membros,
-                                 ContextoEspacoRls contextoRls) {
+                                 CategoriaFinanceiraRepository categorias, ContextoEspacoRls contextoRls) {
         this.espacos = espacos;
         this.membros = membros;
+        this.categorias = categorias;
         this.contextoRls = contextoRls;
     }
 
@@ -45,6 +48,9 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
             contextoRls.definirEspaco(espaco.getId());
             List<Long> outrosDonos = membros.buscarOutrosComPapel(espaco.getId(), PapelEspaco.DONO, usuarioId);
             if (outrosDonos.isEmpty()) {
+                // A FK autorreferente de categorias_financeiras é RESTRICT (V010): as filhas saem antes das
+                // raízes, cobrindo também o H2 (sem FK) e a LGPD. Contas/trilha caem pelo CASCADE do banco.
+                categorias.removerTodasDoEspaco(espaco.getId());
                 membros.removerVinculosDoEspaco(espaco.getId());
                 espacos.delete(espaco);
             } else {

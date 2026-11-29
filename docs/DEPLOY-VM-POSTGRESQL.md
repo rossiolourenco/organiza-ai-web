@@ -43,10 +43,11 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 **Crie a role antes das migrations financeiras.** A V007 já concede o mínimo das tabelas do espaço financeiro
 (`espacos`: SELECT/INSERT/UPDATE/DELETE; `espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE), a V008 faz o mesmo
 para `auditoria_financeira` (SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia`
-(SELECT/INSERT/DELETE) e a V009 concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com
-`REVOKE TRUNCATE`). Os `GRANT` dessas migrations só rodam **se a role já existir** (`IF EXISTS (pg_roles)`):
-criar `organiza_ai_app` depois delas deixa as três tabelas sem privilégio (`42501` no smoke test) — repita o
-bloco idempotente abaixo. Para o resto do schema (Tarefas, Admin, conta), conceda DML por grupo de tabelas —
+(SELECT/INSERT/DELETE), a V009 concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com
+`REVOKE TRUNCATE`) e a V010 faz o mesmo em `categorias_financeiras`. Os `GRANT` dessas migrations só rodam
+**se a role já existir** (`IF EXISTS (pg_roles)`): criar `organiza_ai_app` depois delas deixa as tabelas sem
+privilégio (`42501` no smoke test) — repita o bloco idempotente abaixo. Para o resto do schema (Tarefas, Admin,
+conta), conceda DML por grupo de tabelas —
 **sem** DDL, `TRUNCATE` ou `REFERENCES`:
 
 ```sql
@@ -70,8 +71,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO organiza_ai_app;
 ```
 
-**Repetição idempotente dos `GRANT`s financeiros** (rode **depois de criar a role** se a V008/V009 já estavam
-aplicadas sem ela; é seguro executar antes das migrations — só age nas tabelas/sequence que existirem):
+**Repetição idempotente dos `GRANT`s financeiros** (rode **depois de criar a role** se a V008/V009/V010 já
+estavam aplicadas sem ela; é seguro executar antes das migrations — só age nas tabelas/sequence que existirem):
 
 ```sql
 DO $$
@@ -91,6 +92,11 @@ BEGIN
             EXECUTE 'REVOKE TRUNCATE ON contas_financeiras FROM organiza_ai_app';
             EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE contas_financeiras_id_seq TO organiza_ai_app';
         END IF;
+        IF to_regclass('public.categorias_financeiras') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON categorias_financeiras TO organiza_ai_app';
+            EXECUTE 'REVOKE TRUNCATE ON categorias_financeiras FROM organiza_ai_app';
+            EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE categorias_financeiras_id_seq TO organiza_ai_app';
+        END IF;
     END IF;
 END $$;
 ```
@@ -98,7 +104,7 @@ END $$;
 - `auditoria_financeira` é append-only: só `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. Nunca
   troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` — reabriria a trilha (ADR-0008).
 - `chaves_idempotencia` não tem sequence (PK `(espaco_id, chave)`) e recebe `DELETE` para o expurgo de 24 h.
-- `contas_financeiras` recebe DML completo e `REVOKE TRUNCATE` (não passa pela RLS).
+- `contas_financeiras` e `categorias_financeiras` recebem DML completo e `REVOKE TRUNCATE` (não passa pela RLS).
 
 - Isso vale para `organiza_ai_homolog` também (repita como owner do banco de ensaio).
 - Tabelas *append-only* recebem só `INSERT`/`SELECT`: `auditoria_financeira` (V008) já nasce assim e a migration
@@ -110,7 +116,7 @@ END $$;
 ## 3. Migrações aplicadas
 
 Ordem executada em homologação e depois em produção (como `organiza_ai`). A role `organiza_ai_app` e os
-privilégios do §2.1 são criados **antes** da V006/V008/V009 (ver §3.1), para os `GRANT` condicionais das
+privilégios do §2.1 são criados **antes** da V006/V008/V009/V010 (ver §3.1), para os `GRANT` condicionais das
 migrations valerem:
 
 1. `database/schema.sql`
@@ -123,37 +129,41 @@ migrations valerem:
    e pode entrar junto da V006
 8. `V009__financas_contas.sql` — contas financeiras (F1-T01); aditiva, **antes do jar 4.0** (o jar com
    `ContaFinanceira` não sobe sem ela) e pode entrar junto da V006/V008
-9. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
-   `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
+9. `V010__financas_categorias.sql` — categorias financeiras (F1-T02); aditiva, **antes do jar 4.0** (o jar com
+   `CategoriaFinanceira` não sobe sem ela) e pode entrar junto da V006/V008/V009
+10. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
+    `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
 
-Resultado: **19 tabelas** em `public` após a V009.
+Resultado: **20 tabelas** em `public` após a V010.
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
 A V007 liga `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`. Aplicá-la com o backend antigo (conectando
-como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009 são
+como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009/V010 são
 aditivas e precisam estar aplicadas **antes** do jar 4.0 (senão o `ddl-auto=validate` não deixa o backend subir).
 Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
 2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
    sem `espacos`/`espaco_membros`.
-3. Aplicar a **V008** e a **V009** (aditivas: `auditoria_financeira`, `chaves_idempotencia` e
-   `contas_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**. Nenhuma delas exige o backend novo;
-   os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco idempotente do §2.1). Podem entrar
-   junto da V006.
+3. Aplicar a **V008**, a **V009** e a **V010** (aditivas: `auditoria_financeira`, `chaves_idempotencia`,
+   `contas_financeiras` e `categorias_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**.
+   Nenhuma delas exige o backend novo; os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco
+   idempotente do §2.1). Podem entrar junto da V006.
 4. Publicar o backend 4.0 com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
-   V006/V008/V009 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem default**: sem a
-   variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
+   V006/V008/V009/V010 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem default**:
+   sem a variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
-   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`; desligue só em teste/diagnóstico.
+   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`/`categorias_financeiras`;
+   desligue só em teste/diagnóstico.
 5. Aplicar a **V007** como `organiza_ai`, **depois** do backend novo no ar (a única migration que fica para o fim da
    janela; liga o `FORCE` em `espacos`/`espaco_membros`).
 6. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio):
-   - **antes da V007** (backend novo + V006/V008/V009): `POST /api/financas/contas` com `Idempotency-Key` → 201 +
-     `Location`; `GET /api/financas/contas` → 200; exclusão de conta → 204;
-   - **depois da V007**: repetir `GET /api/financas/espaco` → 200, o CRUD de conta e a exclusão de conta; Tarefas
-     intactas.
+   - **antes da V007** (backend novo + V006/V008/V009/V010): `GET /api/financas/espaco` → 200 com as 36
+     categorias padrão; `POST /api/financas/contas` e `POST /api/financas/categorias` com `Idempotency-Key` → 201
+     + `Location`; `GET` das listas → 200; exclusão de conta → 204;
+   - **depois da V007**: repetir `GET /api/financas/espaco`, o CRUD de conta/categoria e a exclusão de conta;
+     Tarefas intactas.
 
 Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
 `organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a

@@ -10,7 +10,9 @@ _Última atualização: 2026-11-29_
   `release/3.3.1`). A Fase 0 entregou a fundação (erros, flag, seletor, espaço, RLS, `Dinheiro`/idempotência/
   auditoria, componentes de dinheiro/data e threat model). A **F1-T01** entregou o primeiro CRUD financeiro
   (`contas_financeiras`, V009), a trilha de auditoria, o replay com `Location`, o expurgo das chaves e o rate limit
-  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente.
+  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente. A **F1-T02-api**
+  entregou `categorias_financeiras` (V010), o CRUD de dois níveis e o conjunto padrão de 36 categorias; `-web` e
+  `-mobile` ficam pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -179,17 +181,33 @@ _Última atualização: 2026-11-29_
   verdes** no gate `--frontend` (178 + 22); sem
   dependência, backend ou migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua
   pendente; a tarefa segue 🟨.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T02-api** — categorias financeiras com dois níveis e conjunto
+  padrão. `V010__financas_categorias.sql` (`categorias_financeiras` com `natureza` `RECEITA/DESPESA`, `cor`,
+  `icone`, `arquivado_em`, `@Version`, FK do pai `RESTRICT`, RLS `FORCE` com 4 políticas por `app.espaco_id`,
+  único `(espaco_id, categoria_pai_id, nome, natureza)` e único parcial das raízes, `GRANT` mínimo);
+  `GET/POST/PUT/DELETE /api/financas/categorias` e `/arquivar`/`/desarquivar` com `Idempotency-Key`/replay de
+  `Location`, `versao` no `PUT`, 409 de duplicidade/conflito/subcategorias, 422 de natureza/nível, 404
+  indistinguível entre inexistente/outro espaço e trilha `auditoria_financeira` (`CATEGORIA_FINANCEIRA`); o
+  espaço nasce com **36 categorias padrão** (30 de despesa, 6 de receita) sem trilha, editáveis e sem recriação
+  depois de excluídas; a exclusão de conta remove filhas e raízes antes do espaço. **295 testes H2 verdes**
+  (17 de `CategoriasFinanceirasApiTests`, 4 de concorrência, 3 de flag desligada, 2 de mapeamento, 4 de guarda
+  estática, 5 do catálogo e o caso de categoria no teste do rate limit). `--postgres` executa **29 testes** e ficou **ignorado pelo ambiente** (Ryuk/Colima)
+  — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`), onde ficam CA12/CA13.
+  Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D45–D55). `-web` e
+  `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
   última parte. A Fase 0 está concluída nas três partes.
+- **F1-T02** — parte `-api` concluída em 2026-11-29; `-web` e `-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
-3. **F1-T02** (API → Web → Mobile): categorias financeiras, CRUD 2 níveis + conjunto padrão (RF-020..022).
+3. **F1-T02-web** e **F1-T02-mobile**: telas de categorias consumindo o contrato da `-api`.
+4. **F1-T03** (API → Web → Mobile): lançamentos com auditoria e expurgo de IP/UA (DD-03).
 
 ## Decisões recentes
 
@@ -262,6 +280,8 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T01-web (revisão): **193 testes frontend verdes** no gate `--frontend` e gate completo verde; nenhum teste enfraquecido | spec F1-T01 §12.3/§12.5 |
 | 2026-11-29 | F1-T01-web (rodada 2 da revisão): `writeValue` limpa o erro local também no descarte, foco devolvido ao "Excluir"/título da lista com `Escape`, 401 reseta formulário e chave, `acoesBloqueadas` durante a recarga com mensagem de 409 preservada e evidência W4 honesta (**200 testes frontend**) | spec F1-T01 §12.6, DECISOES-F1 (D39–D44), THREAT-MODEL W4/§9.2 |
 | 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
+| 2026-11-29 | F1-T02-api: `V010` com dois níveis, `@Version`, FK do pai `RESTRICT`, índice único parcial das raízes e RLS/`GRANT` no padrão da V009; a exclusão de conta remove filhas e raízes antes do espaço | RN-070/103, ADR-0006/0008, spec F1-T02, DECISOES-F1 (D46) |
+| 2026-11-29 | F1-T02-api: conjunto padrão de 36 categorias semeado na criação do espaço, sem trilha e sem recriar depois de excluído; `Idempotency-Key` na criação e `versao` no `PUT`; natureza/pai imutáveis | RF-021, RN-100/103, DECISOES-F1 (D48–D50) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -282,6 +302,12 @@ _Última atualização: 2026-11-29_
 - F0-T03: `--postgres` não rodou no ambiente do modo Desktop (Colima falha ao montar o socket do Ryuk; a env
   `TESTCONTAINERS_RYUK_DISABLED=true` é bloqueada pelo shell do agente). Rodar no CI/na máquina com
   `.auto/config.sh` antes do PR da fase; não há migration nem SQL nesta tarefa.
+- **F1-T02-api — `--postgres` pendente:** a V010, o índice parcial das raízes, o `FORCE`/4 políticas e o cascade
+  da exclusão de conta só ficam provados no PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job
+  `web-postgres`); **29 testes** PG ficam ignorados no ambiente local (Ryuk/Colima). CA12/CA13 da spec.
+- **F1-T02 — conjunto padrão em espaços antigos (baixo):** espaços de desenvolvimento criados antes da V010 não
+  recebem as 36 categorias; a 4.0 não foi publicada, então não há produção. Se houver ambiente com dados, decidir
+  backfill/“restaurar padrão”. As telas `-web`/`-mobile` continuam pendentes.
 - F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
   `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
   comportamento atual e não exige variável.

@@ -51,7 +51,7 @@ abstract class PostgresRlsIsolationTests {
                 "a aplicação não pode ser superusuária");
             java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
                 "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3,
-                "contas_financeiras", 4);
+                "contas_financeiras", 4, "categorias_financeiras", 4);
             assertEquals(new java.util.HashSet<>(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS),
                 politicasPorTabela.keySet(),
                 "a lista única da verificação de startup precisa cobrir as mesmas tabelas do teste");
@@ -442,6 +442,64 @@ abstract class PostgresRlsIsolationTests {
         }
     }
 
+    @Test
+    @DisplayName("F1-T02 — categorias_financeiras: leitura/escrita só no espaço em contexto (FORCE + política)")
+    void categoriasFinanceirasPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long raizA;
+        long filhaA;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            raizA = inserirCategoria(admin, f.espacoA(), null, "Raiz A", "DESPESA");
+            filhaA = inserirCategoria(admin, f.espacoA(), raizA, "Filha A", "DESPESA");
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(2, numero(app, "select count(*) from categorias_financeiras"));
+            assertEquals(raizA, numero(app, "select id from categorias_financeiras where categoria_pai_id is null"));
+            assertEquals(0, numero(app, "select count(*) from categorias_financeiras where espaco_id = "
+                + f.espacoB()), "categoria de outro espaço não é visível mesmo com o id explícito");
+            assertEquals(1, executar(app,
+                "update categorias_financeiras set nome = 'Raiz renomeada' where id = " + raizA),
+                "escrita na própria categoria é permitida");
+            assertEquals(0, executar(app,
+                "update categorias_financeiras set nome = 'Invasão' where espaco_id = " + f.espacoB()),
+                "escrita em categoria de outro espaço não afeta nenhuma linha");
+            assertEquals(0, executar(app,
+                "delete from categorias_financeiras where espaco_id = " + f.espacoB()),
+                "exclusão em categoria de outro espaço não afeta nenhuma linha");
+        });
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException alheia = assertThrows(SQLException.class,
+                    () -> inserirCategoria(app, f.espacoB(), null, "Raiz em espaço alheio", "DESPESA"));
+                assertTrue(alheia.getSQLState().startsWith("42501"),
+                    "inserir categoria em espaço alheio é violação de política: " + alheia.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException duplicada = assertThrows(SQLException.class,
+                    () -> inserirCategoria(app, f.espacoA(), null, "Raiz A", "DESPESA"));
+                assertEquals("23505", duplicada.getSQLState(),
+                    "o índice parcial da V010 recusa duas raízes com o mesmo nome/natureza");
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
@@ -539,6 +597,26 @@ abstract class PostgresRlsIsolationTests {
             "insert into espacos(nome, dono_usuario_id) values (?, ?) returning id")) {
             comando.setString(1, nome);
             comando.setLong(2, dono);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static long inserirCategoria(Connection conexao, long espacoId, Long categoriaPaiId, String nome,
+                                 String natureza) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into categorias_financeiras(espaco_id, categoria_pai_id, nome, natureza) "
+                + "values (?, ?, ?, ?) returning id")) {
+            comando.setLong(1, espacoId);
+            if (categoriaPaiId == null) {
+                comando.setNull(2, java.sql.Types.BIGINT);
+            } else {
+                comando.setLong(2, categoriaPaiId);
+            }
+            comando.setString(3, nome);
+            comando.setString(4, natureza);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);

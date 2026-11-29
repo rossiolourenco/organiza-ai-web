@@ -229,9 +229,9 @@ class IdempotenciaBaseTests {
     @Test
     @DisplayName("RF-12 — a verificação de startup cobre todas as tabelas financeiras (lista única)")
     void verificacaoStartupCobreTodasAsTabelas() {
-        assertEquals(5, VerificacaoUsuarioRls.TABELAS_FINANCEIRAS.size());
+        assertEquals(6, VerificacaoUsuarioRls.TABELAS_FINANCEIRAS.size());
         for (String tabela : new String[] {"espacos", "espaco_membros", "auditoria_financeira",
-            "chaves_idempotencia", "contas_financeiras"}) {
+            "chaves_idempotencia", "contas_financeiras", "categorias_financeiras"}) {
             assertTrue(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS.contains(tabela),
                 "verificação de startup não cobre " + tabela);
         }

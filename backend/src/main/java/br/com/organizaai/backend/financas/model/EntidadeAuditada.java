@@ -9,5 +9,8 @@ package br.com.organizaai.backend.financas.model;
 public enum EntidadeAuditada {
 
     /** Conta financeira (RF-010..013, F1-T01). */
-    CONTA_FINANCEIRA
+    CONTA_FINANCEIRA,
+
+    /** Categoria financeira de receita/despesa (RF-020..022, F1-T02). */
+    CATEGORIA_FINANCEIRA
 }

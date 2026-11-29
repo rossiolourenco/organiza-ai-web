@@ -110,7 +110,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
 | F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | 🟨 |
-| F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | ⬜ |
+| F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | 🟨 |
 | F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | ⬜ |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
@@ -143,6 +143,18 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > frontend verdes** no gate `--frontend` (178 + 22 da revisão/auditoria, rodadas 1–2); sem dependência, backend ou
 > migration. A parte `-mobile` continua pendente e a tarefa segue 🟨. Decisões D26–D44 em `docs/auto/DECISOES-F1.md`;
 > a casca `financas-placeholder` ficou sem rota (remoção de arquivo bloqueada no executor — limpeza do dono).
+>
+> **F1-T02:** `-api` concluída em 2026-11-29 (modo autônomo) — `V010__financas_categorias.sql`
+> (`categorias_financeiras` com dois níveis, natureza, cor/ícone, `@Version`, RLS `FORCE` com 4 políticas por
+> `app.espaco_id`, índices únicos inclusive o parcial das raízes e `GRANT` mínimo), CRUD `GET/POST/PUT/DELETE
+> /api/financas/categorias` + `/arquivar`/`/desarquivar` com `Idempotency-Key`, 409 de duplicidade/conflito/
+> subcategorias e 422 de natureza/nível, trilha `auditoria_financeira` (criação/edição/arquivamento/exclusão) e
+> **conjunto padrão de 36 categorias** (30 de despesa, 6 de receita) semeado na criação do espaço, sem trilha e
+> sem recriar depois de excluído. A exclusão de conta remove as categorias (filhas antes das raízes; FK do pai
+> `RESTRICT`, sem cascata silenciosa). **295 testes H2 verdes**; `--postgres` executa 29 testes e ficou ignorado
+> no ambiente (Ryuk/Colima) — **pendente no CI/Docker** (job `web-postgres`), com CA12/CA13 da spec. `-web` e
+> `-mobile` pendentes; a tarefa fica 🟨 até lá. Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões
+> D45–D55 em `docs/auto/DECISOES-F1.md`.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
