@@ -15,8 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * leria/copiaria o corpo antes do 401. A leitura manual da query string precisa continuar barrando a
  * impersonação, inclusive com %-encoding, {@code +} e parâmetros repetidos (o container devolve o primeiro).</p>
  *
- * <p>Depois do IDOR do corpo de formulário (F1-T03, verificação final), o filtro também recusa
- * {@code application/x-www-form-urlencoded} em escritas — a decisão é só método + cabeçalho, sem ler o corpo.</p>
+ * <p>Depois do IDOR do corpo (F1-T03, verificação final), escritas com corpo só aceitam {@code application/json}:
+ * form, multipart, {@code text/plain}, cabeçalho ausente e valor malformado são 415 — a decisão é só
+ * método/cabeçalhos, sem ler o corpo. A allowlist evita o furo do {@code parseMediaType} em
+ * {@code application/x-www-form-urlencoded;=x}.</p>
  */
 class AutorizacaoFilterParametrosTests {
 
@@ -56,25 +58,69 @@ class AutorizacaoFilterParametrosTests {
     }
 
     @Test
-    @DisplayName("A2/IDOR — escrita com form-urlencoded é recusada; JSON, multipart e leituras seguem normais")
-    void escritaComFormulario() {
-        assertTrue(AutorizacaoFilter.escritaComFormulario("POST", "application/x-www-form-urlencoded"));
-        assertTrue(AutorizacaoFilter.escritaComFormulario("post", "Application/X-WWW-Form-Urlencoded"));
-        assertTrue(AutorizacaoFilter.escritaComFormulario("PUT",
-            "application/x-www-form-urlencoded; charset=UTF-8"));
-        assertTrue(AutorizacaoFilter.escritaComFormulario("PATCH", "application/x-www-form-urlencoded"));
-        assertTrue(AutorizacaoFilter.escritaComFormulario("DELETE", "application/x-www-form-urlencoded"));
+    @DisplayName("A2/IDOR — escrita com corpo só aceita application/json (allowlist)")
+    void escritaComCorpoSoAceitaJson() {
+        // Form, multipart, texto, ausente e malformado: todos recusados sem parseMediaType.
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "POST", "1", null, "application/x-www-form-urlencoded"));
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "POST", "1", null, "multipart/form-data; boundary=x"),
+            "multipart também popula @RequestParam quando o container parseia as partes");
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "POST", "1", null, "application/x-www-form-urlencoded;=x"),
+            "valor malformado não pode escapar da regra (o Tomcat normaliza e parseia)");
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada("POST", "1", null, "text/plain"));
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada("POST", "1", null, null));
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "PUT", null, "chunked", "application/x-www-form-urlencoded"));
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "PATCH", "1", null, "Application/X-WWW-Form-Urlencoded; charset=UTF-8"));
+        assertTrue(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "DELETE", "1", null, "multipart/form-data; boundary=x"));
 
-        assertFalse(AutorizacaoFilter.escritaComFormulario("GET", "application/x-www-form-urlencoded"),
-            "leitura não vira parâmetro de escrita");
-        assertFalse(AutorizacaoFilter.escritaComFormulario("HEAD", "application/x-www-form-urlencoded"));
-        assertFalse(AutorizacaoFilter.escritaComFormulario("POST", "application/json"));
-        assertFalse(AutorizacaoFilter.escritaComFormulario("POST", "multipart/form-data; boundary=x"),
-            "multipart é o caminho previsto para upload/importação futura");
-        assertFalse(AutorizacaoFilter.escritaComFormulario("POST", "text/plain"));
-        assertFalse(AutorizacaoFilter.escritaComFormulario("POST", null));
-        assertFalse(AutorizacaoFilter.escritaComFormulario(null, "application/x-www-form-urlencoded"));
-        assertFalse(AutorizacaoFilter.escritaComFormulario("POST", "formulário inválido"),
-            "Content-Type inválido continua com o 415 do MVC");
+        // JSON continua idêntico, com charset, caixa e chunked.
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada("POST", "1", null, "application/json"));
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "POST", "1", null, "Application/JSON; charset=UTF-8"));
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "POST", null, "chunked", "application/json"));
+
+        // Escritas sem corpo continuam permitidas (DELETE normal) e leituras não são afetadas.
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "DELETE", null, null, "application/x-www-form-urlencoded"));
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "DELETE", "0", null, "text/plain"));
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada(
+            "GET", "1", null, "application/x-www-form-urlencoded"));
+        assertFalse(AutorizacaoFilter.midiaDeEscritaNaoSuportada("HEAD", null, "chunked", "text/plain"));
+    }
+
+    @Test
+    @DisplayName("A2 — corpo declarado: Content-Length/Transfer-Encoding decidem sem ler o corpo")
+    void corpoDeclarado() {
+        assertTrue(AutorizacaoFilter.escritaComCorpo("POST", "1", null));
+        assertTrue(AutorizacaoFilter.escritaComCorpo("put", "0", "chunked"),
+            "Transfer-Encoding presente vence Content-Length 0");
+        assertTrue(AutorizacaoFilter.escritaComCorpo("PATCH", "abc", null),
+            "Content-Length ilegível conta como corpo (fail closed)");
+        assertFalse(AutorizacaoFilter.escritaComCorpo("POST", "0", null));
+        assertFalse(AutorizacaoFilter.escritaComCorpo("DELETE", null, null));
+        assertFalse(AutorizacaoFilter.escritaComCorpo("DELETE", " ", " "));
+        assertFalse(AutorizacaoFilter.escritaComCorpo("GET", "10", null));
+        assertFalse(AutorizacaoFilter.escritaComCorpo(null, "10", "chunked"));
+    }
+
+    @Test
+    @DisplayName("A2 — base do Content-Type é comparada sem parâmetros e sem caixa")
+    void baseDaMidia() {
+        assertTrue(AutorizacaoFilter.midiaJson("application/json"));
+        assertTrue(AutorizacaoFilter.midiaJson("APPLICATION/JSON"));
+        assertTrue(AutorizacaoFilter.midiaJson(" application/json ; charset=UTF-8 "));
+        assertFalse(AutorizacaoFilter.midiaJson("application/json-patch+json"));
+        assertFalse(AutorizacaoFilter.midiaJson("application/x-www-form-urlencoded"));
+        assertFalse(AutorizacaoFilter.midiaJson("multipart/form-data; boundary=x"));
+        assertFalse(AutorizacaoFilter.midiaJson(null));
+        assertFalse(AutorizacaoFilter.midiaJson(" "));
+        assertFalse(AutorizacaoFilter.midiaJson("formulário inválido"));
     }
 }

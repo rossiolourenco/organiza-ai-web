@@ -127,18 +127,20 @@ class ContasFinanceirasFlagDesligadaTests {
     }
 
     @Test
-    @DisplayName("R7 — método e mídia não suportados não vazam: 404 igual ao de rota inexistente, sem Allow/Accept")
+    @DisplayName("R7 — método não suportado não vaza (404); mídia não JSON é 415 uniforme antes do guard")
     void metodoEMidiaNaoVazamORecurso() throws Exception {
         Conta conta = conta();
         // Rota só GET: POST seria 405 do RequestMappingHandlerMapping (antes do interceptor).
         var metodo = call("POST", "/financas/espaco", Map.of("nome", "x"), conta.token);
-        // Mídia errada: 415 do mapping (antes do interceptor).
+        // Mídia errada: 415 da allowlist do AutorizacaoFilter (antes do interceptor e do guard).
         var midia = chamar("POST", "/financas/contas", "{}", "text/plain", conta.token,
             UUID.randomUUID().toString());
 
         assertNaoEncontrado(metodo, "/api/financas/espaco", "405 com a flag desligada");
-        assertNaoEncontrado(midia, "/api/financas/contas", "415 com a flag desligada");
-        assertNull(midia.body.get("allow"), "nenhum campo de método no corpo do 404");
+        assertEquals(415, midia.status, "mídia não JSON é 415 uniforme antes do guard");
+        assertEquals("MIDIA_NAO_SUPORTADA", midia.body.get("code").asString());
+        assertEquals("/api/financas/contas", midia.body.get("instance").asString());
+        assertNull(midia.body.get("allow"), "nenhum campo de método no corpo do 415");
         assertTrue(midia.body.has("detail"), "Problem Details mantém detail");
     }
 

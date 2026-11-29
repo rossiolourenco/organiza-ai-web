@@ -219,7 +219,7 @@ class LimiteEscritasFinanceirasApiTests {
 
         assertEquals(415, resultado.status, resultado.body == null ? "" : resultado.body.toString());
         assertEquals("MIDIA_NAO_SUPORTADA", resultado.body.get("code").asString());
-        assertEquals("A API usa application/json.", resultado.body.get("message").asString());
+        assertEquals("Envie o conteúdo como application/json.", resultado.body.get("message").asString());
     }
 
     @Test

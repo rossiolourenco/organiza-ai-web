@@ -53,7 +53,10 @@ class AutorizacaoFilterSegurancaTests {
     record Conta(long id, String token) {
     }
 
-    record Resultado(int status, JsonNode body, String corpo) {
+    record Resultado(int status, JsonNode body, String corpo, java.net.http.HttpHeaders headers) {
+        String header(String nome) {
+            return headers.firstValue(nome).orElse(null);
+        }
     }
 
     private Resultado call(String method, String path, Object body, String token) throws Exception {
@@ -73,7 +76,7 @@ class AutorizacaoFilterSegurancaTests {
             HttpResponse.BodyHandlers.ofString());
         return new Resultado(response.statusCode(),
             response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
-            response.body());
+            response.body(), response.headers());
     }
 
     /** Escrita com {@code application/x-www-form-urlencoded} (o vetor do IDOR por `usuarioId` no corpo). */
@@ -87,7 +90,7 @@ class AutorizacaoFilterSegurancaTests {
             HttpResponse.BodyHandlers.ofString());
         return new Resultado(response.statusCode(),
             response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
-            response.body());
+            response.body(), response.headers());
     }
 
     private Conta conta() throws Exception {
@@ -179,7 +182,7 @@ class AutorizacaoFilterSegurancaTests {
     }
 
     @Test
-    @DisplayName("A2/IDOR — formulário em escrita é 415 depois do 401 e antes de qualquer rota")
+    @DisplayName("A2/IDOR — mídia não JSON em escrita é 415 depois do 401 e antes de qualquer rota")
     void escritaComFormularioEh415() throws Exception {
         var conta = conta();
         String corpo = "usuarioId=" + conta.id;
@@ -191,7 +194,8 @@ class AutorizacaoFilterSegurancaTests {
             var resultado = form("POST", path, corpo, conta.token);
             assertEquals(415, resultado.status, path + ": formulário em escrita é 415");
             assertEquals("MIDIA_NAO_SUPORTADA", resultado.body.get("code").asString(), path);
-            assertEquals("A API usa application/json.", resultado.body.get("message").asString(), path);
+            assertEquals("Envie o conteúdo como application/json.", resultado.body.get("message").asString(), path);
+            assertEquals("application/json", resultado.header("Accept"), path);
             assertEquals(path.contains("?") ? path.substring(0, path.indexOf('?')) : path,
                 resultado.body.get("instance").asString(), path);
         }

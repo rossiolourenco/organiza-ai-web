@@ -126,7 +126,7 @@ class LancamentosFinanceirosFlagDesligadaTests {
     }
 
     @Test
-    @DisplayName("R7/RC-08 — método/mídia não suportados e corpo gigante não vazam o recurso; 404 sem Allow/Accept")
+    @DisplayName("R7/RC-08 — método não vaza o recurso; mídia não JSON é 415 uniforme antes do guard; corpo gigante 404")
     void metodoMidiaECorpoGrandeNaoVazamORecurso() throws Exception {
         Conta conta = conta();
         var metodo = call("PUT", "/financas/lancamentos", Map.of(
@@ -152,10 +152,12 @@ class LancamentosFinanceirosFlagDesligadaTests {
                 : json.readTree(corpoGrandeChunked.body()), corpoGrandeChunked);
 
         assertNaoEncontrado(metodo, "/api/financas/lancamentos", "405 com a flag desligada");
-        assertNaoEncontrado(midia, "/api/financas/lancamentos", "415 com a flag desligada");
+        assertEquals(415, midia.status, "mídia não JSON é 415 uniforme antes do guard");
+        assertEquals("MIDIA_NAO_SUPORTADA", midia.body.get("code").asString());
+        assertEquals("/api/financas/lancamentos", midia.body.get("instance").asString());
         assertNaoEncontrado(corpoGrande, "/api/financas/lancamentos", "413 com a flag desligada");
         assertNaoEncontrado(chunked, "/api/financas/lancamentos", "chunked com a flag desligada");
-        assertNull(midia.body.get("allow"), "nenhum campo de método no corpo do 404");
+        assertNull(midia.body.get("allow"), "nenhum campo de método no corpo do 415");
         assertTrue(midia.body.has("detail"), "Problem Details mantém detail");
     }
 

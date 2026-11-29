@@ -43,6 +43,26 @@ class PremiumApiTests {
         return new Result(response.statusCode(), response.body().isBlank() ? null : json.readTree(response.body()));
     }
 
+    /** Escrita com mídia arbitrária (inclusive malformada): o filtro decide pela base do Content-Type. */
+    Result callComMidia(String method, String path, String corpo, String tipo, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", tipo);
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        var response = client.send(builder.method(method, HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        return new Result(response.statusCode(), response.body().isBlank() ? null : json.readTree(response.body()));
+    }
+
+    /** Escrita {@code multipart/form-data} com uma única parte (o vetor de `@RequestParam usuarioId`). */
+    Result multipart(String method, String path, String campo, String valor, String token) throws Exception {
+        String boundary = "----organiza-" + UUID.randomUUID();
+        String corpo = "--" + boundary + "\r\n"
+            + "Content-Disposition: form-data; name=\"" + campo + "\"\r\n\r\n"
+            + valor + "\r\n"
+            + "--" + boundary + "--\r\n";
+        return callComMidia(method, path, corpo, "multipart/form-data; boundary=" + boundary, token);
+    }
+
     Account account() throws Exception {
         String email = UUID.randomUUID() + "@demo.invalid";
         assertEquals(200, call("POST", "/usuarios",
@@ -104,7 +124,7 @@ class PremiumApiTests {
 
         assertEquals(415, ataque.status, "formulário em escrita é recusado antes do controller");
         assertEquals("MIDIA_NAO_SUPORTADA", ataque.body.get("code").asString());
-        assertEquals("A API usa application/json.", ataque.body.get("message").asString());
+        assertEquals("Envie o conteúdo como application/json.", ataque.body.get("message").asString());
         assertEquals(1, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, a.token).body.size(),
             "a tarefa de A continua na lixeira, sem dado de A devolvido a B");
         assertEquals(0, call("GET", path(a), null, a.token).body.size(), "nada foi restaurado");
@@ -112,6 +132,83 @@ class PremiumApiTests {
         // O caminho legítimo (usuarioId na query) continua funcionando.
         assertEquals(200, call("POST", "/tarefas/" + id + "/restaurar?usuarioId=" + a.id, null, a.token).status);
         assertEquals(1, call("GET", path(a), null, a.token).body.size());
+    }
+
+    @Test void multipartComUsuarioIdDeOutroNaoRestauraTarefaAlheia() throws Exception {
+        var a = account();
+        var b = account();
+        long id = call("POST", path(a), task(), a.token).body.get("id").asLong();
+        assertEquals(204, call("DELETE", path(id, a), null, a.token).status);
+
+        // Sem query: só a parte multipart carrega `usuarioId`. Antes da allowlist, o container parseava a parte
+        // e o `@RequestParam usuarioId` usava o id de A com o token de B.
+        var ataque = multipart("POST", "/tarefas/" + id + "/restaurar", "usuarioId", Long.toString(a.id), b.token);
+
+        assertEquals(415, ataque.status, ataque.body == null ? "" : ataque.body.toString());
+        assertEquals("MIDIA_NAO_SUPORTADA", ataque.body.get("code").asString());
+        assertEquals(1, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, a.token).body.size(),
+            "a tarefa de A continua na lixeira, sem dado de A devolvido a B");
+        assertEquals(0, call("GET", path(a), null, a.token).body.size(), "nada foi restaurado");
+
+        // O caminho legítimo (usuarioId na query) continua funcionando.
+        assertEquals(200, call("POST", "/tarefas/" + id + "/restaurar?usuarioId=" + a.id, null, a.token).status);
+        assertEquals(1, call("GET", path(a), null, a.token).body.size());
+    }
+
+    @Test void midiaMalformadaNaoRestauraTarefaAlheia() throws Exception {
+        var a = account();
+        var b = account();
+        long id = call("POST", path(a), task(), a.token).body.get("id").asLong();
+        assertEquals(204, call("DELETE", path(id, a), null, a.token).status);
+
+        // `parseMediaType` lançaria InvalidMediaTypeException aqui e o filtro antigo deixava passar; o Tomcat
+        // normaliza a base e parseia o formulário, então a allowlist por substring é obrigatória.
+        var ataque = callComMidia("POST", "/tarefas/" + id + "/restaurar", "usuarioId=" + a.id,
+            "application/x-www-form-urlencoded;=x", b.token);
+
+        assertEquals(415, ataque.status, ataque.body == null ? "" : ataque.body.toString());
+        assertEquals("MIDIA_NAO_SUPORTADA", ataque.body.get("code").asString());
+        assertEquals(1, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, a.token).body.size(),
+            "a tarefa de A continua na lixeira");
+        assertEquals(0, call("GET", path(a), null, a.token).body.size(), "nada foi restaurado");
+
+        assertEquals(200, call("POST", "/tarefas/" + id + "/restaurar?usuarioId=" + a.id, null, a.token).status);
+        assertEquals(1, call("GET", path(a), null, a.token).body.size());
+    }
+
+    @Test void jsonComCharsetEEscritaSemCorpoContinuamFuncionando() throws Exception {
+        var a = account();
+
+        var criada = callComMidia("POST", path(a), json.writeValueAsString(task()),
+            "application/json; charset=UTF-8", a.token);
+        assertEquals(200, criada.status);
+        long id = criada.body.get("id").asLong();
+
+        // DELETE sem corpo (Content-Length 0) não entra na allowlist de mídia.
+        assertEquals(204, call("DELETE", path(id, a), null, a.token).status);
+        assertEquals(200, call("POST", "/tarefas/" + id + "/restaurar?usuarioId=" + a.id, null, a.token).status);
+        assertEquals(1, call("GET", path(a), null, a.token).body.size());
+    }
+
+    @Test void multipartNaoAlteraHabitosNemCategoriasDeOutroUsuario() throws Exception {
+        var a = account();
+        var b = account();
+        call("POST", "/habitos?usuarioId=" + a.id, habit("DEMO Privado", "DIARIA", 7), a.token);
+        call("POST", "/categorias?usuarioId=" + a.id,
+            Map.of("nome", "DEMO Privada", "cor", "#123456"), a.token);
+
+        var ataqueHabito = multipart("POST", "/habitos", "usuarioId", Long.toString(a.id), b.token);
+        var ataqueCategoria = multipart("POST", "/categorias", "usuarioId", Long.toString(a.id), b.token);
+
+        assertEquals(415, ataqueHabito.status, ataqueHabito.body == null ? "" : ataqueHabito.body.toString());
+        assertEquals(415, ataqueCategoria.status,
+            ataqueCategoria.body == null ? "" : ataqueCategoria.body.toString());
+        assertEquals("MIDIA_NAO_SUPORTADA", ataqueHabito.body.get("code").asString());
+        assertEquals("MIDIA_NAO_SUPORTADA", ataqueCategoria.body.get("code").asString());
+        assertEquals(1, call("GET", "/habitos?usuarioId=" + a.id, null, a.token).body.size());
+        assertEquals(1, call("GET", "/categorias?usuarioId=" + a.id, null, a.token).body.size());
+        assertEquals(0, call("GET", "/habitos?usuarioId=" + b.id, null, b.token).body.size());
+        assertEquals(0, call("GET", "/categorias?usuarioId=" + b.id, null, b.token).body.size());
     }
 
     @Test void deletingAlreadyDeletedTaskIsNotFound() throws Exception {
