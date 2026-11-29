@@ -12,7 +12,9 @@ _Última atualização: 2026-11-29_
   (`contas_financeiras`, V009), a trilha de auditoria, o replay com `Location`, o expurgo das chaves e o rate limit
   das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente. A **F1-T02** entregou
   `categorias_financeiras` (V010), o CRUD de dois níveis, o conjunto padrão de 36 categorias e a **tela
-  `/financas/categorias`** no web; `F1-T02-mobile` fica pendente.
+  `/financas/categorias`** no web; `F1-T02-mobile` fica pendente. A **F1-T03** entregou `lancamentos` (V011), o
+  CRUD de receita/despesa com auditoria, a proteção de exclusão de conta/categoria em uso e o primeiro job agendado
+  (expurgo de IP/UA após 6 meses); as partes `-web`/`-mobile` ficam pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -219,11 +221,28 @@ _Última atualização: 2026-11-29_
   arquivadas"), provou o bloqueio de editar/enviar durante a recarga (com mutação), só acrescenta o aviso de arquivada
   quando o `message` veio do servidor e cobriu `/financas/categorias` com a flag desligada. A parte `-mobile` continua
   pendente; a tarefa segue 🟨. Spec §13; decisões D62–D71.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T03-api** — lançamentos de receita/despesa com auditoria e o
+  expurgo de PII da trilha. `V011__financas_lancamentos.sql` (`lancamentos` com tipo, descrição, valor em centavos
+  `> 0`, moeda, data/`pago_em`, conta/categoria com **FK composta por espaço `RESTRICT`**, observação, `@Version`,
+  RLS `FORCE`/4 políticas, `GRANT` mínimo, índice de expurgo e `UNIQUE (espaco_id, id)` em contas); CRUD
+  `GET/POST/PUT/DELETE /api/financas/lancamentos` com `Idempotency-Key`/replay de `Location`, `versao` no `PUT`,
+  409 de conta/categoria em uso/arquivada/concorrência, 422 de natureza/moeda, 404 indistinguível e trilha
+  `LANCAMENTO_FINANCEIRO`. Exclusão de conta/categoria com lançamento → 409 (arquivamento como caminho); a exclusão
+  de conta remove lançamentos → categorias → espaço. Limite de corpo 64 KB (413 `CORPO_MUITO_GRANDE`, sem consumir
+  cota), descrição 200/observação 2000 e guarda estática de log financeiro. **Primeiro job agendado**
+  (DD-03/ADR-0012): IP/UA anonimizados após 6 meses por espaço, com `GRANT UPDATE (ip,user_agent)` + política de
+  RLS restrita (a trilha continua append-only no resto). **351 testes H2 verdes** (23 de
+  `LancamentosFinanceirosApiTests`, 1 de concorrência, 3 de flag, 2 de mapeamento, 5 da guarda da V011, 2 de
+  propriedades, 1 de expurgo, 4 da guarda de log, 2 novos de payload/limite e os ajustes de `RlsCobertura`/
+  `IdempotenciaBase`); `--postgres` executa **33 testes** e ficou ignorado no ambiente (Ryuk/Colima) — rodar no
+  CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D84
+  em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
   última parte. A Fase 0 está concluída nas três partes.
 - **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
+- **F1-T03** — parte `-api` concluída em 2026-11-29; `F1-T03-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -232,7 +251,9 @@ _Última atualização: 2026-11-29_
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
 3. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
    nome reservado por categoria arquivada.
-4. **F1-T03** (API → Web → Mobile): lançamentos com auditoria e expurgo de IP/UA (DD-03).
+4. **F1-T03-web** (Angular) e **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato
+   da spec §8 (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso).
+5. **F1-T04** (API → Web → Mobile): transferências entre contas.
 
 ## Decisões recentes
 
@@ -314,6 +335,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T02-web (revisão): componente renomeado para `CategoriasFinanceirasComponent` (colidia com Tarefas), foco no título do formulário após salvar e no título da lista ao falhar a exclusão; subcategorias contadas com as arquivadas ("N ativas · M arquivadas") | reviewer #1/#3/#4/#7, DECISOES-F1 (D68/D69) |
 | 2026-11-29 | F1-T02-web (revisão): sufixo de nome reservado só sobre `message` do servidor, `Escape` no contêiner da linha, `aria-label` no Cancelar e `/financas/categorias` coberta com a flag desligada | reviewer #6/#8/#10, DECISOES-F1 (D70/D71) |
 | 2026-11-29 | F1-T02-web (revisão): **234 testes frontend verdes** (200 + 34), incluindo `acoesBloqueadas` na recarga provado por mutação; sem backend/banco | spec F1-T02 §13 |
+| 2026-11-29 | F1-T03-api: lançamentos com FK composta por espaço `RESTRICT`, `pagoEm` como status, validação de conta/categoria/natureza/moeda, limites de texto/corpo (64 KB → 413) e guarda estática de log | RF-030/031/033, ADR-0003/0008, DECISOES-F1 (D72–D79/D81/D82) |
+| 2026-11-29 | F1-T03-api: expurgo de IP/UA após 6 meses **por espaço**, com `GRANT UPDATE (ip,user_agent)` + política de RLS e job `@Scheduled` (DD-03/ADR-0012); a trilha continua append-only no resto | DD-03, ADR-0012, DECISOES-F1 (D80) |
+| 2026-11-29 | F1-T03-api: **351 testes H2 verdes**; `--postgres` executa 33 e fica ignorado no ambiente (Ryuk/Colima) — CI/Docker antes do merge | spec F1-T03 §12 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -341,9 +365,14 @@ _Última atualização: 2026-11-29_
 - **F1-T02 — pendências de produto/UX (baixas):** teto/paginação de categorias (auditor A3; decidir na F1-T06 ou
   no início da Fase 4). Quando a lista paginar, `montarSecoes` precisa anexar a filha cuja raiz ficou fora da página
   (hoje ela seria órfã e sumiria) — a tela atual não pagina. O nome arquivado reservado já é explicado no `-web`.
-- **F1-T02 — conjunto padrão em espaços antigos (baixo):** espaços de desenvolvimento criados antes da V010 não
-  recebem as 36 categorias; a 4.0 não foi publicada, então não há produção. Se houver ambiente com dados, decidir
-  backfill/“restaurar padrão”. As telas `-web`/`-mobile` continuam pendentes.
+- **F1-T03-api — `--postgres` pendente (condição de merge):** a V011, as FKs compostas por espaço, a RLS de
+  `lancamentos`, o cascade da exclusão de conta e o expurgo de PII só ficam provados no PostgreSQL 17 real
+  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); **33 testes** PG ficam ignorados no ambiente
+  local (Ryuk/Colima). CA14 da spec segue pendente de CI, não concluído.
+- **F1-T03 — pendências baixas:** corpo sem `Content-Length` (chunked) fica com o residual do parser/campos; teto
+  de parcelas é F2-T04; reatribuição automática de lançamentos ao excluir categoria é F1-T06; a lista não pagina
+  (F1-T06); o job percorre usuários/espaços numa transação (volume do MVP; lote é tarefa de performance); a
+  retenção completa da trilha/espaço compartilhado é F3-T07/F4-T01. As telas `-web`/`-mobile` continuam pendentes.
 - F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
   `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
   comportamento atual e não exige variável.
@@ -493,6 +522,23 @@ _Última atualização: 2026-11-29_
   fluxo de contas com `Location`/replay/409 e o cenário de RLS de `contas_financeiras`) e todos ficam ignorados neste
   ambiente (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes
   do PR da fase; é a prova de `ddl-auto=validate` da V009, do cascade e das políticas (CA11/CA12 da spec).
+- **F1-T03 — `--postgres` pendente no CI (condição de merge):** o gate executa **33 testes** de
+  `PostgresIntegrationTests` (fluxo de lançamentos com `Location`/replay/409, FKs compostas por espaço, RLS de
+  `lancamentos` e expurgo de PII por espaço) e ficam ignorados neste ambiente (Ryuk/Colima). Rodar
+  `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`); CA14 da spec pendente.
+- **F1-T03 — payload sem `Content-Length` (chunked):** o limite de 64 KB vale para o corpo declarado; chunked fica
+  limitado pelas constraints do parser e pelos campos (200/2000). Residual baixo (R6/D1); filtro de stream com
+  limite rígido é decisão futura se o risco crescer.
+- **F1-T03 — teto de parcelas:** não há parcelamento nesta tarefa; o teto entra na F2-T04.
+- **F1-T03 — reatribuição automática (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
+  reclassifica/exclui manualmente; a ação em lote é F1-T06.
+- **F1-T03 — lista sem paginação:** a API devolve todos os lançamentos; F1-T06 decide filtros/paginação.
+- **F1-T03 — job numa transação:** o expurgo percorre usuários/espaços numa transação única; com volume grande,
+  processar por lote/espaço é tarefa de performance (F1-T10/F2).
+- **F1-T03 — retenção da trilha/espaço compartilhado (F3-T07/F4-T01):** só a PII é anonimizada; a trilha
+  (valor/descrição/operação) e a cascata do espaço compartilhado seguem nas tarefas donas.
+- **F1-T03 — web/mobile pendentes:** consumir o contrato da spec §8 (lista/formulário, `Idempotency-Key`,
+  `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada/em uso, 413/429).
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.

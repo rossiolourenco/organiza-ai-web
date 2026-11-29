@@ -10,12 +10,12 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 4. Executar **uma vez** `V004__admin_rbac_seguranca_firewall.sql`.
 5. Executar **uma vez** `V005__planejamento_foco.sql` (3.3.1; se ainda não aplicada).
 6. Criar o usuário de banco da aplicação (`organiza_ai_app`, sem dono e sem `BYPASSRLS`) e conceder os
-   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. **Antes da V006/V008/V009/V010**: os `GRANT`
+   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. **Antes da V006/V008/V009/V010/V011**: os `GRANT`
    dessas migrations só rodam quando o role já existe (`IF EXISTS (pg_roles)`). Criar a role depois deixa
-   `contas_financeiras`, `categorias_financeiras`, `auditoria_financeira` e `chaves_idempotencia` sem
-   privilégio (erro `42501` no smoke test) e induz a um `GRANT ALL` que reabre a trilha append-only. Se a
-   V008/V009/V010 já tiverem sido aplicadas sem a role, repita o bloco idempotente de `GRANT`s da §2.1 antes de
-   subir o backend.
+   `contas_financeiras`, `categorias_financeiras`, `lancamentos`, `auditoria_financeira` e `chaves_idempotencia`
+   sem privilégio (erro `42501` no smoke test) e induz a um `GRANT ALL` que reabre a trilha append-only. Se a
+   V008/V009/V010/V011 já tiverem sido aplicadas sem a role, repita o bloco idempotente de `GRANT`s da §2.1 antes
+   de subir o backend.
 7. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
    `ddl-auto=validate`; sem a V006 o backend não inicia).
 8. Executar **uma vez** `V008__financas_idempotencia_auditoria.sql` (aditiva: `auditoria_financeira` e
@@ -26,18 +26,22 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 10. Executar **uma vez** `V010__financas_categorias.sql` (aditiva: `categorias_financeiras`, com RLS `FORCE`,
     quatro políticas por `app.espaco_id`, índices únicos e `GRANT` próprio). **V010 antes do jar 4.0** — o jar
     com `CategoriaFinanceira` não sobe sem a tabela (`ddl-auto=validate`); pode entrar junto da V006/V008/V009.
-11. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as V006/V008/V009/
-    V010 já aplicadas; a V007 ainda não).
-12. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+11. Executar **uma vez** `V011__financas_lancamentos.sql` (aditiva: `lancamentos`, RLS `FORCE`, 4 políticas,
+    FKs compostas por espaço `RESTRICT`, índice de PII e a exceção de expurgo da trilha), **antes do jar 4.0** — o
+    jar com `LancamentoFinanceiro` não sobe sem a tabela (`ddl-auto=validate`); **depois** da V009/V010 (a FK
+    composta usa o `UNIQUE (espaco_id, id)` de contas e as categorias).
+12. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
+    V006/V008/V009/V010/V011 já aplicadas; a V007 ainda não).
+13. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
     LEVEL SECURITY` em `espacos`/`espaco_membros`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
     É a única migration que fica para o fim da janela.
-13. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
+14. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-14. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-15. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco`, o CRUD de contas e o CRUD de categorias (com a flag ligada no ensaio) e a
-    exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009/V010) e repita
-    espaço/CRUD/exclusão **depois** dela.
+15. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+16. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco`, o CRUD de contas/categorias/lançamentos (com a flag ligada no ensaio) e a
+    exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009/V010/V011) e
+    repita espaço/CRUD/exclusão **depois** dela. A rotina de expurgo de PII roda 1 h após o start (flag ligada).
 
 ## V002 — sessões, detalhes e histórico
 
@@ -276,13 +280,12 @@ coordenados; não há script destrutivo de rollback de V004.
   composta, mantida pelo nome explícito do erro (`fk_categorias_financeiras_pai_fkey`); o índice
   `(categoria_pai_id)` apoia a busca de filhas e o `RESTRICT` da FK simples no `DELETE` de uma raiz.
 - **Exclusão manual de espaço por SQL:** a partir da V010, `DELETE FROM espacos WHERE id = ...` **pode** falhar
-  com `23503` quando o espaço tem raízes **com filhas**: a cascata de `espacos` apaga as categorias em ordem não
-  controlada e, se a raiz for apagada antes da filha, o `RESTRICT` da FK do pai
-  (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`) bloqueia. Sem filhas, a
-  cascata funciona. Para excluir um espaço com categorias, apague primeiro as filhas e depois as raízes do espaço
-  (`DELETE ... WHERE espaco_id = ? AND categoria_pai_id IS NOT NULL` e, em seguida, `WHERE espaco_id = ?`) — a
-  mesma ordem de `ExclusaoContaFinancas` — ou use o fluxo de exclusão de conta da API. Não use `TRUNCATE`: ele
-  não passa pela RLS e a role da aplicação não tem o privilégio.
+  com `23503` quando o espaço tem raízes **com filhas** ou lançamentos: a cascata de `espacos` apaga as tabelas
+  em ordem não controlada e o `RESTRICT` da FK do pai/lançamento bloqueia. Sem filhas/lançamentos, a cascata
+  funciona. Para excluir um espaço com dados, apague primeiro os **lançamentos** (`DELETE ... WHERE espaco_id = ?`),
+  depois as filhas e as raízes das categorias (`DELETE ... WHERE espaco_id = ? AND categoria_pai_id IS NOT NULL` e,
+  em seguida, `WHERE espaco_id = ?`) — a mesma ordem de `ExclusaoContaFinancas` — ou use o fluxo de exclusão de
+  conta da API. Não use `TRUNCATE`: ele não passa pela RLS e a role da aplicação não tem o privilégio.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
   /api/financas/categorias` e por `/arquivar`/`/desarquivar` (F1-T02). O conjunto padrão (36 categorias) é
   semeado pelo backend na criação do espaço pessoal, não pela migration.
@@ -291,5 +294,45 @@ coordenados; não há script destrutivo de rollback de V004.
   `DROP TABLE categorias_financeiras` (sem dado de produção; a 4.0 não foi publicada) e aplicar a V010 final.
   Não há script destrutivo no repositório.
 - **Efeito no deploy:** o jar 4.0 com `CategoriaFinanceira` exige a V010 aplicada **antes de subir**
-  (`ddl-auto=validate`), junto da V006/V008/V009; a V007 continua sendo a única que fica para depois do backend
-  novo (§3.1 do guia de deploy).
+  (`ddl-auto=validate`), junto da V006/V008/V009/V011; a V007 continua sendo a única que fica para depois do
+  backend novo (§3.1 do guia de deploy).
+
+## V011 — lançamentos de receita/despesa e expurgo de PII (4.0, F1-T03)
+
+- Cria `lancamentos` (`id`, `espaco_id` FK `ON DELETE CASCADE`, `tipo VARCHAR(20)` com `CHECK`
+  `RECEITA/DESPESA`, `descricao VARCHAR(200)`, `valor_centavos BIGINT CHECK (> 0)`, `moeda CHAR(3)`,
+  `data DATE`, `pago_em DATE` (nulo = pendente), `conta_id`/`categoria_id`, `observacao TEXT`,
+  `criado_por`/`atualizado_por` FKs `ON DELETE SET NULL`, `criado_em`/`atualizado_em TIMESTAMPTZ`,
+  `versao INTEGER DEFAULT 0`) e os índices `(espaco_id, data DESC, id DESC)`, `(espaco_id, conta_id, data)` e
+  `(espaco_id, categoria_id, data)`.
+- **Escopo:** só receita/despesa. Os campos de transferência (F1-T04), cartão/fatura e parcelamento (F2),
+  recorrência (F2-T05) e importação/estorno (F3) entram com as tarefas donas, ampliando o `CHECK` do tipo por
+  migration aditiva. A coluna `chave_idempotencia` do modelo não é criada: o mecanismo é `chaves_idempotencia`
+  (V008).
+- **FKs compostas por espaço:** `(espaco_id, conta_id) → contas_financeiras(espaco_id, id)` e
+  `(espaco_id, categoria_id) → categorias_financeiras(espaco_id, id)`, ambas `ON DELETE RESTRICT`; a V011
+  acrescenta o destino `UNIQUE (espaco_id, id)` em `contas_financeiras` (o de categorias já existe desde a V010).
+  A conta/categoria precisa ser do mesmo espaço mesmo em SQL manual. Conta/categoria com lançamento não é
+  apagada (409 `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`); o caminho é arquivar ou excluir/reclassificar
+  os lançamentos.
+- **Exclusão de conta:** `ExclusaoContaFinancas` remove **lançamentos → filhas/raízes de categoria → espaço**; a
+  cascata do espaço apaga as contas. A ordem manual está na nota da V010.
+- **RLS na mesma migration** (ADR-0006): `ENABLE` + `FORCE`, quatro políticas por `app.espaco_id`
+  (`SELECT`/`INSERT`/`UPDATE`/`DELETE`), `GRANT SELECT, INSERT, UPDATE, DELETE`, `REVOKE TRUNCATE`, `USAGE,
+  SELECT` na sequence e `SELECT` ao `organiza_ai_backup`, se existirem.
+- **Expurgo de PII (DD-03/ADR-0012):** índice `auditoria_financeira(ocorrido_em)`; `GRANT UPDATE (ip,
+  user_agent)` (nunca UPDATE de tabela) e política `auditoria_financeira_expurgo_pii FOR UPDATE TO
+  organiza_ai_app` com `espaco_id = app.espaco_id`, `ocorrido_em < now() - interval '6 months'` e `WITH CHECK
+  (ip IS NULL AND user_agent IS NULL)`. É a única exceção ao append-only da trilha; DELETE/TRUNCATE e qualquer
+  outra coluna continuam negados. O job `@Scheduled` do backend percorre os espaços no contexto de RLS (usuário →
+  espaços → UPDATE escopado) com a flag ligada (1 h após o start, depois a cada 24 h).
+- **Só PostgreSQL 17** na parte de RLS/GRANT (`DO $$`): o H2 usa o schema do Hibernate para `lancamentos` e o
+  espelho da V008 para a trilha; a paridade é guardada por `LancamentosFinanceirosMapeamentoTests`/
+  `LancamentosBaseTests` e o comportamento real (políticas, FKs compostas, cascade e expurgo) pelo
+  `PostgresIntegrationTests`.
+- **Aditiva e idempotente**; a única alteração em tabela existente é o `UNIQUE (espaco_id, id)` em
+  `contas_financeiras`, necessário à FK composta. Não remove dado. Consumida por `GET/POST/PUT/DELETE
+  /api/financas/lancamentos` (F1-T03).
+- **Efeito no deploy:** o jar 4.0 com `LancamentoFinanceiro` exige a V011 aplicada **antes de subir**
+  (`ddl-auto=validate`), **depois** da V009/V010 e junto da V006/V008; a V007 continua sendo a única que fica
+  para depois do backend novo (§3.1 do guia de deploy).

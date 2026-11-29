@@ -44,7 +44,9 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 (`espacos`: SELECT/INSERT/UPDATE/DELETE; `espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE), a V008 faz o mesmo
 para `auditoria_financeira` (SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia`
 (SELECT/INSERT/DELETE), a V009 concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com
-`REVOKE TRUNCATE`) e a V010 faz o mesmo em `categorias_financeiras`. Os `GRANT` dessas migrations só rodam
+`REVOKE TRUNCATE`), a V010 faz o mesmo em `categorias_financeiras` e a V011 em `lancamentos` — além de
+`UPDATE (ip, user_agent)` na trilha + a política `auditoria_financeira_expurgo_pii` (DD-03/ADR-0012). Os `GRANT`
+dessas migrations só rodam
 **se a role já existir** (`IF EXISTS (pg_roles)`): criar `organiza_ai_app` depois delas deixa as tabelas sem
 privilégio (`42501` no smoke test) — repita o bloco idempotente abaixo. Para o resto do schema (Tarefas, Admin,
 conta), conceda DML por grupo de tabelas —
@@ -81,6 +83,14 @@ BEGIN
         IF to_regclass('public.auditoria_financeira') IS NOT NULL THEN
             EXECUTE 'GRANT SELECT, INSERT ON auditoria_financeira TO organiza_ai_app';
             EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON auditoria_financeira FROM organiza_ai_app';
+            EXECUTE 'GRANT UPDATE (ip, user_agent) ON auditoria_financeira TO organiza_ai_app';
+            EXECUTE 'DROP POLICY IF EXISTS auditoria_financeira_expurgo_pii ON auditoria_financeira';
+            EXECUTE 'CREATE POLICY auditoria_financeira_expurgo_pii ON auditoria_financeira
+                FOR UPDATE TO organiza_ai_app
+                USING (espaco_id = nullif(current_setting(''app.espaco_id'', true), '''')::bigint
+                       AND ocorrido_em < now() - interval ''6 months''
+                       AND (ip IS NOT NULL OR user_agent IS NOT NULL))
+                WITH CHECK (ip IS NULL AND user_agent IS NULL)';
             EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE auditoria_financeira_id_seq TO organiza_ai_app';
         END IF;
         IF to_regclass('public.chaves_idempotencia') IS NOT NULL THEN
@@ -97,14 +107,22 @@ BEGIN
             EXECUTE 'REVOKE TRUNCATE ON categorias_financeiras FROM organiza_ai_app';
             EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE categorias_financeiras_id_seq TO organiza_ai_app';
         END IF;
+        IF to_regclass('public.lancamentos') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON lancamentos TO organiza_ai_app';
+            EXECUTE 'REVOKE TRUNCATE ON lancamentos FROM organiza_ai_app';
+            EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE lancamentos_id_seq TO organiza_ai_app';
+        END IF;
     END IF;
 END $$;
 ```
 
-- `auditoria_financeira` é append-only: só `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. Nunca
-  troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` — reabriria a trilha (ADR-0008).
+- `auditoria_financeira` é append-only: `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. A única exceção
+  é o expurgo de PII (DD-03/ADR-0012): `UPDATE (ip, user_agent)` (coluna, não tabela) + política
+  `auditoria_financeira_expurgo_pii` por espaço/6 meses. Nunca troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` —
+  reabriria a trilha (ADR-0008).
 - `chaves_idempotencia` não tem sequence (PK `(espaco_id, chave)`) e recebe `DELETE` para o expurgo de 24 h.
-- `contas_financeiras` e `categorias_financeiras` recebem DML completo e `REVOKE TRUNCATE` (não passa pela RLS).
+- `contas_financeiras`, `categorias_financeiras` e `lancamentos` recebem DML completo e `REVOKE TRUNCATE` (não
+  passa pela RLS). Conta/categoria com lançamento não é apagada (FK composta `RESTRICT`; a API responde 409).
 
 - Isso vale para `organiza_ai_homolog` também (repita como owner do banco de ensaio).
 - Tabelas *append-only* recebem só `INSERT`/`SELECT`: `auditoria_financeira` (V008) já nasce assim e a migration
@@ -116,7 +134,7 @@ END $$;
 ## 3. Migrações aplicadas
 
 Ordem executada em homologação e depois em produção (como `organiza_ai`). A role `organiza_ai_app` e os
-privilégios do §2.1 são criados **antes** da V006/V008/V009/V010 (ver §3.1), para os `GRANT` condicionais das
+privilégios do §2.1 são criados **antes** da V006/V008/V009/V010/V011 (ver §3.1), para os `GRANT` condicionais das
 migrations valerem:
 
 1. `database/schema.sql`
@@ -131,48 +149,56 @@ migrations valerem:
    `ContaFinanceira` não sobe sem ela) e pode entrar junto da V006/V008
 9. `V010__financas_categorias.sql` — categorias financeiras (F1-T02); aditiva, **antes do jar 4.0** (o jar com
    `CategoriaFinanceira` não sobe sem ela) e pode entrar junto da V006/V008/V009
-10. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
+10. `V011__financas_lancamentos.sql` — lançamentos e expurgo de PII (F1-T03); aditiva, **antes do jar 4.0** (o jar
+    com `LancamentoFinanceiro` não sobe sem ela), **depois da V009/V010** (FK composta usa o `UNIQUE (espaco_id,
+    id)` de contas e as categorias) e pode entrar junto da V006/V008/V009/V010
+11. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
     `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
 
-Resultado: **20 tabelas** em `public` após a V010.
+Resultado: **21 tabelas** em `public` após a V011.
 
-> **Exclusão manual de espaço com a V010 aplicada.** A FK autorreferente de `categorias_financeiras` é
-> `RESTRICT` (simples e composta por espaço). Um `DELETE FROM espacos WHERE id = ...` **pode** falhar com
-> SQLState **`23503`** (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`)
-> quando o espaço tem raízes **com filhas**: a cascata apaga em ordem não controlada e o `RESTRICT` bloqueia se
-> a raiz for apagada antes da filha. Sem filhas, a cascata funciona. Remova primeiro as filhas do espaço
-> (`categoria_pai_id IS NOT NULL`) e depois as raízes, ou use o fluxo de exclusão de conta da API (mesma ordem
-> em `ExclusaoContaFinancas`, que também apaga a trilha/chaves). Não use `TRUNCATE` (não passa pela RLS e a role
-> da aplicação não tem o privilégio).
+> **Exclusão manual de espaço com a V010/V011 aplicada.** A FK autorreferente de `categorias_financeiras` é
+> `RESTRICT` (simples e composta por espaço) e as FKs compostas de `lancamentos` para conta/categoria também são
+> `RESTRICT`. Um `DELETE FROM espacos WHERE id = ...` **pode** falhar com SQLState **`23503`**
+> (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`/
+> `fk_lancamentos_conta_espaco_fkey`/`fk_lancamentos_categoria_espaco_fkey`) quando o espaço tem raízes **com
+> filhas** ou lançamentos: a cascata apaga em ordem não controlada e o `RESTRICT` bloqueia. Remova primeiro os
+> lançamentos (`WHERE espaco_id = ?`), depois as filhas das categorias (`categoria_pai_id IS NOT NULL`) e as
+> raízes, ou use o fluxo de exclusão de conta da API (mesma ordem em `ExclusaoContaFinancas`, que também apaga a
+> trilha/chaves). Não use `TRUNCATE` (não passa pela RLS e a role da aplicação não tem o privilégio).
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
 A V007 liga `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`. Aplicá-la com o backend antigo (conectando
-como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009/V010 são
+como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009/V010/V011 são
 aditivas e precisam estar aplicadas **antes** do jar 4.0 (senão o `ddl-auto=validate` não deixa o backend subir).
 Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
 2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
    sem `espacos`/`espaco_membros`.
-3. Aplicar a **V008**, a **V009** e a **V010** (aditivas: `auditoria_financeira`, `chaves_idempotencia`,
-   `contas_financeiras` e `categorias_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**.
-   Nenhuma delas exige o backend novo; os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco
-   idempotente do §2.1). Podem entrar junto da V006.
+3. Aplicar a **V008**, a **V009**, a **V010** e a **V011** (aditivas: `auditoria_financeira`,
+   `chaves_idempotencia`, `contas_financeiras`, `categorias_financeiras` e `lancamentos`, todas com RLS e `GRANT`
+   próprio; a V011 também cria a exceção de expurgo de PII), **antes do jar 4.0**. Nenhuma delas exige o backend
+   novo; os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco idempotente do §2.1). Podem
+   entrar junto da V006; a V011 depois da V009/V010.
 4. Publicar o backend 4.0 com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
-   V006/V008/V009/V010 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem default**:
+   V006/V008/V009/V010/V011 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem
+   default**:
    sem a variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
-   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`/`categorias_financeiras`;
-   desligue só em teste/diagnóstico.
+   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`/`categorias_financeiras`/
+   `lancamentos`; desligue só em teste/diagnóstico.
 5. Aplicar a **V007** como `organiza_ai`, **depois** do backend novo no ar (a única migration que fica para o fim da
    janela; liga o `FORCE` em `espacos`/`espaco_membros`).
 6. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio):
-   - **antes da V007** (backend novo + V006/V008/V009/V010): `GET /api/financas/espaco` → 200 com as 36
-     categorias padrão; `POST /api/financas/contas` e `POST /api/financas/categorias` com `Idempotency-Key` → 201
-     + `Location`; `GET` das listas → 200; exclusão de conta → 204;
-   - **depois da V007**: repetir `GET /api/financas/espaco`, o CRUD de conta/categoria e a exclusão de conta;
-     Tarefas intactas.
+   - **antes da V007** (backend novo + V006/V008/V009/V010/V011): `GET /api/financas/espaco` → 200 com as 36
+     categorias padrão; `POST /api/financas/contas`, `POST /api/financas/categorias` e
+     `POST /api/financas/lancamentos` com `Idempotency-Key` → 201 + `Location`; `GET` das listas → 200;
+     exclusão de conta → 204; a rotina de expurgo de PII inicia 1 h após o start (flag ligada) e pode ser
+     conferida no log pela contagem;
+   - **depois da V007**: repetir `GET /api/financas/espaco`, o CRUD de conta/categoria/lançamento e a exclusão de
+     conta; Tarefas intactas.
 
 Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
 `organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a
@@ -235,18 +261,19 @@ WHERE rolname IN ('organiza_ai', 'organiza_ai_app', 'organiza_ai_backup');
 -- O dono de todas as tabelas é o usuário de migração.
 SELECT tableowner, count(*) FROM pg_tables
 WHERE schemaname = 'public' GROUP BY tableowner;
--- esperado: organiza_ai = 16 (nenhuma tabela de organiza_ai_app).
+-- esperado: organiza_ai = 21 (nenhuma tabela de organiza_ai_app).
 
 -- FORCE ligado nas duas tabelas do espaço.
 SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
 WHERE relname IN ('espacos', 'espaco_membros');
 -- esperado: t | t nas duas.
 
--- Políticas criadas (4 por tabela): espacos por dono, com a marca de transferência no WITH CHECK e na leitura
--- (a linha nova do UPDATE também passa pelo SELECT); espaco_membros por usuário/dono do espaço (sem leitura
--- ampla pelo contexto).
+-- Políticas criadas (4 por tabela de negócio; a trilha tem 3 com a exceção de PII): espacos por dono, com a marca
+-- de transferência no WITH CHECK e na leitura (a linha nova do UPDATE também passa pelo SELECT); espaco_membros por
+-- usuário/dono do espaço (sem leitura ampla pelo contexto); lancamentos por app.espaco_id; auditoria com a
+-- política de expurgo por espaço/idade.
 SELECT tablename, policyname, cmd FROM pg_policies
-WHERE schemaname = 'public' AND tablename IN ('espacos', 'espaco_membros')
+WHERE schemaname = 'public' AND tablename IN ('espacos', 'espaco_membros', 'lancamentos', 'auditoria_financeira')
 ORDER BY tablename, policyname;
 
 -- Privilégios do usuário da aplicação nas tabelas do espaço (sem DDL/TRUNCATE/REFERENCES).
@@ -254,6 +281,11 @@ SELECT grantee, table_name, privilege_type FROM information_schema.role_table_gr
 WHERE grantee = 'organiza_ai_app' AND table_name IN ('espacos', 'espaco_membros')
 ORDER BY table_name, privilege_type;
 -- esperado: espacos S/I/U/D; espaco_membros S/I/D (sem UPDATE).
+-- A exceção de PII é de coluna: confira com
+SELECT grantee, table_name, column_name, privilege_type FROM information_schema.role_column_grants
+WHERE grantee = 'organiza_ai_app' AND table_name = 'auditoria_financeira'
+ORDER BY column_name, privilege_type;
+-- esperado: ip e user_agent com UPDATE; nenhuma outra coluna.
 ```
 
 Prova funcional (sem expor dado real): conectar como `organiza_ai_app` e, em transação, conferir que sem
@@ -277,7 +309,7 @@ depois de autenticar e conferir a associação — nunca a partir de parâmetro 
 
 | Item | Quantidade |
 |---|---:|
-| Tabelas | 14 (16 após a V006; 18 após a V008; 19 após a V009; 20 após a V010) |
+| Tabelas | 14 (16 após a V006; 18 após a V008; 19 após a V009; 20 após a V010; 21 após a V011) |
 | Usuários | 3 (1 SUPER_ADMIN ativo + 2 contas de teste anonimizadas) |
 | Tarefas | 0 |
 | Categorias | 0 |

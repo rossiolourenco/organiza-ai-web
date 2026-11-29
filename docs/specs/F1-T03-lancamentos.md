@@ -1,0 +1,474 @@
+# Spec F1-T03: Lançamentos de receita e despesa (CRUD com auditoria) + expurgo de PII da trilha
+
+> Modelo `docs/specs/_TEMPLATE.md`. Terceira tabela de negócio do módulo Finanças: lançamentos de receita e
+> despesa com conta, categoria, status pago/pendente, observação, trilha de auditoria e o primeiro job agendado do
+> módulo (expurgo de IP/UA da trilha após 6 meses, DD-03). A parte `-api` entrega o contrato; `-web` e `-mobile`
+> ficam para as respectivas sub-tarefas.
+
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29 (CAs que dependem de
+  PostgreSQL **pendentes de CI**, ver CA13/CA14)
+- **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
+- **Tarefa:** F1-T03 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
+- **Requisitos:** RF-030, RF-031, RF-033, RF-022 (categoria em uso), RF-001 (espaço), RNF-16 (isolamento) ·
+  **Regras:** RN-001, RN-005, RN-010 (referência do saldo inicial), RN-012, RN-014 (aviso), RN-070, RN-071,
+  RN-100/RN-101 (idempotência), RN-103 (concorrência), RN-110, RN-112 (auditoria) · **ADRs:** 0002, 0003, 0004,
+  0005, 0006, 0007, 0008, 0009, **0012** (primeiro job e expurgo de PII)
+- **Sub-tarefas:** `F1-T03-api` (organiza-ai-web, **concluída**) · `F1-T03-web` (organiza-ai-web, pendente) ·
+  `F1-T03-mobile` (organiza-ai, pendente)
+- **Depende de:** F1-T01 ✅ (`contas_financeiras`, trilha, rate limit), F1-T02 ✅ (`categorias_financeiras`,
+  natureza), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (`ErroDominio`, idempotência, `auditoria_financeira`),
+  F0-T09 ✅ (threat model), DD-03 (retenção de IP/UA).
+
+## 1. Problema e objetivo
+
+A F1-T01 entregou contas e a F1-T02, categorias, mas o módulo ainda não registra **movimentação**: o usuário não
+consegue lançar uma receita ou despesa, ver o que já lançou, corrigir um valor, marcar como pago ou excluir. Sem
+lançamento não há saldo (F1-T05), relatório (Fase 3) nem orçamento (F2-T07). O `MODELO-DE-DADOS.md` já declara
+`lancamentos`, e a `ADR-0008` permite editar/excluir lançamento digitado pelo usuário com trilha append-only; a
+DD-03 exige que IP e user-agent da trilha sejam anulados após 6 meses.
+
+**Objetivo:** entregar (a) a migration aditiva `V011` com `lancamentos` (RLS `FORCE`, quatro políticas por
+`app.espaco_id`, `GRANT` mínimo, FKs compostas por espaço `RESTRICT`), (b) o CRUD autenticado de receita/despesa
+com `Idempotency-Key` na criação, `versao` no `PUT` e trilha `CRIAR`/`ALTERAR`/`EXCLUIR`, (c) a validação de conta
+e categoria do espaço, natureza compatível, moeda do lançamento e datas civis, (d) a exclusão de conta/categoria
+bloqueada quando há lançamento (409, com arquivamento como caminho), (e) os limites de descrição/observação/corpo
+(R6/D1) e (f) o **primeiro job agendado** do módulo: expurgo de IP/UA da trilha após 6 meses (DD-03), com uma
+exceção estreita e testada ao append-only (ADR-0012). Sucesso observável: o usuário cria/edita/exclui receitas e
+despesas pagas ou pendentes, a lista respeita o espaço, a trilha guarda antes/depois e a conta/categoria com
+histórico não pode ser apagada por acidente.
+
+## 2. Usuários e cenários
+
+- **Pessoa (web/app):** "lanço um almoço de R$ 42,90 no cartão da conta corrente, categoria Alimentação, pago
+  hoje; depois vejo a lista, corrijo a descrição e excluo um lançamento errado".
+- **Pessoa com renda:** "registro o salário de R$ 5.000,00 como receita na conta corrente, pendente até cair".
+- **Pessoa com duas abas:** "editei o mesmo lançamento em duas abas; a segunda recebe 409 e recarrega em vez de
+  sobrescrever".
+- **Pessoa com pressa:** "toquei em salvar duas vezes; o lançamento não duplicou".
+- **Dono do produto/operação:** "a V011 é aditiva, entra antes do jar 4.0 e a API não sobe sem ela
+  (`ddl-auto=validate`); a exclusão de conta continua funcionando (lançamentos saem antes de contas/categorias)".
+- **Segurança/LGPD:** "lançamento de outro espaço responde 404 como inexistente; a trilha registra quem
+  criou/alterou/excluiu; IP/UA antigos são anonimizados pela rotina e não podem ser reescritos pela aplicação".
+- **Desenvolvedor (F1-T04+):** "o lançamento tem `tipo` extensível por migration, a FK composta por espaço e o
+  padrão de RLS/idempotência/trilha está pronto para transferência (F1-T04), cartão (F2) e ajuste (F1-T07)".
+
+## 3. Requisitos funcionais
+
+| ID | Requisito | Prioridade |
+|---|---|---|
+| RF-01 | `V011__financas_lancamentos.sql` cria `lancamentos` conforme `MODELO-DE-DADOS.md` (colunas de receita/despesa, CHECKs, FK composta por espaço, índices), aditiva e idempotente | Must |
+| RF-02 | A tabela nasce com `ENABLE`/`FORCE ROW LEVEL SECURITY`, quatro políticas por `app.espaco_id` e `GRANT` mínimo ao role da aplicação, na mesma migration (ADR-0006) | Must |
+| RF-03 | `GET /api/financas/lancamentos` lista os lançamentos do espaço, ordenados por `data` desc e `id` desc; `GET /{id}` devolve um lançamento do espaço ou 404 | Must |
+| RF-04 | `POST /api/financas/lancamentos` (Bearer + `Idempotency-Key`) cria receita/despesa e responde 201 com corpo e `Location`; repetir a chave devolve a mesma resposta sem criar de novo | Must |
+| RF-05 | `PUT /api/financas/lancamentos/{id}` substitui tipo, descrição, valor, data, pago, conta, categoria e observação, exigindo a `versao` atual; versão vencida → 409 `CONFLITO_CONCORRENCIA` (RN-103) | Must |
+| RF-06 | `DELETE /api/financas/lancamentos/{id}` exclui (204) e registra a trilha; id inexistente/outro espaço → 404 | Must |
+| RF-07 | Toda criação/edição/exclusão grava `auditoria_financeira` (`CRIAR`/`ALTERAR`/`EXCLUIR`) com ator, IP/UA e snapshots `antes`/`depois` (RN-112, ADR-0008) | Must |
+| RF-08 | Conta e categoria são obrigatórias e precisam ser do mesmo espaço; categoria com natureza diferente do tipo → 422 `NATUREZA_INCOMPATIVEL`; moeda divergente da conta → 422 `MOEDA_INCOMPATIVEL` | Must |
+| RF-09 | Conta/categoria arquivada não aceita **novo** lançamento nem troca para ela (409); editar um lançamento que já usa a conta/categoria arquivada continua permitido | Must |
+| RF-10 | Excluir conta ou categoria com lançamento responde 409 (`CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`), com arquivamento como caminho; a exclusão de conta remove os lançamentos antes de categorias/contas | Must |
+| RF-11 | Entrada limitada na borda: descrição até 200 e observação até 2000 (NFC, sem controle/invisíveis na descrição), valor em centavos inteiro e > 0, datas `AAAA-MM-DD` no ano 0001–9999, corpo declarado até 64 KB → 413 `CORPO_MUITO_GRANDE` | Must |
+| RF-12 | IP e user-agent de `auditoria_financeira` com mais de 6 meses são anulados por job agendado do backend (DD-03, ADR-0012), sem alterar nenhuma outra coluna e sem tocar em linha recente | Must |
+| RF-13 | Guarda estática reprova log (no pacote `financas`) de valor, descrição, saldo, e-mail, senha, token, IP ou user-agent; `show-sql`/`format_sql` continuam desligados | Must |
+| RF-14 | Com a flag desligada, qualquer método em rota de lançamentos responde o mesmo 404 do guard — inclusive 405/415 (R7); sem token → 401 | Must |
+| RF-15 | O lançamento novo entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e no initdb do `PostgresIntegrationTests`; `RlsCoberturaMigracoesTests` continua verde | Must |
+| RF-16 | Nenhuma rota, tela ou comportamento de Tarefas, Conta ou Admin muda; o núcleo continua sem importar `financas` | Must |
+
+## 4. Regras de negócio
+
+- **RN-001/RN-005** todo valor é inteiro em centavos (`long`/`BIGINT`) com moeda ISO (`CHAR(3)`), nunca `float`;
+  o `valorCentavos` do lançamento é **positivo** (`> 0`): o sinal vem do `tipo`/direção (RN-012) e é aplicado no
+  cálculo de saldo (F1-T05). A moeda é a da conta (e do espaço até a F4-T03); `moeda` no request é opcional e
+  divergente → 422 `MOEDA_INCOMPATIVEL`.
+- **RN-012** `RECEITA` entra e `DESPESA` sai; a API guarda valor positivo e tipo, sem duplicar a direção.
+- **RN-014** lançamento anterior à `dataSaldoInicial` da conta é **aceito** (não entra no saldo, F1-T05); o web/app
+  avisa o usuário ao criar. A API não bloqueia nem inventa regra.
+- **RN-070/RN-071** a categoria pode ser raiz ou filha, mas a natureza precisa ser a do tipo: receita só em
+  categoria de receita e despesa só em despesa → 422 `NATUREZA_INCOMPATIVEL` no campo `categoriaId`.
+- **RN-100/RN-101** a criação usa `Idempotency-Key` (mesma chave + mesmo corpo = replay com `Location`; conteúdo
+  divergente = 422). A chave inválida é recusada **antes** de resolver o espaço (nenhum espaço/categoria padrão é
+  criado por uma requisição inválida).
+- **RN-103** `versao` obrigatória no `PUT`; divergência → 409; a corrida real do `@Version` também vira 409. A
+  mensagem do conflito é do lançamento ("O lançamento foi alterado por outra sessão").
+- **RN-110** lançamento digitado pelo usuário (pago ou pendente) pode ser editado/excluído. **RN-111** não se
+  aplica nesta tarefa: não há lançamento importado/conciliado nem de fatura fechada até F3-T04/F2; a imutabilidade
+  desses casos entra com a tarefa que os cria (o campo/estado não existe ainda).
+- **RN-112/ADR-0008** criação/edição/exclusão gravam na trilha na mesma transação; `DELETE` grava `antes` e
+  `depois` nulo. O histórico visível é F1-T06.
+- **DD-03/ADR-0012** a trilha é append-only por privilégio, com **uma** exceção: o job pode anular somente
+  `ip`/`user_agent` de linhas **do espaço em contexto** (`app.espaco_id`) com mais de 6 meses. A política de
+  UPDATE é `TO organiza_ai_app`, exige `espaco_id = app.espaco_id`, `ocorrido_em < now() - interval '6 months'` e
+  `WITH CHECK (ip IS NULL AND user_agent IS NULL)`; o grant é de coluna (`UPDATE (ip, user_agent)`), sem UPDATE
+  de tabela. O job percorre usuários → espaços, define o contexto de cada espaço e executa o UPDATE escopado.
+  DELETE/TRUNCATE continuam negados.
+- Regras de contrato (RC) desta spec:
+  - **RC-01** `lancamentos` (F1-T03): `id`, `espaco_id` (FK `ON DELETE CASCADE`), `tipo VARCHAR(20)` com `CHECK`
+    (`RECEITA`,`DESPESA` — os demais tipos entram com F1-T04/F1-T07/F2/F3 por migration aditiva),
+    `descricao VARCHAR(200) NOT NULL`, `valor_centavos BIGINT NOT NULL CHECK (> 0)`,
+    `moeda CHAR(3) NOT NULL`, `data DATE NOT NULL`, `pago_em DATE` (`NULL` = pendente),
+    `conta_id BIGINT` e `categoria_id BIGINT` (obrigatórios no contrato e garantidos pelo CHECK de tipo),
+    `observacao TEXT`, `criado_por`/`atualizado_por` (FK `usuarios` `ON DELETE SET NULL`),
+    `criado_em`/`atualizado_em TIMESTAMPTZ NOT NULL`, `versao INTEGER NOT NULL DEFAULT 0` (RN-103).
+    A coluna `chave_idempotencia` do modelo **não** é criada: o mecanismo é `chaves_idempotencia` (F0-T07).
+  - **RC-02** FKs compostas por espaço: `(espaco_id, conta_id) → contas_financeiras(espaco_id, id)` e
+    `(espaco_id, categoria_id) → categorias_financeiras(espaco_id, id)`, ambas `ON DELETE RESTRICT`, com nomes
+    `fk_lancamentos_conta_espaco_fkey`/`fk_lancamentos_categoria_espaco_fkey` (o id sozinho não cruza espaço).
+    Destino em `contas_financeiras`: `UNIQUE (espaco_id, id)` acrescentado na V011; em `categorias_financeiras` o
+    único já existe desde a V010. As colunas ficam `NULL` no banco (compra no cartão/transferência futuras), mas
+    o CHECK do tipo atual exige conta/categoria para `RECEITA`/`DESPESA`; o serviço sempre exige as duas.
+  - **RC-03** índices: `(espaco_id, data DESC, id DESC)` para a lista, `(espaco_id, conta_id, data)` e
+    `(espaco_id, categoria_id, data)` para as FKs compostas/saldo/categoria, `(ocorrido_em)` em
+    `auditoria_financeira` para o expurgo global.
+  - **RC-04** rotas sob `/api/financas/lancamentos`; `espaco_id` nunca vem do cliente; 404 é a resposta para
+    "não é seu" e "não existe" (lançamento, conta ou categoria). A lista não expõe espaço/dono nem dados internos.
+  - **RC-05** `tipo` é enum (`TipoLancamento` só `RECEITA`/`DESPESA` nesta tarefa); json desconhecido é 400
+    `DADOS_INVALIDOS`. `descricao` segue a defesa de texto das contas (NFC, sem controle/invisíveis/`<`/`>`, ao
+    menos uma letra/número, até 200). `observacao` é opcional, até 2000, NFC, aceita `<`/`>`, sem controle (exceto
+    `\n`/`\t`/`\r`) nem invisíveis. `valorCentavos` é número inteiro JSON > 0 (`@CentavosInteiros(positivo=true)`);
+    decimal, string, zero, negativo e fora do `long` são 400 com o campo (sem coerção do Jackson).
+    `data`/`pagoEm` são `AAAA-MM-DD` no ano 0001–9999 (`@DataCalendarioIso`); `pagoEm` nulo = pendente.
+  - **RC-06** `PUT` é substituição completa (tipo, descrição, valor, data, `pagoEm`, conta, categoria,
+    observação) + `versao`; `moeda` é opcional e precisa ser igual à da conta. Conta/categoria arquivada: novo
+    lançamento ou troca para ela é 409; manter a já usada é permitido (histórico editável). Arquivar conta ou
+    categoria não altera lançamentos existentes.
+  - **RC-07** exclusão: lançamento → 204 + trilha; segundo → 404; conta/categoria com lançamento → 409
+    `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`; sem lançamento continua 204. Exclusão de conta
+    (`DELETE /usuarios/conta`) remove lançamentos → categorias (filhas/raízes) → espaço.
+  - **RC-08** limites: corpo declarado acima de **64 KB** → 413 `CORPO_MUITO_GRANDE` (antes do rate limit e
+    depois do guard da flag); requisições sem `Content-Length` (chunked) ficam limitadas pelas constraints do
+    parser e pelos campos — residual documentado no threat model (R6/D1). O rate limit existente (DD-02) conta
+    as escritas de lançamento; leituras não.
+  - **RC-09** expurgo de PII: job `@Scheduled` (primeira execução após 1 h, depois a cada 24 h) condicionado à
+    flag; percorre usuários → espaços e, no contexto de cada espaço, executa `UPDATE auditoria_financeira SET
+    ip = NULL, user_agent = NULL WHERE espaco_id = ? AND ocorrido_em < corte AND (ip IS NOT NULL OR user_agent
+    IS NOT NULL)`. Sem linha de trilha para o próprio expurgo (manutenção de sistema). O corte de 6 meses existe
+    no serviço (`RETENCAO_MESES`) e na política; mudar a retenção exige migration + teste.
+  - **RC-10** sem dependência nova; sem cache; migrations manuais e aditivas; nenhum arquivo de Tarefas/Admin.
+
+## 5. Fora de escopo
+
+- `F1-T03-web` e `F1-T03-mobile` (telas/formulários/listas nos clientes); o contrato da §8 é a fonte.
+- Transferência (F1-T04), ajuste de saldo (F1-T07), cartão/fatura (F2), parcelamento (F2-T04), recorrência
+  (F2-T05), rateio/tags/anexos (F2-T11), importação/estorno (F3) e saldos realizado/previsto (F1-T05).
+- Filtros, busca, paginação, ações em lote e histórico visível de alterações (RF-032/RF-033): F1-T06. A lista
+  desta tarefa devolve todos os lançamentos do espaço em ordem fixa.
+- Reatribuição automática de lançamentos ao excluir categoria (RF-022): o 409 explica e o usuário reclassifica/
+  exclui manualmente; a ação em lote é F1-T06.
+- Imutabilidade de lançamentos importados/conciliados e de fatura fechada (RN-111): F2/F3, quando esses
+  lançamentos existirem.
+- Retenção completa da trilha e decisão do espaço compartilhado (F3-T07/F4-T01); esta tarefa anonimiza só IP/UA.
+- Multimoeda (F4-T03), espaço compartilhado (F4-T01), rate limit distribuído (R6) e criptografia do backup (R3).
+
+## 6. Critérios de aceite
+
+- [x] **CA1** — autenticado e com a flag ligada, `POST /api/financas/lancamentos` com `Idempotency-Key` e
+  `{tipo:"DESPESA", descricao:"Almoço", valorCentavos:4290, data:"2026-11-29", pagoEm:"2026-11-29",
+  contaId:1, categoriaId:2, observacao:"Restaurante"}` → 201, `Location: /api/financas/lancamentos/{id}`, corpo
+  com `moeda` da conta, `versao:0`, e uma linha em `lancamentos` + uma em `auditoria_financeira` (`CRIAR`,
+  entidade `LANCAMENTO_FINANCEIRO`).
+- [x] **CA2** — repetir o mesmo POST com a mesma chave devolve o mesmo `id`/`Location` e não cria segundo
+  lançamento nem segunda linha de trilha; conteúdo diferente com a mesma chave → 422
+  `CHAVE_IDEMPOTENCIA_REUTILIZADA`; chave ausente/inválida → 400 **sem** criar espaço/categoria padrão.
+- [x] **CA3** — `PUT` com a `versao` atual → 200 com `versao` incrementada e trilha `ALTERAR` com
+  `antes`/`depois` (valor/descrição/data/pago/conta/categoria); repetir com a versão antiga → 409
+  `CONFLITO_CONCORRENCIA` sem gravar; duas transações reais com a mesma versão → uma 200 e a outra 409.
+- [x] **CA4** — `DELETE` → 204, some do `GET`, trilha `EXCLUIR` com o retrato anterior; segundo `DELETE` → 404.
+- [x] **CA5** — `GET` lista por `data` desc/id desc, sem `espacoId`; `GET /{id}` de outro espaço → 404 igual a
+  inexistente; a lista de cada usuário só tem os próprios lançamentos.
+- [x] **CA6** — conta ou categoria de outro espaço/inexistente → 404 (`Conta não encontrada.`/
+  `Categoria não encontrada.`), sem gravar; categoria de natureza diferente do tipo → 422
+  `NATUREZA_INCOMPATIVEL` com `errors[].campo = categoriaId`; `moeda` divergente → 422 `MOEDA_INCOMPATIVEL`.
+- [x] **CA7** — conta/categoria arquivada: `POST` novo → 409 `CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA`; `PUT` que
+  muda para uma arquivada → 409; `PUT` que mantém a arquivada já usada (só descrição/valor) → 200; desarquivar
+  volta a permitir novo.
+- [x] **CA8** — `DELETE /api/financas/contas/{id}` com lançamento → 409 `CONTA_COM_LANCAMENTOS`;
+  `DELETE /api/financas/categorias/{id}` com lançamento → 409 `CATEGORIA_COM_LANCAMENTOS`; arquivar a conta/
+  categoria → 200; excluir o lançamento e então a conta/categoria → 204; `DELETE /usuarios/conta` remove os
+  lançamentos junto do espaço (lançamentos → categorias → contas).
+- [x] **CA9** — validações: tipo desconhecido; descrição vazia/maior que 200/controle/invisíveis/`<`/`>`;
+  valor decimal/string/zero/negativo/fora do `long` → 400 com campo; data/pagoEm impossível/fora do ISO →
+  400; observação > 2000 ou com invisível/controle → 400; `versao` ausente no `PUT`; todos sem gravar.
+- [x] **CA10** — corpo declarado > 64 KB → 413 `CORPO_MUITO_GRANDE` (Problem Details), sem consumir cota do rate
+  limit; corpo normal não é afetado; com a flag desligada a mesma requisição gigante → 404 do guard.
+- [x] **CA11** — rate limit: escritas de lançamento contam no limite de 60/min (DD-02); a 61ª (aqui a 4ª com
+  limite 3) → 429 `MUITAS_REQUISICOES` com `Retry-After`; `GET` não consome.
+- [x] **CA12** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e 405/415 respondem o mesmo 404 de rota inexistente,
+  sem `Allow`/`Accept`; sem token → 401.
+- [x] **CA13** — expurgo de PII: em H2, linha com `ocorrido_em` de 7 meses tem `ip`/`user_agent` anulados e
+  `entidade`/`antes`/`depois` intactos; linha recente e de outro espaço recente ficam; a segunda execução não
+  altera nada. Em PostgreSQL, a política restringe a atualização a linhas antigas **do espaço em contexto**, o
+  grant é só de coluna e `UPDATE` de outra coluna/DELETE continuam `42501`.
+- [ ] **CA14** — PostgreSQL 17: `ddl-auto=validate` sobe com a V011, `FORCE`/4 políticas em `lancamentos`, a FK
+  composta recusa conta/categoria de outro espaço por SQL direto, o cascade da exclusão de conta remove os
+  lançamentos, a exclusão de conta/categoria com lançamento é 409 e a política de expurgo/colunas se comporta
+  como em CA13. **Pendente de CI — não concluído** (`bash scripts/verify-premium.sh --postgres`, job
+  `web-postgres`): os testes PG ficam ignorados neste ambiente (Ryuk/Colima); é condição de merge.
+- [x] **CA-limite** — `Long.MAX_VALUE` em `valorCentavos` é aceito e devolvido/gravado sem truncar (nenhum
+  cálculo); `0`/negativo → 400; descrição com 200 e observação com 2000 são aceitas; 201/2001 → 400; data
+  `0001-01-01`/`9999-12-31` aceita e `+999999999-12-31` → 400; pago/pendente (`pagoEm` nulo) ida e volta.
+- [x] **CA-isolamento** — nenhum id de espaço no request; listagem/busca/escrita filtram pelo espaço; a RLS é a
+  segunda camada (CA14/CI).
+- [x] **CA-flag** — CA12.
+- [x] **CA-tarefas** — suíte existente (Tarefas, Admin, Conta, Módulos, Espaço, Contas, Categorias, Idempotência,
+  Rate limit) verde; nenhum teste enfraquecido.
+
+## 7. Requisitos não-funcionais
+
+- **Segurança/permissões:** Bearer obrigatório (qualquer conta ativa; sem RBAC extra); `espaco_id`/`usuario_id`
+  sempre do servidor; RLS como segunda camada; 404 indistinguível; 409/422 sem detalhe interno; entrada validada
+  na borda (tipo, texto, centavos, datas, ids, moeda, `versao`); trilha append-only com a exceção estreita de
+  PII (ADR-0012); sem segredo/log de conteúdo.
+- **Dados pessoais e retenção:** a descrição/observação são dados pessoais do titular (não de terceiros);
+  IP/UA da trilha são anonimizados após 6 meses (DD-03/ADR-0012); a trilha em si segue na F3-T07; a exclusão de
+  conta remove lançamentos e trilha (hoje espaço pessoal; F4-T01 revisa).
+- **Performance:** lista por `(espaco_id, data DESC, id DESC)`; criação/edição por PK; FKs apoiadas por índice;
+  expurgo por `(ocorrido_em)`; sem N+1; a lista não pagina (volume do MVP; F1-T06 decide paginação).
+- **Concorrência:** `@Version` (RN-103) e 409 explícito; idempotência com uma linha por `(espaco_id, chave)`;
+  expurgo idempotente por natureza (UPDATE condicional).
+- **Compatibilidade:** rotas novas e aditivas; Tarefas/Admin intocadas; V011 aditiva, sem DDL destrutivo
+  (acrescenta um único `UNIQUE (espaco_id, id)` em `contas_financeiras`, necessário à FK composta).
+- **Observabilidade:** sem log em caminho feliz; o job loga só a contagem quando anonimiza (sem valor/descrição/
+  e-mail/IP/UA); 429/413 não são erros internos; falhas inesperadas seguem no `ErrosFinancasApi`/`ErrosApi`.
+
+## 8. Contrato da API
+
+### 8.1 Rotas
+
+| Método | Rota | Request | Response | Erros (`code`, status) |
+|---|---|---|---|---|
+| GET | `/api/financas/lancamentos` | — | 200 lista de lançamentos (data desc, id desc) | 401; 404 flag |
+| GET | `/api/financas/lancamentos/{id}` | — | 200 lançamento | 401; 404 `NAO_ENCONTRADO` (inexistente/outro espaço/flag) |
+| POST | `/api/financas/lancamentos` | header `Idempotency-Key`, JSON de criação | 201 + `Location` + lançamento | 400 `CHAVE_IDEMPOTENCIA_INVALIDA`/`DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`/`VALOR_INVALIDO`; 401; 404 `NAO_ENCONTRADO` (conta/categoria/flag); 409 `CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA`; 413 `CORPO_MUITO_GRANDE`; 415 `MIDIA_NAO_SUPORTADA`; 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`/`NATUREZA_INCOMPATIVEL`/`MOEDA_INCOMPATIVEL`; 429 `MUITAS_REQUISICOES` |
+| PUT | `/api/financas/lancamentos/{id}` | JSON de atualização (com `versao`) | 200 lançamento | 400; 401; 404; 409 `CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA`; 413; 415; 422 `NATUREZA_INCOMPATIVEL`/`MOEDA_INCOMPATIVEL`; 429 |
+| DELETE | `/api/financas/lancamentos/{id}` | — | 204 | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
+
+`Content-Type` de sucesso: `application/json`. Erros: `application/problem+json`. Sem `espacoId`/`usuarioId` em
+query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categoriaId`).
+
+### 8.2 Corpos
+
+**Criação** (`POST`, `application/json`):
+
+```json
+{
+  "tipo": "DESPESA",
+  "descricao": "Almoço",
+  "valorCentavos": 4290,
+  "data": "2026-11-29",
+  "pagoEm": "2026-11-29",
+  "contaId": 12,
+  "categoriaId": 34,
+  "observacao": "Restaurante",
+  "moeda": "BRL"
+}
+```
+
+`tipo` só `RECEITA`/`DESPESA` nesta tarefa; `moeda` é opcional (ausente = moeda da conta; divergente = 422);
+`pagoEm` ausente/nulo = pendente; `observacao` opcional; `descricao` até 200; `valorCentavos` inteiro > 0;
+`data`/`pagoEm` `AAAA-MM-DD`.
+
+**Resposta de lançamento** (201/200):
+
+```json
+{
+  "id": 71,
+  "tipo": "DESPESA",
+  "descricao": "Almoço",
+  "valorCentavos": 4290,
+  "moeda": "BRL",
+  "data": "2026-11-29",
+  "pagoEm": "2026-11-29",
+  "contaId": 12,
+  "categoriaId": 34,
+  "observacao": "Restaurante",
+  "versao": 0,
+  "criadoEm": "2026-11-29T15:04:05.123456Z",
+  "atualizadoEm": "2026-11-29T15:04:05.123456Z"
+}
+```
+
+`pagoEm` nulo = pendente. O espaço/dono não é exposto.
+
+**Atualização** (`PUT`, substituição completa + `versao`):
+
+```json
+{
+  "tipo": "DESPESA",
+  "descricao": "Almoço de equipe",
+  "valorCentavos": 5990,
+  "data": "2026-11-29",
+  "pagoEm": null,
+  "contaId": 12,
+  "categoriaId": 34,
+  "observacao": null,
+  "versao": 0
+}
+```
+
+**201 com `Location`**:
+
+```http
+HTTP/1.1 201 Created
+Location: /api/financas/lancamentos/71
+Content-Type: application/json
+
+{"id":71, ...}
+```
+
+**409 — conta/categoria com lançamentos**:
+```json
+{
+  "type": "https://organizaai.evox.net.br/erros/conta-com-lancamentos",
+  "title": "Conta com lançamentos",
+  "status": 409,
+  "detail": "Esta conta tem lançamentos. Arquive-a para manter o histórico.",
+  "message": "Esta conta tem lançamentos. Arquive-a para manter o histórico.",
+  "code": "CONTA_COM_LANCAMENTOS",
+  "instance": "/api/financas/contas/12"
+}
+```
+
+**413 — corpo acima do limite**:
+
+```json
+{
+  "type": "https://organizaai.evox.net.br/erros/corpo-muito-grande",
+  "title": "Corpo muito grande",
+  "status": 413,
+  "detail": "O corpo da requisição excede o limite de 64 KB.",
+  "message": "O corpo da requisição excede o limite de 64 KB.",
+  "code": "CORPO_MUITO_GRANDE",
+  "instance": "/api/financas/lancamentos"
+}
+```
+
+**404 com a flag desligada** — idêntico ao 404 de rota inexistente (inclusive para método/mídia não suportados);
+sem `Allow`/`Accept` (mesmo corpo da F1-T02 §8).
+
+### 8.3 Expurgo de PII (DD-03/ADR-0012)
+
+Não há rota. O job roda na aplicação com a flag ligada, em transação própria, uma vez a cada 24 h (primeira
+execução 1 h após o start): percorre os espaços no contexto de RLS e executa
+`UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id = ? AND ocorrido_em < corte AND
+(ip IS NOT NULL OR user_agent IS NOT NULL)`, corte = agora − 6 meses. A política de RLS (espaço + idade +
+`WITH CHECK` nulo) e o `GRANT` de coluna impedem qualquer outra alteração.
+
+## 9. Impacto por camada
+
+- **API**
+  - `database/migrations/V011__financas_lancamentos.sql` (novo): tabela, CHECKs, FKs compostas por espaço
+    `RESTRICT`, `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices, RLS `FORCE`, 4 políticas por
+    `app.espaco_id`, `GRANT` mínimo, `SELECT` ao backup, índice de expurgo, exceção de PII (grant de coluna +
+    política `TO organiza_ai_app` limitada a 6 meses) — aditiva e idempotente.
+  - `financas/model/LancamentoFinanceiro`, `TipoLancamento` (novos); `EntidadeAuditada` ganha
+    `LANCAMENTO_FINANCEIRO`; `ContaFinanceira` espelha `UNIQUE (espaco_id, id)`.
+  - `financas/repository/LancamentoFinanceiroRepository` (novo): por espaço, por id+espaço, existência por
+    conta/categoria e remoção por espaço.
+  - `financas/dto` (novos): criação/atualização/resposta; `@CentavosInteiros` ganha a opção `positivo=true`.
+  - `financas/dominio` (novos): `LancamentoNaoEncontradoException`, `ContaComLancamentosException`,
+    `CategoriaComLancamentosException`; `NaturezaIncompativelException`/`ConflitoConcorrenciaException`/
+    `ContaArquivadaException` ganham construtor com mensagem/campo (compatível com os usos atuais).
+  - `financas/service/LancamentoFinanceiroService` (novo): CRUD transacional com `ContextoEspacoRls`, validação de
+    conta/categoria/natureza/moeda/arquivamento, `@Version` e trilha.
+  - `ContaFinanceiraService`/`CategoriaFinanceiraService`: 409 com lançamento (pré-checagem + FK nomeada);
+    `ExclusaoContaFinancas`: remove lançamentos antes de categorias/contas.
+  - `financas/service/ExpurgoPiiAuditoriaService` + `financas/config/ExpurgoPiiAuditoriaJob` +
+    `FinancasAgendamentoConfig` (novos): `@Scheduled` condicionado à flag; sem dependência nova.
+  - `financas/config/LimiteCorpoFinancasInterceptor` (novo) registrado no `FinancasWebConfig` entre a flag e o
+    rate limit; `VerificacaoUsuarioRls` ganha `lancamentos`.
+  - `financas/controller/LancamentoFinanceiroController` (novo): rotas, `@Valid`, `IdempotenciaFinanceira` na
+    criação.
+  - `src/test`: `LancamentosFinanceirosApiTests`, `LancamentosFinanceirosConcorrenciaTests`,
+    `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
+    `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests`,
+    `LimiteCorpoFinancasApiTests`; ajustes em `LimiteEscritasFinanceirasApiTests`, `IdempotenciaBaseTests`,
+    `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`, `PostgresRlsIsolationTests` e
+    `PostgresIntegrationTests`.
+- **Web:** pendente (`F1-T03-web`) — lista e formulário de lançamento, `Idempotency-Key` por envio, `versao`,
+  erros por campo, pago/pendente, aviso de data anterior ao saldo inicial e bloqueio de conta/categoria
+  arquivada.
+- **Mobile:** pendente (`F1-T03-mobile`) no `organiza-ai`; o contrato da §8 é a fonte.
+- **Skills:** `ds-code-java`, `ds-database`, `organiza-financas-backend`, `ds-financial` +
+  `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-testing`, `ds-api`.
+- **Threat model:** T1 (exceção de PII), T5/T11/REP1/I1/I6/I7/D1/R2 e as listas 9.1/9.2 são atualizados.
+- **ADR:** **ADR-0012** (primeiro job agendado + expurgo de PII e exceção estreita ao append-only); ADR-0008
+  recebe a nota da exceção. Decisões de contrato/implementação em `docs/auto/DECISOES-F1.md` (D72+).
+
+## 10. Testes esperados
+
+| Cenário | Camada | Tipo | Regra |
+|---|---|---|---|
+| Criar lançamento → 201, `Location`, moeda da conta, trilha `CRIAR` | API | HTTP H2 | RF-04/07, CA1 |
+| Replay da mesma chave → mesmo id/Location sem novo efeito; conteúdo divergente → 422; sem chave → 400 sem espaço | API | HTTP H2 | RN-100/101, CA2 |
+| `PUT` com a versão atual → 200 + `versao+1` + trilha `ALTERAR`; versão antiga → 409 sem gravar | API | HTTP H2 | RN-103, CA3 |
+| Duas edições concorrentes → 200/409 (sem 500 nem perda silenciosa) | API | H2 transações reais | RN-103, CA3 |
+| `DELETE` → 204 + trilha `EXCLUIR`; segundo → 404 | API | HTTP H2 | RF-06, CA4 |
+| Lista ordenada (data desc/id desc), sem espaço; outro usuário não vê nem altera | API | HTTP H2 | RF-03, CA5 |
+| Conta/categoria de outro espaço/inexistente → 404; natureza divergente → 422; moeda divergente → 422 | API | HTTP H2 | RF-08, CA6 |
+| Conta/categoria arquivada: novo → 409; manter na edição → 200; trocar para arquivada → 409 | API | HTTP H2 | RF-09, CA7 |
+| Excluir conta/categoria com lançamento → 409; arquivar → 200; excluir lançamento e então a conta/categoria → 204 | API | HTTP H2 | RF-10, CA8 |
+| Exclusão de conta remove lançamentos → categorias → espaço (ordem) | API | HTTP H2 + JUnit | RF-10, CA8 |
+| Validações de tipo/descrição/valor/data/pagoEm/observação/`versao` → 400 sem gravar | API | HTTP H2 | RC-05, CA9 |
+| `Long.MAX_VALUE` preservado; 0/negativo/decimal/string → 400; datas nos limites | API | HTTP H2 | RC-05, CA-limite |
+| Corpo > 64 KB → 413; não consome cota; flag desligada → 404 | API | HTTP H2 | RC-08, CA10 |
+| Escritas de lançamento contam no rate limit; 4ª com limite 3 → 429 + `Retry-After`; GET livre | API | HTTP H2 | DD-02, CA11 |
+| Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-14, CA12 |
+| Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente | Service | H2 + JUnit | RF-12, CA13 |
+| Política de expurgo/grant de coluna e append-only no PostgreSQL | Banco | Testcontainers | RF-12, CA13/CA14 |
+| Guarda estática de log financeiro (inclui controle positivo) | Repo | JUnit | RF-13 |
+| Propriedade de representação monetária: 1.000 `long` aleatórios preservados no JSON/validação | Domínio | JUnit | RN-001, CA-limite |
+| Tipos JDBC do mapeamento e DDL da V011 | API | JUnit | RF-01, RC-01 |
+| Guarda estática da V011 (colunas, CHECKs, FKs compostas, índices, RLS, grants, PII, sem destrutivo) | Repo | JUnit | RF-01/02/12/15 |
+| `lancamentos` no initdb/PG e no cenário de RLS; FK composta recusa outro espaço; cascade por API | Banco | Testcontainers | RF-15, CA14 |
+| Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Contas/Categorias/Idempotência) verde | API | suíte | RF-16, CA-tarefas |
+| Gate `--backend` e `--postgres` | repo | script | DoD |
+
+Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** (contagem no §12). O gate
+`--postgres` segue **pendente de CI/Docker** (Ryuk/Colima) e é condição de merge.
+
+## 11. Questões em aberto
+
+Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões D72–D84 em `docs/auto/DECISOES-F1.md` e
+pendências no fim do mesmo arquivo.
+
+**Pendências registradas (sem código nesta parte):**
+
+- **CA14 — evidência PostgreSQL:** pendente de CI/Docker (job `web-postgres`); é condição de merge, não
+  critério concluído.
+- **Residual de payload sem `Content-Length` (chunked):** o limite de 64 KB vale para o corpo declarado; um
+  cliente que use `Transfer-Encoding: chunked` fica limitado pelas constraints do parser (strings/bytes) e pelos
+  tamanhos de campo (200/2000), não pelo interceptor. Aceito como baixo no threat model (R6/D1) nesta tarefa;
+  um filtro de stream com limite rígido é decisão futura se o risco crescer.
+- **Teto de parcelas:** não se aplica à F1-T03 (não há parcelamento); o teto entra com a F2-T04 e o limite de
+  payload desta tarefa já cobre o corpo. Registrado no threat model.
+- **Reatribuição automática ao excluir categoria (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o
+  usuário reclassifica/exclui manualmente; a ação em lote é F1-T06.
+- **Lista sem paginação:** a API devolve todos os lançamentos do espaço; F1-T06 decide filtros/paginação.
+- **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
+  `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada e de exclusão em uso).
+
+## 12. Entrega da parte `-api` (F1-T03-api)
+
+- **Migration:** `V011__financas_lancamentos.sql` com a tabela, CHECKs, FKs compostas por espaço `RESTRICT`,
+  `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices (lista/FKs/expurgo), RLS `FORCE`/4 políticas,
+  `GRANT` mínimo e a exceção de PII (grant de coluna + política `TO organiza_ai_app` de 6 meses).
+- **API:** CRUD em `/api/financas/lancamentos`, `Idempotency-Key` validada antes de resolver o espaço (sem
+  efeito quando ausente/inválida) com replay de `Location`, `versao` no `PUT`, 409/422/413, trilha
+  `LANCAMENTO_FINANCEIRO` (`CRIAR`/`ALTERAR`/`EXCLUIR`), conta/categoria do espaço com natureza/moeda e
+  arquivamento tratados, e limites de texto/valor/corpo.
+- **Exclusões protegidas:** conta/categoria com lançamento → 409 (`CONTA_COM_LANCAMENTOS`/
+  `CATEGORIA_COM_LANCAMENTOS`); exclusão de conta remove lançamentos → categorias → espaço.
+- **PII/DD-03:** `ExpurgoPiiAuditoriaService` + job `@Scheduled` (1 h/24 h, condicionado à flag) percorre os
+  espaços no contexto de RLS e anonimiza IP/UA com mais de 6 meses; a política de RLS (espaço + idade) impede
+  qualquer outra alteração; ADR-0012.
+- **Guarda de log:** `LogFinanceiroGuardaTests` reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA no
+  pacote `financas` e confere `show-sql=false`/`format_sql=false`.
+- **Fora de escopo:** telas web/app, filtros/paginação (F1-T06), transferência/ajuste/cartão/parcelamento/
+  recorrência/importação, reatribuição automática e retenção completa da trilha (F3-T07/F4-T01).
+- **Decisões:** D72–D84 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **351 testes H2**, 0 falhas/
+  erros/skips: `LancamentosFinanceirosApiTests` (23), `LancamentosFinanceirosConcorrenciaTests` (1),
+  `LancamentosFinanceirosFlagDesligadaTests` (3), `LancamentosFinanceirosMapeamentoTests` (2),
+  `LancamentosBaseTests` (5), `LancamentoValorPropriedadesTests` (2), `ExpurgoPiiAuditoriaTests` (1),
+  `LogFinanceiroGuardaTests` (4), +2 em `LimiteEscritasFinanceirasApiTests` (5), +2 em
+  `RlsCoberturaMigracoesTests` (7) e os ajustes de `IdempotenciaBaseTests`/`ContasBaseTests`/`CategoriasBaseTests`.
+  PostgreSQL 17 **pendente de CI/Docker** (33 testes em `PostgresIntegrationTests`; CA14), condição de merge.

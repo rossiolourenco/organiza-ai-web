@@ -111,7 +111,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 |---|---|---|---|---|---|
 | F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | 🟨 |
 | F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | 🟨 |
-| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | ⬜ |
+| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | 🟨 |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
@@ -170,6 +170,21 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `CategoriasFinanceirasComponent`, ajustou o foco após salvar/exclusão, contou as subcategorias arquivadas e cobriu
 > a rota com a flag desligada. A parte `-mobile` continua pendente e a tarefa segue 🟨.
 > Decisões D62–D71 em `docs/auto/DECISOES-F1.md`; spec §13.
+
+> **F1-T03:** `-api` concluída em 2026-11-29 (modo autônomo) — `V011__financas_lancamentos.sql` (`lancamentos` com
+> tipo receita/despesa, descrição, valor em centavos > 0, moeda, data/pago_em, conta/categoria com **FK composta por
+> espaço `RESTRICT`**, observação, `@Version`, RLS `FORCE` com 4 políticas, `GRANT` mínimo, índice de expurgo de PII
+> e `UNIQUE (espaco_id, id)` em contas), CRUD `GET/POST/PUT/DELETE /api/financas/lancamentos` com
+> `Idempotency-Key`/replay de `Location`, `versao` no `PUT`, 409 de conta/categoria em uso/arquivada/concorrência,
+> 422 de natureza/moeda, 404 indistinguível e trilha `LANCAMENTO_FINANCEIRO`. Exclusão de conta/categoria com
+> lançamento → 409 (`CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`), com arquivamento como caminho; a exclusão
+> de conta remove lançamentos → categorias → espaço. Limites de payload (64 KB → 413 `CORPO_MUITO_GRANDE`),
+> descrição 200/observação 2000, e a guarda estática de log financeiro. **Primeiro job agendado** (DD-03/ADR-0012):
+> expurgo de IP/UA após 6 meses por espaço, com `GRANT UPDATE (ip,user_agent)` + política de RLS restrita; a
+> trilha continua append-only no resto. **351 testes H2 verdes**; `--postgres` executa **33 testes** e ficou
+> ignorado no ambiente (Ryuk/Colima) — **pendente no CI/Docker** (`bash scripts/verify-premium.sh --postgres`,
+> job `web-postgres`); CA14 da spec pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D84 em
+> `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa fica 🟨 até lá.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

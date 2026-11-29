@@ -59,8 +59,13 @@ POST /api/financas/... (Bearer, Idempotency-Key)
   → DTO de resposta | ErroDominio → ErrosFinancasApi → ProblemasApi → Problem Details (ADR-0007)
 ```
 
-### Jobs agendados (Fase 2)
-Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própria aplicação, idempotentes por chave única; se houver mais de uma instância do backend, ADR para trava distribuída (ex.: ShedLock) antes da F2-T05.
+### Jobs agendados
+O primeiro job do módulo é o **expurgo de PII da trilha** (F1-T03, DD-03/ADR-0012): `@Scheduled` na própria
+aplicação, ligado com a feature flag, roda 1 h após o start e a cada 24 h; percorre usuários → espaços no contexto
+de RLS e anula somente `ip`/`user_agent` de linhas com mais de 6 meses (grant de coluna + política de update na
+V011). É idempotente e duas instâncias podem rodar juntas. Recorrências, fechamento de faturas e lembretes (F2)
+seguem o mesmo padrão (idempotentes por chave única); se houver mais de uma instância com jobs que não sejam
+idempotentes, ADR para trava distribuída (ex.: ShedLock) antes da F2-T05.
 
 ## 3. Banco de dados
 
@@ -79,12 +84,15 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
   `auditoria_financeira` (V008) é append-only por privilégio e é escrita por `AuditoriaFinanceiraService`.
 - `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (bootstrap por `app.usuario_id`, `espacos`
   lido/alterado **só pelo dono**, `espaco_membros` por usuário/dono do espaço e escrita no próprio usuário,
-  `FORCE ROW LEVEL SECURITY`); `contas_financeiras` (V009) e `categorias_financeiras` (V010) seguem o mesmo
-  padrão com políticas por `app.espaco_id`;
+  `FORCE ROW LEVEL SECURITY`); `contas_financeiras` (V009), `categorias_financeiras` (V010) e `lancamentos` (V011)
+  seguem o mesmo padrão com políticas por `app.espaco_id`;
   o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
   são no-op no H2. A aplicação usa role não-dono e sem `BYPASSRLS`; o backup, role dedicada com `BYPASSRLS`
   (`docs/DEPLOY-VM-POSTGRESQL.md`). A inicialização falha se o usuário ignorar a RLS
   (`app.rls.exigir-usuario-restrito`).
+- **Trilha/PII:** `auditoria_financeira` é append-only por privilégio; a V011 abre a única exceção — `UPDATE
+  (ip, user_agent)` + política `auditoria_financeira_expurgo_pii` por `app.espaco_id`/6 meses — para o job de
+  expurgo (DD-03/ADR-0012). A retenção da trilha em si é F3-T07.
 - Detalhes em `MODELO-DE-DADOS.md`.
 
 ## 4. Web — `frontend/src/app/financas/`

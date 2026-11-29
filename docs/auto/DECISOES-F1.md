@@ -963,3 +963,167 @@
   fora da página não pode desaparecer (raiz sintética ou seção "sem categoria principal"). Gatilho F1-T06/Fase 4.
 - **Evidência PostgreSQL (CA12/CA13)** continua condição de merge; nenhum arquivo de backend/banco foi tocado.
 - **`-mobile`** segue pendente no repositório `organiza-ai`.
+
+## F1-T03-api (2026-11-29) — lançamentos, exclusões protegidas e expurgo de PII
+
+### D72 — Escopo: só a parte `-api`
+- **Contexto:** o roadmap marca `F1-T03` com API ●, Web ● e Mobile ●; a regra é sub-tarefas por repositório.
+- **Opções:** (a) entregar só a API; (b) adiantar a tela Angular; (c) compartilhar com o app.
+- **Escolha:** (a). O roadmap fica 🟨 até `-web`/`-mobile`; a spec §8 é a fonte do contrato para os clientes.
+- **Motivo:** mesma regra das F1-T01/T02; adiantar cliente sem spec da parte criaria tela sem critério e ampliaria o
+  diff; o app vive em outro repositório.
+
+### D73 — V011 só com o escopo de receita/despesa; tipos futuros por migration aditiva
+- **Contexto:** o `MODELO-DE-DADOS.md` declara todos os campos de lançamento (transferência, cartão/fatura,
+  parcelamento, recorrência, estorno, importação); a F1-T03 entrega receita/despesa. O CHECK do tipo e as colunas
+  precisam refletir só o que existe.
+- **Opções:** (a) criar a tabela completa com todos os tipos/colunas (mesmo sem uso); (b) criar só o subconjunto e
+  ampliar com F1-T04/F2/F3; (c) criar a tabela completa e deixar o serviço recusar os tipos não suportados.
+- **Escolha:** (b). `tipo CHECK ('RECEITA','DESPESA')`, `conta_id`/`categoria_id` nulos no banco (para o cartão/
+  transferência futuros) mas obrigatórios por CHECK/serviço nos tipos atuais; sem `chave_idempotencia` (o mecanismo
+  é `chaves_idempotencia`), sem colunas de cartão/parcelamento/recorrência/importação. O modelo foi anotado com o
+  que entra em cada tarefa.
+- **Motivo:** (a)/(c) criariam campos e valores aceitos pelo banco sem regra/serviço, um placeholder silencioso;
+  (b) é a menor mudança e o CHECK é ampliado de forma aditiva quando a tarefa dona chegar.
+
+### D74 — FKs compostas por espaço + `UNIQUE (espaco_id, id)` em contas; 409 e exclusão em ordem
+- **Contexto:** `lancamentos.conta_id`/`categoria_id` precisam ser do mesmo espaço; a FK simples sozinha aceitaria
+  o id de outro espaço por SQL manual. A exclusão de conta/categoria com histórico não pode apagar lançamentos
+  (RC-05/D15 da F1-T01 e D51 da F1-T02).
+- **Opções:** (a) só validar no serviço; (b) FK composta `(espaco_id, conta_id)`/`(espaco_id, categoria_id)` +
+  `RESTRICT`; (c) FK simples + `CASCADE`.
+- **Escolha:** (b). A V011 acrescenta `UNIQUE (espaco_id, id)` em `contas_financeiras` (destino) e as duas FKs
+  compostas `RESTRICT` com nomes `_fkey`; a exclusão de conta/categoria com lançamento responde 409
+  `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS` (pré-checagem + violação nomeada), e `ExclusaoContaFinancas`
+  remove **lançamentos → categorias (filhas/raízes) → espaço**. O caminho é arquivar ou reclassificar/excluir os
+  lançamentos.
+- **Motivo:** (a) deixa o banco permissivo para SQL manual; (c) apagaria histórico financeiro (viola ADR-0008) ou
+  deixaria órfãos de outro espaço. A FK composta é a mesma decisão da V010 (D56/D57) e o 409 mantém o padrão de
+  conta/categoria. A ordem da exclusão é testada na H2 e no PostgreSQL.
+
+### D75 — `pagoEm` (DATE) como status pago/pendente
+- **Contexto:** RF-031 pede status pago/pendente; o modelo tem `pago_em DATE NULL` (não há coluna `pago`). A
+  F1-T04 usa `pago` booleano no rascunho, mas o lançamento é o contrato canônico.
+- **Opções:** (a) `pago` booleano + data no servidor; (b) `pagoEm` DATE nulo = pendente; (c) os dois.
+- **Escolha:** (b). O request/response usam `pagoEm`; `NULL`/ausente = pendente, data = pago (inclusive data
+  anterior/diferente da competência). O cliente deriva o rótulo "pago" de `pagoEm != null`.
+- **Motivo:** é o campo do modelo, preserva a data efetiva do pagamento (saldo/relatórios) e evita duas fontes de
+  verdade (`pago` × `pago_em`). O rascunho da F1-T04 se adapta ao contrato do lançamento; nenhum estado ambíguo.
+
+### D76 — Validação de conta/categoria/moeda/natureza e datas
+- **Contexto:** RN-005/RN-071, o modelo e a F1-T02 exigem conta/categoria do espaço, natureza compatível e uma moeda
+  por espaço; o DTO precisa espelhar as regras da conta.
+- **Escolha:** conta e categoria são obrigatórias (`@NotNull @Positive`) e resolvidas por `findByIdAndEspacoId`
+  (404 para outro espaço/inexistente); a categoria precisa ter a natureza do `tipo`
+  (`422 NATUREZA_INCOMPATIVEL` com `errors[].campo = categoriaId` — construtor novo do erro, compatível com o
+  existente); `moeda` é opcional (ausente = da conta; divergente = 422 `MOEDA_INCOMPATIVEL`; formato inválido =
+  400); `data`/`pagoEm` são `AAAA-MM-DD` no ano 0001–9999; `valorCentavos` é inteiro JSON `> 0`; descrição/
+  observação e ids validados na borda e no serviço (defesa em profundidade). Não há relação obrigatória entre
+  `data` e `pagoEm` (pagamento antecipado/atrasado é legítimo).
+- **Motivo:** é a opção que menos muda o contrato das contas/categorias (mesmos códigos/campos) e deixa o banco e o
+  serviço como autoridades; um lançamento nunca fica com categoria de natureza trocada nem moeda diferente da conta.
+
+### D77 — Conta/categoria arquivada: novo 409, edição do histórico permitida
+- **Contexto:** arquivar é "some das listas, mantém histórico" (RF-013); um lançamento antigo pode usar uma conta/
+  categoria arquivada depois. Bloquear qualquer edição impediria corrigir descrição/valor; permitir criar/trocar
+  para uma arquivada reintroduziria dado novo em item retirado.
+- **Opções:** (a) bloquear toda operação; (b) bloquear novo/troca (409) e permitir editar o lançamento que já usa;
+  (c) permitir tudo.
+- **Escolha:** (b). No `POST`, conta/categoria arquivada → 409 `CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA`; no `PUT`, a
+  mesma conta/categoria já usada é aceita (o histórico continua editável) e a troca para uma arquivada → 409.
+  Arquivar conta/categoria não altera lançamentos.
+- **Motivo:** (a) transformaria o arquivamento em imutabilidade não pedida; (c) deixaria lançamento novo em item
+  retirado e dificultaria o saldo. (b) preserva o histórico e mantém a semântica do arquivamento. Testado em
+  `contaArquivada...`/`categoriaArquivada...`.
+
+### D78 — Textos, centavos e limites da borda
+- **Contexto:** a trilha passa a gravar descrição/valor; R6/D1 pede limite de payload/descrição. O `valor_centavos`
+  do lançamento é positivo, diferente do saldo inicial (que aceita negativo/zero).
+- **Escolha:** descrição até 200, NFC, sem controle/invisíveis/`<`/`>`, ao menos uma letra/número; observação até
+  2000, NFC, aceita `<`/`>`, sem controle (exceto `\n`/`\t`/`\r`) nem invisíveis; `valorCentavos` usa
+  `@CentavosInteiros(positivo = true)` (zero/negativo/decimal/string/fora do `long` → 400 com o campo), com uma
+  opção nova no validador que mantém o saldo inicial aceitando negativo/zero; `data`/`pagoEm` no ano 1–9999.
+- **Motivo:** mantém os nomes reais em pt-BR e remove só o que permite spoofing/abuso; a opção `positivo` é aditiva
+  e não muda as contas (testes existentes). O serviço repete as regras para chamadas internas.
+
+### D79 — Limite de corpo 64 KB no interceptor, residual de chunked documentado
+- **Contexto:** não havia limite de corpo; a F1-T03 é a tarefa dona (R6/D1). Um filtro antes do guard da flag
+  mudaria o 404 com a flag desligada.
+- **Opções:** (a) filtro de stream com limite rígido antes do MVC; (b) `HandlerInterceptor` com `Content-Length`
+  entre a flag e o rate limit; (c) só `@Size` nos campos.
+- **Escolha:** (b): corpo > 64 KB → 413 `CORPO_MUITO_GRANDE` (Problem Details), sem consumir cota; a flag desligada
+  continua 404 e a leitura normal não é afetada. Requisições sem `Content-Length` (chunked) ficam limitadas pelas
+  constraints do parser e pelos campos (200/2000); residual baixo registrado na spec/threat model. (c) não limita o
+  corpo; (a) quebraria a ordem 401 → 404 da flag.
+- **Motivo:** o JSON normal tem poucos KB; o interceptor segue o padrão do rate limit (sem tocar no núcleo) e
+  preserva o contrato da flag. O 413 é testado com 70 KB e a não-consumção de cota com limite 3.
+
+### D80 — Expurgo de PII por espaço, com grant de coluna e política restrita (ADR-0012)
+- **Contexto:** DD-03 exige anular IP/UA após 6 meses por `@Scheduled`. A trilha é append-only e a aplicação não
+  tem `BYPASSRLS`; um update global precisaria de contexto privilegiado/role nova (proibidos).
+- **Opções:** (a) GUC de manutenção/role `BYPASSRLS`/função `SECURITY DEFINER`; (b) job percorre usuários →
+  espaços, define `app.espaco_id` e executa UPDATE escopado, com grant de coluna + política
+  `USING (espaco_id = app.espaco_id AND ocorrido_em < now() - interval '6 months')` e
+  `WITH CHECK (ip IS NULL AND user_agent IS NULL)`; (c) expurgo oportunista na escrita.
+- **Escolha:** (b), com `@Scheduled` 1 h/24 h condicionado à flag, `GRANT UPDATE (ip, user_agent)` (sem UPDATE de
+  tabela) e sem linha de trilha para o próprio expurgo. `RETENCAO_MESES=6` no serviço e `interval '6 months'` na
+  política precisam mudar juntos; a política é recriada no bloco idempotente do runbook. (c) não cumpre a DD-03.
+- **Motivo:** preserva o isolamento por espaço (a RLS continua valendo) e a maior parte do append-only; (a) cria
+  caminho privilegiado/segredo e amplia a superfície. Duas instâncias são seguras (UPDATE condicional). ADR-0012
+  registra a exceção e o F4-T01 revisa a trilha do espaço compartilhado.
+
+### D81 — Guarda estática de log financeiro
+- **Contexto:** a trilha grava descrição/valor; a F0-T09 deixou a guarda para a F1-T03.
+- **Escolha:** `LogFinanceiroGuardaTests` varre `src/main/java/.../financas` e reprova chamadas de log/print que
+  mencionem valor/descrição/saldo/e-mail/senha/token/IP/UA; inclui controle positivo (um log sintético reprova) e
+  confere `show-sql=false`/`format_sql=false`.
+- **Motivo:** é a única forma de impedir regressão silenciosa de log; o controle positivo evita guarda vazia e o
+  escopo no módulo não reprova logs legítimos do núcleo (ex.: bootstrap do Admin, que não tem dado financeiro).
+
+### D82 — Códigos/status novos sem mudar os existentes
+- **Escolha:** 404 `NAO_ENCONTRADO` ("Lançamento não encontrado.", indistinguível de outro espaço/inexistente);
+  409 `CONTA_COM_LANCAMENTOS`, `CATEGORIA_COM_LANCAMENTOS`, `CONTA_ARQUIVADA`, `CATEGORIA_ARQUIVADA`,
+  `CONFLITO_CONCORRENCIA` (mensagem do lançamento); 422 `NATUREZA_INCOMPATIVEL` (campo `categoriaId`),
+  `MOEDA_INCOMPATIVEL`, `CHAVE_IDEMPOTENCIA_REUTILIZADA`; 400 `DADOS_INVALIDOS`, `REQUISICAO_INVALIDA`,
+  `CHAVE_IDEMPOTENCIA_INVALIDA`, `VALOR_INVALIDO`; 413 `CORPO_MUITO_GRANDE`; 429 `MUITAS_REQUISICOES`.
+- **Motivo:** códigos específicos e sem colisão; 409 para estado (em uso/arquivado/concorrência), 422 para regra
+  semântica (natureza/moeda), 404 sem detalhe para não enumerar; nenhum status/código de Tarefas/Admin/contas/
+  categorias muda (a mensagem padrão de concorrência das contas é preservada; o lançamento usa o construtor novo).
+
+### D83 — Sem cálculo financeiro novo; teste de propriedade da representação
+- **Contexto:** a salvaguarda do modo autônomo pede teste de propriedades em cálculo financeiro; a F1-T03 não soma/
+  divide/parcela (saldo é F1-T05).
+- **Escolha:** `LancamentoValorPropriedadesTests` gera 1.000 `long` aleatórios (+ extremos 0/1/−1/MIN/MAX) e prova,
+  pelo validador real do DTO, que todo inteiro é preservado no JSON e que a variante positiva recusa `<= 0`;
+  decimais/strings também reprovam. Nenhum laço de cálculo novo; `DinheiroTests` (3.000 casos) continua no gate.
+- **Motivo:** a regra de dinheiro desta tarefa é representação/contrato, não aritmética; um laço sobre "não há
+  cálculo" testaria o próprio `long`. A propriedade cobre o risco real (truncamento/coerção) sem novo dependency.
+
+### D84 — Sem dependência, sem regressão de Tarefas/Admin; docs e deploy
+- **Escolha:** nenhuma dependência nova (Spring Scheduling já está no Boot); nenhum arquivo do núcleo/Tarefas/Admin
+  alterado; o núcleo continua sem importar `financas`. V011 antes do jar 4.0, depois da V009/V010; a V007 continua
+  por último. Atualizados: modelo, threat model, arquitetura, LGPD, ADR-0008/0012, runbook de deploy, README de
+  migrations, roadmap, spec e PROGRESS. `--postgres` é condição de merge (CI/Docker).
+- **Motivo:** a feature flag e o módulo isolam a dependência; a migration é aditiva e a única alteração em tabela
+  existente é o `UNIQUE (espaco_id, id)` em contas, necessário à FK composta.
+
+## Pendências registradas para a Fase 1/release (F1-T03)
+
+- **`--postgres` pendente no CI (condição de merge):** o gate executa **33 testes** de `PostgresIntegrationTests`
+  (inclui o fluxo de lançamentos, as FKs compostas, a RLS de `lancamentos` e o expurgo de PII por espaço) e todos
+  ficam ignorados neste ambiente (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
+  (job `web-postgres`) antes do PR da fase; é a prova de `ddl-auto=validate` da V011, das políticas/FORCE,
+  das FKs compostas, do cascade e do expurgo no PostgreSQL. CA14 da spec fica pendente de CI.
+- **Residual de payload sem `Content-Length` (chunked):** o limite de 64 KB vale para o corpo declarado; chunked é
+  limitado pelas constraints do parser e pelos campos (200/2000). Baixo no threat model (R6/D1); um filtro de
+  stream com limite rígido é decisão futura se o risco crescer.
+- **Teto de parcelas:** não se aplica à F1-T03 (não há parcelamento); fica com a F2-T04.
+- **Reatribuição automática ao excluir categoria (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
+  reclassifica/exclui manualmente; a ação em lote é F1-T06.
+- **Lista sem paginação:** a API devolve todos os lançamentos; F1-T06 decide filtros/paginação.
+- **Job em uma transação:** o expurgo percorre usuários/espaços numa transação única; com volume grande, processar
+  por lote/espaço é tarefa de performance antes de a base crescer (F1-T10/F2).
+- **Retenção da trilha e espaço compartilhado (F3-T07/F4-T01):** a PII é anonimizada após 6 meses, mas a trilha
+  (valor/descrição/operação) e a cascata do espaço compartilhado continuam nas tarefas donas.
+- **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
+  `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada/em uso e 413/429).
