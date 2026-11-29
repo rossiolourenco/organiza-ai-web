@@ -143,6 +143,16 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         return causa.getMessage() == null ? "" : causa.getMessage();
     }
 
+    /** SQLState da causa mais profunda (ex.: {@code 42501} negado, {@code 23503} FK). */
+    static String codigoSql(Throwable falha) {
+        for (Throwable causa = falha; causa != null; causa = causa.getCause()) {
+            if (causa instanceof java.sql.SQLException sql && sql.getSQLState() != null) {
+                return sql.getSQLState();
+            }
+        }
+        return "";
+    }
+
     /** Mesma chamada HTTP, contra uma porta explícita (aplicação secundária do teste de RLS). */
     Resultado callEm(int porta, String method, String path, Object body, String token) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + porta + "/api" + path))
@@ -925,6 +935,61 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             var espaco = callEm(portaApp, "GET", "/financas/espaco", null, token);
             assertEquals(200, espaco.status, "GET /api/financas/espaco com RLS e usuário restrito");
             long espacoId = espaco.body.get("id").asLong();
+            long usuarioA = login.body.get("id").asLong();
+
+            // Expurgo de PII (DD-03/ADR-0012) com o role restrito: a política de RLS + o grant de coluna são a
+            // autoridade; o serviço roda um espaço por transação e não enxerga o espaço alheio no contexto.
+            java.time.OffsetDateTime agora = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+            long usuarioB;
+            long espacoB;
+            long antigaA;
+            long antigaB;
+            long recenteA;
+            try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                    urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+                usuarioB = usuario(admin, "rls-expurgo");
+                espacoB = inserirEspaco(admin, "Espaço do expurgo", usuarioB);
+                antigaA = inserirTrilha(admin, espacoId, usuarioA, agora.minusMonths(7),
+                    "203.0.113.201", "Agente antigo A");
+                antigaB = inserirTrilha(admin, espacoB, usuarioB, agora.minusMonths(7),
+                    "203.0.113.202", "Agente antigo B");
+                recenteA = inserirTrilha(admin, espacoId, usuarioA, agora.minusDays(1),
+                    "203.0.113.203", "Agente recente A");
+            }
+
+            br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService expurgo =
+                app.getBean(br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService.class);
+            assertEquals(1, expurgo.expurgarEspaco(usuarioA, espacoId, agora.minusMonths(7)),
+                "um espaço por transação: só a linha antiga do espaço A");
+            assertEquals(1, jdbc.queryForObject("select count(*) from auditoria_financeira"
+                + " where id = ? and ip is null and user_agent is null", Integer.class, antigaA),
+                "a linha antiga do espaço em contexto foi anonimizada");
+            assertEquals("203.0.113.203", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, recenteA),
+                "a linha recente mantém a PII");
+            assertEquals("203.0.113.202", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, antigaB),
+                "outro espaço não é tocado no contexto do primeiro");
+            assertEquals("LANCAMENTO_FINANCEIRO", jdbc.queryForObject(
+                "select entidade from auditoria_financeira where id = ?", String.class, antigaA),
+                "o conteúdo da trilha não muda");
+
+            assertTrue(expurgo.expurgar() >= 1, "o job percorre os espaços e anonimiza a PII antiga");
+            assertNull(jdbc.queryForObject("select ip from auditoria_financeira where id = ?",
+                String.class, antigaB), "a linha antiga do outro espaço é anonimizada no contexto dele");
+            assertEquals("203.0.113.203", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, recenteA),
+                "a linha recente continua intacta no run completo");
+
+            // O role restrito continua sem UPDATE de tabela: outra coluna da trilha é 42501.
+            var negado = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.dao.DataAccessException.class,
+                () -> jdbcApp.update("update auditoria_financeira set entidade = 'OUTRA' where id = ?",
+                    antigaA));
+            assertEquals("42501", codigoSql(negado), "UPDATE de outra coluna é negado pelo privilégio/RLS");
+            assertEquals("203.0.113.203", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, recenteA),
+                "a tentativa negada não alterou nada");
 
             assertEquals(204, callEm(portaApp, "DELETE", "/usuarios/conta",
                 Map.of("senha", "Senha-rls-2026"), token).status,

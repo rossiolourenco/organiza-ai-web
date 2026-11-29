@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.sql.Types;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,7 +112,7 @@ class LancamentosFinanceirosMapeamentoTests {
             "índice da lista começa por espaco_id");
         assertTrue(ddl.contains("IDX_LANCAMENTOS_CONTA_DATA ON LANCAMENTOS(ESPACO_ID, CONTA_ID, DATA)"));
         assertTrue(ddl.contains("IDX_LANCAMENTOS_CATEGORIA_DATA ON LANCAMENTOS(ESPACO_ID, CATEGORIA_ID, DATA)"));
-        assertTrue(ddl.contains("IDX_AUDITORIA_FINANCEIRA_OCORRIDO_EM ON AUDITORIA_FINANCEIRA(OCORRIDO_EM)"),
-            "índice de apoio ao expurgo global de PII");
+        assertFalse(ddl.contains("IDX_AUDITORIA_FINANCEIRA_OCORRIDO"),
+            "sem índice global: o expurgo usa o (espaco_id, ocorrido_em) da V008");
     }
 }

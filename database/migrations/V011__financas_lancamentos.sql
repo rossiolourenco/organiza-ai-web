@@ -11,7 +11,8 @@
 -- compostas, cascade e expurgo de PII) é exercitado no `PostgresIntegrationTests`.
 --
 -- Contexto de sessão (definido por `ContextoEspacoRls` na transação corrente, igual à V007/V008/V009/V010):
---   app.espaco_id — espaço ativo; TODAS as políticas de `lancamentos` filtram por ele (fail closed sem contexto)
+--   app.espaco_id  — espaço ativo; TODAS as políticas de `lancamentos` filtram por ele (fail closed sem contexto)
+--   app.usuario_id — ator autenticado; a autoria técnica (criado_por/atualizado_por) não pode contradizê-lo
 --
 -- Escopo desta migration (MODELO-DE-DADOS.md, F1-T03): só os campos de receita/despesa. Os campos de
 -- transferência (grupo/direção), cartão/fatura, parcelamento, recorrência, estorno e importação entram com as
@@ -116,6 +117,11 @@ CREATE POLICY lancamentos_insercao ON lancamentos
     FOR INSERT
     WITH CHECK (
         espaco_id = nullif(current_setting('app.espaco_id', true), '')::bigint
+        -- Autoria técnica coerente com o ator do contexto (defesa em profundidade da trilha): um lançamento
+        -- não pode nascer atribuído a outro usuário. `IS NULL` cobre as cargas de sistema/fixture; o serviço
+        -- sempre grava o usuário autenticado.
+        AND (criado_por IS NULL
+             OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
     );
 
 DROP POLICY IF EXISTS lancamentos_alteracao ON lancamentos;
@@ -126,6 +132,9 @@ CREATE POLICY lancamentos_alteracao ON lancamentos
     )
     WITH CHECK (
         espaco_id = nullif(current_setting('app.espaco_id', true), '')::bigint
+        -- A edição também não pode atribuir a autoria técnica a outro usuário.
+        AND (atualizado_por IS NULL
+             OR atualizado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)
     );
 
 DROP POLICY IF EXISTS lancamentos_exclusao ON lancamentos;
@@ -135,9 +144,42 @@ CREATE POLICY lancamentos_exclusao ON lancamentos
         espaco_id = nullif(current_setting('app.espaco_id', true), '')::bigint
     );
 
--- Índice de apoio ao expurgo global de PII (a trilha é filtrada por ocorrido_em, não por espaço).
-CREATE INDEX IF NOT EXISTS idx_auditoria_financeira_ocorrido_em
-    ON auditoria_financeira(ocorrido_em);
+-- Não há índice novo na trilha: o expurgo filtra `espaco_id + ocorrido_em` e usa o
+-- `idx_auditoria_financeira_espaco_data (espaco_id, ocorrido_em DESC)` da V008; um índice global em
+-- `ocorrido_em` seria redundante para o job e só custaria escrita na tabela append-only.
+
+-- ---------------------------------------------------------------------------------------------------------
+-- Defesa em profundidade da trilha (ADR-0008/ADR-0012): mesmo um role com UPDATE de TABELA em
+-- `auditoria_financeira` (configuração errada futura) não consegue reescrever conteúdo — o trigger recusa
+-- qualquer coluna diferente de `ip`/`user_agent` e recusa atribuir uma PII nova (só anular). O privilégio de
+-- coluna e a política de 6 meses continuam sendo a primeira camada para `organiza_ai_app`.
+-- ---------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION auditoria_financeira_somente_pii() RETURNS trigger AS $funcao$
+BEGIN
+    IF NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.espaco_id IS DISTINCT FROM OLD.espaco_id
+       OR NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
+       OR NEW.ocorrido_em IS DISTINCT FROM OLD.ocorrido_em
+       OR NEW.entidade IS DISTINCT FROM OLD.entidade
+       OR NEW.entidade_id IS DISTINCT FROM OLD.entidade_id
+       OR NEW.operacao IS DISTINCT FROM OLD.operacao
+       OR NEW.antes IS DISTINCT FROM OLD.antes
+       OR NEW.depois IS DISTINCT FROM OLD.depois THEN
+        RAISE EXCEPTION 'auditoria_financeira e append-only: somente ip e user_agent podem ser anulados';
+    END IF;
+    IF (NEW.ip IS DISTINCT FROM OLD.ip AND NEW.ip IS NOT NULL)
+       OR (NEW.user_agent IS DISTINCT FROM OLD.user_agent AND NEW.user_agent IS NOT NULL) THEN
+        RAISE EXCEPTION 'auditoria_financeira: ip e user_agent somente podem ser anulados';
+    END IF;
+    RETURN NEW;
+END;
+$funcao$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_auditoria_financeira_somente_pii ON auditoria_financeira;
+CREATE TRIGGER trg_auditoria_financeira_somente_pii
+    BEFORE UPDATE ON auditoria_financeira
+    FOR EACH ROW
+    EXECUTE FUNCTION auditoria_financeira_somente_pii();
 
 -- ---------------------------------------------------------------------------------------------------------
 -- Privilégios do usuário da aplicação (se o role existir; o DBA o cria no runbook). DML completo no lançamento

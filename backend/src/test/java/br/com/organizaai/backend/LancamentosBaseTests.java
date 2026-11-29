@@ -89,8 +89,41 @@ class LancamentosBaseTests {
             "índice da lista começa por espaco_id");
         assertTrue(ddl.contains("IDX_LANCAMENTOS_CONTA_DATA ON LANCAMENTOS(ESPACO_ID, CONTA_ID, DATA)"));
         assertTrue(ddl.contains("IDX_LANCAMENTOS_CATEGORIA_DATA ON LANCAMENTOS(ESPACO_ID, CATEGORIA_ID, DATA)"));
-        assertTrue(ddl.contains("IDX_AUDITORIA_FINANCEIRA_OCORRIDO_EM ON AUDITORIA_FINANCEIRA(OCORRIDO_EM)"),
-            "índice de apoio ao expurgo global de PII");
+        assertFalse(ddl.contains("IDX_AUDITORIA_FINANCEIRA_OCORRIDO"),
+            "o job filtra espaco_id + ocorrido_em e usa o índice da V008; índice global seria redundante");
+    }
+
+    @Test
+    @DisplayName("F1-T03 — a autoria técnica do lançamento não pode contradizer o usuário do contexto")
+    void autoriaTecnicaAmarradaAoUsuarioDoContexto() throws IOException {
+        Map<String, String> politicas = politicas(sql());
+        String usuario = "NULLIF(CURRENT_SETTING('APP.USUARIO_ID', TRUE), '')::BIGINT";
+
+        assertTrue(politicas.get("LANCAMENTOS_INSERCAO").contains("CRIADO_POR IS NULL OR CRIADO_POR = " + usuario),
+            "INSERT com criado_por de outro usuário é recusado");
+        assertTrue(politicas.get("LANCAMENTOS_ALTERACAO").contains("ATUALIZADO_POR IS NULL"
+            + " OR ATUALIZADO_POR = " + usuario), "UPDATE com atualizado_por de outro usuário é recusado");
+    }
+
+    @Test
+    @DisplayName("ADR-0008/0012 — trigger recusa qualquer alteração da trilha fora de ip/user_agent")
+    void triggerDaTrilhaSomentePii() throws IOException {
+        String ddl = sql();
+
+        assertTrue(ddl.contains("CREATE OR REPLACE FUNCTION AUDITORIA_FINANCEIRA_SOMENTE_PII()"),
+            "função do trigger da trilha");
+        assertTrue(ddl.contains("BEFORE UPDATE ON AUDITORIA_FINANCEIRA"), "trigger BEFORE UPDATE");
+        assertTrue(ddl.contains("FOR EACH ROW"), "trigger por linha");
+        assertTrue(ddl.contains("EXECUTE FUNCTION AUDITORIA_FINANCEIRA_SOMENTE_PII()"));
+        for (String coluna : new String[] {"ID", "ESPACO_ID", "ATOR_USUARIO_ID", "OCORRIDO_EM", "ENTIDADE",
+            "ENTIDADE_ID", "OPERACAO", "ANTES", "DEPOIS"}) {
+            assertTrue(ddl.contains("NEW." + coluna + " IS DISTINCT FROM OLD." + coluna),
+                "o trigger precisa comparar a coluna " + coluna + " com IS DISTINCT FROM");
+        }
+        assertTrue(ddl.contains("NEW.IP IS DISTINCT FROM OLD.IP AND NEW.IP IS NOT NULL"),
+            "ip só pode ser anulado, nunca reescrito");
+        assertTrue(ddl.contains("NEW.USER_AGENT IS DISTINCT FROM OLD.USER_AGENT AND NEW.USER_AGENT IS NOT NULL"),
+            "user_agent só pode ser anulado, nunca reescrito");
     }
 
     @Test

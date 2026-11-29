@@ -553,6 +553,99 @@ abstract class PostgresRlsIsolationTests {
                 app.rollback();
             }
         }
+
+        // Autoria técnica: o lançamento não pode nascer nem ser atribuído a outro usuário (defesa em
+        // profundidade da trilha; o serviço sempre grava o usuário autenticado).
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException criadoPorAlheio = assertThrows(SQLException.class,
+                    () -> inserirLancamento(app, f.espacoA(), contaA, categoriaA, "Autor alheio", f.usuarioB()));
+                assertTrue(criadoPorAlheio.getSQLState().startsWith("42501"),
+                    "criado_por de outro usuário é violação de política: " + criadoPorAlheio.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException atualizadoPorAlheio = assertThrows(SQLException.class, () -> executar(app,
+                    "update lancamentos set descricao = 'Autoria trocada', atualizado_por = " + f.usuarioB()
+                        + " where id = " + lancamentoA));
+                assertTrue(atualizadoPorAlheio.getSQLState().startsWith("42501"),
+                    "atualizado_por de outro usuário é violação de política: "
+                        + atualizadoPorAlheio.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, executar(app, "update lancamentos set atualizado_por = " + f.usuarioA()
+                + " where id = " + lancamentoA), "o próprio usuário do contexto pode assinar a edição");
+            assertEquals(f.usuarioA(), numero(app, "select atualizado_por from lancamentos where id = "
+                + lancamentoA));
+        });
+    }
+
+    @Test
+    @DisplayName("ADR-0008/0012 — o trigger recusa reescrever qualquer coluna da trilha fora de ip/user_agent")
+    void trilhaSomentePiiPorTrigger() throws Exception {
+        Fixtures f = fixtures();
+        long linha;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            linha = inserirTrilha(admin, f.espacoA(), f.usuarioA(),
+                java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusMonths(7),
+                "203.0.113.90", "Agente antigo");
+        }
+
+        // O trigger vale inclusive para o dono/superusuário, que teria o UPDATE de tabela.
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            admin.setAutoCommit(false);
+            try {
+                SQLException conteudo = assertThrows(SQLException.class, () -> executar(admin,
+                    "update auditoria_financeira set entidade = 'OUTRA' where id = " + linha));
+                assertTrue(conteudo.getMessage().contains("append-only"), conteudo.getMessage());
+                admin.rollback();
+                SQLException operacao = assertThrows(SQLException.class, () -> executar(admin,
+                    "update auditoria_financeira set operacao = 'EXCLUIR' where id = " + linha));
+                assertTrue(operacao.getMessage().contains("append-only"), operacao.getMessage());
+                admin.rollback();
+                SQLException reescrita = assertThrows(SQLException.class, () -> executar(admin,
+                    "update auditoria_financeira set ip = '198.51.100.7' where id = " + linha));
+                assertTrue(reescrita.getMessage().contains("anulados"), reescrita.getMessage());
+                admin.rollback();
+                assertEquals(1, executar(admin, "update auditoria_financeira set ip = null,"
+                    + " user_agent = null where id = " + linha), "anular a PII continua permitido");
+                admin.commit();
+            } finally {
+                admin.rollback();
+            }
+        }
+
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            assertEquals(0, numero(admin, "select count(*) from auditoria_financeira where id = " + linha
+                + " and (ip is not null or user_agent is not null)"), "a anulação valeu");
+        }
+
+        // A aplicação continua sem UPDATE de tabela (só as colunas de PII) e o DELETE segue negado.
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertFalse(booleano(app, "select has_table_privilege(current_user, 'auditoria_financeira',"
+                + " 'UPDATE')"), "não existe GRANT de UPDATE de tabela na trilha");
+            SQLException update = assertThrows(SQLException.class, () -> executar(app,
+                "update auditoria_financeira set entidade = 'OUTRA' where id = " + linha));
+            assertTrue(update.getSQLState().startsWith("42501"), update.getSQLState());
+        });
     }
 
     @Test
@@ -749,13 +842,24 @@ abstract class PostgresRlsIsolationTests {
 
     static long inserirLancamento(Connection conexao, long espacoId, long contaId, long categoriaId,
                                   String descricao) throws SQLException {
+        return inserirLancamento(conexao, espacoId, contaId, categoriaId, descricao, null);
+    }
+
+    static long inserirLancamento(Connection conexao, long espacoId, long contaId, long categoriaId,
+                                  String descricao, Long criadoPor) throws SQLException {
         try (PreparedStatement comando = conexao.prepareStatement(
             "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id, "
-                + "categoria_id) values (?, 'DESPESA', ?, 1000, 'BRL', DATE '2026-11-29', ?, ?) returning id")) {
+                + "categoria_id, criado_por) values (?, 'DESPESA', ?, 1000, 'BRL', DATE '2026-11-29', ?, ?, ?)"
+                + " returning id")) {
             comando.setLong(1, espacoId);
             comando.setString(2, descricao);
             comando.setLong(3, contaId);
             comando.setLong(4, categoriaId);
+            if (criadoPor == null) {
+                comando.setNull(5, java.sql.Types.BIGINT);
+            } else {
+                comando.setLong(5, criadoPor);
+            }
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);
