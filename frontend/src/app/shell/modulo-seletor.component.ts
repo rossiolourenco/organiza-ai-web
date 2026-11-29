@@ -20,7 +20,6 @@ export class ModuloSeletorComponent implements OnInit, OnDestroy {
   moduloAtivo: ModuloId = "tarefas";
 
   private navegacao?: Subscription;
-  private retomouPreferencia = false;
 
   constructor(
     public modulos: ModulosService,
@@ -31,12 +30,10 @@ export class ModuloSeletorComponent implements OnInit, OnDestroy {
     this.atualizarModuloAtivo(this.router.url);
     this.navegacao = this.router.events
       .pipe(filter((evento): evento is NavigationEnd => evento instanceof NavigationEnd))
-      .subscribe((evento) => {
-        this.atualizarModuloAtivo(evento.urlAfterRedirects);
-        this.retomarUltimoModulo(evento.urlAfterRedirects);
-      });
+      .subscribe((evento) => this.atualizarModuloAtivo(evento.urlAfterRedirects));
 
-    // Dispara a leitura única (compartilhada com o guard) e retoma a preferência quando a URL já está na home.
+    // Dispara a leitura única (compartilhada com o guard) e retoma a preferência uma vez, logo após a carga.
+    // Só age quando a rota de entrada é `/home`; links diretos e cliques posteriores em Início não são desviados.
     this.modulos.carregar().subscribe(() => this.retomarUltimoModulo(this.router.url));
   }
 
@@ -56,8 +53,7 @@ export class ModuloSeletorComponent implements OnInit, OnDestroy {
   }
 
   private retomarUltimoModulo(url: string): void {
-    if (this.retomouPreferencia || url !== "/home" || !this.modulos.financasHabilitado()) return;
-    this.retomouPreferencia = true;
+    if (url !== "/home" || !this.modulos.financasHabilitado()) return;
     if (this.modulos.ultimoModulo() === "financas") {
       void this.router.navigateByUrl("/financas", { replaceUrl: true });
     }
