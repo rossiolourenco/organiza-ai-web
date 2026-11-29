@@ -8,8 +8,8 @@ _Última atualização: 2026-11-29_
 ## Estado atual
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
   Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details), a
-  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura e a F0-T04-web o seletor de módulo e a casca
-  de Finanças no Angular.
+  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura, a F0-T04-web o seletor de módulo e a casca
+  de Finanças no Angular e a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta).
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -30,6 +30,12 @@ _Última atualização: 2026-11-29_
   Rodada de correções da revisão: host do seletor sem espaço/deslocamento com a flag desligada, estado limpo no
   `ngOnDestroy` do shell, preferência gravada no "Voltar para Tarefas", item Finanças na navegação inferior
   (≤980 px) e subscrições canceladas no `ngOnDestroy`.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T05** (API) — `V006__financas_base.sql` com `espacos`
+  (`dono_usuario_id` único, FK sem cascade) e `espaco_membros` (PK composta, `papel` com CHECK, FKs cascade),
+  **sem RLS** (F0-T06 é a dona); entidades/repositórios em `financas`; criação automática e idempotente do
+  espaço pessoal em `GET /api/financas/espaco` (restrição única + transação própria + releitura, testada com 6
+  threads) e exclusão de conta cobrindo o espaço via interface `ExclusaoContaModulo` no núcleo; **134 testes H2
+  verdes** no gate `--backend`. `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados).
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -38,7 +44,8 @@ _Última atualização: 2026-11-29_
 1. F0-T04 — parte **`-mobile`** (repositório `organiza-ai`): seletor e casca de Finanças no app, consumindo o mesmo
    `GET /api/modulos`, com a flag desligada escondendo o módulo. A tarefa só fecha quando essa parte estiver pronta.
    Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
-2. F0-T05 — espaço financeiro (`V006`) e criação automática; depende de decisão de RLS (F0-T06).
+2. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
+   (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado.
 3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
@@ -73,6 +80,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T04-web: `/financas` é rota lazy dentro do `AppShellComponent`; com a flag desligada o `financasGuard` redireciona para `/home` (não cria tela de módulo indisponível) | ADR-0011, spec F0-T04, DECISOES-F0 (D12/D13) |
 | 2026-11-29 | F0-T04-web: último módulo lembrado por aparelho em `localStorage` e retomado no máximo uma vez ao cair em `/home`; casca de Finanças honesta, sem mock | ADR-0011, spec F0-T04, DECISOES-F0 (D15/D16) |
 | 2026-11-29 | F0-T04-web (revisão): estado de módulos limpo no `ngOnDestroy` do shell, timeout de 5 s na leitura, sem margem/deslocamento com a flag desligada e item Finanças na bottom nav só com a flag ligada | spec F0-T04, DECISOES-F0 (D17–D20) |
+| 2026-11-29 | F0-T05: `espacos.dono_usuario_id` único identifica o espaço pessoal; criação idempotente por restrição única + transação `REQUIRES_NEW` + releitura, exposta em `GET /api/financas/espaco` (gatilho do "primeiro acesso ao módulo") | ADR-0005, spec F0-T05, DECISOES-F0 (D22–D24) |
+| 2026-11-29 | F0-T05: V006 sem RLS — `espacos`/`espaco_membros` (e as futuras tabelas financeiras) recebem política na F0-T06, dona de RLS, `ContextoEspacoRls` e usuário de banco | ADR-0006, spec F0-T05, DECISOES-F0 (D21) |
+| 2026-11-29 | F0-T05: exclusão de conta remove espaços em que o titular é o único `DONO` e o retira dos demais; núcleo chama a interface `ExclusaoContaModulo` implementada por `financas` (núcleo não importa o módulo); FK de `dono_usuario_id` sem cascade | ADR-0005, spec F0-T05, DECISOES-F0 (D25) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -107,8 +117,22 @@ _Última atualização: 2026-11-29_
   **Antes da primeira rota `/api/financas/**` real (F1-T01)**, o guard precisa cobrir 405/415 — opções:
   `@ConditionalOnProperty` nos controllers financeiros (rota não é mapeada com a flag desligada) ou filtro depois
   do `AutorizacaoFilter` normalizando 404 — decisão do orquestrador.
+  **F0-T05:** `GET /api/financas/espaco` é a primeira rota real; com a flag desligada o `GET` responde 404
+  idêntico ao de rota inexistente (testado), mas outro método (ex.: `POST`) ainda recebe 405 e revela o caminho.
+  A correção continua na F1-T01 (ver `DECISOES-F0`).
 - **F0-T03/F0-T07 — CORS:** `CorsConfig` permite `Content-Type`, `Authorization` e `X-Correlation-Id`, mas não
   `Idempotency-Key`; incluir antes da primeira escrita financeira (F1-T01 ou F0-T07, quando nasce a idempotência).
+- **F0-T05 — deploy:** a API com as entidades de `financas.model` exige a **V006 aplicada antes** de subir
+  (`ddl-auto=validate`); a ordem está no `database/migrations/README.md`. A `release/3.3.1` não contém a mudança.
+- **F0-T05 — `--postgres` não validado no ambiente:** o `ryuk` não sobe no Colima (`operation not supported`) e
+  os **11 testes de `PostgresIntegrationTests`** (3 novos: constraints/idempotência, exclusão de conta e espaço
+  compartilhado) foram ignorados; o gate `--postgres` reprova por isso. Rodar no CI/na máquina com Docker antes
+  do PR da fase — é a única evidência de `ddl-auto=validate` contra a V006.
+- **F0-T06 — entrada registrada:** `espacos` não tem `espaco_id` (é a raiz do isolamento); a política dela precisa
+  ser `id = current_setting('app.espaco_id', true)::bigint` e a de `espaco_membros`
+  `espaco_id = current_setting('app.espaco_id', true)::bigint`.
+- **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
+  pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -151,6 +175,22 @@ _Última atualização: 2026-11-29_
   depois de `limpar()`; stubs de teste passam a usar `signal` e cobrem a chegada tardia da flag; na sidebar
   colapsada os rótulos completos são ocultados e os botões mantêm `aria-label`/`title`. 73 testes no gate
   `--frontend`.
+- F0-T05 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T05-espaco-financeiro.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D21–D27). Arquivos: `database/migrations/V006__financas_base.sql`;
+  `financas/model/{Espaco,MembroEspaco,MembroEspacoId,PapelEspaco}`;
+  `financas/repository/{EspacoRepository,MembroEspacoRepository}`;
+  `financas/service/{EspacoPessoalService,CriacaoEspacoPessoal,ExclusaoContaFinancas}`;
+  `financas/controller/EspacoFinanceiroController` + `financas/dto/EspacoResponse`;
+  `config/ExclusaoContaModulo` (núcleo) e `ContaService` (hooks de exclusão); testes
+  `EspacoFinanceiroApiTests` (6), `EspacoFinanceiroFlagDesligadaTests` (2), `EspacoPessoalServiceTests` (4),
+  `ExclusaoContaEspacoTests` (2), `MigrationTests` (V006) e 3 novos em `PostgresIntegrationTests`.
+- F0-T05: o espaço pessoal é resolvido por `dono_usuario_id` (único); `GET /api/financas/espaco` cria no primeiro
+  acesso e devolve o mesmo espaço depois, com Bearer e o guard da flag (404 desligado, 401 sem sessão). A
+  concorrência é resolvida pela restrição única + `REQUIRES_NEW` + releitura, sem `ON CONFLICT` específico.
+- F0-T05: `DELETE /api/usuarios/conta` continua 204 e sem corpo; o núcleo chama `ExclusaoContaModulo`, que apaga o
+  espaço de dono único, transfere a posse quando há outro `DONO` e remove o vínculo do titular dos demais.
+- F0-T05: `--postgres` segue bloqueado pelo Ryuk/Colima (11 testes ignorados). Antes da F0-T06, rodar o gate
+  `--postgres` no CI para validar `ddl-auto=validate` contra a V006.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

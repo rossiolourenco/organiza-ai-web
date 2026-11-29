@@ -18,6 +18,7 @@ class MigrationTests {
             statement.execute(Files.readString(Path.of("../database/migrations/V003__premium_produtividade.sql")));
             statement.execute(Files.readString(Path.of("../database/migrations/V004__admin_rbac_seguranca_firewall.sql")));
             statement.execute(Files.readString(Path.of("../database/migrations/V005__planejamento_foco.sql")));
+            statement.execute(Files.readString(Path.of("../database/migrations/V006__financas_base.sql")));
             statement.execute("INSERT INTO habitos(nome,usuario_id,frequencia,meta_semanal) VALUES ('DEMO Hábito',1,'DIARIA',7)");
             statement.execute("INSERT INTO habito_registros(habito_id,data) VALUES (1,'2026-11-17')");
             try (ResultSet rows = statement.executeQuery(
@@ -57,6 +58,31 @@ class MigrationTests {
                 assertNull(rows.getObject(2));
                 assertNull(rows.getObject(3));
                 assertFalse(rows.getBoolean(4));
+            }
+
+            // F0-T05 / V006 — espaço financeiro em H2 modo PostgreSQL.
+            statement.execute("INSERT INTO espacos(nome,dono_usuario_id) VALUES ('Espaço pessoal',1)");
+            statement.execute("INSERT INTO espaco_membros(espaco_id,usuario_id,papel) VALUES (1,1,'DONO')");
+            try (ResultSet rows = statement.executeQuery(
+                    "SELECT nome, moeda_padrao, fuso, dia_inicio_mes FROM espacos WHERE id=1")) {
+                assertTrue(rows.next());
+                assertEquals("Espaço pessoal", rows.getString(1));
+                assertEquals("BRL", rows.getString(2).trim());
+                assertEquals("America/Sao_Paulo", rows.getString(3));
+                assertEquals(1, rows.getInt(4));
+            }
+            // Um espaço por dono (chave da criação idempotente).
+            assertThrows(SQLException.class, () -> statement.execute(
+                "INSERT INTO espacos(nome,dono_usuario_id) VALUES ('Duplicado',1)"));
+            statement.execute("INSERT INTO usuarios(nome,email,senha) VALUES ('DEMO Dois','demo2@test.invalid','hash')");
+            // Papel fora do domínio é recusado pelo CHECK.
+            assertThrows(SQLException.class, () -> statement.execute(
+                "INSERT INTO espaco_membros(espaco_id,usuario_id,papel) VALUES (1,2,'INVALIDO')"));
+            // Excluir o espaço remove os vínculos (ON DELETE CASCADE).
+            statement.execute("DELETE FROM espacos WHERE id=1");
+            try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM espaco_membros")) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
             }
         }
     }

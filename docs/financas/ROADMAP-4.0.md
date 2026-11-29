@@ -13,7 +13,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | 🟨 |
-| F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
+| F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
@@ -37,6 +37,12 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > sair da sessão com token de geração, sem deslocamento de layout com a flag desligada, preferência no "Voltar",
 > item Finanças na navegação inferior com a flag ligada e stubs reativos/colapso acessível nos testes. A `-mobile`
 > (repositório `organiza-ai`) está **pendente**: a tarefa fica 🟨 até lá.
+>
+> **F0-T05:** concluída em 2026-11-29 (modo autônomo) — `V006__financas_base.sql` (`espacos` com
+> `dono_usuario_id` único e `espaco_membros` com PK composta, **sem RLS** — a F0-T06 é a dona), criação
+> automática do espaço pessoal em `GET /api/financas/espaco` (idempotente, restrição única + releitura, testada
+> com 6 threads) e exclusão de conta cobrindo o espaço via `ExclusaoContaModulo` no núcleo. **134 testes H2
+> verdes**; `--postgres` **não rodou** no ambiente (Ryuk/Colima), com 11 testes PostgreSQL ignorados.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

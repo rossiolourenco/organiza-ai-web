@@ -105,6 +105,13 @@
   precisa cobrir 405/415 — opções: `@ConditionalOnProperty` nos controllers financeiros (a rota nem é mapeada com
   a flag desligada) ou filtro depois do `AutorizacaoFilter` normalizando 404. Decisão do orquestrador: fica para
   a F1-T01.
+  **Atualização F0-T05:** `GET /api/financas/espaco` é a primeira rota real do prefixo. Com a flag desligada o
+  `GET` responde 404 idêntico ao de rota inexistente (testado em `EspacoFinanceiroFlagDesligadaTests`), mas um
+  método diferente (ex.: `POST /api/financas/espaco`) ainda cai no 405 do `ErrosApi` e revela o caminho, porque o
+  interceptor só roda quando há handler. O gatilho da correção continua sendo a F1-T01 (primeira rota de
+  **negócio** e onde o padrão para os controllers futuros será definido); até lá o risco é o mesmo já registrado,
+  agora observável. Não foi alterado nesta tarefa para não mudar unilateralmente o desenho do guard decidido na
+  F0-T03.
 - **CORS sem `Idempotency-Key`:** `CorsConfig` permite `Content-Type`, `Authorization` e `X-Correlation-Id`.
   O header de idempotência das criações financeiras (ADR-0008, RN-100) precisa entrar no preflight antes de a
   primeira escrita financeira existir — F1-T01 (primeira rota) ou F0-T07 (base de idempotência).
@@ -216,3 +223,94 @@
   host vazio tem `display:none`, margem `0px` e altura `0` está no teste do componente.
 - **Motivo:** elimina o deslocamento de 14 px em Tarefas, mantém a preferência coerente ao voltar e não promete
   algo por conta quando a flag é global.
+
+## F0-T05-api (2026-11-29) — espaço financeiro: V006, criação automática e exclusão de conta
+
+### D21 — Escopo: só a parte `-api`, sem RLS
+- **Contexto:** o roadmap marca `F0-T05` com API ● e Web/Mobile `—`; a tarefa seguinte (F0-T06) é a dona da RLS e
+  do `ContextoEspacoRls`.
+- **Opções:** (a) entregar API, migration e também as políticas RLS das duas tabelas; (b) entregar API e
+  migration sem RLS, deixando a F0-T06 cobrir `espacos`/`espaco_membros` junto das demais tabelas.
+- **Escolha:** (b). A migration `V006__financas_base.sql` cria as tabelas, índices e constraints, **sem**
+  `ENABLE ROW LEVEL SECURITY`/`CREATE POLICY`. As tabelas financeiras de negócio (Fase 1) e as políticas entram
+  nos donos da respectiva tarefa.
+- **Motivo:** a RLS precisa do usuário de banco sem `BYPASSRLS`, do `ContextoEspacoRls` transacional e de testes
+  de isolamento que a F0-T06 entrega; espalhar metade da política agora deixaria o módulo com RLS inócuo (a
+  aplicação ainda é dona das tabelas) e sem teste. Exceção consciente ao "política na mesma migration" da
+  ARQUITETURA §3: a decisão do orquestrador separa a tarefa e a F0-T06 tem a migration própria para políticas.
+  **Entrada para a F0-T06:** `espacos` não tem `espaco_id` (é a raiz do isolamento); a política dela precisa ser
+  `id = current_setting('app.espaco_id', true)::bigint` e a de `espaco_membros`
+  `espaco_id = current_setting('app.espaco_id', true)::bigint`.
+
+### D22 — Identificação do espaço pessoal: `dono_usuario_id` único
+- **Contexto:** ADR-0005 diz que cada usuário recebe **um** espaço pessoal, criado de forma idempotente. O modelo
+  (`MODELO-DE-DADOS.md`) lista `dono_usuario_id` sem marca de "pessoal"; a Fase 4 terá espaços compartilhados
+  com outros membros.
+- **Opções:**
+  (a) `UNIQUE (dono_usuario_id)` — "meu espaço é o que eu possuo";
+  (b) coluna `pessoal BOOLEAN` + índice único parcial `WHERE pessoal` (só PostgreSQL; o H2 do gate `--backend`
+  não suporta índice parcial);
+  (c) coluna `tipo` + `UNIQUE (dono_usuario_id, tipo)` (fora do modelo documentado e limita a Fase 4).
+- **Escolha:** (a). A chave natural do espaço pessoal é o dono; a unicidade é o que torna a criação idempotente
+  no banco (D25) e funciona em H2 e PostgreSQL.
+- **Motivo:** é a menor estrutura que atende ao ADR-0005 e ao modelo atual, sem coluna que só a Fase 4 usaria e
+  sem DDL que o H2 não entende. Quando existir espaço compartilhado, a migration da Fase 4 troca a unicidade por
+  índice parcial (`WHERE pessoal`) — mudança prevista no ADR, sem perda de dados. Registro no
+  `MODELO-DE-DADOS.md`.
+
+### D23 — Gatilho da "criação automática": `GET /api/financas/espaco`
+- **Contexto:** ADR-0005 manda criar no "primeiro acesso ao módulo"; não existe rota financeira e a "primeira
+  rota real" está prevista para a F1-T01.
+- **Opções:** (a) criar no cadastro/login (todo usuário, mesmo quem nunca usará Finanças); (b) criar em job;
+  (c) `GET /api/financas/espaco` autenticado, sob o guard da flag, que devolve o espaço do usuário e cria no
+  primeiro acesso; (d) não criar rota e deixar o serviço só para a F1-T01.
+- **Escolha:** (c).
+- **Motivo:** é o gatilho exato do ADR ("primeiro acesso ao módulo"), não pesa o login de quem não usa Finanças,
+  não depende de job nem de ordem de deploy, nasce protegido pelo interceptor de flag da F0-T03 (404 desligado,
+  401 sem sessão) e já dá à F1-T01 o resolutor do espaço ativo. (a) cria dado para quem nunca ligará o módulo
+  (e um deploy da API exigiria a V006 antes, mesmo sem Finanças ligada); (d) deixaria a criação automática sem
+  gatilho observável e sem teste HTTP. Contrato aditivo e sem consumo pelos clientes até a F1-T01.
+
+### D24 — Idempotência e concorrência: restrição única + transação própria + releitura
+- **Contexto:** duas requisições simultâneas do primeiro acesso não podem criar dois espaços.
+- **Opções:** (a) `INSERT ... ON CONFLICT DO NOTHING` nativo (PostgreSQL; incerto no H2); (b) lock pessimista na
+  linha de `usuarios` (serializa por usuário, mas exige mapear/locar a tabela do núcleo no módulo); (c) leitura,
+  inserção em `REQUIRES_NEW` e, em `DataIntegrityViolationException`, releitura do espaço vencedor.
+- **Escolha:** (c). `CriacaoEspacoPessoal.criar` é `@Transactional(propagation = REQUIRES_NEW)` e grava
+  `espaco` + vínculo `DONO` atomicamente (`saveAndFlush` para o conflito aparecer no insert); a perdedora relê e
+  devolve o mesmo espaço. `EspacoPessoalService` não é transacional, para a releitura não herdar a transação
+  abortada.
+- **Motivo:** a autoridade é do banco (constraint), o comportamento é idêntico em H2 e PostgreSQL 17, não há lock
+  global e a corrida esperada não vira 500. Coberto por teste com 6 threads.
+
+### D25 — Exclusão de conta: interface no núcleo e regra "único dono"
+- **Contexto:** `ContaService` (núcleo) precisa remover dados financeiros, mas o núcleo não pode importar
+  `financas` (teste de arquitetura da F0-T03).
+- **Opções:** (a) chamar `financas` direto no `ContaService` (quebra a regra de dependência); (b) FK
+  `ON DELETE CASCADE` em `espacos.dono_usuario_id`; (c) interface `ExclusaoContaModulo` no núcleo
+  (`config`), implementada por `financas/service/ExclusaoContaFinancas` e injetada como lista no `ContaService`.
+- **Escolha:** (c), executada na mesma transação antes de `usuarios.delete`. Regra: espaço cujo dono é o titular
+  **e** sem outro vínculo `DONO` → excluído; espaço com outro `DONO` → posse transferida para o `DONO` mais
+  antigo; vínculo do titular removido dos demais. `dono_usuario_id` **sem** `ON DELETE CASCADE`.
+- **Motivo:** mantém o sentido único de dependência (padrão idêntico ao `ModuloHabilitado` da F0-T03), o contrato
+  do endpoint (204/corpos/erros) fica intacto e o comportamento é testável por HTTP. (b) apagaria, na Fase 4, o
+  espaço compartilhado de terceiros quando o dono saísse — perda de dado; sem cascade e com o hook explícito, um
+  caminho novo que esqueça o tratamento falha alto (FK) em vez de apagar dado alheio.
+
+### D26 — Dados padrão do espaço pessoal
+- **Contexto:** o modelo define `nome`, `moeda_padrao`, `fuso` e `dia_inicio_mes`.
+- **Opções:** (a) nomear com o nome do titular ("Finanças de Ana"); (b) nome fixo neutro; (c) nome nulo.
+- **Escolha:** (b) `"Espaço pessoal"`, `moeda_padrao='BRL'`, `fuso='America/Sao_Paulo'`, `dia_inicio_mes=1`
+  (limite 1–28 do modelo), sem UI de configuração nesta tarefa.
+- **Motivo:** minimização de dados (LGPD) — não duplicar nome/e-mail em outra tabela; os valores são os padrões
+  do `MODELO-DE-DADOS.md`/ADR-0009 e mudam na Fase 1/4, quando houver tela de configuração.
+
+### D27 — Tipos no Java para o `ddl-auto=validate`
+- **Contexto:** o gate `--postgres` sobe o Hibernate com `validate`; um `CHAR(3)` comparado a um `String`
+  `VARCHAR` (ou `SMALLINT` × `Integer`) reprova a validação mesmo com o DDL correto.
+- **Opções:** (a) trocar os tipos da migration (`VARCHAR(3)`/`INTEGER`); (b) `columnDefinition` no mapeamento
+  (mesmo padrão de `TEXT` já usado em `Planejamento`/`Tarefa`); (c) `@JdbcTypeCode` do Hibernate.
+- **Escolha:** (b) para `moeda_padrao` (`CHAR(3)`) e `dia_inicio_mes` (`SMALLINT`); `@IdClass` para a PK
+  composta de `espaco_membros`; `Long` para as FKs (padrão de `Planejamento`, sem `@ManyToOne`).
+- **Motivo:** preserva o modelo documentado (`CHAR(3)`/`SMALLINT`) sem segunda anotação não usada no projeto e
+  mantém o DDL do H2 (`create`) próximo do PostgreSQL. Sem dependência nova.

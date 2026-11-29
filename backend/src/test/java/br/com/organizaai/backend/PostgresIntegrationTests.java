@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção).
  *
- * <p>O container é inicializado com `database/schema.sql` e as migrations V002–V004, exatamente
+ * <p>O container é inicializado com `database/schema.sql` e as migrations V002–V006, exatamente
  * como o runbook de produção. O Hibernate sobe com `ddl-auto=validate`, portanto qualquer
  * divergência entre entidade e schema real quebra o teste. H2 continua sendo usado nos testes
  * rápidos; este teste é a validação de paridade exigida para o release.</p>
@@ -56,7 +56,9 @@ class PostgresIntegrationTests {
         .withCopyFileToContainer(script("migrations/V004__admin_rbac_seguranca_firewall.sql"),
             "/docker-entrypoint-initdb.d/04-v004.sql")
         .withCopyFileToContainer(script("migrations/V005__planejamento_foco.sql"),
-            "/docker-entrypoint-initdb.d/05-v005.sql");
+            "/docker-entrypoint-initdb.d/05-v005.sql")
+        .withCopyFileToContainer(script("migrations/V006__financas_base.sql"),
+            "/docker-entrypoint-initdb.d/06-v006.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -66,6 +68,9 @@ class PostgresIntegrationTests {
 
     @org.springframework.beans.factory.annotation.Autowired
     JdbcTemplate jdbc;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    br.com.organizaai.backend.financas.service.EspacoPessoalService espacoPessoal;
 
     record Resultado(int status, JsonNode body, HttpResponse<String> response) {
         boolean temCampo(String campo) {
@@ -216,7 +221,7 @@ class PostgresIntegrationTests {
         for (String tabela : List.of("usuarios", "categorias", "tarefas", "sessoes", "tarefa_conclusoes",
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
-            "planejamentos", "sessoes_foco")) {
+            "planejamentos", "sessoes_foco", "espacos", "espaco_membros")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
@@ -343,6 +348,78 @@ class PostgresIntegrationTests {
                 "select count(*) from " + tabela + " where usuario_id = ?", Integer.class, a.id),
                 "dados remanescentes em " + tabela);
         }
+    }
+
+    @Test
+    void espacoPessoalNasceIdempotenteComAsConstraintsDaV006() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, a.id));
+
+        var primeiro = espacoPessoal.garantirPessoal(a.id);
+        var segundo = espacoPessoal.garantirPessoal(a.id);
+
+        assertEquals(primeiro.getId(), segundo.getId(), "criação idempotente no PostgreSQL real");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, a.id));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from espaco_membros where espaco_id = ? and usuario_id = ?",
+            Integer.class, primeiro.getId(), a.id));
+        assertEquals("DONO", jdbc.queryForObject(
+            "select papel from espaco_membros where espaco_id = ? and usuario_id = ?",
+            String.class, primeiro.getId(), a.id));
+        assertEquals("BRL", jdbc.queryForObject(
+            "select moeda_padrao from espacos where id = ?", String.class, primeiro.getId()).trim());
+        assertEquals(1, jdbc.queryForObject(
+            "select dia_inicio_mes from espacos where id = ?", Integer.class, primeiro.getId()));
+
+        // uk_espacos_dono_usuario: um segundo espaço do mesmo dono é recusado pelo banco.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+            "insert into espacos(nome,dono_usuario_id) values ('Duplicado', ?)", a.id));
+        // CHECK de papel do MODELO-DE-DADOS.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+            "insert into espaco_membros(espaco_id,usuario_id,papel) values (?,?,'ADMIN')",
+            primeiro.getId(), a.id));
+
+        // ON DELETE CASCADE: apagar o espaço remove os vínculos.
+        jdbc.update("delete from espacos where id = ?", primeiro.getId());
+        assertEquals(0, jdbc.queryForObject("select count(*) from espaco_membros where espaco_id = ?",
+            Integer.class, primeiro.getId()));
+    }
+
+    @Test
+    void exclusaoDeContaRemoveEspacoPessoalNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        long espacoId = espacoPessoal.garantirPessoal(a.id).getId();
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+
+        assertEquals(0, jdbc.queryForObject("select count(*) from espacos where id = ?",
+            Integer.class, espacoId), "espaço pessoal removido com os dados financeiros");
+        assertEquals(0, jdbc.queryForObject("select count(*) from espaco_membros where usuario_id = ?",
+            Integer.class, a.id), "vínculos removidos");
+        assertEquals(0, jdbc.queryForObject("select count(*) from usuarios where id = ?",
+            Integer.class, a.id));
+    }
+
+    @Test
+    void exclusaoDeContaPreservaEspacoComOutroDonoNoPostgreSQL() throws Exception {
+        var titular = conta("Senha-teste-2026");
+        var outroDono = conta("Senha-teste-2026");
+        long espacoId = espacoPessoal.garantirPessoal(titular.id).getId();
+        jdbc.update("insert into espaco_membros(espaco_id, usuario_id, papel, criado_em) values (?,?,?, now())",
+            espacoId, outroDono.id, "DONO");
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), titular.token).status);
+
+        assertEquals(1, jdbc.queryForObject("select count(*) from espacos where id = ?",
+            Integer.class, espacoId), "espaço de outro dono não pode ser apagado");
+        assertEquals(outroDono.id, jdbc.queryForObject(
+            "select dono_usuario_id from espacos where id = ?", Long.class, espacoId));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espaco_membros where usuario_id = ?", Integer.class, titular.id));
     }
 
     @Test

@@ -31,6 +31,9 @@ usuarios ─┬─< espaco_membros >── espacos
 
 ### espacos
 `id, nome, dono_usuario_id → usuarios, moeda_padrao CHAR(3) DEFAULT 'BRL', fuso VARCHAR(40) DEFAULT 'America/Sao_Paulo', dia_inicio_mes SMALLINT (1–28) DEFAULT 1, criado_em`
+Único: `dono_usuario_id` (`uk_espacos_dono_usuario`) — enquanto só existe o espaço pessoal, um espaço por usuário;
+a Fase 4 troca por índice parcial (`pessoal`). A FK **não** tem `ON DELETE CASCADE`: a exclusão de conta apaga o
+espaço explicitamente (ADR-0005).
 
 ### espaco_membros
 `espaco_id → espacos ON DELETE CASCADE, usuario_id → usuarios ON DELETE CASCADE, papel VARCHAR(10) CHECK IN ('DONO','EDITOR','LEITOR'), criado_em` — PK `(espaco_id, usuario_id)`.

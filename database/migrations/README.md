@@ -8,10 +8,12 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 2. Executar **uma vez** `V002__mobile_produtividade.sql` (se ainda não aplicada).
 3. Executar **uma vez** `V003__premium_produtividade.sql`.
 4. Executar **uma vez** `V004__admin_rbac_seguranca_firewall.sql`.
-5. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
+5. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
+   `ddl-auto=validate`; sem a V006 o backend não inicia). A V005 é do 3.3.1 e já deve estar aplicada.
+6. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
    as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-6. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-7. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência e console `/admin`.
+7. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+8. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência e console `/admin`.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -113,3 +115,19 @@ coordenados; não há script destrutivo de rollback de V004.
 - `sessoes_foco`: sessões de foco concluídas, com vínculo opcional a `tarefas` (`ON DELETE SET NULL`).
 - Aditiva e idempotente (`IF NOT EXISTS`). Não aplicada em produção nesta rodada.
 - Consumida por `GET/PUT /api/produtividade/planejamento` e `GET/POST /api/produtividade/foco`.
+
+## V006 — espaço financeiro (4.0)
+
+- `espacos`: dono dos dados do módulo Finanças (ADR-0005). `dono_usuario_id` tem FK para `usuarios` **sem**
+  cascade e `UNIQUE (dono_usuario_id)` — enquanto só existe o espaço pessoal, um espaço por usuário; é essa
+  restrição que torna a criação automática idempotente sob concorrência.
+- `espaco_membros`: vínculo usuário×espaço com PK composta `(espaco_id, usuario_id)`, `papel` restrito a
+  `DONO/EDITOR/LEITOR` e FKs `ON DELETE CASCADE`.
+- **Sem política RLS nesta migration.** A RLS, o `ContextoEspacoRls` e o usuário de banco sem `BYPASSRLS` são da
+  F0-T06 (ADR-0006); as tabelas financeiras de negócio nascem na Fase 1, cada uma com sua política.
+- Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. Validada em H2 modo PostgreSQL
+  (`MigrationTests`) e no PostgreSQL 17 via Testcontainers (`PostgresIntegrationTests`).
+- Consequência de deploy: a API da 4.0 com as entidades de `financas.model` exige a V006 aplicada antes de
+  iniciar (`ddl-auto=validate`). A branch `release/3.3.1` não contém essa mudança.
+- Consumida por `GET /api/financas/espaco` (cria no primeiro acesso) e por `DELETE /api/usuarios/conta`
+  (remove os espaços em que o titular é o único dono e o retira dos demais).
