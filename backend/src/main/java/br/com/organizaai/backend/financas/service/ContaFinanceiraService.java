@@ -160,8 +160,14 @@ public class ContaFinanceiraService {
         definirContexto(usuarioId, espacoId);
         ContaFinanceira conta = carregar(id, espacoId);
         Map<String, Object> antes = retrato(conta);
-        contas.delete(conta);
-        contas.flush();
+        try {
+            contas.delete(conta);
+            contas.flush();
+        } catch (OptimisticLockingFailureException perdida) {
+            // Outra transação excluiu/alterou a conta entre o carregamento e o flush: o @Version evita o
+            // DELETE cego (0 linhas) e a resposta é 409, nunca 500.
+            throw new ConflitoConcorrenciaException();
+        }
         auditoria.registrar(usuarioId, espacoId, EntidadeAuditada.CONTA_FINANCEIRA, id,
             OperacaoAuditoria.EXCLUIR, antes, null);
     }
