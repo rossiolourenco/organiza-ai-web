@@ -345,6 +345,20 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(texto()).not.toContain("reservado por uma categoria arquivada");
   });
 
+  it("não acrescenta o aviso de arquivada a um 409 sem message do servidor (D64)", async () => {
+    await montar();
+    clicar(12, "Adicionar subcategoria");
+    preencher({ nome: "Mercado", usarCor: false });
+    criar.and.returnValue(throwError(() => problema(409, { code: "CATEGORIA_DUPLICADA" })));
+
+    enviar();
+
+    // Sem `message`, o texto é o fallback de 409 (concorrência) e não fala de duplicidade: o sufixo contradiria.
+    expect(texto()).toContain("Este registro foi alterado por outra pessoa. Recarregue e tente novamente.");
+    expect(texto()).not.toContain("reservado por uma categoria arquivada");
+    expect(componente.form.controls.nome.value).toBe("Mercado");
+  });
+
   it("em conflito de versão mostra a mensagem, sai da edição e recarrega (RN-103, D32)", async () => {
     await montar();
     clicar(13, "Editar");

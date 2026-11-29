@@ -91,6 +91,19 @@ function codigoDoProblema(erro: HttpErrorResponse): string {
 }
 
 /**
+ * O servidor mandou uma `message` textual no Problem Details?
+ *
+ * O complemento do 409 de duplicidade só faz sentido em cima da mensagem de duplicidade do servidor; sem ela o
+ * tradutor cai no texto genérico de 409 e duas frases se contradiriam.
+ */
+function temMensagemDoServidor(erro: HttpErrorResponse): boolean {
+  const corpo: unknown = erro?.error;
+  if (typeof corpo !== "object" || corpo === null) return false;
+  const message = (corpo as ProblemaApi).message;
+  return typeof message === "string" && /[\p{L}\p{N}]/u.test(message);
+}
+
+/**
  * Mesma comparação de nome que a API usa na unicidade: NFC + `strip`, **sensível a caixa**.
  *
  * Usada apenas para o aviso de "nome reservado por categoria arquivada" — nunca para decidir criação/edição,
@@ -592,6 +605,9 @@ export class CategoriasFinanceirasComponent implements OnInit {
   private mensagemDoErro(erro: HttpErrorResponse, nivel: NivelDaCategoria, nome: string): string {
     const base = traduzirErroApi(erro).mensagem;
     if (codigoDoProblema(erro) !== "CATEGORIA_DUPLICADA") return base;
+    // Só complementa a mensagem de duplicidade do próprio servidor: no fallback genérico de 409 as duas frases
+    // falariam de coisas diferentes (concorrência × nome reservado).
+    if (!temMensagemDoServidor(erro)) return base;
     if (!this.citaArquivadaComMesmoNome(nivel, nome)) return base;
     return `${base} O nome está reservado por uma categoria arquivada neste nível: desarquive-a ou use outro nome.`;
   }
