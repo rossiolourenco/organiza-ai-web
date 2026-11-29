@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.dto;
 
+import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -17,13 +18,15 @@ import java.time.LocalDate;
  * o erro sair como {@code DADOS_INVALIDOS} com o campo; o serviço converte para
  * {@link br.com.organizaai.backend.financas.model.TipoLancamento} (só RECEITA/DESPESA nesta tarefa).</p>
  *
- * <p>{@code valorCentavos} é {@link JsonNode} validado por {@link CentavosInteiros#positivo()} ({@code > 0}):
- * decimal, string, zero, negativo e inteiro fora do {@code long} são 400, sem a coerção silenciosa do Jackson.
+ * <p>{@code valorCentavos} é {@link JsonNode} validado por {@link CentavosInteiros#positivo()} ({@code > 0}) e pelo
+ * teto de {@link LimiteValorLancamento}: decimal, string, zero, negativo, inteiro fora do {@code long} e valor
+ * acima do teto são 400, sem a coerção silenciosa do Jackson.
  * {@code data}/{@code pagoEm} são {@code AAAA-MM-DD} civis no ano 0001–9999 ({@link DataCalendarioIso});
  * {@code pagoEm} ausente/nulo = pendente. {@code contaId}/{@code categoriaId} são obrigatórios e validados no
  * espaço pelo serviço. {@code descricao} segue a defesa de texto das contas (NFC, sem
  * controle/invisíveis/`<`/`>`, ao menos uma letra/número, até 200); {@code observacao} é opcional, até 2000,
- * aceita `<`/`>` e recusa controle (exceto \n, \t e \r) e invisíveis. {@code moeda} é opcional: ausente assume a
+ * sem controle (exceto \n, \t e \r), sem invisíveis e sem `<`/`>` (mesma defesa da descrição, pois é devolvida
+ * crua para web/app). {@code moeda} é opcional: ausente assume a
  * da conta; presente precisa ser igual (D76).</p>
  */
 public record LancamentoFinanceiroCriacaoRequest(
@@ -39,8 +42,8 @@ public record LancamentoFinanceiroCriacaoRequest(
     String descricao,
 
     @NotNull(message = "Valor obrigatório.")
-    @CentavosInteiros(positivo = true,
-        message = "Informe o valor em centavos inteiros e maior que zero.")
+    @CentavosInteiros(positivo = true, maximo = LimiteValorLancamento.TETO_CENTAVOS,
+        message = "Informe o valor em centavos inteiros, maior que zero e até R$ 100.000.000.000,00.")
     JsonNode valorCentavos,
 
     @NotNull(message = "Data obrigatória.")
@@ -59,8 +62,8 @@ public record LancamentoFinanceiroCriacaoRequest(
     Long categoriaId,
 
     @Size(max = 2000, message = "Observação deve ter até 2000 caracteres.")
-    @Pattern(regexp = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}]*$",
-        message = "Observação não pode conter caracteres de controle ou invisíveis.")
+    @Pattern(regexp = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]*$",
+        message = "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.")
     String observacao,
 
     @Pattern(regexp = "[A-Z]{3}",

@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.dto;
 
+import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -32,8 +33,8 @@ public record LancamentoFinanceiroAtualizacaoRequest(
     String descricao,
 
     @NotNull(message = "Valor obrigatório.")
-    @CentavosInteiros(positivo = true,
-        message = "Informe o valor em centavos inteiros e maior que zero.")
+    @CentavosInteiros(positivo = true, maximo = LimiteValorLancamento.TETO_CENTAVOS,
+        message = "Informe o valor em centavos inteiros, maior que zero e até R$ 100.000.000.000,00.")
     JsonNode valorCentavos,
 
     @NotNull(message = "Data obrigatória.")
@@ -52,8 +53,8 @@ public record LancamentoFinanceiroAtualizacaoRequest(
     Long categoriaId,
 
     @Size(max = 2000, message = "Observação deve ter até 2000 caracteres.")
-    @Pattern(regexp = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}]*$",
-        message = "Observação não pode conter caracteres de controle ou invisíveis.")
+    @Pattern(regexp = "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]*$",
+        message = "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.")
     String observacao,
 
     @Pattern(regexp = "[A-Z]{3}",

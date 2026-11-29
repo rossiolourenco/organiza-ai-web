@@ -8,12 +8,15 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import java.util.List;
 
 /**
- * Configuração MVC do módulo Finanças: guard da feature flag em todas as rotas, limite de corpo e rate limit das
- * escritas, e a correção de 405/415 com o módulo desligado.
+ * Configuração MVC do módulo Finanças: guard da feature flag em todas as rotas, rate limit das escritas e limite
+ * de corpo, e a correção de 405/415 com o módulo desligado.
  *
- * <p>Ordem dos interceptores = ordem de registro: flag (404) antes do limite de corpo (413) e do rate limit (429)
- * — com o módulo desligado a resposta é 404, nenhuma cota é consumida e um corpo gigante não vaza o caminho.
- * Novas rotas sob {@code /api/financas/**} já nascem protegidas, sem checagem no controller.</p>
+ * <p>Ordem dos interceptores = ordem de registro: flag (404) antes do rate limit (429) e do limite de corpo (413)
+ * — com o módulo desligado a resposta é 404 e nenhuma cota é consumida. O rate limit vem antes do limite de
+ * corpo de propósito: um 413 consume uma escrita da cota, senão um cliente floodaria o servidor com corpos
+ * gigantes sem nenhum limite. O {@code LimiteCorpoFinancasFiltro} (chunked) roda antes dos interceptores e também
+ * consome a cota ao recusar. Novas rotas sob {@code /api/financas/**} já nascem protegidas, sem checagem no
+ * controller.</p>
  */
 @Configuration(proxyBeanMethods = false)
 public class FinancasWebConfig implements WebMvcConfigurer {
@@ -38,9 +41,9 @@ public class FinancasWebConfig implements WebMvcConfigurer {
         // A raiz e os subcaminhos: uma rota futura em /api/financas não pode escapar do guard.
         registry.addInterceptor(moduloFinancas)
             .addPathPatterns("/api/financas", "/api/financas/**");
-        registry.addInterceptor(limiteCorpo)
-            .addPathPatterns("/api/financas", "/api/financas/**");
         registry.addInterceptor(limiteEscritas)
+            .addPathPatterns("/api/financas", "/api/financas/**");
+        registry.addInterceptor(limiteCorpo)
             .addPathPatterns("/api/financas", "/api/financas/**");
     }
 

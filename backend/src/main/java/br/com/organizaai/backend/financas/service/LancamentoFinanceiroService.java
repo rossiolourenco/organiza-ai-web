@@ -8,6 +8,7 @@ import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
 import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoException;
+import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.NaturezaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
@@ -76,11 +77,12 @@ public class LancamentoFinanceiroService {
     private static final Pattern TEXTO_UTIL = Pattern.compile("[\\p{L}\\p{N}]");
 
     /**
-     * Observação aceita texto livre (inclusive `<`/`>`), mas não caracteres de controle (exceto \n, \t e \r) nem
-     * invisíveis (formato/bidi, par substituto solto, uso privado): evita spoofing visual sem impedir anotações.
+     * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
+     * (formato/bidi, par substituto solto, uso privado) nem `<`/`>`: é devolvida crua para web/app e não pode
+     * virar HTML (mesma defesa da descrição).
      */
     private static final Pattern OBSERVACAO_INVALIDA =
-        Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}]");
+        Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]");
 
     private final LancamentoFinanceiroRepository lancamentos;
     private final ContaFinanceiraRepository contas;
@@ -317,17 +319,17 @@ public class LancamentoFinanceiroService {
         }
         if (OBSERVACAO_INVALIDA.matcher(limpo).find()) {
             throw valorInvalido("observacao",
-                "Observação não pode conter caracteres de controle ou invisíveis.");
+                "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.");
         }
         return limpo;
     }
 
-    /** Centavos estritamente inteiros e positivos (ADR-0003, RN-012), sem depender da coerção do Jackson. */
+    /** Centavos estritamente inteiros, positivos e dentro do teto de negócio (ADR-0003, RN-012). */
     private static long centavos(JsonNode valor) {
         if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()
-            || valor.longValue() <= 0) {
-            throw valorInvalido("valorCentavos",
-                "Informe o valor em centavos inteiros e maior que zero.");
+            || valor.longValue() <= 0 || valor.longValue() > LimiteValorLancamento.TETO_CENTAVOS) {
+            throw valorInvalido("valorCentavos", "Informe o valor em centavos inteiros, maior que zero e até"
+                + " R$ 100.000.000.000,00.");
         }
         return valor.longValue();
     }

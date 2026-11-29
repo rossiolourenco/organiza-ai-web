@@ -1,6 +1,10 @@
 package br.com.organizaai.backend;
 
+import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
+import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
+import br.com.organizaai.backend.financas.dto.LancamentoFinanceiroCriacaoRequest;
 import br.com.organizaai.backend.financas.service.JsonFinanceiro;
+import br.com.organizaai.backend.financas.service.LancamentoFinanceiroService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,10 +16,12 @@ import org.springframework.test.context.jdbc.Sql;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +30,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,6 +59,9 @@ class LancamentosFinanceirosApiTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    LancamentoFinanceiroService lancamentos;
 
     record Resultado(int status, JsonNode body, HttpResponse<String> response) {
     }
@@ -582,12 +592,14 @@ class LancamentosFinanceirosApiTests {
         observacaoLonga.put("observacao", "x".repeat(2001));
         Map<String, Object> observacaoControle = dadosLancamento(contaId, categoriaId);
         observacaoControle.put("observacao", "Obs\u0000");
+        Map<String, Object> observacaoHtml = dadosLancamento(contaId, categoriaId);
+        observacaoHtml.put("observacao", "Almoço <b>especial</b>");
         Map<String, Object> contaZero = dadosLancamento(contaId, categoriaId);
         contaZero.put("contaId", 0);
 
         for (Map<String, Object> invalido : List.of(semTipo, tipoInvalido, semDescricao, descricaoLonga,
             descricaoHtml, descricaoBidi, semValor, valorZero, valorNegativo, valorDecimal, valorString,
-            semData, semConta, semCategoria, observacaoLonga, observacaoControle, contaZero)) {
+            semData, semConta, semCategoria, observacaoLonga, observacaoControle, observacaoHtml, contaZero)) {
             var resultado = criarLancamento(conta, invalido);
             assertEquals(400, resultado.status, "payload inválido: " + invalido + " -> " + resultado.body);
             assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString(),
@@ -636,21 +648,54 @@ class LancamentosFinanceirosApiTests {
     }
 
     @Test
-    @DisplayName("CA-limite/RN-001 — Long.MAX_VALUE em valorCentavos é preservado; 0/negativo/decimal/string são 400")
+    @DisplayName("CA-limite/RN-001 — o teto de R$ 100 bi em centavos é aceito; acima dele e fora do long são 400")
     void valorCentavosNosLimites() throws Exception {
         Conta conta = conta();
         long contaId = criarConta(conta).body.get("id").asLong();
         long categoriaId = criarCategoria(conta, "Categoria F1T03", "DESPESA").body.get("id").asLong();
         Map<String, Object> maximo = dadosLancamento(contaId, categoriaId);
-        maximo.put("valorCentavos", Long.MAX_VALUE);
+        maximo.put("valorCentavos", LimiteValorLancamento.TETO_CENTAVOS);
+        Map<String, Object> acimaDoTeto = dadosLancamento(contaId, categoriaId);
+        acimaDoTeto.put("valorCentavos", LimiteValorLancamento.TETO_CENTAVOS + 1);
+        Map<String, Object> longMaximo = dadosLancamento(contaId, categoriaId);
+        longMaximo.put("valorCentavos", Long.MAX_VALUE);
 
         var criado = criarLancamento(conta, maximo);
+        var recusado = criarLancamento(conta, acimaDoTeto);
+        var recusadoLong = criarLancamento(conta, longMaximo);
 
         assertEquals(201, criado.status, criado.body == null ? "" : criado.body.toString());
-        assertEquals(Long.MAX_VALUE, criado.body.get("valorCentavos").asLong());
-        assertEquals(Long.MAX_VALUE, jdbc.queryForObject(
+        assertEquals(LimiteValorLancamento.TETO_CENTAVOS, criado.body.get("valorCentavos").asLong());
+        assertEquals(LimiteValorLancamento.TETO_CENTAVOS, jdbc.queryForObject(
             "select valor_centavos from lancamentos where id = ?", Long.class,
             criado.body.get("id").asLong()));
+        assertEquals(400, recusado.status, recusado.body == null ? "" : recusado.body.toString());
+        assertEquals("DADOS_INVALIDOS", recusado.body.get("code").asString());
+        assertTrue(temErro(recusado.body, "valorCentavos"), recusado.body.toString());
+        assertEquals(400, recusadoLong.status, "acima do teto não pode estourar somas futuras");
+        assertTrue(temErro(recusadoLong.body, "valorCentavos"), recusadoLong.body.toString());
+        assertEquals(1, lancamentosNoEspaco(espacoDe(conta.id)), "só o valor no teto foi gravado");
+    }
+
+    @Test
+    @DisplayName("RC-05 — defesa em profundidade do serviço: observação com '<'/'>' é VALOR_INVALIDO")
+    void servicoRecusaObservacaoComHtml() throws Exception {
+        Conta conta = conta();
+        long contaId = criarConta(conta).body.get("id").asLong();
+        long categoriaId = criarCategoria(conta, "Categoria F1T03", "DESPESA").body.get("id").asLong();
+        long espacoId = espacoDe(conta.id);
+        LancamentoFinanceiroCriacaoRequest request = new LancamentoFinanceiroCriacaoRequest(
+            "DESPESA", "Direto no serviço", json.valueToTree(4290),
+            LocalDate.parse("2026-11-29"), LocalDate.parse("2026-11-29"), contaId, categoriaId,
+            "a < b > c", null);
+
+        ValorInvalidoException falha = assertThrows(ValorInvalidoException.class,
+            () -> lancamentos.criar(conta.id, espacoId, request));
+
+        assertEquals("VALOR_INVALIDO", falha.codigo());
+        assertEquals(400, falha.status());
+        assertEquals("observacao", falha.campos().get(0).campo());
+        assertEquals(0, lancamentosNoEspaco(espacoId), "nada é gravado antes de recusar a observação");
     }
 
     @Test
@@ -734,6 +779,49 @@ class LancamentosFinanceirosApiTests {
         assertEquals(0, espacosDoUsuario(conta.id), "o 413 é decidido antes do controller/space");
         assertEquals(200, call("GET", "/financas/lancamentos", null, conta.token).status,
             "leitura normal não é afetada");
+    }
+
+    @Test
+    @DisplayName("RC-08/R6 — corpo em chunked (sem Content-Length) também respeita o limite de 64 KB")
+    void corpoChunkedAcimaDoLimiteEh413() throws Exception {
+        Conta conta = conta();
+        long contaId = criarConta(conta).body.get("id").asLong();
+        long categoriaId = criarCategoria(conta, "Categoria F1T03", "DESPESA").body.get("id").asLong();
+
+        // Requisição normal em chunked: o wrapper entrega o mesmo JSON e a criação funciona.
+        byte[] pequeno = json.writeValueAsBytes(dadosLancamento(contaId, categoriaId));
+        var normal = chunked("/financas/lancamentos", pequeno, conta.token);
+        assertEquals(201, normal.status, normal.body == null ? "" : normal.body.toString());
+        assertEquals("Almoço", normal.body.get("descricao").asString());
+        assertEquals("Restaurante", normal.body.get("observacao").asString());
+
+        // Corpo grande sem Content-Length: o filtro drena até 64 KB + 1 e responde o mesmo 413.
+        byte[] gigante = json.writeValueAsBytes(Map.of(
+            "tipo", "DESPESA", "descricao", "Chunked grande", "valorCentavos", 1,
+            "data", "2026-11-29", "contaId", contaId, "categoriaId", categoriaId,
+            "observacao", "x".repeat(70 * 1024)));
+        var recusado = chunked("/financas/lancamentos", gigante, conta.token);
+
+        assertEquals(413, recusado.status, recusado.body == null ? "" : recusado.body.toString());
+        assertEquals("CORPO_MUITO_GRANDE", recusado.body.get("code").asString());
+        assertEquals("Corpo muito grande", recusado.body.get("title").asString());
+        assertEquals("O corpo da requisição excede o limite de 64 KB.", recusado.body.get("message").asString());
+        assertEquals("/api/financas/lancamentos", recusado.body.get("instance").asString());
+        assertEquals(1, lancamentosNoEspaco(espacoDe(conta.id)), "o corpo recusado não chega ao controller");
+    }
+
+    /** POST em {@code Transfer-Encoding: chunked}: o publisher de InputStream não declara Content-Length. */
+    Resultado chunked(String path, byte[] corpo, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", UUID.randomUUID().toString());
+        var request = builder.POST(HttpRequest.BodyPublishers.ofInputStream(
+            () -> new ByteArrayInputStream(corpo))).build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response);
     }
 
     @Test

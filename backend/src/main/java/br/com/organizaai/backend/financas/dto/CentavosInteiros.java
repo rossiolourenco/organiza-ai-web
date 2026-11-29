@@ -19,7 +19,8 @@ import java.lang.annotation.Target;
  * intervalo de {@code long} com 400 {@code DADOS_INVALIDOS} (ADR-0003).</p>
  *
  * <p>{@link #positivo()} restringe o valor a {@code > 0} (lançamento: o sinal vem do tipo, RN-012); o padrão
- * {@code false} mantém o saldo inicial de conta, que aceita negativo e zero (RN-010).</p>
+ * {@code false} mantém o saldo inicial de conta, que aceita negativo e zero (RN-010). {@link #maximo()} define o
+ * teto de negócio do campo (o padrão é o próprio {@code long}: sem teto além do tipo).</p>
  */
 @Documented
 @Constraint(validatedBy = CentavosInteirosValidator.class)
@@ -31,6 +32,12 @@ public @interface CentavosInteiros {
 
     /** {@code true} exige valor positivo ({@code > 0}), como no lançamento de receita/despesa. */
     boolean positivo() default false;
+
+    /**
+     * Teto de negócio em centavos (inclusive). O padrão {@link Long#MAX_VALUE} não impõe teto além do próprio
+     * {@code long}; o lançamento define o teto da tarefa (protege somas e a precisão dos clientes).
+     */
+    long maximo() default Long.MAX_VALUE;
 
     Class<?>[] groups() default {};
 

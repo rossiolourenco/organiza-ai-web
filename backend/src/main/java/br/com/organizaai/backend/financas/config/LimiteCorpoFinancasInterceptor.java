@@ -12,20 +12,25 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 
 /**
- * Limite de corpo das requisições de {@code /api/financas/**} (F1-T03, R6/D1).
+ * Limite de corpo declarado das requisições de {@code /api/financas/**} (F1-T03, R6/D1).
  *
  * <p>Um JSON de lançamento normal tem poucos KB; 64 KB é folgado para descrição (200) e observação (2000). O
- * limite vale para o corpo <b>declarado</b> ({@code Content-Length}); um cliente que use
- * {@code Transfer-Encoding: chunked} fica limitado pelas constraints do parser (tamanho de string/número) e
- * pelos tamanhos de campo — residual baixo registrado no threat model. Roda depois do guard da flag (módulo
- * desligado continua 404) e antes do rate limit (um 413 não consome cota), como o rate limit, é um
- * {@code HandlerInterceptor} do módulo e não altera nenhuma rota existente.</p>
+ * limite vale para o corpo <b>declarado</b> ({@code Content-Length}); corpo sem tamanho declarado
+ * ({@code Transfer-Encoding: chunked}) é limitado de verdade pelo {@link LimiteCorpoFinancasFiltro}, que drena no
+ * máximo 64 KB + 1 e responde o mesmo 413. Roda depois do guard da flag (módulo desligado continua 404) e
+ * <b>depois do rate limit</b>: um 413 consume uma escrita da cota, então um cliente não pode floodar o servidor
+ * com corpos gigantes sem limite algum (o contador é o mesmo das demais escritas).</p>
  */
 @Component
 public class LimiteCorpoFinancasInterceptor implements HandlerInterceptor {
 
-    /** 64 KB em bytes; o corpo declarado acima disso é recusado antes do controller/rate limit. */
+    /** 64 KB em bytes; o corpo declarado acima disso é recusado antes do controller. */
     static final int LIMITE_BYTES = 64 * 1024;
+
+    /** Código do Problem Details do 413 (compartilhado com o filtro de chunked). */
+    static final String CODIGO = "CORPO_MUITO_GRANDE";
+
+    private static final String TITULO = "Corpo muito grande";
 
     private static final String MENSAGEM =
         "O corpo da requisição excede o limite de " + (LIMITE_BYTES / 1024) + " KB.";
@@ -42,11 +47,15 @@ public class LimiteCorpoFinancasInterceptor implements HandlerInterceptor {
         if (request.getContentLengthLong() <= LIMITE_BYTES) {
             return true;
         }
+        responder413(request, response);
+        return false;
+    }
+
+    /** Escreve o 413 canônico do módulo (mesmo corpo no limite declarado e no chunked). */
+    void responder413(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setStatus(413);
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        ProblemDetail problema = ProblemasApi.criar(413, "CORPO_MUITO_GRANDE", "Corpo muito grande",
-            MENSAGEM, request.getRequestURI());
+        ProblemDetail problema = ProblemasApi.criar(413, CODIGO, TITULO, MENSAGEM, request.getRequestURI());
         response.getOutputStream().write(json.writeValueAsBytes(problema));
-        return false;
     }
 }

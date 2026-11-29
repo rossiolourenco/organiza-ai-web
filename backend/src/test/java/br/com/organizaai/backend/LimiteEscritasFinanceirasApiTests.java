@@ -190,8 +190,8 @@ class LimiteEscritasFinanceirasApiTests {
     }
 
     @Test
-    @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e não consome cota do rate limit")
-    void corpoGrandeNaoConsomeCota() throws Exception {
+    @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e consome uma escrita (não é caminho livre)")
+    void corpoGrandeConsomeCota() throws Exception {
         Conta conta = conta();
         String gigante = json.writeValueAsString(Map.of(
             "tipo", "DESPESA", "descricao", "Grande", "valorCentavos", 1,
@@ -203,9 +203,12 @@ class LimiteEscritasFinanceirasApiTests {
         assertEquals(413, corpo.status);
         assertEquals("CORPO_MUITO_GRANDE", corpo.body.get("code").asString());
 
-        // O limite é 3: se o 413 tivesse consumido cota, a 3ª categoria viria 429.
+        // O limite é 3 e o 413 já gastou uma: a 2ª e a 3ª escritas passam, a 4ª é 429. Um corpo gigante não
+        // pode ser floodado de graça — o rate limit roda antes do limite de corpo.
         assertEquals(201, criarCategoria(conta, "Categoria 1").status);
         assertEquals(201, criarCategoria(conta, "Categoria 2").status);
-        assertEquals(201, criarCategoria(conta, "Categoria 3").status);
+        var bloqueada = criarCategoria(conta, "Categoria 3");
+        assertEquals(429, bloqueada.status);
+        assertEquals("MUITAS_REQUISICOES", bloqueada.body.get("code").asString());
     }
 }

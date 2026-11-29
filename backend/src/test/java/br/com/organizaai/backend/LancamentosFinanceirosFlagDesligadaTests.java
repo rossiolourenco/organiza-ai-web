@@ -139,10 +139,22 @@ class LancamentosFinanceirosFlagDesligadaTests {
             "contaId", 1, "categoriaId", 1, "observacao", "x".repeat(70 * 1024)));
         var corpoGrande = chamar("POST", "/financas/lancamentos", gigante, "application/json", conta.token,
             UUID.randomUUID().toString());
+        var corpoGrandeChunked = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/lancamentos"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + conta.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .POST(HttpRequest.BodyPublishers.ofInputStream(
+                () -> new java.io.ByteArrayInputStream(gigante.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        var chunked = new Resultado(corpoGrandeChunked.statusCode(),
+            corpoGrandeChunked.body() == null || corpoGrandeChunked.body().isBlank() ? null
+                : json.readTree(corpoGrandeChunked.body()), corpoGrandeChunked);
 
         assertNaoEncontrado(metodo, "/api/financas/lancamentos", "405 com a flag desligada");
         assertNaoEncontrado(midia, "/api/financas/lancamentos", "415 com a flag desligada");
         assertNaoEncontrado(corpoGrande, "/api/financas/lancamentos", "413 com a flag desligada");
+        assertNaoEncontrado(chunked, "/api/financas/lancamentos", "chunked com a flag desligada");
         assertNull(midia.body.get("allow"), "nenhum campo de método no corpo do 404");
         assertTrue(midia.body.has("detail"), "Problem Details mantém detail");
     }

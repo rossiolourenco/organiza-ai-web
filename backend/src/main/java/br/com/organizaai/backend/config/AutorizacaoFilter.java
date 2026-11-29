@@ -5,6 +5,8 @@ import br.com.organizaai.backend.repository.UsuarioRepository;
 import br.com.organizaai.backend.service.SessaoService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
@@ -15,7 +17,16 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.util.Optional;
 
+/**
+ * Autentica o Bearer token e coloca o usuário autenticado na requisição (RBAC do núcleo).
+ *
+ * <p>A ordem é explícita ({@code LOWEST_PRECEDENCE - 1000}) porque o limite de corpo do módulo Finanças
+ * ({@code LimiteCorpoFinancasFiltro}, {@code LOWEST_PRECEDENCE - 100}) precisa rodar <b>depois</b> desta
+ * autenticação: sem sessão a resposta continua 401 antes de ler qualquer byte do corpo, e a cota só é consumida
+ * com identidade. CORS e métricas rodam antes (ordens {@code HIGHEST_PRECEDENCE}/{@code HIGHEST_PRECEDENCE + 10}).</p>
+ */
 @Component
+@Order(Ordered.LOWEST_PRECEDENCE - 1000)
 public class AutorizacaoFilter extends OncePerRequestFilter {
 
     /**
