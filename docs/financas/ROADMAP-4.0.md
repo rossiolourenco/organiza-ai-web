@@ -184,7 +184,17 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > trilha continua append-only no resto. **351 testes H2 verdes**; `--postgres` executa **33 testes** e ficou
 > ignorado no ambiente (Ryuk/Colima) — **pendente no CI/Docker** (`bash scripts/verify-premium.sh --postgres`,
 > job `web-postgres`); CA14 da spec pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D84 em
-> `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa fica 🟨 até lá.
+> `docs/auto/DECISOES-F1.md`. Na entrega da API, `-web` e `-mobile` ficaram pendentes; a `-web` foi concluída em
+> 2026-11-29 (nota abaixo) e a `-mobile` segue pendente; a tarefa fica 🟨 até lá.
+
+> **F1-T03 (`-web`)** concluída em 2026-11-29 (modo autônomo) — tela `/financas/lancamentos` com lista na ordem do
+> servidor (valor em centavos com sinal de exibição do tipo, data pt-BR, conta, caminho da categoria, pago/pendente
+> e badges de arquivadas) e formulário de receita/despesa com `Idempotency-Key` por envio, `versao` no `PUT`,
+> **pago/pendente por `pagoEm`**, categoria filtrada pela natureza, aviso de RN-014 e conta/categoria arquivada
+> somente na edição do lançamento que já a usa. Item **Lançamentos** na sub-navegação e rota lazy protegida; as telas
+> de contas/categorias ganharam teste do 409 de registro em uso. **276 testes Karma verdes** no gate `--frontend` e
+> gate completo verde (backend 394 H2); sem dependência/backend/migration. Spec §13; decisões D108–D115. A parte
+> `-mobile` continua pendente e a tarefa segue 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

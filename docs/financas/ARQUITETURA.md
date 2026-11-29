@@ -100,10 +100,10 @@ idempotentes, ADR para trava distribuída (ex.: ShedLock) antes da F2-T05.
 ```
 financas/
 ├── financas.routes.ts      # rotas lazy sob /financas (dentro do AppShellComponent, com authGuard)
-├── pages/                  # contas (F1-T01); resumo, lancamentos, lancamento-form, cartoes, fatura, orcamentos, metas, relatorios, categorias (próximas tarefas)
+├── pages/                  # contas (F1-T01), lançamentos (F1-T03), categorias (F1-T02); resumo, lancamento-form, cartoes, fatura, orcamentos, metas, relatorios (próximas tarefas)
 ├── components/             # campo-dinheiro, campo-data, lista-lancamentos, seletor-conta, gráfico...
 ├── dominio/                # funções puras: dinheiro (centavos), data (sem fuso), idempotência e leitura de Problem Details
-├── services/               # conta-financeira.service.ts e demais financas-*.service.ts (HttpClient)
+├── services/               # conta-financeira.service.ts, categoria-financeira.service.ts, lancamento-financeiro.service.ts e demais financas-*.service.ts (HttpClient)
 └── models/                 # tipos TS espelhando os DTOs (valorCentavos + moeda)
 ```
 - Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
@@ -112,6 +112,10 @@ financas/
 - A tela de contas usa `app-campo-dinheiro` em **centavos** e um controle de sinal explícito ("Saldo inicial
   negativo") com prévia assinada, porque o campo da F0-T08 coleta apenas magnitude (RC-03); o `PUT` envia a `versao`
   lida e a criação usa `Idempotency-Key` por envio, reusada só na retentativa do mesmo payload.
+- `/financas/lancamentos` (F1-T03) carrega lançamentos + contas + categorias em uma carga (`incluirArquivadas=true`),
+  lista na ordem do servidor e cria/edita receita/despesa com `Idempotency-Key`/`versao`, **pago/pendente por
+  `pagoEm`**, categoria filtrada pela natureza, aviso de RN-014 e conta/categoria arquivada só no histórico que já a
+  usa. O valor é positivo e o sinal `+`/`-` da lista é só exibição do tipo; a tela não soma nem calcula saldo.
 - Cálculo de saldo (realizado/previsto) não acontece no web: a tela formata o inteiro de centavos recebido (F1-T05).
 
 - Formatação de dinheiro e datas centralizada em `dominio/` (F0-T08): `formatarCentavos`/`lerCentavos` montam o

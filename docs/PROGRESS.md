@@ -14,7 +14,8 @@ _Última atualização: 2026-11-29_
   `categorias_financeiras` (V010), o CRUD de dois níveis, o conjunto padrão de 36 categorias e a **tela
   `/financas/categorias`** no web; `F1-T02-mobile` fica pendente. A **F1-T03** entregou `lancamentos` (V011), o
   CRUD de receita/despesa com auditoria, a proteção de exclusão de conta/categoria em uso e o primeiro job agendado
-  (expurgo de IP/UA após 6 meses); as partes `-web`/`-mobile` ficam pendentes.
+  (expurgo de IP/UA após 6 meses); a **tela `/financas/lancamentos`** foi entregue na `F1-T03-web` e a parte
+  `-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -268,13 +269,28 @@ _Última atualização: 2026-11-29_
   Premium, 4 de exclusão de espaço e 9 de `RlsCobertura`) e **234 testes Karma**; `--postgres` executaria os
   **36 testes PG** (17 do fluxo + 19 da base RLS) e ficou ignorado no ambiente (Ryuk/Colima) — rodar no CI/Docker
   (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D107 em
-  `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+  `docs/auto/DECISOES-F1.md`. Na entrega, `-web` e `-mobile` ficaram pendentes; a `-web` foi concluída na sequência
+  (§13) e a `-mobile` segue pendente; a tarefa segue 🟨.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T03-web** — tela **`/financas/lancamentos`** consumindo o contrato
+  da spec §8: carga conjunta de lançamentos + contas + categorias (`incluirArquivadas=true`), lista na ordem do
+  servidor com valor em centavos assinado pelo tipo (`+` receita/`-` despesa), data `dd/mm/aaaa`, conta, caminho da
+  categoria, status pago/pendente e badges de arquivadas; formulário com tipo, descrição, valor
+  (`app-campo-dinheiro`), data (`app-campo-data`), conta, categoria filtrada por natureza e observação, com
+  **pago/pendente por `pagoEm`**, `Idempotency-Key` por envio (reuso na retentativa e renovação após sucesso/
+  alteração/401), `PUT` com a `versao`, 409/404 saindo da edição e recarregando, 401 resetando, aviso de **RN-014**,
+  conta/categoria arquivada não oferecida para novo (a já usada permanece editável), limite de centavos até R$ 100 bi,
+  erros por campo do Problem Details, foco/aria e W4 no padrão das telas anteriores. A nav do módulo ganhou
+  **Lançamentos** e a rota é lazy/protegida (`/financas` continua abrindo contas). As telas de contas/categorias
+  ganharam teste de regressão do 409 `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`. **276 testes Karma verdes**
+  no gate `--frontend` (234 + 42) e **gate completo verde** (backend 394 H2 + package + tsc/build + Karma);
+  `--postgres` não se aplica. Sem dependência, backend ou migration; Tarefas/Admin/shell intactos. Spec §13;
+  decisões D108–D115. A parte `-mobile` continua pendente; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
   última parte. A Fase 0 está concluída nas três partes.
 - **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
-- **F1-T03** — parte `-api` concluída em 2026-11-29; `F1-T03-web`/`-mobile` pendentes (roadmap 🟨).
+- **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -283,8 +299,9 @@ _Última atualização: 2026-11-29_
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
 3. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
    nome reservado por categoria arquivada.
-4. **F1-T03-web** (Angular) e **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato
-   da spec §8 (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso).
+4. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
+   (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso), usando a tela web da
+   §13 como referência de comportamento.
 5. **F1-T04** (API → Web → Mobile): transferências entre contas.
 
 ## Decisões recentes
@@ -381,6 +398,11 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-api (verificação final): **388 testes H2 verdes**, 0 falhas/erros/skips; **36 testes PG** (17 do fluxo + 19 da base) ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
 | 2026-11-29 | F1-T03-api (rodada final do security-auditor): **allowlist JSON** em escrita com corpo (form, multipart, `text/plain`, ausente/malformado → 415; JSON `charset`/`chunked` e `DELETE` sem corpo normais), fechando o IDOR de `usuarioId` por multipart e pelo `Content-Type` malformado que escapava do `parseMediaType`; carve-out da importação F3-T04 e dívida estrutural (`@RequestParam usuarioId` → usuário da sessão) registrados como R18 com dono F1-T10/tarefa própria | DECISOES-F1 (D107), spec F1-T03 (CA-form/§11), THREAT-MODEL (S2/I5/R7/R18/D1), USER-ACCOUNT-SECURITY |
 | 2026-11-29 | F1-T03-api (rodada final): gate completo verde — **394 testes H2**, **234 testes Karma**, build/tsc verdes; **36 testes PG** seguem ignorados no ambiente (CA14) | spec F1-T03 §12 |
+| 2026-11-29 | F1-T03-web: `/financas/lancamentos` com carga conjunta das três listas (`incluirArquivadas=true`), lista plana na ordem do servidor e sinal de exibição pelo tipo — sem filtros/totais/paginação (F1-T05/F1-T06) | spec F1-T03 §13, DECISOES-F1 (D108/D112) |
+| 2026-11-29 | F1-T03-web: pago/pendente por checkbox + `pagoEm` (nulo = pendente); payload sem `pago`/`moeda`; `Idempotency-Key` por envio e `versao` no `PUT` | RN-100/103, DECISOES-F1 (D109/D111) |
+| 2026-11-29 | F1-T03-web: conta/categoria arquivadas só na edição do lançamento que já as usa; categoria filtrada pela natureza e limpa ao trocar o tipo; aviso de RN-014 sem bloquear | RF-09/RN-014/RN-071, DECISOES-F1 (D110) |
+| 2026-11-29 | F1-T03-web: 409/404 na edição saem e recarregam; `POST` preserva formulário/chave; 401 reseta; 409 de conta/categoria em uso exibido pela `message` nas telas de contas/categorias (com teste), sem mapa novo | ADR-0007, DECISOES-F1 (D113) |
+| 2026-11-29 | F1-T03-web: **276 testes Karma verdes** no gate `--frontend` e gate completo verde (backend 394 H2); sem dependência/backend/migration; Tarefas/Admin intactos | spec F1-T03 §13, DECISOES-F1 (D115) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -421,7 +443,7 @@ _Última atualização: 2026-11-29_
 - **F1-T03 — pendências baixas:** teto de parcelas é F2-T04; reatribuição automática de lançamentos ao excluir
   categoria é F1-T06; a lista não pagina (**risco aceito**, dono F1-T06, ver abaixo); a retenção completa da
   trilha/espaço compartilhado e a PII das tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`,
-  R16) são F3-T07/F4-T01. As telas `-web`/`-mobile` continuam pendentes.
+  R16) são F3-T07/F4-T01. A tela `-web` foi entregue na `F1-T03-web`; a `-mobile` continua pendente.
 - **F1-T03 — lista sem paginação (risco aceito, D94):** a API devolve todos os lançamentos do espaço, sem
   `limit`, e as leituras ficam fora do rate limit; o único freio atual é o **`60 escritas/min`** (DD-02). Gatilho
   **F1-T06** (dona de filtros/paginação), que deve entrar com teste de volume. Um `limit` defensivo opcional
@@ -605,8 +627,15 @@ _Última atualização: 2026-11-29_
 - **F1-T03 — retenção da trilha/espaço compartilhado (F3-T07/F4-T01):** só a PII é anonimizada; a trilha
   (valor/descrição/operação) e a cascata do espaço compartilhado seguem nas tarefas donas. A PII guardada nas
   tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`) é **R16** (threat model), também F3-T07.
-- **F1-T03 — web/mobile pendentes:** consumir o contrato da spec §8 (lista/formulário, `Idempotency-Key`,
-  `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada/em uso, 413/429).
+- **F1-T03 — mobile pendente:** a tela web (`/financas/lancamentos`, spec §13) e o contrato da spec §8 são a
+  referência; o app vive no `organiza-ai` (lista/formulário, `Idempotency-Key`, `versao`, pago/pendente, RN-014,
+  409 de conta/categoria arquivada/em uso, 413/429).
+- **F1-T03-web — lista sem paginação/filtros (baixo, D112):** a tela renderiza todos os lançamentos que a API
+  devolve, na ordem do servidor, sem busca nem "carregar mais"; a F1-T06 é dona do contrato (risco aceito D94) e,
+  quando paginar, a tela precisa acompanhar. Não há soma/saldo na tela por decisão (F1-T05).
+- **F1-T03-web — validação manual (dono):** conferir no navegador a digitação do valor, o checkbox de pago e a
+  data do pagamento, o aviso de RN-014, os selects com conta/categoria arquivadas na edição e o anúncio de erro com
+  leitor de tela; os testes automatizados cobrem o comportamento, não o visual.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -803,6 +832,20 @@ _Última atualização: 2026-11-29_
   checkbox explícito com prévia assinada e o valor é convertido para centavos negativos só no envio.
 - F1-T01-web: `rm`/`git rm` são negados no shell do executor autônomo, então a casca `financas-placeholder` (F0-T04)
   ficou no repositório **sem rota**; remover os quatro arquivos no wrap-up da fase (pendência do dono).
+- F1-T03-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T03-lancamentos.md` §13, decisões em
+  `docs/auto/DECISOES-F1.md` (D108–D115). Arquivos novos: `financas/models/lancamento-financeiro.ts`,
+  `financas/services/lancamento-financeiro.service.ts`, `financas/pages/lancamentos/lancamentos.component.{ts,html,css,spec.ts}`;
+  alterados `financas.routes.ts` (+ spec), `financas-nav.component.html` (+ spec) e os specs de contas/categorias
+  (409 de registro em uso). **276 testes frontend verdes** no gate `--frontend` (234 + 42) e gate completo verde.
+- F1-T03-web: a tela carrega lançamentos + contas + categorias em `forkJoin` (`incluirArquivadas=true`), usa
+  `pagoEm` como status (checkbox + data), não envia `moeda`/`pago`/ids de espaço e recarrega as três listas depois de
+  cada escrita; o sinal `+`/`-` do valor é só exibição do tipo, sem soma. Conta/categoria arquivadas aparecem apenas
+  para o lançamento que já as usa, e o aviso de RN-014 é informativo (não bloqueia).
+- F1-T03-web: 409/404 na edição saem da edição e recarregam com a mensagem do servidor; no `POST` o formulário e a
+  chave são preservados; 401 reseta e descarta a chave; o 409 de conta/categoria em uso é exibido pela `message` nas
+  telas de contas/categorias (regressão coberta), sem mapa novo em `problema-api.ts`.
+- F1-T03-web: `/financas` continua abrindo contas (D27); a sub-navegação passa a Contas · Lançamentos · Categorias e
+  Tarefas/Admin/shell não foram tocados; nenhuma dependência nova e nenhum arquivo de backend/banco.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

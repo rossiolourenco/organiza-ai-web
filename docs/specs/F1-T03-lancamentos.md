@@ -8,15 +8,16 @@
 - **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29, com as rodadas de
   correções da revisão e a verificação final de segurança (IDOR de `usuarioId` no corpo fechado pela **allowlist
   JSON em escritas** — form, multipart e `Content-Type` malformado → 415 — e prova A1 sob RLS com o role restrito;
-  CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
+  CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14) · parte `-web` concluída em 2026-11-29 (§13);
+  `-mobile` pendente no repositório `organiza-ai`
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T03 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-030, RF-031, RF-033, RF-022 (categoria em uso), RF-001 (espaço), RNF-16 (isolamento) ·
   **Regras:** RN-001, RN-005, RN-010 (referência do saldo inicial), RN-012, RN-014 (aviso), RN-070, RN-071,
   RN-100/RN-101 (idempotência), RN-103 (concorrência), RN-110, RN-112 (auditoria) · **ADRs:** 0002, 0003, 0004,
   0005, 0006, 0007, 0008, 0009, **0012** (primeiro job e expurgo de PII)
-- **Sub-tarefas:** `F1-T03-api` (organiza-ai-web, **concluída**) · `F1-T03-web` (organiza-ai-web, pendente) ·
-  `F1-T03-mobile` (organiza-ai, pendente)
+- **Sub-tarefas:** `F1-T03-api` (organiza-ai-web, **concluída**) · `F1-T03-web` (organiza-ai-web, **concluída** em
+  2026-11-29, §13) · `F1-T03-mobile` (organiza-ai, pendente)
 - **Depende de:** F1-T01 ✅ (`contas_financeiras`, trilha, rate limit), F1-T02 ✅ (`categorias_financeiras`,
   natureza), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (`ErroDominio`, idempotência, `auditoria_financeira`),
   F0-T09 ✅ (threat model), DD-03 (retenção de IP/UA).
@@ -485,10 +486,13 @@ role restrito, dois espaços, linha recente intacta e falha simulada em um espa�
     (`PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia`); ajustes em
     `IdempotenciaBaseTests`, `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`,
     `PostgresRlsIsolationTests` (A1 sob RLS com o role restrito) e `PostgresIntegrationTests`.
-- **Web:** pendente (`F1-T03-web`) — lista e formulário de lançamento, `Idempotency-Key` por envio, `versao`,
-  erros por campo, pago/pendente, aviso de data anterior ao saldo inicial e bloqueio de conta/categoria
-  arquivada.
-- **Mobile:** pendente (`F1-T03-mobile`) no `organiza-ai`; o contrato da §8 é a fonte.
+- **Web:** concluída (`F1-T03-web`) — `financas/models/lancamento-financeiro.ts`,
+  `financas/services/lancamento-financeiro.service.ts` e `financas/pages/lancamentos/` (lista + formulário, carga
+  conjunta de lançamentos/contas/categorias com `incluirArquivadas=true`), item **Lançamentos** na
+  `financas-nav` e rota lazy `/financas/lancamentos`; `Idempotency-Key` por envio, `versao` no `PUT`,
+  pago/pendente por `pagoEm`, aviso de RN-014, conta/categoria arquivada tratada e erros por campo. Detalhes e
+  CAs na §13; nenhum arquivo de backend/banco/migration.
+- **Mobile:** pendente (`F1-T03-mobile`) no `organiza-ai`; o contrato da §8 e a tela web da §13 são a referência.
 - **Skills:** `ds-code-java`, `ds-database`, `organiza-financas-backend`, `ds-financial` +
   `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-testing`, `ds-api`.
 - **Threat model:** T1 (exceção de PII), T5/T11/REP1/I1/I6/I7/D1/R2 e as listas 9.1/9.2 são atualizados.
@@ -533,7 +537,8 @@ role restrito, dois espaços, linha recente intacta e falha simulada em um espa�
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
 Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** (contagem no §12). O gate
-`--postgres` segue **pendente de CI/Docker** (Ryuk/Colima) e é condição de merge.
+`--postgres` segue **pendente de CI/Docker** (Ryuk/Colima) e é condição de merge. A parte `-web` tem a execução
+própria na §13.3 (gate `--frontend` e gate completo verdes, nenhum teste enfraquecido).
 
 ## 11. Questões em aberto
 
@@ -554,8 +559,9 @@ pendências no fim do mesmo arquivo.
   as leituras ficam fora do rate limit; o único freio atual é o `60/min` das escritas (DD-02). A F1-T06 é dona
   do contrato de paginação/filtros e deve entrar com teste de volume. Registrado em `DECISOES-F1` (D94) e no
   PROGRESS; um `limit` defensivo opcional não foi adicionado para não inventar contrato antes da tarefa dona.
-- **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
-  `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada e de exclusão em uso).
+- **Web/Mobile:** `-web` concluída na §13; falta **`F1-T03-mobile`** consumir o mesmo contrato (lista, formulário,
+  `Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada e de exclusão em uso,
+  413/429), usando a tela web como referência de comportamento.
 - **Dívida estrutural de segurança (dono: F1-T10 ou tarefa própria):** Tarefas/Hábitos/Categorias ainda derivam o
   usuário de `@RequestParam Long usuarioId` (legado de compatibilidade com os clientes) em vez de
   `request.getAttribute("usuarioAutenticado")`. A allowlist JSON fecha o vetor de escrita com corpo, mas o desenho
@@ -608,3 +614,97 @@ pendências no fim do mesmo arquivo.
   PostgreSQL 17 **pendente de CI/Docker** (a suíte PG continua ignorada no ambiente: `PostgresIntegrationTests`
   + base RLS, **36 testes** — 17 do fluxo + 19 da base —, agora com o cenário A1 sob RLS com o role restrito e o
   expurgo pelo caminho público com falha isolada; CA14), condição de merge.
+
+## 13. Entrega da parte `-web` (F1-T03-web)
+
+### 13.1 O que foi entregue
+
+- **Rota e navegação:** `/financas/lancamentos` (lazy, filha do `AppShellComponent`, protegida pelo `financasGuard`);
+  item **Lançamentos** na `app-financas-nav` entre Contas e Categorias. `/financas` continua abrindo `contas` (D27) e
+  o menu de Tarefas não mudou.
+- **Tela (`financas/pages/lancamentos`):** carga conjunta de lançamentos + contas + categorias
+  (`incluirArquivadas=true`, D108); lista na ordem do servidor (`data desc`, `id desc`) com data `dd/mm/aaaa`,
+  descrição, conta, caminho da categoria (raiz › filha), status `Pago em ...`/`Pendente`, valor formatado em centavos
+  com o **sinal de exibição do tipo** (`+` receita / `-` despesa) e badges de conta/categoria arquivadas. Sem
+  filtros, busca, paginação, somas ou saldos (F1-T05/F1-T06). Estados de carregando, vazio, erro com "Tentar
+  novamente" e sucesso.
+- **Formulário:** tipo (despesa/receita), descrição, valor (`app-campo-dinheiro`), data (`app-campo-data`), conta,
+  categoria filtrada pela natureza do tipo e observação; **pago/pendente** por checkbox "Já foi pago" + data do
+  pagamento (`pagoEm` nulo = pendente) e prévia assinada do valor. Conta/categoria arquivadas não são oferecidas
+  para novo; na edição, a que o lançamento já usa continua disponível (RF-09). Ao trocar o tipo, uma categoria de
+  natureza incompatível é limpa (RN-071). **Aviso de RN-014** quando a data é anterior à `dataSaldoInicial` da
+  conta, sem bloquear o envio.
+- **Contrato de escrita:** `POST` envia `{tipo,descricao,valorCentavos,data,pagoEm,contaId,categoriaId,observacao}`
+  + `Idempotency-Key` por envio (reusada só na retentativa do mesmo payload e renovada após sucesso/alteração/
+  `401`); `PUT` é substituição completa com a `versao` lida. `moeda`, `pago` e ids de espaço/usuário não vão no
+  corpo (D111). `GET` não leva id de espaço/usuário.
+- **Erros e concorrência:** Problem Details por campo (`tipo`, `descricao`, `valorCentavos`, `data`, `pagoEm`,
+  `contaId`, `categoriaId`, `observacao`) com `aria-invalid`/`aria-describedby`; 409 `CONFLITO_CONCORRENCIA`
+  (`versao` vencida), `CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA` e 404 encerram a edição e recarregam; no `POST` (409/
+  404/422/413/429) o formulário e a chave são preservados; `401` reseta o formulário e descarta a chave; 422
+  `NATUREZA_INCOMPATIVEL` aparece em `categoriaId`. O `409` de conta/categoria com lançamentos
+  (`CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`) já era exibido nas telas de contas/categorias pela
+  `message` do servidor; a regressão ganhou teste nas duas telas.
+- **Acessibilidade/UX:** pt-BR, `role="alert"`/`role="status"`, foco no primeiro inválido (descrição → valor →
+  data → pagamento → conta → categoria), foco no "Confirmar" e retorno ao "Excluir" (`Escape` cancela), foco no
+  título da lista após excluir e no título do formulário após salvar; ações bloqueadas durante operação em voo e
+  recarga. Nenhum dado financeiro em `localStorage`/`sessionStorage` (W4).
+- **Sem mudança de contrato/backend:** nenhuma rota, DTO, migration ou arquivo de backend foi tocado; nenhuma
+  dependência nova; Tarefas/Admin/shell intactos.
+
+### 13.2 Critérios de aceite da parte `-web`
+
+- [x] **CA-web-1** — com a flag ligada, `/financas/lancamentos` abre a tela e a navegação do módulo mostra
+  Contas · Lançamentos · Categorias; com a flag desligada, o link direto cai em `/home`; `/financas` continua
+  abrindo contas.
+- [x] **CA-web-2** — a lista mostra os lançamentos na ordem do servidor, com valor em centavos na moeda do
+  lançamento (sinal de exibição por tipo), data pt-BR, conta, caminho da categoria, status pago/pendente e badges
+  de arquivamento; o resumo usa plural correto; nenhuma soma/saldo é calculada.
+- [x] **CA-web-3** — criar envia o corpo do contrato + `Idempotency-Key` não vazia, sem `moeda`/`pago`/`espacoId`;
+  sucesso recarrega e limpa o formulário; a mesma chave é reusada na retentativa do mesmo payload e renovada após
+  sucesso ou alteração dos dados.
+- [x] **CA-web-4** — envio duplicado e ações da lista ficam bloqueados enquanto a requisição está em voo e durante
+  a recarga.
+- [x] **CA-web-5** — "Já foi pago" liga a data do pagamento (padrão: data do lançamento ou hoje) e envia `pagoEm`;
+  desmarcado envia `null` (pendente) e esconde o campo; data inválida bloqueia o envio com mensagem.
+- [x] **CA-web-6** — editar preenche o formulário e envia a `versao` lida; 409 (concorrência/arquivada) e 404
+  encerram a edição, mostram a mensagem do servidor e recarregam; 401 reseta e descarta a chave.
+- [x] **CA-web-7** — conta/categoria arquivadas não são oferecidas para novo lançamento; a já usada pelo lançamento
+  em edição permanece selecionável e editável; trocar o tipo filtra as categorias e limpa a incompatível.
+- [x] **CA-web-8** — data anterior ao saldo inicial da conta mostra o aviso de RN-014 (com a data formatada) e não
+  bloqueia o envio.
+- [x] **CA-web-9** — formulário inválido não chama a API e mostra mensagens por campo; centavos inteiros > 0 e ≤
+  teto de R$ 100 bi, descrição até 200 e observação até 2000 seguem a borda; `errors[]` do 400/422 aparece nos
+  campos correspondentes; 413/429 exibem texto seguro.
+- [x] **CA-web-10** — exclusão pede confirmação, devolve o foco e recarrega; 409 da exclusão mostra a mensagem do
+  servidor; nenhum valor financeiro vai para storage; Tarefas/Admin/shell intactos e nenhuma dependência nova.
+
+### 13.3 Execução real (2026-11-29)
+
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build Angular e **276 testes Karma**, 0
+falhas (234 anteriores + 42 novos: 4 do `LancamentoFinanceiroService`, 34 do componente — 33 `it` com um caso
+parametrizado em 404/409 —, 2 das rotas (abre com a flag ligada e protege o link direto com a flag desligada) e 1
+em cada tela de contas/categorias para o 409 de registro em uso). O build mantém o `WARNING` de budget inicial já
+conhecido (663,05 kB contra 650 kB de aviso; erro em 1 MB). O **gate completo** (`bash
+scripts/verify-premium.sh`) também rodou **verde** no fim da tarefa — backend H2 (394 testes, inalterado) + `package` +
+tsc/build + os 276 testes Karma. `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration).
+
+Validação humana pendente: conferir no navegador a digitação do valor, o checkbox de pago e a data do pagamento,
+o aviso de RN-014, os selects de conta/categoria (inclusive arquivadas na edição) e o anúncio de erro com leitor de
+tela; não há teste visual.
+
+### 13.4 Decisões da parte `-web`
+
+`docs/auto/DECISOES-F1.md` D108–D115: escopo só web com carga conjunta das três listas (D108); pago/pendente por
+checkbox + `pagoEm` (D109); conta/categoria arquivada e filtragem por natureza na tela (D110); `Idempotency-Key`/
+payload/`versao` (D111); lista plana sem filtros/totais e sinal de exibição (D112); tratamento de 409/404/401 e do
+409 de registro em uso (D113); foco/aria/W4 reusados (D114); sem dependência/backend, gate e testes (D115).
+
+### 13.5 Pendências desta parte
+
+- **`-mobile`:** continua pendente no `organiza-ai`; a tela web desta §13 e o contrato da §8 são a referência.
+- **Paginação/filtros:** a tela renderiza todos os lançamentos que a API devolve; a F1-T06 é dona do contrato
+  (risco aceito D94) e, quando paginar, a tela precisa de busca/filtro e de um estado de "carregar mais".
+- **Saldo/totais:** não há soma na tela por decisão (F1-T05 calcula no backend); o usuário não vê saldo aqui até a
+  tarefa dona.
+- **`--postgres`/CA14:** segue condição de merge no CI (não tocado por esta parte).

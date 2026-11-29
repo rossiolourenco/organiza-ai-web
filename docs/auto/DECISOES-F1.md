@@ -1454,3 +1454,91 @@
 - Gate completo (`bash scripts/verify-premium.sh`) verde com **394 testes H2** e **234 testes Karma**; nenhuma
   migration nova; Tarefas/Admin intactos no caminho legítimo (a borda só passou a recusar form/multipart/mídia
   inválida em escrita — JSON + query continuam idênticos — e a regressão correspondente foi ampliada).
+
+## Entrega da parte `-web` (F1-T03-web, 2026-11-29)
+
+### D108 — Escopo só web e carga conjunta das três listas
+- **Contexto:** a tela precisa de lançamentos, contas e categorias para montar a lista e os selects; a API já entrega
+  os três `GET`s com `incluirArquivadas` em contas/categorias.
+- **Opções:** (a) três chamadas em `forkJoin` com uma única carga; (b) carregar sob demanda ao abrir cada select;
+  (c) pedir uma rota agregada à API.
+- **Escolha:** (a). `LancamentosFinanceirosComponent.carregar()` faz `forkJoin` de
+  `LancamentoFinanceiroService.listar()`, `ContaFinanceiraService.listar(true)` e
+  `CategoriaFinanceiraService.listar(true)`; qualquer falha exibe um único erro com "Tentar novamente" e esconde
+  formulário/lista (não há tela com select incompleto). (c) mudaria o contrato já revisado; (b) espalharia estados
+  de carga pela tela e deixaria a lista renderizar nomes ausentes.
+- **Motivo:** é a menor mudança, uma chamada por recurso, com o servidor como autoridade e sem contrato novo.
+
+### D109 — Pago/pendente como checkbox + data (`pagoEm`), sem booleano `pago`
+- **Contexto:** o contrato usa `pagoEm: DATE` nulo = pendente (D75) e o rascunho da F1-T04 tem `pago` booleano.
+- **Escolha:** a tela mostra "Já foi pago" (checkbox) e a data do pagamento só quando marcado; ao marcar, a data
+  padrão é a data do lançamento (ou hoje, se a data ainda não for válida); desmarcar envia `null` e esconde o campo.
+  O corpo **não** leva `pago` — só `pagoEm` —, mantendo uma única fonte de verdade. Não há relação obrigatória entre
+  `data` e `pagoEm` (pagamento antecipado/atrasado é legítimo).
+- **Motivo:** é o campo do modelo, evita dois estados divergentes e mantém o contrato da API intacto.
+
+### D110 — Conta/categoria arquivada e natureza na tela
+- **Contexto:** RF-09 permite editar um lançamento que já usa conta/categoria arquivada, mas recusa novo/troca; a
+  categoria precisa ter a natureza do tipo (RN-071).
+- **Escolha:** a tela carrega contas/categorias com `incluirArquivadas=true`, mas os selects oferecem só as ativas,
+  **mais** a conta/categoria já usada pelo lançamento em edição (marcadas com "(arquivada)"); as demais arquivadas
+  não aparecem. A categoria é filtrada pela natureza do tipo e, ao trocar o tipo, uma seleção incompatível é limpa.
+  O servidor continua sendo a autoridade: 409/422 são exibidos e, na edição, encerram/recarregam como as demais
+  concorrências.
+- **Motivo:** espelha a regra na UX sem impedir o histórico editável nem oferecer dado novo em item retirado; a
+  lista completa em memória também resolve o nome de um lançamento antigo.
+
+### D111 — `Idempotency-Key`, payload e `versao`
+- **Escolha:** mesma mecânica da F1-T01-web (D29/D38): chave por envio com impressão do `JSON.stringify` do payload,
+  reusada só na retentativa idêntica e renovada após sucesso, alteração dos dados ou `401`; `POST` sem `moeda`
+  (ausente = moeda da conta) e sem `pago`/`espacoId`; `PUT` completo com a `versao` lida.
+- **Motivo:** uma única convenção de escrita financeira no módulo, já coberta por testes; omitir `moeda` evita 422
+  desnecessário e o cliente não tem cálculo de câmbio.
+
+### D112 — Lista plana, sem filtros/totais, e sinal de exibição
+- **Contexto:** a API devolve todos os lançamentos em `data desc`/`id desc`; filtros/paginação são F1-T06 e saldos são
+  F1-T05. Somar valores no cliente violaria "cálculo só no backend".
+- **Escolha:** a tela desenha a lista na ordem do servidor, sem reordenar, filtrar ou paginar, e o resumo só conta
+  itens ("N lançamentos · N pagos · N pendentes"). O valor é formatado por `formatarCentavos` e recebe o **prefixo
+  de exibição** `+`/`-` derivado do tipo (RN-012) — nenhuma soma, subtração ou saldo. Centavos ímpares e o teto de
+  R$ 100 bi são exibidos sem truncar.
+- **Motivo:** respeita as tarefas donas e a ADR-0003/0009; o sinal é informação de direção, não aritmética.
+
+### D113 — 409/404/401 e o 409 de registro em uso
+- **Escolha:** na edição, 409 (concorrência/arquivada) e 404 encerram a edição, mostram a `message` do servidor e
+  recarregam; no `POST`, 409/404/422/413/429 preservam o formulário e a chave pendente (um 409/404 ali pode ser
+  conta/categoria arquivada ou a flag desligada); `401` reseta o formulário e descarta a chave. O 409 de
+  conta/categoria **com lançamentos** (`CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`) já era exibido pelas
+  telas de contas/categorias porque o tradutor usa `message` de 4xx para códigos desconhecidos; nenhum mapa novo em
+  `problema-api.ts` (mudaria textos já testados) e as duas telas ganharam teste de regressão.
+- **Motivo:** `message` já é o texto do produto (ADR-0007) e o comportamento segue o padrão da F1-T01/T02; duplicar
+  os textos no mapa criaria duas fontes de verdade.
+
+### D114 — Foco/aria e W4 reusados
+- **Escolha:** foco no primeiro inválido (descrição → valor → data → pagamento → conta → categoria), no
+  "Confirmar" da exclusão (setter do `@ViewChild`), de volta ao "Excluir" ao cancelar (`Escape`), no título da lista
+  após excluir e no título do formulário após salvar; `role="alert"`/`role="status"`; `aria-invalid`/
+  `aria-describedby` nos campos e nos textos de erro. Nenhum valor/lista/observação vai para
+  `localStorage`/`sessionStorage`; a tela comprova com `Storage.prototype.setItem` espionado e `length` zero.
+- **Motivo:** é o padrão já provado nas telas de contas/categorias (D38/D41/D69) e fecha o W4 no novo caminho.
+
+### D115 — Sem dependência/backend, gate e testes
+- **Escolha:** nenhuma dependência nova, nenhum arquivo de backend/banco/migration/CI; `--postgres` não se aplica.
+  Gate `--frontend` (tsc + build + Karma) e gate completo verdes — **276 testes Karma** (234 anteriores + 42:
+  4 do serviço, 34 do componente, 2 das rotas, 1 em contas e 1 em categorias), 0 falhas; backend H2 inalterado.
+  Nenhum teste existente enfraquecido: as expectativas da `financas-nav`/rotas foram ampliadas para o terceiro item
+  e as duas telas ganharam cenários novos. **Não há cálculo financeiro novo** (só formatação/validação de
+  representação): o laço de propriedades de `dinheiro.spec.ts` (1.000 valores) continua no gate e a tela cobre o
+  teto/centavos ímpares sem aritmética — um teste de propriedades próprio não se aplica (D83).
+- **Motivo:** o contrato já foi entregue e revisado na `-api`; concentrar o diff no módulo Finanças mantém
+  Tarefas/Admin intactos e o risco restrito à borda de dinheiro.
+
+## Pendências registradas para a Fase 1/release (F1-T03-web)
+
+- **`-mobile` pendente:** a tela web e o contrato §8 são a referência; o app vive no `organiza-ai`.
+- **Paginação/busca (F1-T06):** a lista renderiza todos os lançamentos da API; quando o contrato paginar, a tela
+  precisa de busca/filtro e "carregar mais" (mesmo risco aceito D94).
+- **Saldos/totais (F1-T05):** não há soma na tela por decisão; o saldo realizado/previsto é do backend.
+- **`--postgres`/CA14:** segue condição de merge no CI; esta parte não toca banco/backend.
+- **Validação humana:** conferir no navegador a máscara de valor/data, o checkbox de pago, o aviso de RN-014 e o
+  anúncio de erro com leitor de tela.

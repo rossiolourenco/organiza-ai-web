@@ -247,7 +247,7 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 | W1 | XSS (dependência, erro do servidor, conteúdo colado) rouba o token (R1) | Angular escapa interpolação; nenhum `innerHTML`; `message` sanitizada; HSTS/frame DENY documentados e CSP **pendente** (§6); API com `default-src 'none'` | `problema-api.spec.ts` (sanitização/limites), revisão de template |
 | W2 | Clickjacking induz uma ação financeira | `frame DENY` documentado no Nginx; CSP **pendente** (§6); a API nega frame | `DEPLOY-VM-NGINX.md` §4 (operação) |
 | W3 | Usuário adultera o estado local para "ligar" Finanças | O servidor decide; guard e seletor leem `GET /api/modulos`; preferência local não autoriza | `financas.guard.spec.ts`, `modulos.service.spec.ts`, `modulo-seletor.component.spec.ts` |
-| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; a tela de contas (F1-T01-web) mantém lista/formulário só em memória, não usa `localStorage`/`sessionStorage` e recarrega do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
+| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; as telas de contas (F1-T01) e de lançamentos (F1-T03) mantêm lista/formulário só em memória, não usam `localStorage`/`sessionStorage` e recarregam do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `lancamentos.component.spec.ts` (os mesmos dois cenários, com criação/exclusão de lançamento), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
 | W5 | CSRF | Bearer em header não é enviado automaticamente pelo navegador; sem cookie de sessão, não se aplica. Se R1 mudar para cookie, CSRF passa a ser obrigatório | — (decisão do dono) |
 | W6 | Erro do servidor exibido cru (HTML/stack) | `traduzirErroApi` usa texto local para 5xx/rede/2xx-3xx e nunca `detail` | `problema-api.spec.ts` |
 | W7 | Valor/data digitados geram número errado (arredondamento/precisão) | Formatação e leitura por inteiros; sem `parseFloat`/`toFixed`; data sem fuso; o backend revalida na F1 | `dinheiro.spec.ts`, `data.spec.ts`, `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts` |
@@ -343,7 +343,9 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `modulo-seletor.component.spec.ts`, `app-shell.component.spec.ts` (logout limpa estado), `problema-api.spec.ts`
   (nunca exibe 5xx/`detail`/protótipo/controle), `dinheiro.spec.ts`, `data.spec.ts`, `idempotencia.spec.ts`,
   `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts`, `contas.component.spec.ts` (W4 sem storage,
-  foco/aria, erros de escrita) e `financas.routes.spec.ts`.
+  foco/aria, erros de escrita), `lancamentos.component.spec.ts` (F1-T03: lista/valores assinados, `Idempotency-Key`,
+  `versao`, pago/pendente, RN-014, conta/categoria arquivada, 401/W4) e `financas.routes.spec.ts` (as três telas,
+  flag on/off).
 
 ### 9.2 Faltantes — derivados deste threat model
 
