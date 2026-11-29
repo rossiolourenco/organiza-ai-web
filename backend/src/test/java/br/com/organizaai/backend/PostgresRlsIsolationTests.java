@@ -50,7 +50,8 @@ abstract class PostgresRlsIsolationTests {
             assertFalse(booleano(app, "select rolsuper from pg_roles where rolname = current_user"),
                 "a aplicação não pode ser superusuária");
             java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
-                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3);
+                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3,
+                "contas_financeiras", 4);
             assertEquals(new java.util.HashSet<>(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS),
                 politicasPorTabela.keySet(),
                 "a lista única da verificação de startup precisa cobrir as mesmas tabelas do teste");
@@ -402,6 +403,45 @@ abstract class PostgresRlsIsolationTests {
         });
     }
 
+    @Test
+    @DisplayName("F1-T01 — contas_financeiras: leitura/escrita só no espaço em contexto (FORCE + política)")
+    void contasFinanceirasPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long contaA;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta A");
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, numero(app, "select count(*) from contas_financeiras"));
+            assertEquals(contaA, numero(app, "select id from contas_financeiras"));
+            assertEquals(0, numero(app, "select count(*) from contas_financeiras where espaco_id = "
+                + f.espacoB()), "conta de outro espaço não é visível mesmo com o id explícito");
+            assertEquals(1, executar(app,
+                "update contas_financeiras set nome = 'Renomeada no teste' where id = " + contaA),
+                "escrita na própria conta é permitida");
+            assertEquals(0, executar(app,
+                "update contas_financeiras set nome = 'Invasão' where espaco_id = " + f.espacoB()),
+                "escrita em conta de outro espaço não afeta nenhuma linha");
+        });
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException alheia = assertThrows(SQLException.class,
+                    () -> inserirConta(app, f.espacoB(), "Conta em espaço alheio"));
+                assertTrue(alheia.getSQLState().startsWith("42501"),
+                    "inserir conta em espaço alheio é violação de política: " + alheia.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
@@ -499,6 +539,19 @@ abstract class PostgresRlsIsolationTests {
             "insert into espacos(nome, dono_usuario_id) values (?, ?) returning id")) {
             comando.setString(1, nome);
             comando.setLong(2, dono);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static long inserirConta(Connection conexao, long espacoId, String nome) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into contas_financeiras(espaco_id, nome, tipo, saldo_inicial_centavos, "
+                + "data_saldo_inicial) values (?, ?, 'CORRENTE', 0, DATE '2026-11-01') returning id")) {
+            comando.setLong(1, espacoId);
+            comando.setString(2, nome);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);

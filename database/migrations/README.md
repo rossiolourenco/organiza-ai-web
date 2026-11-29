@@ -16,13 +16,16 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 8. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
    LEVEL SECURITY`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
 9. Executar **uma vez** `V008__financas_idempotencia_auditoria.sql` (aditiva: `auditoria_financeira` e
-   `chaves_idempotencia`, com RLS e `GRANT` próprio). Pode entrar junto da V007; nada no backend atual depende
-   dela até a primeira criação financeira (F1-T01).
-10. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
+   `chaves_idempotencia`, com RLS e `GRANT` próprio). Pode entrar junto da V007; a primeira criação financeira
+   (F1-T01) já a usa.
+10. Executar **uma vez** `V009__financas_contas.sql` (aditiva: `contas_financeiras`, com RLS `FORCE`, políticas
+    por `app.espaco_id` e `GRANT` próprio). Pode entrar junto da V007/V008; a API da 4.0 com o CRUD de contas
+    exige a V009 aplicada antes de subir (`ddl-auto=validate`).
+11. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-11. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-12. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco` (com a flag ligada no ensaio) e a exclusão de conta.
+12. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+13. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco` e o CRUD de contas (com a flag ligada no ensaio) e a exclusão de conta.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -210,3 +213,25 @@ coordenados; não há script destrutivo de rollback de V004.
   criação financeira (F1-T01); pode ser aplicada junto da V007 na janela da 4.0.
 - Consumida por `IdempotenciaFinanceira`/`TransacoesIdempotencia` (header `Idempotency-Key`) e, a partir da Fase 1,
   por `AuditoriaFinanceiraService.registrar(...)`.
+
+## V009 — contas financeiras (4.0, F1-T01)
+
+- Cria a primeira tabela de **negócio** do módulo: `contas_financeiras` (`id`, `espaco_id` FK `ON DELETE CASCADE`,
+  `nome VARCHAR(80)`, `tipo VARCHAR(20)` com `CHECK` `CORRENTE/POUPANCA/CARTEIRA/INVESTIMENTO/OUTRA`,
+  `saldo_inicial_centavos BIGINT` (pode ser negativo, RN-010), `data_saldo_inicial DATE`,
+  `moeda CHAR(3) DEFAULT 'BRL'`, `cor VARCHAR(7)`, `icone VARCHAR(40)`, `arquivado_em TIMESTAMPTZ`,
+  `criado_em`/`atualizado_em TIMESTAMPTZ`, `versao INTEGER DEFAULT 0`) e o índice
+  `(espaco_id, arquivado_em, nome)`.
+- **RLS na mesma migration** (ADR-0006): `ENABLE` + `FORCE`, quatro políticas por `app.espaco_id`
+  (`SELECT`/`INSERT`/`UPDATE`/`DELETE`), `GRANT SELECT, INSERT, UPDATE, DELETE` ao `organiza_ai_app`,
+  `REVOKE TRUNCATE` (não passa pela RLS), `USAGE, SELECT` na sequence e `SELECT` ao `organiza_ai_backup`, se
+  existirem.
+- **Só PostgreSQL 17** na parte de RLS/`GRANT` (`DO $$`): o H2 dos testes rápidos usa o schema gerado pelo
+  Hibernate para `contas_financeiras` e o espelho da V008 para a trilha; a paridade de tipos é guardada por
+  `ContasFinanceirasMapeamentoTests` e `ContasBaseTests`, e o comportamento real (políticas, `FORCE`, cascade)
+  pelo `PostgresIntegrationTests`.
+- **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
+  /api/financas/contas` e por `/arquivar`/`/desarquivar` (F1-T01). A exclusão de conta apaga as contas do espaço
+  em cascata.
+- **Efeito no deploy:** a API com as entidades de `financas.model` exige a V009 aplicada antes de iniciar
+  (`ddl-auto=validate`). O `saldo realizado/previsto` (F1-T05) e os lançamentos (F1-T03) ainda não leem a tabela.

@@ -21,11 +21,19 @@ import java.util.Map;
  * caracteres hexadecimais), o mesmo tamanho de {@code chaves_idempotencia.hash_requisicao CHAR(64)}. A
  * <b>operação</b> entra antes do corpo: a mesma chave reutilizada em outra operação é conflito, não replay.</p>
  *
- * <p>O envelope gravado em {@code resposta} é {@code {"status":<int>,"corpo":<json|null>}} — a coluna é
- * {@code JSONB} e o modelo não tem coluna de status; guardar o status junto mantém o replay idêntico sem
- * alterar o modelo de dados.</p>
+ * <p>O envelope gravado em {@code resposta} é {@code {"status":<int>,"corpo":<json|null>,"headers":{...}}} — a
+ * coluna é {@code JSONB} e o modelo não tem coluna de status; guardar o status e os headers próprios da resposta
+ * (ex.: {@code Location} de um 201) mantém o replay idêntico sem alterar o modelo de dados. Envelopes gravados
+ * antes do campo {@code headers} continuam legíveis (mapa vazio).</p>
  */
 public final class JsonFinanceiro {
+
+    /** Nome de header aceito no envelope: token HTTP simples, sem CR/LF/espaço. */
+    private static final java.util.regex.Pattern NOME_HEADER = java.util.regex.Pattern.compile(
+        "^[A-Za-z0-9-]{1,64}$");
+
+    /** Teto do valor de header: nenhum header próprio da API chega perto e o envelope não vira vetor de tamanho. */
+    private static final int VALOR_HEADER_MAXIMO = 1024;
 
     private static final JsonMapper JSON = JsonMapper.builder()
         // Um decimal no corpo não pode virar double na ida e volta: o hash compararia valores arredondados.
@@ -66,9 +74,50 @@ public final class JsonFinanceiro {
         return JSON.readTree(json);
     }
 
-    /** Envelope da resposta original: status HTTP + corpo (ou {@code null}). */
+    /** Envelope da resposta original: status HTTP + corpo (ou {@code null}) e sem headers próprios. */
     public static String envelope(int status, Object corpo) {
-        return "{\"status\":" + status + ",\"corpo\":" + (corpo == null ? "null" : paraJson(corpo)) + "}";
+        return envelope(status, corpo, Map.of());
+    }
+
+    /**
+     * Envelope da resposta original: status HTTP + corpo (ou {@code null}) + headers próprios da resposta.
+     *
+     * @param headers headers a reproduzir no replay (ex.: {@code Location}); validados por
+     *                {@link #cabecalhosValidos(Map)}
+     */
+    public static String envelope(int status, Object corpo, Map<String, String> headers) {
+        Map<String, String> validos = cabecalhosValidos(headers);
+        return "{\"status\":" + status + ",\"corpo\":" + (corpo == null ? "null" : paraJson(corpo))
+            + ",\"headers\":" + (validos.isEmpty() ? "{}" : paraJson(validos)) + "}";
+    }
+
+    /**
+     * Valida os headers que podem ser gravados/reproduzidos: nome no formato de token HTTP e valor sem CR/LF,
+     * com teto de tamanho. Falha alto em nome/valor inválido (erro de programação do servidor, nunca 4xx do
+     * cliente) para não gravar header inesperado no replay.
+     *
+     * @throws IllegalStateException nome fora do formato, valor com CR/LF ou acima do teto
+     */
+    public static Map<String, String> cabecalhosValidos(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> validos = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, String> header : headers.entrySet()) {
+            String nome = header.getKey();
+            String valor = header.getValue();
+            if (nome == null || !NOME_HEADER.matcher(nome).matches()) {
+                throw new IllegalStateException("Header de replay inválido: " + nome);
+            }
+            if (valor == null || valor.indexOf('\r') >= 0 || valor.indexOf('\n') >= 0) {
+                throw new IllegalStateException("Valor de header de replay inválido: " + nome);
+            }
+            if (valor.length() > VALOR_HEADER_MAXIMO) {
+                throw new IllegalStateException("Valor de header de replay longo demais: " + nome);
+            }
+            validos.put(nome, valor);
+        }
+        return Map.copyOf(validos);
     }
 
     static String sha256(String texto) {

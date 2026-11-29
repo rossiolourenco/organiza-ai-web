@@ -35,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V008 e o script de papéis de teste
- * (para a V007/V008 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V009 e o script de papéis de teste
+ * (para a V007/V008/V009 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
  * release.</p>
@@ -75,8 +75,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/07-v007.sql")
         .withCopyFileToContainer(script("migrations/V008__financas_idempotencia_auditoria.sql"),
             "/docker-entrypoint-initdb.d/08-v008.sql")
+        .withCopyFileToContainer(script("migrations/V009__financas_contas.sql"),
+            "/docker-entrypoint-initdb.d/09-v009.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/09-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/10-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -250,7 +252,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
             "planejamentos", "sessoes_foco", "espacos", "espaco_membros",
-            "auditoria_financeira", "chaves_idempotencia")) {
+            "auditoria_financeira", "chaves_idempotencia", "contas_financeiras")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
@@ -354,6 +356,75 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         var idor = call("POST", "/produtividade/foco",
             Map.of("minutos", 25, "tarefaId", tarefaId, "data", "2026-11-20"), b.token);
         assertEquals(400, idor.status);
+    }
+
+    @Test
+    void contasFinanceirasPersistemComLocationReplayECascadeNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        String chave = UUID.randomUUID().toString();
+        String corpo = json.writeValueAsString(Map.of(
+            "nome", "Conta corrente",
+            "tipo", "CORRENTE",
+            "saldoInicialCentavos", 123456,
+            "dataSaldoInicial", "2026-11-01"));
+
+        var criada = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/contas"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + a.token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, criada.statusCode());
+        var corpoCriado = json.readTree(criada.body());
+        long contaId = corpoCriado.get("id").asLong();
+        long espacoId = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        assertEquals("BRL", corpoCriado.get("moeda").asString());
+        assertEquals("/api/financas/contas/" + contaId,
+            criada.headers().firstValue("Location").orElse(""), "Location da criação");
+
+        // Replay da mesma chave: mesmo id e mesmo Location, sem segunda linha.
+        var replayReal = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/contas"))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + a.token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, replayReal.statusCode());
+        assertEquals(contaId, json.readTree(replayReal.body()).get("id").asLong());
+        assertEquals("/api/financas/contas/" + contaId,
+            replayReal.headers().firstValue("Location").orElse(""));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ?", Integer.class, espacoId));
+
+        // Controle otimista: a versão lida é exigida; versão antiga é 409.
+        var atualizada = call("PUT", "/financas/contas/" + contaId, Map.of(
+            "nome", "Conta corrente principal", "tipo", "CORRENTE",
+            "saldoInicialCentavos", 200000, "dataSaldoInicial", "2026-11-01",
+            "icone", "bank", "versao", 0), a.token);
+        assertEquals(200, atualizada.status);
+        assertEquals(1, atualizada.body.get("versao").asInt());
+        var conflito = call("PUT", "/financas/contas/" + contaId, Map.of(
+            "nome", "Versão velha", "tipo", "CORRENTE",
+            "saldoInicialCentavos", 1, "dataSaldoInicial", "2026-11-01", "versao", 0), a.token);
+        assertEquals(409, conflito.status);
+
+        // Arquivar some da lista padrão e volta com incluirArquivadas=true.
+        assertEquals(200, call("POST", "/financas/contas/" + contaId + "/arquivar", null, a.token).status);
+        assertEquals(0, call("GET", "/financas/contas", null, a.token).body.size());
+        assertEquals(1, call("GET", "/financas/contas?incluirArquivadas=true", null, a.token).body.size());
+
+        // A exclusão de conta remove conta financeira e trilha em cascata.
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ?", Integer.class, espacoId),
+            "FK ON DELETE CASCADE da V009 remove a conta financeira");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoId),
+            "a trilha do espaço sai junto (ON DELETE CASCADE)");
     }
 
     @Test

@@ -8,8 +8,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -50,6 +55,19 @@ public class TransacoesIdempotencia {
         values (?, ?, ?, ?, now())
         """;
 
+    /**
+     * R9/RN-100 — expurgo das chaves do espaço com mais de 24 h. Roda no contexto do próprio espaço (a RLS da
+     * V008 exige {@code app.espaco_id}); não há job nem contexto privilegiado. O corte é calculado no relógio da
+     * aplicação (UTC) para funcionar igual em H2 e PostgreSQL.
+     */
+    private static final String EXPURGAR_ANTIGAS = """
+        delete from chaves_idempotencia
+         where espaco_id = ?
+           and criado_em < ?
+        """;
+
+    private static final Duration RETENCAO_CHAVES = Duration.ofHours(24);
+
     private final JdbcTemplate jdbc;
     private final ContextoEspacoRls contextoRls;
     private final DialetoBanco dialeto;
@@ -78,18 +96,23 @@ public class TransacoesIdempotencia {
     /**
      * Executa a criação (efeito) e grava a chave com a resposta original na <b>mesma</b> transação.
      *
+     * @param cabecalhos headers próprios da resposta (ex.: {@code Location}) calculados a partir do recurso
+     *                   criado; gravados no envelope para o replay ser idêntico (mapa vazio quando não há)
      * @return o registro gravado, com a resposta que deve ser devolvida ao cliente
      * @throws org.springframework.dao.DuplicateKeyException quando outra requisição já reivindicou a chave —
      *         a transação é desfeita e a vencedora é relida por {@link #buscar}
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RegistroChave executar(Long usuarioId, Long espacoId, String chave, String hashRequisicao,
-                                  int status, Supplier<?> criacao) {
+                                  int status, Supplier<?> criacao,
+                                  Function<Object, Map<String, String>> cabecalhos) {
         definirContexto(usuarioId, espacoId);
         if (status < 200 || status >= 300) {
             throw new IllegalStateException("Resposta idempotente precisa ser de sucesso: " + status);
         }
-        String resposta = JsonFinanceiro.envelope(status, criacao.get());
+        Object criado = criacao.get();
+        Map<String, String> proprios = cabecalhos == null ? Map.of() : cabecalhos.apply(criado);
+        String resposta = JsonFinanceiro.envelope(status, criado, proprios);
         try {
             jdbc.update(dialeto.ehPostgres() ? INSERIR_POSTGRES : INSERIR_H2,
                 espacoId, chave, hashRequisicao, resposta);
@@ -98,7 +121,17 @@ public class TransacoesIdempotencia {
             // uma unicidade de outra entidade lançada pelo efeito (criacao.get()) seja confundida com corrida.
             throw new CorridaIdempotenciaException(violacao);
         }
+        expurgarAntigas(espacoId);
         return new RegistroChave(hashRequisicao, resposta);
+    }
+
+    /**
+     * R9/RN-100 — remove as chaves do espaço mais antigas que 24 h. Mesma transação da criação: a chave que acabou
+     * de nascer (com {@code now()}) nunca é atingida. Se o DELETE falhar, a criação inteira desfaz (fail closed).
+     */
+    private void expurgarAntigas(Long espacoId) {
+        jdbc.update(EXPURGAR_ANTIGAS, espacoId,
+            OffsetDateTime.now(ZoneOffset.UTC).minus(RETENCAO_CHAVES));
     }
 
     private void definirContexto(Long usuarioId, Long espacoId) {

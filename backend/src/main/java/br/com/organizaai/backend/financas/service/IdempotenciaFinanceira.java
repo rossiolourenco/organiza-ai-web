@@ -5,7 +5,9 @@ import br.com.organizaai.backend.financas.dominio.ChaveIdempotenciaReutilizadaEx
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -48,11 +50,12 @@ public class IdempotenciaFinanceira {
     /**
      * Resposta a devolver ao cliente.
      *
-     * @param status status HTTP original
-     * @param corpo  corpo original ({@code null} quando a criação não devolve corpo)
-     * @param replay {@code true} quando veio de uma chave já usada (nada foi executado agora)
+     * @param status      status HTTP original
+     * @param corpo       corpo original ({@code null} quando a criação não devolve corpo)
+     * @param cabecalhos  headers próprios da resposta original (ex.: {@code Location}); vazio quando não há
+     * @param replay      {@code true} quando veio de uma chave já usada (nada foi executado agora)
      */
-    public record Resposta(int status, JsonNode corpo, boolean replay) {
+    public record Resposta(int status, JsonNode corpo, Map<String, String> cabecalhos, boolean replay) {
     }
 
     /**
@@ -71,6 +74,19 @@ public class IdempotenciaFinanceira {
      */
     public Resposta executar(Long usuarioId, Long espacoId, String operacao, String chaveBruta,
                              Object requisicao, int status, Supplier<?> criacao) {
+        return executar(usuarioId, espacoId, operacao, chaveBruta, requisicao, status, criacao,
+            criado -> Map.of());
+    }
+
+    /**
+     * Executa (ou reaproveita) a criação idempotente com headers próprios na resposta.
+     *
+     * @param cabecalhos calcula os headers (ex.: {@code Location}) a partir do recurso criado; gravados no envelope
+     *                   para o replay devolver exatamente a mesma resposta
+     */
+    public Resposta executar(Long usuarioId, Long espacoId, String operacao, String chaveBruta,
+                             Object requisicao, int status, Supplier<?> criacao,
+                             Function<Object, Map<String, String>> cabecalhos) {
         if (operacao == null || operacao.isBlank()) {
             throw new IllegalStateException("Operação obrigatória na idempotência financeira.");
         }
@@ -84,8 +100,8 @@ public class IdempotenciaFinanceira {
         }
 
         try {
-            return resposta(transacoes.executar(usuarioId, espacoId, chave.valor(), hash, status, criacao),
-                hash, false);
+            return resposta(transacoes.executar(usuarioId, espacoId, chave.valor(), hash, status, criacao,
+                cabecalhos), hash, false);
         } catch (CorridaIdempotenciaException corrida) {
             // Outra requisição com a mesma chave venceu a corrida: a nossa transação foi desfeita (efeito e
             // chave), e a leitura seguinte, em transação nova, enxerga a resposta da vencedora. Unicidade de
@@ -112,6 +128,17 @@ public class IdempotenciaFinanceira {
             throw new IllegalStateException("Resposta idempotente gravada em formato inválido.");
         }
         JsonNode corpo = envelope.get("corpo");
-        return new Resposta(status.asInt(), corpo == null || corpo.isNull() ? null : corpo, reuso);
+        Map<String, String> cabecalhos = new java.util.LinkedHashMap<>();
+        JsonNode headers = envelope.get("headers");
+        if (headers != null && headers.isObject()) {
+            for (Map.Entry<String, JsonNode> header : headers.properties()) {
+                if (header.getValue().isString()) {
+                    cabecalhos.put(header.getKey(), header.getValue().asString());
+                }
+            }
+        }
+        // Revalida o que veio do banco: o envelope só reproduz header de token HTTP, sem CR/LF e com teto.
+        Map<String, String> validos = JsonFinanceiro.cabecalhosValidos(cabecalhos);
+        return new Resposta(status.asInt(), corpo == null || corpo.isNull() ? null : corpo, validos, reuso);
     }
 }

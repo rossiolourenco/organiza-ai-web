@@ -1,9 +1,9 @@
 -- Privilégios do usuário da aplicação no container de teste (F0-T06, A1).
 -- Espelha o runbook (docs/DEPLOY-VM-POSTGRESQL.md §2.1) para o teste que sobe a aplicação conectada como
 -- `organiza_ai_app`: DML nas tabelas de Tarefas/conta/Admin, sequences para BIGSERIAL. As tabelas financeiras
--- recebem o mínimo da própria V007 (`espacos`: S/I/U/D; `espaco_membros`: S/I/D) e da V008
--- (`auditoria_financeira`: S/I; `chaves_idempotencia`: S/I/D), portanto não são listadas aqui. O arquivo é
--- montado como `09-privilegios.sql` no initdb (depois da V008).
+-- recebem o mínimo da própria V007 (`espacos`: S/I/U/D; `espaco_membros`: S/I/D), da V008
+-- (`auditoria_financeira`: S/I; `chaves_idempotencia`: S/I/D) e da V009 (`contas_financeiras`: S/I/U/D), portanto
+-- não são listadas aqui. O arquivo é montado como `10-privilegios.sql` no initdb (depois da V009).
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     usuarios, categorias, tarefas, sessoes, tarefa_conclusoes, habitos, habito_registros,
