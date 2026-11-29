@@ -302,6 +302,19 @@ class ContasFinanceirasApiTests {
                 "errors[] do campo para " + invalido + ": " + resultado.body);
         }
 
+        // Literais JSON que um Map<String,Object> não representa fielmente: notação científica, objeto, lista e
+        // null explícito. Todos são 400 no campo, sem coerção do Jackson.
+        for (String literal : List.of("1e3", "1E+3", "{}", "[]", "null")) {
+            String corpo = "{\"nome\":\"Saldo inválido\",\"tipo\":\"CORRENTE\","
+                + "\"dataSaldoInicial\":\"2026-11-01\",\"saldoInicialCentavos\":" + literal + "}";
+            var resultado = chamar("POST", "/financas/contas", corpo, "application/json", conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "saldo inválido: " + literal);
+            assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString(), "saldo: " + literal);
+            assertTrue(temErro(resultado.body, "saldoInicialCentavos"),
+                "errors[] do campo para " + literal + ": " + resultado.body);
+        }
+
         // Fora do intervalo de long: o Jackson cria BigIntegerNode, que não cabe em long.
         String foraDoLong = "{\"nome\":\"Fora do long\",\"tipo\":\"CORRENTE\","
             + "\"dataSaldoInicial\":\"2026-11-01\",\"saldoInicialCentavos\":9223372036854775808}";
@@ -311,7 +324,46 @@ class ContasFinanceirasApiTests {
         assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
         assertTrue(temErro(resultado.body, "saldoInicialCentavos"), resultado.body.toString());
 
+        // Inteiro de 1001 dígitos: 400 de entrada (limite do parser do Jackson ou do long), nunca 500.
+        String gigante = "{\"nome\":\"Fora do long\",\"tipo\":\"CORRENTE\","
+            + "\"dataSaldoInicial\":\"2026-11-01\",\"saldoInicialCentavos\":" + "9".repeat(1001) + "}";
+        var resultadoGigante = chamar("POST", "/financas/contas", gigante, "application/json", conta.token,
+            UUID.randomUUID().toString());
+        assertEquals(400, resultadoGigante.status, "inteiro de 1001 dígitos é 400 de entrada");
+        assertTrue(List.of("DADOS_INVALIDOS", "REQUISICAO_INVALIDA")
+            .contains(resultadoGigante.body.get("code").asString()), resultadoGigante.body.toString());
+
         assertEquals(0, contasDoUsuario(conta.id), "nenhum centavo inválido foi gravado");
+    }
+
+    @Test
+    @DisplayName("D23/RC-04 — data fora do ano 0001–9999 é 400 DADOS_INVALIDOS no campo, nunca 409")
+    void dataSaldoInicialForaDaFaixaEh400() throws Exception {
+        Conta conta = conta();
+        Map<String, Object> dados = dadosConta();
+        dados.put("dataSaldoInicial", "+999999999-12-31");
+
+        var resultado = call("POST", "/financas/contas", dados, conta.token, UUID.randomUUID().toString());
+
+        assertEquals(400, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+        assertTrue(temErro(resultado.body, "dataSaldoInicial"), resultado.body.toString());
+        assertEquals(0, contasDoUsuario(conta.id), "a data fora da faixa não grava nada");
+    }
+
+    @Test
+    @DisplayName("D23/RC-04 — limites 0001-01-01 e 9999-12-31 são aceitos e devolvidos sem deslocar")
+    void dataSaldoInicialNosLimitesIsoEhAceita() throws Exception {
+        Conta conta = conta();
+        for (String data : List.of("0001-01-01", "9999-12-31")) {
+            Map<String, Object> dados = dadosConta();
+            dados.put("nome", "Data " + data);
+            dados.put("dataSaldoInicial", data);
+            var resultado = call("POST", "/financas/contas", dados, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(201, resultado.status, "data limite " + data + ": " + resultado.body);
+            assertEquals(data, resultado.body.get("dataSaldoInicial").asString());
+        }
     }
 
     @Test
@@ -343,10 +395,11 @@ class ContasFinanceirasApiTests {
     }
 
     @Test
-    @DisplayName("D19 — nome com controle/< > é 400; acentos continuam válidos")
+    @DisplayName("D19/D24 — nome com controle, bidi/NBSP é 400; acentos e NFC continuam válidos")
     void nomeComCaractereInvalidoEh400() throws Exception {
         Conta conta = conta();
-        for (String invalido : List.of("Conta <corrente>", "Conta\tcorrente", "Conta\u007Fcorrente")) {
+        for (String invalido : List.of("Conta <corrente>", "Conta\tcorrente", "Conta\u007Fcorrente",
+            "Conta\u202Ecorrente", "\u00A0\u00A0")) {
             Map<String, Object> dados = dadosConta();
             dados.put("nome", invalido);
             var resultado = call("POST", "/financas/contas", dados, conta.token,
@@ -354,11 +407,21 @@ class ContasFinanceirasApiTests {
             assertEquals(400, resultado.status, "nome inválido: " + invalido);
             assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
             assertTrue(temErro(resultado.body, "nome"), resultado.body.toString());
+            assertFalse(resultado.body.get("message").asString().contains(invalido),
+                "a mensagem não ecoa a entrada");
         }
 
         var acentuado = criar(conta, "  Conta poupança çã  ");
         assertEquals(201, acentuado.status);
         assertEquals("Conta poupança çã", acentuado.body.get("nome").asString(), "trim e acentos preservados");
+
+        // NFD enviado por um cliente: o serviço normaliza em NFC antes de gravar.
+        var decomposto = criar(conta, "Conta poupanc\u0327a");
+        assertEquals(201, decomposto.status);
+        assertEquals("Conta poupança", decomposto.body.get("nome").asString(), "NFC aplicado no serviço");
+        assertEquals("Conta poupança", jdbc.queryForObject(
+            "select nome from contas_financeiras where id = ?", String.class,
+            decomposto.body.get("id").asLong()), "o banco recebe NFC");
     }
 
     @Test
@@ -516,6 +579,25 @@ class ContasFinanceirasApiTests {
             "a moeda divergente não altera a conta");
         assertEquals(1, jdbc.queryForObject(
             "select versao from contas_financeiras where id = ?", Integer.class, id));
+    }
+
+    @Test
+    @DisplayName("CA6/D20 — PUT com id de outro espaço e moeda divergente é 404, nunca 422")
+    void putDeOutroEspacoComMoedaDivergenteEh404() throws Exception {
+        Conta a = conta();
+        Conta b = conta();
+        long id = criar(a, "Conta de A").body.get("id").asLong();
+
+        var resultado = call("PUT", "/financas/contas/" + id, Map.of(
+            "nome", "Invasão", "tipo", "CORRENTE", "saldoInicialCentavos", 1,
+            "dataSaldoInicial", "2026-11-01", "moeda", "USD", "versao", 0), b.token);
+
+        assertEquals(404, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("NAO_ENCONTRADO", resultado.body.get("code").asString());
+        assertEquals("Conta de A", jdbc.queryForObject(
+            "select nome from contas_financeiras where id = ?", String.class, id), "nada foi alterado");
+        assertEquals(0, call("GET", "/financas/contas", null, b.token).body.size(),
+            "o id de outro espaço não aparece na lista de B");
     }
 
     @Test
