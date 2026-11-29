@@ -92,4 +92,14 @@ describe("rotas de Finanças", () => {
     expect(TestBed.inject(Router).url).toBe("/home");
     expect(harness.routeNativeElement?.textContent).toContain("Início");
   });
+
+  it("protege também o link direto para /financas/categorias com a flag desligada", async () => {
+    configurar(false);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/categorias");
+
+    expect(TestBed.inject(Router).url).toBe("/home");
+    expect(harness.routeNativeElement?.textContent).toContain("Início");
+  });
 });
