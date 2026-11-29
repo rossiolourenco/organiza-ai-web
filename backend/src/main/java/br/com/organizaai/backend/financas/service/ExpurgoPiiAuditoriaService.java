@@ -7,8 +7,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
@@ -28,10 +26,14 @@ import java.util.List;
  * <p><b>Escopo por espaço, uma transação por espaço:</b> o job não tem um contexto global (a RLS não permite
  * leitura ampla). Ele lista os usuários (tabela do núcleo, sem RLS, e só o id), define {@code app.usuario_id},
  * lista os espaços do usuário (política de {@code espacos}) e, para cada espaço, abre uma transação própria
- * ({@code REQUIRES_NEW}) com {@code app.espaco_id} e executa o {@code UPDATE} escopado. Um espaço com problema
- * (banco/lock/política) desfaz só a própria transação e o job continua nos demais — a contagem devolvida é a soma
- * das bem-sucedidas. A operação é idempotente: a segunda execução não encontra mais linhas com PII antiga. Não
- * grava linha de trilha para o próprio expurgo (manutenção de sistema).</p>
+ * ({@code TransactionTemplate} com {@code REQUIRES_NEW}) com {@code app.espaco_id} e executa o {@code UPDATE}
+ * escopado. Um espaço com problema (banco/lock/política) desfaz só a própria transação e o job continua nos
+ * demais — a contagem devolvida é a soma das bem-sucedidas. A operação é idempotente: a segunda execução não
+ * encontra mais linhas com PII antiga. Não grava linha de trilha para o próprio expurgo (manutenção de sistema).</p>
+ *
+ * <p><b>Transação:</b> a fronteira é o {@code TransactionTemplate} (não há {@code @Transactional} nos métodos
+ * internos, que são autochamados e ignorariam a anotação); é isso que isola a falha por espaço e aplica o
+ * {@code set_config} na conexão da transação corrente.</p>
  *
  * <p>O corte é calculado no relógio da aplicação (UTC) para funcionar igual no H2 e no PostgreSQL; a política do
  * banco usa {@code now() - interval '6 months'}. Um pequeno desvio de relógio só adia uma linha (o banco recusa
@@ -110,12 +112,12 @@ public class ExpurgoPiiAuditoriaService {
     }
 
     /**
-     * Anonimiza a PII de <b>um</b> espaço em transação própria.
+     * Anonimiza a PII de <b>um</b> espaço. Roda dentro do {@code TransactionTemplate} de {@link #expurgar()}
+     * (chamada interna: uma anotação {@code @Transactional} aqui seria inerte).
      *
      * @return linhas anonimizadas ({@code 0} quando não havia PII antiga)
      * @throws IllegalArgumentException corte nulo ou posterior a agora − 6 meses
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int expurgarEspaco(long usuarioId, long espacoId, OffsetDateTime corte) {
         validarCorte(corte);
         contextoRls.definirUsuario(usuarioId);
@@ -125,9 +127,9 @@ public class ExpurgoPiiAuditoriaService {
 
     /**
      * Espaços do usuário no contexto de RLS (somente leitura). Isolado para o job poder listar antes de abrir a
-     * transação de escrita de cada espaço.
+     * transação de escrita de cada espaço; roda no {@code TransactionTemplate} de leitura (sem anotação, que
+     * seria inerte na chamada interna).
      */
-    @Transactional(readOnly = true)
     public List<Long> espacosDoUsuario(long usuarioId) {
         contextoRls.definirUsuario(usuarioId);
         return jdbc.queryForList(ESPACOS_DO_USUARIO, Long.class, usuarioId);

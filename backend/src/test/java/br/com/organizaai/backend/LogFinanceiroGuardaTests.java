@@ -42,13 +42,22 @@ class LogFinanceiroGuardaTests {
 
     private static final Path PROPERTIES = Path.of("src", "main", "resources", "application.properties");
 
-    /** Chamadas que podem carregar dado para o log/saída padrão. */
+    /** Chamadas que podem carregar dado para o log/saída padrão (`log`, `logger`, `LOGGER`). */
     private static final Pattern CHAMADA = Pattern.compile(
-        "(?i)\\b(log\\.(trace|debug|info|warn|error)|system\\.(out|err)|printstacktrace)\\b");
+        "(?i)\\b((log|logger)\\s*\\.\\s*(trace|debug|info|warn|error)|system\\s*\\.\\s*(out|err)"
+            + "|printstacktrace)\\b");
 
-    /** Termos que não podem aparecer numa instrução de log do módulo. */
+    /**
+     * Termos que não podem aparecer numa instrução de log do módulo.
+     *
+     * <p>Cobre também as formas que a primeira versão deixava passar: sufixo/camelCase ({@code valorCentavos}),
+     * acessores ({@code getDescricao}/{@code getValor}) e o campo {@code logger}. Para IP, aceita {@code ip},
+     * {@code getIp}, {@code enderecoIp} e {@code ipAddress} sem casar palavras como "participar" ou "script"
+     * (as alternativas de camelCase são sensíveis à caixa de propósito).</p>
+     */
     private static final Pattern TERMO_PROIBIDO = Pattern.compile(
-        "(?i)\\b(valor|valores|descricao|descrição|saldo|email|e-mail|senha|token|ip|useragent|user_agent)\\b");
+        "(?i)(\\w*(valor|descri[cç][aã]o|saldo|email|senha|token|useragent|user_agent)\\w*"
+            + "|\\be-?mail\\w*|\\bip\\b|(?-i:\\bip[A-Z]\\w*)|(?-i:\\w*Ip\\b))");
 
     @Test
     @DisplayName("RF-13/I6 — nenhum log do pacote financas menciona valor/descrição/saldo/e-mail/senha/token/IP/UA")
@@ -86,6 +95,27 @@ class LogFinanceiroGuardaTests {
             "o controle positivo precisa reprovar descrição/e-mail");
         assertTrue(instrucoes("log.info(\"expurgo concluído: {} linhas\", total);").isEmpty(),
             "um log neutro (contagem) é permitido");
+    }
+
+    @Test
+    @DisplayName("A7/RF-13 — a guarda pega camelCase, acessores e o campo logger")
+    void guardaPegaFormasAmpliadas() {
+        assertFalse(instrucoes("log.info(\"valor {}\", valorCentavos);").isEmpty(),
+            "valorCentavos (sufixo/camelCase) precisa reprovar");
+        assertFalse(instrucoes("log.info(\"edição {}\", lancamento.getDescricao());").isEmpty(),
+            "getDescricao (acessor) precisa reprovar");
+        assertFalse(instrucoes("log.info(\"saldo {}\", getSaldo());").isEmpty(),
+            "getSaldo (acessor) precisa reprovar");
+        assertFalse(instrucoes("logger.info(\"valor {}\", valorCentavos);").isEmpty(),
+            "o campo logger também é chamada de log");
+        assertFalse(instrucoes("LOGGER.error(\"ip {}\", getIp());").isEmpty(),
+            "LOGGER e getIp precisam reprovar");
+        assertFalse(instrucoes("log.info(\"agente {}\", userAgent);").isEmpty());
+        assertFalse(instrucoes("log.info(\"endereço {}\", ipAddress);").isEmpty());
+        assertTrue(instrucoes("logger.info(\"processado em {} ms\", duracao);").isEmpty(),
+            "um log neutro no logger continua permitido");
+        assertTrue(instrucoes("log.info(\"participação no script: {}\", total);").isEmpty(),
+            "a guarda de IP não pode casar 'participação'/'script'");
     }
 
     @Test
