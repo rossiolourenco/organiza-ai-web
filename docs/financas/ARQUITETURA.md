@@ -91,13 +91,20 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 ```
 financas/
 ├── financas.routes.ts      # rotas lazy sob /financas (dentro do AppShellComponent, com authGuard)
-├── pages/                  # resumo, lancamentos, lancamento-form, contas, cartoes, fatura, orcamentos, metas, relatorios, categorias
+├── pages/                  # contas (F1-T01); resumo, lancamentos, lancamento-form, cartoes, fatura, orcamentos, metas, relatorios, categorias (próximas tarefas)
 ├── components/             # campo-dinheiro, campo-data, lista-lancamentos, seletor-conta, gráfico...
-├── dominio/                # funções puras: dinheiro (centavos), data (sem fuso) e leitura de Problem Details
-├── services/               # financas-*.service.ts (HttpClient), modulos.service.ts
+├── dominio/                # funções puras: dinheiro (centavos), data (sem fuso), idempotência e leitura de Problem Details
+├── services/               # conta-financeira.service.ts e demais financas-*.service.ts (HttpClient)
 └── models/                 # tipos TS espelhando os DTOs (valorCentavos + moeda)
 ```
 - Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
+- `/financas` redireciona para `/financas/contas` (F1-T01), a primeira tela real do módulo; a lista pede
+  `incluirArquivadas=true` e separa **Ativas** × **Arquivadas** (arquivada não é editável, mas desarquiva/exclui).
+- A tela de contas usa `app-campo-dinheiro` em **centavos** e um controle de sinal explícito ("Saldo inicial
+  negativo") com prévia assinada, porque o campo da F0-T08 coleta apenas magnitude (RC-03); o `PUT` envia a `versao`
+  lida e a criação usa `Idempotency-Key` por envio, reusada só na retentativa do mesmo payload.
+- Cálculo de saldo (realizado/previsto) não acontece no web: a tela formata o inteiro de centavos recebido (F1-T05).
+
 - Formatação de dinheiro e datas centralizada em `dominio/` (F0-T08): `formatarCentavos`/`lerCentavos` montam o
   texto a partir do inteiro de centavos (divisão inteira, sem `parseFloat`/`toFixed`, sem arredondar) e as datas
   `AAAA-MM-DD` ↔ `dd/mm/aaaa` são convertidas por parsing manual, sem `Date`/fuso. A moeda é ISO 4217 com escala de

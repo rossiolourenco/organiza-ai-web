@@ -8,9 +8,9 @@ _Última atualização: 2026-11-29_
 ## Estado atual
 - Fase/marco: **Fase 1 do módulo Finanças (MVP 4.0)**; versão 3.3.1-rc.2 (publicação pendente na branch
   `release/3.3.1`). A Fase 0 entregou a fundação (erros, flag, seletor, espaço, RLS, `Dinheiro`/idempotência/
-  auditoria, componentes de dinheiro/data e threat model). A **F1-T01-api** entrega o primeiro CRUD financeiro
+  auditoria, componentes de dinheiro/data e threat model). A **F1-T01** entregou o primeiro CRUD financeiro
   (`contas_financeiras`, V009), a trilha de auditoria, o replay com `Location`, o expurgo das chaves e o rate limit
-  das escritas; `F1-T01-web` e `F1-T01-mobile` ficam pendentes.
+  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -157,22 +157,32 @@ _Última atualização: 2026-11-29_
   3 de flag, 2 de mapeamento, 4 de guarda estática, 6 de limite, 2 de limite HTTP, 1 de expurgo e 7 de
   `JsonFinanceiro`). `--postgres` executa **27 testes** e ficou **ignorado pelo ambiente** (Ryuk/Colima) — rodar
   `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`). Spec
-  `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). **Web e Mobile
-  pendentes** (`F1-T01-web`/`-mobile`); CA11/CA12 pendentes de CI.
+  `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). Na entrega,
+  **Web e Mobile ficaram pendentes** (`F1-T01-web`/`-mobile`); CA11/CA12 pendentes de CI.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T01-web** — tela **`/financas/contas`** consumindo o contrato da
+  `-api`: lista ativas/arquivadas (`incluirArquivadas=true`, grupos no cliente) com valor em centavos formatado e data
+  `dd/mm/aaaa`; formulário com `app-campo-dinheiro` + `app-campo-data` (F0-T08), **saldo inicial negativo por
+  controle de sinal explícito** (o campo da F0-T08 só coleta magnitude) e prévia assinada; **`Idempotency-Key` por
+  envio** reusada só na retentativa do mesmo payload e renovada após sucesso/alteração; `PUT` com a **`versao`** lida
+  e 409 (`CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`) recarregando a lista e encerrando a edição; arquivar/desarquivar/
+  excluir com confirmação; erros do Problem Details por campo e validação de UX espelhando a borda (nome sem
+  invisíveis/`<`/`>`, centavos inteiros, data, cor `#RRGGBB`, ícone slug); cor/ícone preservados na substituição
+  completa. **`/financas` redireciona para `contas`** (a casca da F0-T04 ficou sem rota). Arquivos:
+  `financas/models/conta-financeira.ts`, `financas/services/conta-financeira.service.ts`,
+  `financas/dominio/idempotencia.ts`, `financas/pages/contas/*`, `financas.routes.ts` e `dataHojeApi` em
+  `dominio/data.ts`. **177 testes frontend verdes** no gate `--frontend` (145 + 32); sem dependência, backend ou
+  migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua pendente; a tarefa segue 🟨.
 
 ## Em andamento
-- **F1-T01** — parte `-api` concluída em 2026-11-29; `F1-T01-web` e `F1-T01-mobile` pendentes. O roadmap fica 🟨
-  até as duas partes fecharem. A Fase 0 está concluída nas três partes.
+- **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
+  última parte. A Fase 0 está concluída nas três partes.
 
 ## Próximas tarefas
-1. **F1-T01-web**: tela de contas (`/financas/contas`) consumindo o contrato da spec — lista com ativas/arquivadas,
-   formulário com campo de dinheiro em centavos (F0-T08), `versao` no `PUT`, `Idempotency-Key` por envio e
-   arquivar/desarquivar.
-2. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
+1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
-3. **F1-T02** (API → Web → Mobile): categorias financeiras, CRUD 2 níveis + conjunto padrão (RF-020..022).
-4. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
+2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
+3. **F1-T02** (API → Web → Mobile): categorias financeiras, CRUD 2 níveis + conjunto padrão (RF-020..022).
 
 ## Decisões recentes
 
@@ -234,6 +244,12 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T01: dinheiro em centavos + moeda do espaço (422 `MOEDA_INCOMPATIVEL`), `cor` `#RRGGBB` e sem unicidade de nome; saldo inicial pode ser negativo (RN-010) | spec F1-T01, DECISOES-F1 (D4/D5) |
 | 2026-11-29 | F1-T01: trilha via `AuditoriaFinanceiraService` (JDBC/jsonb), idempotência com `headers` no envelope (`Location`), expurgo de chaves de 24 h no contexto do espaço e rate limit de 60/min por conta (DD-02) | spec F1-T01, DECISOES-F1 (D8–D11) |
 | 2026-11-29 | F1-T01: 405/415 com a flag desligada fechados por `HandlerExceptionResolver` do módulo (sem tocar no núcleo); controllers continuam mapeados e o guard segue como defesa | spec F1-T01, DECISOES-F1 (D12) |
+| 2026-11-29 | F1-T01-web: `/financas` redireciona para `/financas/contas` (primeira tela real); casca da F0-T04 ficou sem rota e a remoção do arquivo é do dono (shell do executor bloqueia) | spec F1-T01 §12, DECISOES-F1 (D27) |
+| 2026-11-29 | F1-T01-web: lista única com `incluirArquivadas=true` e grupos Ativas/Arquivadas; recarga após cada escrita | spec F1-T01 §12, DECISOES-F1 (D28) |
+| 2026-11-29 | F1-T01-web: `Idempotency-Key` por payload, reusada em retentativa idêntica e renovada após sucesso/alteração; botão bloqueado no envio | RN-100/101, DECISOES-F1 (D29) |
+| 2026-11-29 | F1-T01-web: saldo inicial negativo por checkbox de sinal + magnitude (campo da F0-T08 intacto) e prévia assinada | RN-010, DECISOES-F1 (D31) |
+| 2026-11-29 | F1-T01-web: `PUT` sem `moeda` e com a `versao` lida; 409 recarrega a lista e encerra a edição | RN-103, DECISOES-F1 (D30/D32) |
+| 2026-11-29 | F1-T01-web: 177 testes frontend verdes no gate `--frontend`; sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
 | 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
@@ -261,31 +277,42 @@ _Última atualização: 2026-11-29_
 - **F0-T04-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa do seletor, da casca de
   Finanças e da preferência local; a F0-T04 fica 🟨 até lá. Para exercitar o web localmente, ligar
   `MODULOS_FINANCAS_HABILITADO=true` no backend.
-- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 656,43 kB
-  contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
-  quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
+- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial e agora está em
+  **664,43 kB** contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; o aumento veio do chunk lazy de
+  Finanças (`contas`, F1-T01-web). Acompanhar para não estourar o limite de erro; ajuste de orçamento em tarefa
+  própria antes da F1-T08 (dashboard).
 - **F0-T08-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa das funções de dinheiro/data,
   dos campos e da leitura de Problem Details equivalentes; a F0-T08 fica 🟨 até lá. A spec
   `docs/specs/F0-T08-dinheiro-e-data.md` é a fonte das regras (centavos, sem arredondar, sem fuso, 5xx genérico).
 - **F0-T08-web — validação manual (dono):** conferir no navegador a digitação/cola do valor, a máscara de data e o
-  anúncio do erro com leitor de tela. Não há tela financeira consumindo os campos ainda; a validação visual real
-  acontece na F1-T01.
+  anúncio do erro com leitor de tela. A tela de contas (`/financas/contas`, F1-T01-web) é o primeiro consumidor
+  real; a confirmação visual fica no `/wrap-up` da fase.
 - **F0-T08-web — comportamento do campo de dinheiro (baixo):** com o valor em `R$ 0,00`, o `Backspace` não esvazia
   o campo (a máscara reaplica os zeros); para limpar, selecionar tudo e apagar. A digitação em centavos e a
   redução de qualquer valor maior que zero funcionam como descrito na spec.
 - **F0-T08-web — `Intl` e moedas (baixo):** o símbolo/agrupamento vêm do `Intl` do navegador; moedas além de
   `BRL`/`USD`/`EUR` são formatadas com o código quando o runtime não tem símbolo próprio. A escala é sempre 2
   casas (modelo de centavos da ADR-0003); moedas sem centavos (JPY) ficam para a Fase 4.
-- **F0-T08-web — divergência UI × `FormControl` (F1-T01):** `writeValue` com valor fora do contrato (ex.: `1.5`,
-  data fora de `AAAA-MM-DD`) mostra erro e exibe vazio, mas o `FormControl` mantém o valor original — o componente
-  não pode alterar o modelo. A F1-T01 precisa de validador/consumidor que limpe o valor (ou trate
-  `controle.invalid`) antes de enviar; registrado na spec §5.
+- **F0-T08-web — divergência UI × `FormControl` (F1-T01):** **resolvida na F1-T01-web (D33)** — o formulário de
+  contas tem o validador `centavosInteiros`, a data é validada contra o calendário (`dataCalendario`) e o envio é
+  bloqueado com `form.invalid`; valor inválido vindo por código nunca chega à API (`errors[]` do servidor ainda são
+  exibidos por campo).
+- **F1-T01-web — casca `financas-placeholder` sem rota (limpeza do dono):** o componente e o spec da F0-T04 continuam
+  no repositório (sem rota) porque `rm`/`git rm` são negados no shell do executor autônomo. Remover os quatro
+  arquivos no wrap-up da fase; o contrato de rota equivalente já está em `financas.routes.spec.ts` (flag on →
+  `contas`; flag off → `/home`).
+- **F1-T01-web — saldo fora do intervalo seguro (baixo):** a API aceita `long` até 9,2e18, mas o JSON no navegador só
+  representa com precisão até 2^53−1. A tela trabalha até 15 dígitos de centavos (teto da F0-T08) e mostra `—` para
+  valor não seguro — só alcançável por chamada direta à API; a edição bloqueia com "centavos inteiros".
+- **F1-T01-web — lista sem paginação e 429 sem contagem regressiva (baixo):** a API devolve todas as contas do espaço
+  e a tela não pagina (volume típico pequeno); o 429 exibe a mensagem do servidor e o `Retry-After` não vira timer.
+  Ajustes de produto se o volume/uso crescer.
+- **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 177 testes
+  Karma) cobre o diff. Nenhum arquivo de backend/banco/migration foi tocado.
 - **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
   `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
-  conversão fracionária que esta tarefa removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa
-  atualizar o exemplo para a formatação por centavos.
-- **F0-T08-web — `--postgres` não se aplica:** a tarefa é só frontend, sem chamada de API, migration ou SQL; o
-  gate `--frontend` cobre o diff.
+  conversão fracionária que a F0-T08 removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa atualizar
+  o exemplo para a formatação por centavos.
 - **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
   aparelho; o teste automatizado cobre o comportamento, a confirmação visual fica no `/wrap-up` da fase.
 - **F0-T03 — latente (médio), gatilho explícito:** o guard da flag é `HandlerInterceptor`, então uma rota
@@ -295,7 +322,8 @@ _Última atualização: 2026-11-29_
   do `AutorizacaoFilter` normalizando 404 — decisão do orquestrador.
   **F0-T05:** `GET /api/financas/espaco` é a primeira rota real; com a flag desligada o `GET` responde 404
   idêntico ao de rota inexistente (testado), mas outro método (ex.: `POST`) ainda recebe 405 e revela o caminho.
-  A correção continua na F1-T01 (ver `DECISOES-F0`).
+  **Resolvido na F1-T01-api** (`ModuloFinancasErrosResolver`, D12): com a flag desligada, 405/415 de rota financeira
+  respondem o mesmo 404 do guard, sem `Allow`/`Accept`; com a flag ligada o `ErrosApi` responde normalmente.
 - **F0-T03/F0-T07 — CORS (resolvido):** `CorsConfig` passou a permitir `Idempotency-Key` na F0-T07, com teste de
   preflight; a primeira escrita financeira (F1-T01) já pode enviar o header.
 - **F0-T07 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
@@ -556,6 +584,21 @@ _Última atualização: 2026-11-29_
   e o cascade real pelo `PostgresIntegrationTests`. `--postgres` executou 27 testes e todos ficaram ignorados
   (Ryuk/Colima) — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes do PR
   da fase; CA11/CA12 da spec ficam pendentes de CI.
+- F1-T01-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T01-contas-financeiras.md` §12, decisões
+  em `docs/auto/DECISOES-F1.md` (D26–D36). Arquivos novos: `financas/models/conta-financeira.ts`,
+  `financas/services/conta-financeira.service.ts`, `financas/dominio/idempotencia.ts`,
+  `financas/pages/contas/contas.component.{ts,html,css,spec.ts}`; alterados `financas.routes.ts` (+ spec),
+  `dominio/data.ts` (`dataHojeApi`) e a casca `financas-placeholder` (sem rota). **177 testes frontend verdes** no
+  gate `--frontend` (145 + 32: 21 da tela, 5 do serviço, 3 da chave, 2 da data e 1 de rota novo).
+- F1-T01-web: `/financas` redireciona para `/financas/contas`; a lista usa `incluirArquivadas=true` e separa
+  ativas/arquivadas; recarregar depois de cada escrita deixa o servidor como fonte da verdade.
+- F1-T01-web: a `Idempotency-Key` nasce na primeira submissão, é reusada só na retentativa do mesmo payload
+  (impressão via `JSON.stringify`) e renovada após sucesso ou alteração dos dados; o botão fica desabilitado durante
+  o envio. O `PUT` não envia `moeda` (opcional na spec) e envia a `versao` lida; 409 encerra a edição e recarrega.
+- F1-T01-web: o `app-campo-dinheiro` da F0-T08 ficou intacto (só magna não negativa); o saldo inicial negativo é um
+  checkbox explícito com prévia assinada e o valor é convertido para centavos negativos só no envio.
+- F1-T01-web: `rm`/`git rm` são negados no shell do executor autônomo, então a casca `financas-placeholder` (F0-T04)
+  ficou no repositório **sem rota**; remover os quatro arquivos no wrap-up da fase (pendência do dono).
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

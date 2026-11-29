@@ -1,17 +1,17 @@
 # Spec F1-T01: Contas financeiras (CRUD + arquivar) e rate limit das escritas
 
 > Modelo `docs/specs/_TEMPLATE.md`. Primeira tabela de negócio do módulo Finanças: cria o CRUD de contas, a
-> trilha de auditoria do primeiro recurso financeiro e o rate limit das escritas (DD-02). A parte `-web` e a
-> `-mobile` ficam para as respectivas sub-tarefas.
+> trilha de auditoria do primeiro recurso financeiro e o rate limit das escritas (DD-02). A parte `-web` entrega a
+> tela de contas; a `-mobile` fica para a respectiva sub-tarefa.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29 (CAs que dependem de
-  PostgreSQL **pendentes de CI**, ver CA11/CA12)
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · partes `-api` e `-web` concluídas em 2026-11-29 (CAs que
+  dependem de PostgreSQL **pendentes de CI**, ver CA11/CA12)
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T01 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-010, RF-011, RF-013, RF-001 (espaço), RNF-16 (isolamento) · **Regras:** RN-001 a RN-005,
   RN-010 (contrato do saldo inicial), RN-100 a RN-103 · **ADRs:** 0002, 0003, 0004, 0005, 0006, 0007, 0008, 0009
-- **Sub-tarefas:** `F1-T01-api` (organiza-ai-web, **concluída nesta entrega**) · `F1-T01-web` (pendente) ·
-  `F1-T01-mobile` (pendente)
+- **Sub-tarefas:** `F1-T01-api` (organiza-ai-web, **concluída**) · `F1-T01-web` (organiza-ai-web, **concluída em
+  2026-11-29**) · `F1-T01-mobile` (pendente)
 - **Depende de:** F0-T03 ✅ (flag/404), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (`Dinheiro`, auditoria,
   idempotência), F0-T08 ✅ (componentes de dinheiro/data), F0-T09 ✅ (threat model, riscos R6/R7/R9/B10).
 
@@ -113,7 +113,8 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
 
 ## 5. Fora de escopo
 
-- `F1-T01-web` e `F1-T01-mobile` (telas, rotas, formulários, seletor de conta). O contrato desta spec é a fonte.
+- `F1-T01-mobile` (telas, rotas e formulários no app `organiza-ai`). O contrato desta spec é a fonte. A parte
+  `-web` foi entregue em 2026-11-29 (ver §12).
 - Saldo realizado/previsto (F1-T05), lançamentos (F1-T03), ajuste de saldo (F1-T07), transferências (F1-T04),
   histórico de alterações visível (F1-T06) e resumo (F1-T08).
 - Cartões, categorias, orçamentos, metas, importação, exportação e multi-moeda (F2/F3/F4).
@@ -326,9 +327,13 @@ sem `Allow`/`Accept`:
     de 24 h no contexto do espaço.
   - `VerificacaoUsuarioRls`: `contas_financeiras` na lista única; `application.properties`: limite configurável.
   - `src/test`: `ContasFinanceirasApiTests` (26), `ContasFinanceirasConcorrenciaTests` (4), guardas e testes PG.
-- **Web:** nenhuma mudança nesta parte (F1-T01-web). O contrato já cobre lista, formulário, arquivamento e
-  `versao`.
-- **Mobile:** idem (F1-T01-mobile).
+- **Web:** entregue na `F1-T01-web` (2026-11-29) — detalhes na §12. Tela `pages/contas` em `/financas/contas` (e
+  `/financas` redireciona para ela), serviço `financas/services/conta-financeira.service.ts`, tipos em
+  `financas/models/conta-financeira.ts`, `dominio/idempotencia.ts`, `dataHojeApi` em `dominio/data.ts`, rotas em
+  `financas.routes.ts` e testes `contas.component.spec.ts` (21), `conta-financeira.service.spec.ts` (5),
+  `idempotencia.spec.ts` (3), `+2` em `data.spec.ts` e `financas.routes.spec.ts` atualizado. Nenhum arquivo de
+  Tarefas/Admin alterado; nenhuma dependência nova.
+- **Mobile:** pendente (`F1-T01-mobile`) no repositório `organiza-ai`; o contrato da §8 é a fonte.
 - **Skills:** `ds-code-java`, `ds-database`, `organiza-financas-backend`, `ds-financial`,
   `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-testing`, `ds-api`.
 - **Threat model:** atualizado (R6/R7/R9/B10 e a linha de tabelas financeiras da Fase 1).
@@ -355,6 +360,11 @@ sem `Allow`/`Accept`:
 | Tipos JDBC do mapeamento e DDL da V009 | API | JUnit | RF-01, RC-01 |
 | Guarda estática da V009 (colunas, índice, RLS, `GRANT`, lista de startup, sem destrutivo) | Repo | JUnit | RF-02/14 |
 | Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Idempotência) verde | API | suíte | RF-15, CA-tarefas |
+| Contas no web: lista ativas/arquivadas, formatos pt-BR (valor/data/moeda) e estados carregando/vazio/erro | Web | Karma/TestBed | RF-03/08, CA4/CA6 |
+| Contas no web: criação com `Idempotency-Key` por envio, retentativa com a mesma chave e bloqueio de duplo envio | Web | Karma | RF-05, RN-100/101, CA1/CA2 |
+| Contas no web: `PUT` com a `versao` lida, 409 (conflito/arquivada) e recarga da lista | Web | Karma | RF-06, RN-103, CA3 |
+| Contas no web: saldo negativo, arquivamento/desarquivamento, exclusão com confirmação e 429 | Web | Karma | RF-07/08/11, CA4/CA5/CA9 |
+| Contas no web: validação de UX espelhando a borda e `errors[]` por campo | Web | Karma | CA7, RC-03/RC-04 |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
 Execução em 2026-11-29 (rodada 2): `bash scripts/verify-premium.sh --backend` **verde** — **259 testes H2**, 0
@@ -382,5 +392,69 @@ V009 e do `ddl-auto=validate` contra PostgreSQL 17 fica **pendente no CI/Docker*
 ## 11. Questões em aberto
 
 Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/auto/DECISOES-F1.md`
-(D1–D25) e pendências da tarefa no fim do mesmo arquivo. Os CA11/CA12 dependem de PostgreSQL e ficam
+(D1–D36) e pendências da tarefa no fim do mesmo arquivo. Os CA11/CA12 dependem de PostgreSQL e ficam
 **pendentes de CI/Docker** (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`).
+
+## 12. Entrega da parte `-web` (F1-T01-web)
+
+### 12.1 O que foi entregue
+
+- **Rota:** `/financas` redireciona para `/financas/contas` (primeira tela real do módulo); `financasGuard` continua
+  barrando o módulo com a flag desligada (→ `/home`).
+- **Tela `pages/contas`:** lista as contas do espaço via `GET /api/financas/contas?incluirArquivadas=true`, separadas
+  em **Ativas** (editar/arquivar/excluir) e **Arquivadas** (desarquivar/excluir, sem editar); mostra valor
+  (`formatarCentavos`), data (`dd/mm/aaaa`), tipo, cor e estado vazio/carregando/erro com "Tentar novamente".
+- **Formulário:** nome, tipo, saldo inicial (`app-campo-dinheiro` em centavos), data (`app-campo-data`), cor e ícone
+  opcionais. O saldo inicial negativo usa um controle de sinal explícito (checkbox) com prévia `-R$ 0,00`, porque o
+  campo da F0-T08 coleta apenas magnitude (D31).
+- **Criação idempotente:** `Idempotency-Key` gerada por envio e **reusada na retentativa do mesmo payload**; nova
+  chave depois de sucesso ou de alteração dos dados (D29). Botão desabilitado durante o envio.
+- **Edição concorrente:** `PUT` envia a `versao` lida; 409 (`CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`) mostra a
+  mensagem do servidor, recarrega a lista e encerra a edição (D32).
+- **Erros:** `traduzirErroApi` (F0-T08) para mensagem e `errors[]` por campo, ligados a `nome`, `tipo`,
+  `saldoInicialCentavos`, `dataSaldoInicial`, `cor` e `icone`; validação local espelha a borda (RC-03/RC-04) e bloqueia
+  envio inválido (D33).
+- **Nenhuma mudança de contrato:** `PUT` omite `moeda` (opcional na §8.2) e os ids de espaço/usuário nunca vão no
+  request (D30); nenhuma rota nova na API.
+
+### 12.2 Critérios de aceite da parte `-web`
+
+- [x] **CA-web-1** — com a flag ligada, `/financas` abre `/financas/contas`; com a flag desligada, `/home` (inclusive
+  no link direto para `contas`); sem token, o `authGuard` segue barrando a área antes da tela (suíte existente).
+- [x] **CA-web-2** — a lista mostra ativas e arquivadas com valor em centavos formatado na moeda da conta, data
+  `dd/mm/aaaa` e o resumo com plural; conta arquivada não oferece "Editar".
+- [x] **CA-web-3** — criar envia `{nome,tipo,saldoInicialCentavos,dataSaldoInicial,cor,icone}` + `Idempotency-Key`
+  não vazia; o mesmo payload em retentativa reusa a chave; sucesso recarrega, limpa o formulário e mostra
+  "Conta criada.".
+- [x] **CA-web-4** — duplo clique/envio com requisição em voo não dispara segunda criação e o botão fica desabilitado.
+- [x] **CA-web-5** — editar preenche o formulário (incluindo sinal do saldo) e envia a `versao` da conta; 409
+  encerra a edição, mostra a mensagem e recarrega a lista.
+- [x] **CA-web-6** — saldo inicial negativo marcado envia centavos negativos; desmarcado envia positivos; a prévia
+  mostra o valor assinado.
+- [x] **CA-web-7** — arquivar/desarquivar/excluir usam as rotas do contrato; exclusão pede confirmação; 429 exibe
+  texto seguro do servidor e mantém a lista.
+- [x] **CA-web-8** — formulário inválido não chama a API e mostra as mensagens por campo; `errors[]` do 400 aparece
+  nos campos correspondentes; erros do servidor somem ao editar.
+- [x] **CA-web-9** — cor e ícone atuais são preservados na substituição completa; "sem cor"/"sem ícone" enviam `null`;
+  ícone fora da lista da tela é mantido como "Ícone atual".
+- [x] **CA-web-10** — Tarefas/Admin/shell intactos; nenhuma dependência nova; suíte existente verde.
+
+### 12.3 Execução real (2026-11-29)
+
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **177 testes
+Karma/Jasmine**, 0 falhas (145 anteriores + 32 desta tarefa: 21 de `ContasComponent`, 5 de
+`ContaFinanceiraService`, 3 de `chaveIdempotencia`, 2 de `dataHojeApi` e 1 cenário novo de rota; o
+`financas.routes.spec.ts` agora tem 3 cenários: flag on → `contas`, flag off → `/home` em `/financas` e no link
+direto `/financas/contas`). O build mantém o `WARNING` de budget inicial já conhecido (664,43 kB contra 650 kB de aviso;
+erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de Finanças. `--backend`/`--postgres` não se aplicam:
+nenhum arquivo de backend, banco, migration ou SQL foi tocado nesta parte.
+
+Validação humana pendente: conferir no navegador digitação/cola do saldo, máscara de data, checkbox de saldo
+negativo, cor/ícone e anúncio de erro com leitor de tela (não há teste visual).
+
+### 12.4 Decisões da parte `-web`
+
+`docs/auto/DECISOES-F1.md` D26–D36: escopo só web, `/financas` → `contas`, lista única com
+`incluirArquivadas=true`, `Idempotency-Key` por envio com retentativa segura, `PUT` sem `moeda` e com `versao`,
+controle de sinal do saldo, 409 recarregando e saindo da edição, validação de UX espelhando a borda, cor/ícone
+preservados, `dataHojeApi` e ausência de dependência/backend.

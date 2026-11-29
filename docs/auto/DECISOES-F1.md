@@ -349,3 +349,134 @@
 - **Web/Mobile:** `F1-T01-web` e `F1-T01-mobile` precisam consumir o contrato (lista ativas/arquivadas, formulário com
   campo de dinheiro em centavos, `versao` obrigatória no `PUT`, `Idempotency-Key` por envio, `Location` e 429 com
   `Retry-After`).
+
+## F1-T01-web (2026-11-29) — tela de contas, idempotência por envio e sinal do saldo
+
+### D26 — Escopo: só a parte `-web`
+- **Contexto:** a `-api` foi entregue em 2026-11-29 e a spec cobre Web/Mobile; a tarefa do roadmap fica 🟨 até todas as
+  partes.
+- **Opções:** (a) entregar só o Angular; (b) adiantar o app; (c) mudar o contrato para simplificar a tela.
+- **Escolha:** (a). `-mobile` continua pendente e nenhuma rota/DTO da API mudou.
+- **Motivo:** a regra é uma sub-tarefa por repositório (D1); o app vive no `organiza-ai` e a spec
+  `docs/specs/F1-T01-contas-financeiras.md` §8 é a fonte do contrato para os dois clientes.
+
+### D27 — `/financas` passa a abrir a tela de contas
+- **Contexto:** a F0-T04 deixou `/financas` com a casca honesta "as telas de negócio chegam na Fase 1"; a F1-T01 é a
+  primeira tela real. O seletor de módulo e a bottom nav navegam para `/financas`.
+- **Opções:** (a) manter a casca em `/financas` e expor `/financas/contas` por link; (b) `/financas` redirecionar para
+  `contas`; (c) mudar o seletor para apontar direto a `/financas/contas`.
+- **Escolha:** (b): `{ path: "", pathMatch: "full", redirectTo: "contas" }` e `{ path: "contas", component:
+  ContasComponent }`. A casca `financas-placeholder` fica **sem rota** (remoção do arquivo bloqueada no shell do modo
+  autônomo — pendência de limpeza para o dono) e o `financas.routes.spec.ts` passou a provar o redirecionamento e a
+  tela com a flag ligada, mantendo o cenário da flag desligada → `/home`.
+- **Motivo:** é a opção que menos muda o shell (o seletor e a bottom nav continuam apontando para o módulo) e não
+  deixa o usuário numa página que diz que não há telas quando há. (c) quebraria o "módulo = `/financas`" e o
+  `moduloAtivo` do seletor; (a) exige um clique extra e mantém uma tela morta.
+
+### D28 — Lista única com `incluirArquivadas=true` e grupos no cliente
+- **Contexto:** RF-03 lista ativas por padrão e `incluirArquivadas=true` inclui as arquivadas; RF-08 diz que a
+  arquivada some da lista padrão, mantém histórico e não é editável. A tela precisa mostrar as duas.
+- **Opções:** (a) duas requisições (padrão + arquivadas); (b) uma requisição com `incluirArquivadas=true` e grupos
+  "Ativas"/"Arquivadas"; (c) só ativas com um filtro que recarrega.
+- **Escolha:** (b). A ordem do servidor (nome) é preservada em cada grupo; recarregar a lista depois de cada escrita
+  mantém o servidor como fonte da verdade (ordenação e campos derivados).
+- **Motivo:** uma chamada a menos, sem estado de filtro; o grupo de arquivadas é o "histórico" com ações de
+  desarquivar/excluir e sem editar (D7 da API). A recarga pós-escrita evita divergência de ordenação/`versao`.
+
+### D29 — `Idempotency-Key` por envio, com retentativa segura
+- **Contexto:** RN-100 exige a chave na criação e o replay devolve o mesmo 201/corpo/`Location`; a mesma chave com
+  conteúdo diferente é 422. Um duplo clique não pode duplicar a conta, mas um erro de rede pode ter criado a conta no
+  servidor.
+- **Opções:** (a) chave nova a cada clique; (b) chave por envio do formulário, reaproveitada em retentativa;
+  (c) chave fixa pela vida do formulário.
+- **Escolha:** (b). `chaveIdempotencia()` (`crypto.randomUUID()` com fallback para `Date` + aleatório) é gerada na
+  primeira submissão, guardada com uma impressão do payload e **reusada** enquanto o payload não muda; é descartada
+  após sucesso. O botão fica desabilitado durante o envio.
+- **Motivo:** (a) transforma uma resposta perdida em conta duplicada; (c) devolve 422 quando o usuário corrige um
+  campo depois de um erro. A impressão do payload garante que dado alterado use chave nova (nunca replay de conteúdo
+  velho).
+
+### D30 — `PUT` sem `moeda` e com a `versao` lida
+- **Contexto:** RC-04 trata o `PUT` como substituição completa + `versao`; `moeda` é opcional e só pode ser igual à da
+  conta (D20 da API). A moeda é a do espaço e não há seletor de moeda até a Fase 4.
+- **Escolha:** o corpo envia nome, tipo, saldo, data, cor, ícone e `versao`; **não** envia `moeda`. A exibição do
+  campo usa `contaEditando.moeda` (ou a primeira conta/BRL na criação) via `normalizarMoeda`.
+- **Motivo:** omitir é permitido pelo contrato, elimina a chance de 422 `MOEDA_INCOMPATIVEL` por divergência de
+  configuração e mantém uma moeda por espaço. Enviar o valor igual não acrescentaria garantia.
+
+### D31 — Saldo inicial negativo: controle de sinal explícito na tela
+- **Contexto:** a API aceita `saldoInicialCentavos` negativo (RN-010, conta com cheque especial), mas o
+  `app-campo-dinheiro` da F0-T08 coleta **somente valor não negativo** (RC-03) e o `lerCentavos` rejeita sinal.
+  Alterar o componente da F0-T08 arriscaria 16 testes e o contrato já aprovado.
+- **Opções:** (a) ensinar o campo a aceitar `-`; (b) checkbox "Saldo inicial negativo" + magnitude no campo e prévia
+  assinada; (c) não permitir negativo no web.
+- **Escolha:** (b). A tela trabalha com `Math.abs(conta.saldoInicialCentavos)` no campo, o checkbox guarda o sinal e
+  uma prévia (`Saldo informado: -R$ 50,00`) mostra o valor que será enviado; no salvar, `magnitude > 0 && negativo`
+  vira `-magnitude`. O campo da F0-T08 não mudou.
+- **Motivo:** (a) mexe num componente compartilhado e na UX de digitação (ambiguidade entre `-` e o valor em centavos)
+  por um caso de uso; (c) violaria RF-011/RN-010 e impediria editar uma conta negativa criada pelo app/API — pior,
+  uma edição pelo web converteria o saldo em positivo em silêncio. A prévia deixa o sinal explícito e acessível (não
+  depende só de cor).
+
+### D32 — Conflito (409) e conta arquivada: recarregar e sair da edição
+- **Contexto:** versão vencida (`CONFLITO_CONCORRENCIA`) e `PUT` em conta arquivada (`CONTA_ARQUIVADA`) são 409; a
+  `versao` no formulário fica velha e qualquer nova tentativa falharia.
+- **Escolha:** mostrar a mensagem do servidor, recarregar a lista e **encerrar a edição** (formulário volta ao padrão).
+  Em arquivar/desarquivar/excluir, o 409 só recarrega e sai da edição se a conta afetada for a que está no formulário.
+- **Motivo:** manter o formulário com a versão velha só repetiria o erro; recarregar dá ao usuário o estado atual e
+  ele reabre a conta com a versão nova. A mensagem recomendada pelo servidor ("Recarregue e tente novamente") é
+  exatamente o que a tela faz.
+
+### D33 — Validação de UX espelhando a borda e erros por campo do Problem Details
+- **Contexto:** o contrato valida nome (80, sem controle/invisíveis/`<`/`>`, ao menos uma letra/número), tipo, centavos
+  inteiros, data `AAAA-MM-DD` no ano 0001–9999, cor `#RRGGBB` e ícone slug; a F0-T08 deixou registrado que a F1-T01
+  deve tratar `controle.invalid` antes de enviar.
+- **Escolha:** validadores locais (required, maxLength 80, `NOME_VALIDO`, `centavosInteiros`, `dataCalendario`) +
+  bloqueio de envio com `form.invalid` (`markAllAsTouched` e mensagem) + exibição dos `errors[]` do servidor nos
+  campos `nome`, `tipo`, `saldoInicialCentavos`, `dataSaldoInicial`, `cor` e `icone`. Erros do servidor são limpos
+  quando o usuário edita o formulário.
+- **Motivo:** evitar ida ao servidor para erro previsível, mas manter a autoridade no backend; a validação local é a
+  mesma regra documentada (RC-03), não uma regra nova. O `FormControl` inválido nunca é enviado (fecha a pendência da
+  F0-T08 §5).
+
+### D34 — Cor e ícone opcionais na tela, preservando o valor atual
+- **Contexto:** `PUT` é substituição completa; enviar `cor`/`icone` nulos apagaria os valores de uma conta criada por
+  outro cliente. O ícone é slug livre na API, mas a tela precisa de uma lista finita.
+- **Escolha:** checkbox "Destacar com cor" (desmarcado → `cor: null`) com `input type="color"`; select de ícones
+  conhecidos (`bank`, `wallet`, `piggy-bank`, `chart`, `cash`, `card`) que **acrescenta uma opção "Ícone atual"**
+  quando o valor da conta não está na lista. `sem cor`/`sem ícone` viram `null`.
+- **Motivo:** evita apagar dado em silêncio na substituição completa e não inventa um campo de texto técnico para
+  slug; a opção extra preserva slugs definidos pelo app/API.
+
+### D35 — Data padrão do saldo inicial = hoje, sem `Date` a partir de string
+- **Contexto:** o campo exige data e a maioria dos cadastros usa hoje; o projeto proíbe `new Date("AAAA-MM-DD")` por
+  causa de fuso (F0-T08).
+- **Escolha:** `dataHojeApi(agora = new Date())` em `dominio/data.ts` monta `AAAA-MM-DD` com `getFullYear/getMonth/
+  getDate` locais; o formulário e o reset usam essa função (com testes passando uma data fixa).
+- **Motivo:** `Date` só é usado para ler o calendário do aparelho, nunca para converter uma data de negócio; a função
+  é pura e testável.
+
+### D36 — Sem dependência, sem backend e sem regressão de Tarefas/Admin
+- **Contexto:** a tarefa é de UI sobre um contrato já entregue.
+- **Escolha:** nenhuma dependência nova, nenhuma rota da API, nenhum arquivo de backend/banco; nenhum arquivo de
+  Tarefas/Admin/shell modificado. O gate da camada (`--frontend`) roda tsc, build e Karma; `--postgres` não se aplica.
+- **Motivo:** o contrato da spec §8 cobre tudo o que a tela precisa (lista, forma, `versao`, idempotência,
+  arquivamento, Problem Details e 429).
+
+## Pendências registradas na F1-T01-web
+
+- **Casca `financas-placeholder` sem rota (limpeza do dono):** o componente e o spec da F0-T04 continuam no
+  repositório, sem rota, porque a remoção de arquivos é bloqueada no shell do executor autônomo (`rm`/`git rm`
+  negados). Remover os quatro arquivos no wrap-up da fase (o teste de rota equivalente já está em
+  `financas.routes.spec.ts`).
+- **Validação manual no navegador (dono):** conferir a digitação/cola do saldo, a máscara de data, o checkbox de
+  saldo negativo, a cor/ícone e o anúncio de erro com leitor de tela. Os testes cobrem o comportamento, não o visual.
+- **Saldo fora do intervalo seguro (baixo):** a API aceita `long` até 9,2e18, mas o JSON no navegador só representa
+  com precisão até 2^53−1; a tela formata até 15 dígitos (teto da F0-T08) e mostra `—` para valor não seguro. Só é
+  alcançável por chamada direta à API; a edição bloqueia com `centavos inteiros`.
+- **Lista sem paginação (baixo):** a API devolve todas as contas do espaço; a tela não pagina porque o volume típico é
+  pequeno. Paginação/ordenação configurável é decisão de produto se o volume crescer.
+- **429 sem contagem regressiva (baixo):** a mensagem do servidor (`Retry-After`) é exibida como texto; não há timer
+  na tela. Reenvio manual é possível depois do aviso.
+- **Limite de escritas por instância (DD-02):** o 429 é por instância; a tela só reage ao status (pendência de
+  infraestrutura já registrada na API).
