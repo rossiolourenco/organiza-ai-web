@@ -665,6 +665,19 @@ class ErrosContratoComplementoTests {
         assertTrue(permitidos.contains("x-correlation-id"), permitidos);
         assertTrue(permitidos.contains("idempotency-key"),
             "a escrita financeira envia Idempotency-Key (RN-100): " + permitidos);
+
+        // O `Access-Control-Expose-Headers` vai na resposta real (não no preflight): o JS do web precisa ler
+        // Location (criação idempotente) e Retry-After (429 do rate limit, DD-02).
+        var real = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/tarefas"))
+            .header("Origin", "http://localhost:4200")
+            .GET().build(), HttpResponse.BodyHandlers.ofString());
+        String expostos = real.headers().firstValue("Access-Control-Expose-Headers").orElse("")
+            .toLowerCase(Locale.ROOT);
+        assertTrue(expostos.contains("location"),
+            "o web lê o Location da criação idempotente: " + expostos);
+        assertTrue(expostos.contains("retry-after"),
+            "o web lê o Retry-After do 429 do rate limit (DD-02): " + expostos);
     }
 
     @Test

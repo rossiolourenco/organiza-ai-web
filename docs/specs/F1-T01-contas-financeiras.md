@@ -151,7 +151,8 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
 
 - **Segurança/permissões:** Bearer obrigatório (qualquer conta ativa; sem RBAC extra); `espaco_id`/`usuario_id`
   sempre do servidor; RLS como segunda camada; 404 indistinguível; 429 com `Retry-After` e sem `Cache-Control`
-  público (o filtro já manda `no-store`); `Location` validado pelo próprio servidor; sem segredo/detalhe interno.
+  público (o filtro já manda `no-store`); `Location` validado pelo próprio servidor; `Location`/`Retry-After`
+  expostos no CORS para o web; sem segredo/detalhe interno.
 - **Dados pessoais e retenção:** nenhum dado pessoal novo além do nome da conta (escolhido pelo titular).
   Trilha com IP/UA limitados (45/255) e PII de retenção da F1-T03; chaves de idempotência expurgadas em 24 h.
 - **Performance:** listagem por `(espaco_id, arquivado_em, nome)`; criação/edição por PK; sem N+1; trilha por

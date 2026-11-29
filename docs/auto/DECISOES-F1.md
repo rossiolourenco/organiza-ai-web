@@ -109,7 +109,9 @@
   envelope (`{"status","corpo","headers"}`), com leitura retrocompatível; (c) coluna nova no banco.
 - **Escolha:** (b). O `Location` é calculado a partir do recurso criado; o envelope grava
   `{"Location":"/api/financas/contas/42"}`. Linhas antigas (sem `headers`) continuam legíveis com mapa vazio.
-  Só nomes de header `[A-Za-z0-9-]+` e valores sem CR/LF são aceitos, com teto de 1024 caracteres.
+  Só nomes de header `[A-Za-z0-9-]+` e valores sem CR/LF são aceitos, com teto de 1024 caracteres. O
+  `CorsConfig` passa a expor `Location` e `Retry-After` (`Access-Control-Expose-Headers`) para o JS do web ler os
+  dois headers do contrato; é aditivo e não muda nenhuma rota existente.
 - **Motivo:** (a) piora o contrato REST e a F0-T07 já tinha previsto o ponto; (c) altera o modelo documentado sem
   necessidade (a coluna `resposta JSONB` já comporta). A validação do nome/valor evita injeção de header caso um
   serviço futuro passe um valor derivado de entrada.
