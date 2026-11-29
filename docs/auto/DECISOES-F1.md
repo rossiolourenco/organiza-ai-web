@@ -992,8 +992,9 @@
   (RC-05/D15 da F1-T01 e D51 da F1-T02).
 - **Opções:** (a) só validar no serviço; (b) FK composta `(espaco_id, conta_id)`/`(espaco_id, categoria_id)` +
   `RESTRICT`; (c) FK simples + `CASCADE`.
-- **Escolha:** (b). A V011 acrescenta `UNIQUE (espaco_id, id)` em `contas_financeiras` (destino) e as duas FKs
-  compostas `RESTRICT` com nomes `_fkey`; a exclusão de conta/categoria com lançamento responde 409
+- **Escolha:** (b). A V011 acrescenta `UNIQUE (espaco_id, id)` em `contas_financeiras` **antes** do `CREATE TABLE`
+  (o PostgreSQL exige a unicidade no momento da FK) e as duas FKs compostas `RESTRICT` com nomes `_fkey`; a
+  exclusão de conta/categoria com lançamento responde 409
   `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS` (pré-checagem + violação nomeada), e `ExclusaoContaFinancas`
   remove **lançamentos → categorias (filhas/raízes) → espaço**. O caminho é arquivar ou reclassificar/excluir os
   lançamentos.

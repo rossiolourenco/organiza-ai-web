@@ -379,10 +379,10 @@ execução 1 h após o start): percorre os espaços no contexto de RLS e executa
     criação.
   - `src/test`: `LancamentosFinanceirosApiTests`, `LancamentosFinanceirosConcorrenciaTests`,
     `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
-    `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests`,
-    `LimiteCorpoFinancasApiTests`; ajustes em `LimiteEscritasFinanceirasApiTests`, `IdempotenciaBaseTests`,
-    `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`, `PostgresRlsIsolationTests` e
-    `PostgresIntegrationTests`.
+    `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests` e os casos de
+    413/cota em `LancamentosFinanceirosApiTests`/`LimiteEscritasFinanceirasApiTests`; ajustes em
+    `IdempotenciaBaseTests`, `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`,
+    `PostgresRlsIsolationTests` e `PostgresIntegrationTests`.
 - **Web:** pendente (`F1-T03-web`) — lista e formulário de lançamento, `Idempotency-Key` por envio, `versao`,
   erros por campo, pago/pendente, aviso de data anterior ao saldo inicial e bloqueio de conta/categoria
   arquivada.
