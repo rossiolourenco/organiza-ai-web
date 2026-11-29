@@ -187,7 +187,7 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
 | GET | `/api/financas/contas/{id}` | — | 200 conta | 401; 404 `NAO_ENCONTRADO` (inexistente/outro espaço/flag) |
 | POST | `/api/financas/contas` | header `Idempotency-Key`, JSON de criação | 201 + `Location` + conta | 400 `CHAVE_IDEMPOTENCIA_INVALIDA`/`DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`; 401; 404 flag; 415 `MIDIA_NAO_SUPORTADA`; 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`/`MOEDA_INCOMPATIVEL`; 429 `MUITAS_REQUISICOES` |
 | PUT | `/api/financas/contas/{id}` | JSON de atualização (com `versao`) | 200 conta | 400; 401; 404; 409 `CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`; 415; 422 `MOEDA_INCOMPATIVEL`; 429 |
-| DELETE | `/api/financas/contas/{id}` | — | 204 | 401; 404; 429 |
+| DELETE | `/api/financas/contas/{id}` | — | 204 | 401; 404; 409 `CONFLITO_CONCORRENCIA` (exclusão perdedora da corrida, D21); 429 |
 | POST | `/api/financas/contas/{id}/arquivar` | — | 200 conta | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
 | POST | `/api/financas/contas/{id}/desarquivar` | — | 200 conta | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
 
