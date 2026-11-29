@@ -79,7 +79,7 @@ class ModulosComFlagLigadaTests {
 
         assertEquals(200, resultado.status);
         assertNotNull(resultado.body);
-        assertEquals(2, resultado.body.size());
+        assertTrue(resultado.body.size() >= 2, "contrato aditivo");
         assertTrue(resultado.body.get("tarefas").asBoolean());
         assertTrue(resultado.body.get("financas").asBoolean());
     }

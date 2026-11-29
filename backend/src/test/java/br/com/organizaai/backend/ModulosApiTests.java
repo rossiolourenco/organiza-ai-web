@@ -14,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -87,9 +88,10 @@ class ModulosApiTests {
 
         JsonNode body = resultado.body;
         assertNotNull(body);
-        assertEquals(2, body.size(), "contrato: tarefas e financas");
+        assertTrue(body.size() >= 2, "contrato aditivo: tarefas, financas e futuros módulos");
         assertTrue(body.get("tarefas").asBoolean(), "Tarefas é o módulo do núcleo e está sempre habilitado");
         assertFalse(body.get("financas").asBoolean(), "flag padrão desligada");
+        assertEquals("no-store", resultado.header("Cache-Control"), "RC-10: módulos não é cacheável");
     }
 
     @Test
@@ -120,10 +122,34 @@ class ModulosApiTests {
     }
 
     @Test
-    @DisplayName("RC-06 — sem sessão, a rota financeira responde 401 (autenticação antes da flag)")
+    @DisplayName("RC-05/CA4 — 404 da flag é idêntico ao de rota inexistente, inclusive o Content-Type")
+    void bloqueioIndistinguivelDeRotaInexistente() throws Exception {
+        var conta = conta();
+        var bloqueado = call("GET", "/financas/teste", null, conta.token);
+        var inexistente = call("GET", "/financas/nao-existe", null, conta.token);
+
+        assertEquals(404, bloqueado.status);
+        assertEquals(inexistente.status, bloqueado.status);
+        String contentTypeInexistente = inexistente.header("Content-Type");
+        assertNotNull(contentTypeInexistente, "404 de rota inexistente tem Content-Type");
+        assertEquals(contentTypeInexistente, bloqueado.header("Content-Type"),
+            "Content-Type do bloqueio tem de ser idêntico ao 404 de rota inexistente");
+        for (String campo : List.of("code", "title", "type", "message", "detail")) {
+            assertEquals(inexistente.body.get(campo), bloqueado.body.get(campo), campo);
+        }
+        assertEquals(404, bloqueado.body.get("status").asInt());
+        assertEquals("/api/financas/teste", bloqueado.body.get("instance").asString());
+        assertEquals("/api/financas/nao-existe", inexistente.body.get("instance").asString());
+    }
+
+    @Test
+    @DisplayName("RC-06 — sem sessão ou com token inválido, a rota financeira responde 401 antes da flag")
     void rotaFinanceiraSemSessaoResponde401() throws Exception {
-        var resultado = call("GET", "/financas/teste", null, null);
-        assertProblemDetails(resultado, "NAO_AUTENTICADO");
+        var semToken = call("GET", "/financas/teste", null, null);
+        assertProblemDetails(semToken, "NAO_AUTENTICADO");
+
+        var tokenInvalido = call("GET", "/financas/teste", null, "token-invalido");
+        assertProblemDetails(tokenInvalido, "NAO_AUTENTICADO");
     }
 
     @Test

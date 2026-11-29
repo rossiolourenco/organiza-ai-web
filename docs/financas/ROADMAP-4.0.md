@@ -24,9 +24,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **F0-T02:** concluída em 2026-11-28 — 98 testes H2 + 8 PostgreSQL; BUG-01, ressalvas da revisão e bypass do `AutorizacaoFilter` resolvidos. **Pendências de entrega:** hotfix de segurança no 3.3.1 antes da publicação; CA-compat manual; deploy da API após o 3.3.1.
 >
 > **F0-T03:** concluída em 2026-11-29 (modo autônomo) — flag `app.modulos.financas.habilitado` (padrão `false`),
-> `GET /api/modulos` autenticado, 404 de `/api/financas/**` com a flag desligada e testes de arquitetura
-> (núcleo × `financas`, domínio puro); 108 testes H2 verdes. `--postgres` pendente de ambiente (Colima/Ryuk);
-> sem migration. Revisão final e gate do orquestrador em seguida.
+> `GET /api/modulos` autenticado, 404 de `/api/financas` indistinguível do de rota inexistente com a flag
+> desligada e testes de arquitetura (núcleo × `financas`, domínio puro); **118 testes H2 verdes**. Correções da
+> revisão aplicadas (Content-Type idêntico, flag vazia = `false`, ids validados, `no-store`); `--postgres`
+> pendente de ambiente (Colima/Ryuk); sem migration.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

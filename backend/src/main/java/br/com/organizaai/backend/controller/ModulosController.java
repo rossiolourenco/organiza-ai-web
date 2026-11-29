@@ -17,21 +17,40 @@ import java.util.Map;
  * <p>Contrato: {@code {"tarefas": true, "financas": <flag>}}. Tarefas é o módulo do núcleo e está
  * sempre habilitado; cada implementação de {@link ModuloHabilitado} acrescenta a própria chave, sem
  * quebrar os clientes que já leem as anteriores.</p>
+ *
+ * <p>Ids são contrato público: id vazio, duplicado ou reservado ({@code tarefas}) falha a
+ * inicialização em vez de sobrescrever um valor em silêncio (RC-12).</p>
  */
 @RestController
 @RequestMapping("/api/modulos")
 public class ModulosController {
 
+    static final String MODULO_NUCLEO = "tarefas";
+
     private final List<ModuloHabilitado> modulos;
 
     public ModulosController(List<ModuloHabilitado> modulos) {
-        this.modulos = modulos;
+        Map<String, ModuloHabilitado> porId = new LinkedHashMap<>();
+        for (ModuloHabilitado modulo : modulos) {
+            String id = modulo.id();
+            if (id == null || id.isBlank()) {
+                throw new IllegalStateException("ModuloHabilitado com id vazio: "
+                    + modulo.getClass().getName());
+            }
+            if (MODULO_NUCLEO.equals(id)) {
+                throw new IllegalStateException("Id de módulo reservado pelo núcleo: " + id);
+            }
+            if (porId.putIfAbsent(id, modulo) != null) {
+                throw new IllegalStateException("Id de módulo duplicado: " + id);
+            }
+        }
+        this.modulos = List.copyOf(modulos);
     }
 
     @GetMapping
     public Map<String, Boolean> listar() {
         Map<String, Boolean> resposta = new LinkedHashMap<>();
-        resposta.put("tarefas", true);
+        resposta.put(MODULO_NUCLEO, true);
         modulos.stream()
             .sorted(Comparator.comparing(ModuloHabilitado::id))
             .forEach(modulo -> resposta.put(modulo.id(), modulo.habilitado()));

@@ -67,3 +67,39 @@
 - **Escolha:** nenhuma migration, entidade ou repositório; `ddl-auto=validate` continua válido sem mudança.
 - **Motivo:** a flag é configuração e `/api/modulos` não persiste nada (MODELO-DE-DADOS não é tocado). O gate
   `--postgres` ainda é rodado por tocar `backend/`.
+
+### D8 — Leitura da flag: vazio desliga, valor inválido falha o boot (correção da revisão)
+- **Contexto:** a primeira versão lia a flag como `boolean` direto do `@Value`. Com
+  `MODULOS_FINANCAS_HABILITADO=` (variável definida e vazia, comum em runbook/`EnvironmentFile`), a conversão
+  falha e derruba o boot — indisponibilidade por configuração vazia. Valor como `yes` também não tem semântica
+  definida.
+- **Opções:** (a) vazio e inválido caem em `false`; (b) vazio cai em `false`, inválido falha o boot com mensagem
+  clara.
+- **Escolha:** (b). A flag é lida como `String`, `trim()`, e: nulo/branco → `false`; `true`/`false`
+  (case-insensitive) → valor; qualquer outro → `IllegalStateException` citando
+  `app.modulos.financas.habilitado` e `MODULOS_FINANCAS_HABILITADO`.
+- **Motivo:** erro de digitação num kill switch de release não pode ser silencioso (desligar/ligar o módulo sem
+  ninguém perceber); o boot falha barulhento e o log aponta a variável. Vazio é um estado legítimo de ambiente
+  não configurado e não deve causar indisponibilidade. Coberto por `FeatureFlagFinancasTests` (construtor +
+  `ApplicationContextRunner`).
+
+### D9 — Ids de módulo: falhar na inicialização (correção da revisão)
+- **Contexto:** `ModulosController` montava o mapa por `put`, então um módulo com id `tarefas` ou repetido
+  sobrescrevia o valor sem aviso — id é contrato público (RC-04) e não pode mudar em silêncio.
+- **Opções:** (a) manter sobrescrita; (b) validar no startup e falhar; (c) ignorar duplicados com log.
+- **Escolha:** (b), no construtor do controller: id nulo/vazio, `tarefas` (reservado pelo núcleo) ou repetido
+  lançam `IllegalStateException`; a lista registrada é imutável.
+- **Motivo:** erro de programação deve falhar cedo e barulhento, como no `ErroDominio`; (c) esconderia o problema
+  e o cliente receberia um módulo a menos. Coberto por `ModulosControllerTests` (sem contexto HTTP).
+
+## Pendências registradas para F1-T01
+
+- **Guard da flag × 405/415 (achado médio):** como o guard é `HandlerInterceptor`, uma rota financeira mapeada
+  com a flag desligada ainda revela que o caminho existe ao responder 405/415 em vez de 404. Não há rota real
+  hoje, então o risco é latente. **Gatilho:** antes da primeira rota `/api/financas/**` real (F1-T01), o guard
+  precisa cobrir 405/415 — opções: `@ConditionalOnProperty` nos controllers financeiros (a rota nem é mapeada com
+  a flag desligada) ou filtro depois do `AutorizacaoFilter` normalizando 404. Decisão do orquestrador: fica para
+  a F1-T01.
+- **CORS sem `Idempotency-Key`:** `CorsConfig` permite `Content-Type`, `Authorization` e `X-Correlation-Id`.
+  O header de idempotência das criações financeiras (ADR-0008, RN-100) precisa entrar no preflight antes de a
+  primeira escrita financeira existir — F1-T01 (primeira rota) ou F0-T07 (base de idempotência).

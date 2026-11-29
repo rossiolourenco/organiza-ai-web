@@ -38,9 +38,10 @@ public class ModuloFinancasInterceptor implements HandlerInterceptor {
         ProblemDetail problema = ProblemasApi.criar(404, "NAO_ENCONTRADO", null,
             "Recurso não encontrado.", request.getRequestURI());
         response.setStatus(404);
+        // Sem setCharacterEncoding/getWriter: o Content-Type tem de sair idêntico ao 404 de rota
+        // inexistente do ErrosApi (application/problem+json, sem charset). Jackson devolve UTF-8.
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding("UTF-8");
-        response.getWriter().write(json.writeValueAsString(problema));
+        response.getOutputStream().write(json.writeValueAsBytes(problema));
         return false;
     }
 }
