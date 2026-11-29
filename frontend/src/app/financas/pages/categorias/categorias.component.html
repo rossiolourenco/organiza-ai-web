@@ -7,7 +7,7 @@
       <h1 class="page-title">Categorias</h1>
       <p class="page-sub">
         Classifique despesas e receitas em duas camadas: a categoria principal e as subcategorias. O seu espaço já
-        começa com um conjunto pronto, e você pode renomear, recolorear, arquivar ou excluir qualquer uma.
+        começa com um conjunto pronto, e você pode renomear, recolorir, arquivar ou excluir qualquer uma.
       </p>
     </div>
     <div class="page-actions">
@@ -27,7 +27,7 @@
       <div class="card-head">
         <div>
           <span class="eyebrow">{{ categoriaEditando ? "EDITAR" : "NOVA" }}</span>
-          <h2 class="card-title" id="titulo-form-categoria">
+          <h2 class="card-title" id="titulo-form-categoria" #tituloFormulario tabindex="-1">
             {{ categoriaEditando ? "Editar categoria" : "Criar categoria" }}
           </h2>
         </div>
@@ -196,7 +196,7 @@
                 [id]="'categoria-item-' + ramo.raiz.id"
                 [class.arquivada]="ramo.raiz.arquivada"
               >
-                <div class="categoria-linha">
+                <div class="categoria-linha" (keydown.escape)="cancelarExclusao()">
                   <span class="swatch" [style.background]="corDaCategoria(ramo.raiz)" aria-hidden="true"></span>
                   <div class="categoria-info">
                     <div class="categoria-titulo">
@@ -276,6 +276,7 @@
                         (click)="cancelarExclusao()"
                         (keydown.escape)="cancelarExclusao()"
                         [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Cancelar exclusão de ' + ramo.raiz.nome"
                       >
                         Cancelar
                       </button>
@@ -290,6 +291,7 @@
                         class="categoria-item filha"
                         [id]="'categoria-item-' + filha.id"
                         [class.arquivada]="filha.arquivada"
+                        (keydown.escape)="cancelarExclusao()"
                       >
                         <span class="swatch" [style.background]="corDaCategoria(filha)" aria-hidden="true"></span>
                         <div class="categoria-info">
@@ -357,6 +359,7 @@
                               (click)="cancelarExclusao()"
                               (keydown.escape)="cancelarExclusao()"
                               [disabled]="acoesBloqueadas"
+                              [attr.aria-label]="'Cancelar exclusão de ' + filha.nome"
                             >
                               Cancelar
                             </button>

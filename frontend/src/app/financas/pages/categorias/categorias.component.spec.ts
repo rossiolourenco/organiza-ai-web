@@ -209,6 +209,20 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
   });
 
+  it("leva o foco ao título do formulário quando o salvamento termina e a lista recarrega (WCAG 2.4.3)", async () => {
+    await montar();
+    const campoNome = elemento().querySelector("#categoria-nome") as HTMLInputElement;
+    campoNome.focus();
+    preencher({ nome: "Mercado", usarCor: false });
+
+    enviar();
+
+    const titulo = elemento().querySelector("#titulo-form-categoria") as HTMLElement;
+    expect(componente.feedback).toBe("Categoria criada.");
+    expect(titulo.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(titulo);
+  });
+
   it("reusa a chave na retentativa do mesmo payload e renova quando os dados mudam (D29)", async () => {
     await montar();
     preencher({ nome: "Mercado", usarCor: false });
@@ -410,11 +424,21 @@ describe("CategoriasFinanceirasComponent", () => {
     clicar(13, "Excluir");
 
     const cancelar = botaoDoItem(13, "Cancelar");
+    expect(cancelar.getAttribute("aria-label")).toBe("Cancelar exclusão de Aluguel");
     cancelar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     fixture.detectChanges();
 
     expect(componente.confirmandoExclusao).toBeNull();
     expect(document.activeElement).toBe(botaoDoItem(13, "Excluir"));
+
+    // Escape também no contêiner da linha (o foco pode estar em qualquer ponto da linha durante a confirmação).
+    clicar(12, "Excluir");
+    const linhaDaRaiz = item(12).querySelector(".categoria-linha");
+    linhaDaRaiz?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    fixture.detectChanges();
+
+    expect(componente.confirmandoExclusao).toBeNull();
+    expect(document.activeElement).toBe(botaoDoItem(12, "Excluir"));
   });
 
   it("em 404 ao excluir mostra a mensagem e recarrega (RF-07)", async () => {
@@ -429,6 +453,8 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(texto()).toContain("Categoria não encontrada.");
     expect(componente.confirmandoExclusao).toBeNull();
     expect(componente.ocupado).toBeFalse();
+    // O "Confirmar" saiu do DOM e a linha pode nem existir mais: o foco vai ao título da lista, como no sucesso.
+    expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-categorias") as HTMLElement);
     expect(listar).toHaveBeenCalledTimes(2);
   });
 

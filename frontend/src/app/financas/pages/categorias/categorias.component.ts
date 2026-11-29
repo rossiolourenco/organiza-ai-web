@@ -138,6 +138,7 @@ export class CategoriasFinanceirasComponent implements OnInit {
   confirmandoExclusao: number | null = null;
 
   @ViewChild("campoNome") private campoNome?: ElementRef<HTMLInputElement>;
+  @ViewChild("tituloFormulario") private tituloFormulario?: ElementRef<HTMLElement>;
   @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
 
   /**
@@ -185,6 +186,12 @@ export class CategoriasFinanceirasComponent implements OnInit {
 
   /** Categoria cujo "Excluir" deve receber o foco ao sair da confirmação, consumido pelo setter do `ViewChildren`. */
   private focoPendenteNoExcluir: number | null = null;
+
+  /**
+   * Foco no título do formulário depois da recarga que segue um salvamento: o botão de envio fica desabilitado
+   * durante a operação e o foco cairia no `body` (WCAG 2.4.3). Só é aplicado quando a lista volta a carregar.
+   */
+  private focoPendenteNoFormulario = false;
 
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
@@ -333,6 +340,7 @@ export class CategoriasFinanceirasComponent implements OnInit {
         this.categorias = categorias;
         this.carregando = false;
         this.montarSecoes();
+        this.aplicarFocoDoSalvamento();
       },
       error: (erro: HttpErrorResponse) => {
         if (geracao !== this.geracaoCarga) return;
@@ -340,6 +348,8 @@ export class CategoriasFinanceirasComponent implements OnInit {
         this.erroDeCarga = true;
         // A recarga que segue um 409/404 não pode sobrescrever a mensagem da escrita que a motivou (D42).
         if (!preservarErro || this.erro === null) this.erro = traduzirErroApi(erro).mensagem;
+        // Sem lista nova não há para onde devolver o foco do salvamento; o aviso de erro recebe o próximo Tab.
+        this.focoPendenteNoFormulario = false;
       },
     });
   }
@@ -488,7 +498,17 @@ export class CategoriasFinanceirasComponent implements OnInit {
     this.categoriaEditando = null;
     this.resetarFormulario();
     this.feedback = mensagem;
+    // O botão de envio saiu do jogo enquanto `salvando`/`carregando`: o foco volta ao título do formulário quando
+    // a lista recarregar, anunciando "Criar categoria"/"Editar categoria" antes do próximo Tab (WCAG 2.4.3).
+    this.focoPendenteNoFormulario = true;
     this.carregar();
+  }
+
+  /** Consome o foco pedido pelo salvamento; roda no `next` da carga, com o formulário já de volta ao estado inicial. */
+  private aplicarFocoDoSalvamento(): void {
+    if (!this.focoPendenteNoFormulario) return;
+    this.focoPendenteNoFormulario = false;
+    this.tituloFormulario?.nativeElement.focus();
   }
 
   private tratarErroDeEscrita(erro: HttpErrorResponse, ehEdicao: boolean): void {
@@ -529,8 +549,10 @@ export class CategoriasFinanceirasComponent implements OnInit {
     this.ocupado = false;
     const eraExclusao = this.confirmandoExclusao === categoria.id;
     this.confirmandoExclusao = null;
-    // A confirmação fechou e o botão focado saiu do DOM; o "Excluir" da categoria recebe o foco de volta quando voltar.
-    if (eraExclusao) this.focoPendenteNoExcluir = categoria.id;
+    // A confirmação fechou e o botão focado saiu do DOM: o foco vai para o título da lista, como no sucesso. A
+    // categoria pode ter sido excluída em outra sessão e o "Excluir" não voltar — nada fica pendente para depois.
+    this.focoPendenteNoExcluir = null;
+    if (eraExclusao) this.tituloLista?.nativeElement.focus();
 
     const mensagem = this.mensagemDoErro(
       erro,
