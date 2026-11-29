@@ -75,7 +75,8 @@
   definida.
 - **Opções:** (a) vazio e inválido caem em `false`; (b) vazio cai em `false`, inválido falha o boot com mensagem
   clara.
-- **Escolha:** (b). A flag é lida como `String`, `trim()`, e: nulo/branco → `false`; `true`/`false`
+- **Escolha:** (b). A flag é lida como `String` e normalizada com `strip()` + `isBlank()` (NBSP normalizado para
+  espaço, porque `Character.isWhitespace` não cobre U+00A0): nulo/ausente/vazio/branco → `false`; `true`/`false`
   (case-insensitive) → valor; qualquer outro → `IllegalStateException` citando
   `app.modulos.financas.habilitado` e `MODULOS_FINANCAS_HABILITADO`.
 - **Motivo:** erro de digitação num kill switch de release não pode ser silencioso (desligar/ligar o módulo sem
@@ -83,14 +84,18 @@
   não configurado e não deve causar indisponibilidade. Coberto por `FeatureFlagFinancasTests` (construtor +
   `ApplicationContextRunner`).
 
-### D9 — Ids de módulo: falhar na inicialização (correção da revisão)
+### D9 — Ids de módulo: normalizar e falhar na inicialização (correção da revisão)
 - **Contexto:** `ModulosController` montava o mapa por `put`, então um módulo com id `tarefas` ou repetido
-  sobrescrevia o valor sem aviso — id é contrato público (RC-04) e não pode mudar em silêncio.
-- **Opções:** (a) manter sobrescrita; (b) validar no startup e falhar; (c) ignorar duplicados com log.
-- **Escolha:** (b), no construtor do controller: id nulo/vazio, `tarefas` (reservado pelo núcleo) ou repetido
-  lançam `IllegalStateException`; a lista registrada é imutável.
+  sobrescrevia o valor sem aviso — id é contrato público (RC-04) e não pode mudar em silêncio. A primeira
+  correção ainda era sensível a caixa (`TAREFAS` passava como módulo novo).
+- **Opções:** (a) manter sobrescrita; (b) normalizar (`strip()` + `toLowerCase(Locale.ROOT)`), validar formato
+  `^[a-z][a-z0-9-]*$` e falhar no startup para id inválido/reservado/duplicado; (c) ignorar duplicados com log.
+- **Escolha:** (b), no construtor do controller: id nulo, fora do formato, `tarefas` (reservado pelo núcleo, em
+  qualquer caixa/espaço) ou repetido após a normalização lançam `IllegalStateException`; a chave exposta é sempre a
+  normalizada e o mapa é imutável.
 - **Motivo:** erro de programação deve falhar cedo e barulhento, como no `ErroDominio`; (c) esconderia o problema
-  e o cliente receberia um módulo a menos. Coberto por `ModulosControllerTests` (sem contexto HTTP).
+  e o cliente receberia um módulo a menos. Coberto por `ModulosControllerTests` (sem contexto HTTP), incluindo
+  `Tarefas`, `TAREFAS`, `tarefas `, id com espaço/acento e id com maiúscula válida normalizada.
 
 ## Pendências registradas para F1-T01
 

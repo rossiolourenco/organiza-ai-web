@@ -122,24 +122,27 @@ class ModulosApiTests {
     }
 
     @Test
-    @DisplayName("RC-05/CA4 — 404 da flag é idêntico ao de rota inexistente, inclusive o Content-Type")
+    @DisplayName("RC-05/CA4 — 404 da flag é idêntico ao de rota inexistente do ErrosApi, inclusive o Content-Type")
     void bloqueioIndistinguivelDeRotaInexistente() throws Exception {
         var conta = conta();
         var bloqueado = call("GET", "/financas/teste", null, conta.token);
-        var inexistente = call("GET", "/financas/nao-existe", null, conta.token);
+        // Controle FORA de /api/financas: chega ao ErrosApi sem passar pelo FinancasWebConfig.
+        var controle = call("GET", "/nao-existe", null, conta.token);
 
         assertEquals(404, bloqueado.status);
-        assertEquals(inexistente.status, bloqueado.status);
-        String contentTypeInexistente = inexistente.header("Content-Type");
-        assertNotNull(contentTypeInexistente, "404 de rota inexistente tem Content-Type");
-        assertEquals(contentTypeInexistente, bloqueado.header("Content-Type"),
-            "Content-Type do bloqueio tem de ser idêntico ao 404 de rota inexistente");
+        assertEquals(controle.status, bloqueado.status);
+        assertNotNull(controle.body, "corpo do 404 de controle");
+        String contentType = bloqueado.header("Content-Type");
+        assertEquals("application/problem+json", contentType,
+            "404 bloqueado não pode ter charset nem outro media type");
+        assertEquals(controle.header("Content-Type"), contentType,
+            "Content-Type do bloqueio tem de ser idêntico ao 404 de rota inexistente do ErrosApi");
         for (String campo : List.of("code", "title", "type", "message", "detail")) {
-            assertEquals(inexistente.body.get(campo), bloqueado.body.get(campo), campo);
+            assertEquals(controle.body.get(campo), bloqueado.body.get(campo), campo);
         }
         assertEquals(404, bloqueado.body.get("status").asInt());
         assertEquals("/api/financas/teste", bloqueado.body.get("instance").asString());
-        assertEquals("/api/financas/nao-existe", inexistente.body.get("instance").asString());
+        assertEquals("/api/nao-existe", controle.body.get("instance").asString());
     }
 
     @Test

@@ -26,8 +26,9 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **F0-T03:** concluída em 2026-11-29 (modo autônomo) — flag `app.modulos.financas.habilitado` (padrão `false`),
 > `GET /api/modulos` autenticado, 404 de `/api/financas` indistinguível do de rota inexistente com a flag
 > desligada e testes de arquitetura (núcleo × `financas`, domínio puro); **118 testes H2 verdes**. Correções da
-> revisão aplicadas (Content-Type idêntico, flag vazia = `false`, ids validados, `no-store`); `--postgres`
-> pendente de ambiente (Colima/Ryuk); sem migration.
+> revisão aplicadas (Content-Type idêntico com controle fora do guard, flag ausente/vazia/NBSP = `false`, ids
+> normalizados, `no-store`); **120 testes H2 verdes**; `--postgres` pendente de ambiente (Colima/Ryuk); sem
+> migration.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

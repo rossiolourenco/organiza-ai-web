@@ -5,6 +5,7 @@ import br.com.organizaai.backend.controller.ModulosController;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -42,26 +43,43 @@ class ModulosControllerTests {
     }
 
     @Test
-    @DisplayName("RC-12 — id duplicado falha a inicialização em vez de sobrescrever")
+    @DisplayName("RC-12 — id é normalizado (strip + minúsculas) antes de virar chave do contrato")
+    void listarNormalizaId() {
+        var controller = new ModulosController(List.of(modulo("  Financas ", true)));
+
+        Map<String, Boolean> corpo = controller.listar();
+
+        assertEquals(2, corpo.size());
+        assertEquals(Boolean.TRUE, corpo.get("financas"), "chave normalizada");
+        assertFalse(corpo.containsKey("  Financas "), "id original não vaza");
+    }
+
+    @Test
+    @DisplayName("RC-12 — id duplicado após normalização falha a inicialização")
     void idDuplicadoFalha() {
         var erro = assertThrows(IllegalStateException.class, () -> new ModulosController(List.of(
-            modulo("financas", true), modulo("financas", false))));
+            modulo("financas", true), modulo(" Financas ", false))));
         assertTrue(erro.getMessage().contains("duplicado"), erro.getMessage());
     }
 
     @Test
-    @DisplayName("RC-12 — id reservado pelo núcleo (tarefas) falha a inicialização")
+    @DisplayName("RC-12 — id reservado pelo núcleo falha sem diferenciar caixa ou espaços")
     void idReservadoFalha() {
-        var erro = assertThrows(IllegalStateException.class,
-            () -> new ModulosController(List.of(modulo("tarefas", false))));
-        assertTrue(erro.getMessage().contains("reservado"), erro.getMessage());
+        for (String reservado : List.of("tarefas", "Tarefas", "TAREFAS", "tarefas ", " tarefas\t")) {
+            var erro = assertThrows(IllegalStateException.class,
+                () -> new ModulosController(List.of(modulo(reservado, false))), reservado);
+            assertTrue(erro.getMessage().contains("reservado"), erro.getMessage());
+        }
     }
 
     @Test
-    @DisplayName("RC-12 — id nulo ou vazio falha a inicialização")
-    void idVazioFalha() {
-        assertThrows(IllegalStateException.class, () -> new ModulosController(List.of(modulo(null, true))));
-        assertThrows(IllegalStateException.class, () -> new ModulosController(List.of(modulo("", true))));
-        assertThrows(IllegalStateException.class, () -> new ModulosController(List.of(modulo("  ", true))));
+    @DisplayName("RC-12 — id nulo, vazio, com espaço, acento ou fora do formato falha a inicialização")
+    void idInvalidoFalha() {
+        for (String invalido : Arrays.asList(null, "", "   ", "financas extra", "finanças",
+            "-financas", "financas_", "1financas", "financas!")) {
+            var erro = assertThrows(IllegalStateException.class,
+                () -> new ModulosController(List.of(modulo(invalido, true))), invalido);
+            assertTrue(erro.getMessage().contains("inválido"), erro.getMessage());
+        }
     }
 }

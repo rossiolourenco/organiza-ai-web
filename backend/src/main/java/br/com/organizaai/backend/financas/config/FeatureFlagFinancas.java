@@ -38,8 +38,10 @@ public class FeatureFlagFinancas implements ModuloHabilitado {
     }
 
     static boolean interpretar(String valor) {
-        String texto = valor == null ? "" : valor.trim();
-        if (texto.isEmpty()) {
+        // strip()/isBlank() usam Character.isWhitespace, que não cobre NBSP (U+00A0);
+        // normalizar explicitamente para que só NBSP também conte como vazio.
+        String texto = valor == null ? "" : valor.replace('\u00A0', ' ').strip();
+        if (texto.isBlank()) {
             return false;
         }
         if (texto.equalsIgnoreCase("true")) {

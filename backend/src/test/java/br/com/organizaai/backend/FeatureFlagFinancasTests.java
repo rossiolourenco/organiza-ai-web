@@ -23,11 +23,22 @@ class FeatureFlagFinancasTests {
         .withUserConfiguration(FeatureFlagFinancas.class);
 
     @Test
-    @DisplayName("RC-11 — ausente, vazio ou em branco equivale a false")
+    @DisplayName("RC-11 — ausente, vazio, espaços ou só NBSP equivale a false")
     void vazioEquivaleAFalse() {
         assertFalse(new FeatureFlagFinancas(null).habilitado());
         assertFalse(new FeatureFlagFinancas("").habilitado());
         assertFalse(new FeatureFlagFinancas("   ").habilitado());
+        assertFalse(new FeatureFlagFinancas("\u00A0").habilitado(), "NBSP não é trim() nem isBlank()");
+        assertFalse(new FeatureFlagFinancas(" \u00A0 ").habilitado());
+    }
+
+    @Test
+    @DisplayName("RC-11 — propriedade ausente usa o default false")
+    void ausenteUsaDefaultFalse() {
+        contexto.run(ctx -> {
+            assertNull(ctx.getStartupFailure(), "ausência da propriedade não pode impedir o boot");
+            assertFalse(ctx.getBean(FeatureFlagFinancas.class).habilitado());
+        });
     }
 
     @Test

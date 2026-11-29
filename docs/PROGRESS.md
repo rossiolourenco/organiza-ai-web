@@ -19,9 +19,9 @@ _Última atualização: 2026-11-29_
 - Concluída em 2026-11-29 (modo autônomo): **F0-T03** (API) — flag `app.modulos.financas.habilitado` (padrão
   `false`, `MODULOS_FINANCAS_HABILITADO`), `GET /api/modulos` autenticado, 404 Problem Details em
   `/api/financas/**` com a flag desligada e testes de arquitetura (núcleo não importa `financas`, domínio puro);
-  **118 testes H2 verdes**. Sem migration, sem dependência nova. Correções da revisão: 404 idêntico ao de rota
-  inexistente (inclusive `Content-Type`), flag vazia = `false` e valor inválido falha o boot, ids de módulo
-  validados no startup e `Cache-Control: no-store` verificado.
+  **120 testes H2 verdes**. Sem migration, sem dependência nova. Correções da revisão: 404 idêntico ao de rota
+  inexistente (inclusive `Content-Type`, com controle fora do prefixo guardado), flag ausente/vazia/NBSP = `false`
+  e valor inválido falha o boot, ids de módulo normalizados/validados no startup e `Cache-Control: no-store`.
 
 ## Em andamento
 - Nenhuma tarefa em andamento. Próxima: F0-T04 (seletor de módulo no web e no app, consome `GET /api/modulos`).
@@ -58,6 +58,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T03: flag padrão `false` em todos os perfis (`MODULOS_FINANCAS_HABILITADO`); módulo desligado responde 404 Problem Details via `HandlerInterceptor` depois da autenticação | ADR-0002, ADR-0007, spec F0-T03 |
 | 2026-11-29 | F0-T03: teste de arquitetura sem ArchUnit (scan com `java.nio.file`), cobrindo núcleo × `financas` e pureza de `financas.dominio` | ADR-0002, spec F0-T03 |
 | 2026-11-29 | F0-T03 (revisão): 404 do guard idêntico ao de rota inexistente (mesmo `Content-Type` sem charset); flag vazia = `false` e valor inválido falha o boot; ids de módulo duplicado/reservado falham a inicialização | spec F0-T03, DECISOES-F0 D8/D9 |
+| 2026-11-29 | F0-T03 (2ª revisão): prova do 404 usa controle fora de `/api/financas` (`/api/nao-existe`) e `Content-Type` literal; ids normalizados (`strip`+minúsculas, formato `^[a-z][a-z0-9-]*$`, reservado sem caixa); flag com `strip`/`isBlank` e NBSP = `false` | spec F0-T03, DECISOES-F0 D8/D9 |
 | 2026-11-29 | F0-T03 (revisão): 405/415 ainda revelam rota mapeada com a flag desligada — correção adiada para a F1-T01; `CorsConfig` precisa de `Idempotency-Key` na F1-T01/F0-T07 | DECISOES-F0, spec F0-T03 (D10) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
@@ -105,11 +106,13 @@ _Última atualização: 2026-11-29_
 - F0-T03: o guard da flag é um `HandlerInterceptor` em `/api/financas/**` (roda depois do `AutorizacaoFilter`:
   401 antes de 404); com a flag desligada o corpo é o mesmo 404 de rota inexistente do `ErrosApi`. O teste de
   arquitetura foi validado por mutação (import temporário reprovado) e tem contagem mínima para não passar vazio.
-- F0-T03: 118 testes H2 verdes no gate `--backend` (rodada de correções da revisão incluída); gate `--postgres`
-  bloqueado pelo ambiente (ver pendências). Correções: 404 do guard com `Content-Type` idêntico ao `ErrosApi`
-  (bytes UTF-8, sem charset), flag lida como texto (vazio/em branco = `false`; válido = `true`/`false` sem caixa;
-  inválido falha o boot), ids de módulo validados no startup do controller e `Cache-Control: no-store` coberto.
-  Novos testes: `ModulosControllerTests` (4) e `FeatureFlagFinancasTests` (5, com `ApplicationContextRunner`).
+- F0-T03: 120 testes H2 verdes no gate `--backend` (as duas rodadas de correções da revisão incluídas); gate
+  `--postgres` bloqueado pelo ambiente (ver pendências). Correções: 404 do guard com `Content-Type` idêntico ao
+  `ErrosApi` (bytes UTF-8, sem charset; controle `/api/nao-existe` fora do prefixo guardado e literal
+  `application/problem+json`), flag lida como texto com `strip`/`isBlank` (ausente/vazio/NBSP = `false`; válido =
+  `true`/`false` sem caixa; inválido falha o boot), ids de módulo normalizados (`strip`+minúsculas) e validados
+  contra `^[a-z][a-z0-9-]*$` no startup, e `Cache-Control: no-store` coberto. Testes: `ModulosControllerTests` (5)
+  e `FeatureFlagFinancasTests` (6, com `ApplicationContextRunner`).
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

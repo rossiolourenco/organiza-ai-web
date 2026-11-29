@@ -71,11 +71,13 @@ As regras abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nom
 - **RC-09** Sem migration, entidade, repositório ou tabela nesta tarefa (MODELO-DE-DADOS §1 não é tocado).
 - **RC-10** `/api/modulos` não é cacheável por CDN: herda `Cache-Control: no-store` do `AutorizacaoFilter`;
   nenhum header novo é necessário, verificado por teste.
-- **RC-11** Leitura da flag: ausente, vazio ou só espaços → `false` (não derruba o boot); `true`/`false` sem
+- **RC-11** Leitura da flag: ausente, vazio, espaços ou só NBSP → `false` (não derruba o boot); `true`/`false` sem
   diferenciar caixa → valor; qualquer outro texto → `IllegalStateException` no startup citando a propriedade e a
-  variável (fail closed e barulhento, D8).
-- **RC-12** IDs de módulo são contrato público: `ModulosController` falha a inicialização com `id` nulo/vazio,
-  duplicado ou reservado (`tarefas`) em vez de sobrescrever o valor no JSON (D9).
+  variável (fail closed e barulhento, D8). Usa `strip()`/`isBlank()` com NBSP normalizado, não `trim()`.
+- **RC-12** IDs de módulo são contrato público: `ModulosController` normaliza (`strip()` + minúsculas com
+  `Locale.ROOT`) e valida o formato `^[a-z][a-z0-9-]*$`; `id` nulo, fora do formato, duplicado após a normalização
+  ou reservado (`tarefas`, sem diferenciar caixa/espaços) falha a inicialização em vez de sobrescrever o valor no
+  JSON (D9). A chave exposta é sempre a normalizada.
 
 ## 5. Fora de escopo
 
@@ -96,20 +98,23 @@ As regras abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nom
 - [x] **CA3** — Dado `GET /api/modulos` sem `Authorization` ou com token inválido, quando chamo, então 401
   `application/problem+json` com `code=NAO_AUTENTICADO` (filtro atual, sem novo caminho público).
 - [x] **CA4** — Dada rota `/api/financas/**` (rota de teste) com a flag desligada, quando autenticado,
-  então 404 com `code=NAO_ENCONTRADO`, `message="Recurso não encontrado."`, `instance` do path e **`status`,
-  `code`, `title`, `type`, `message`, `detail` e `Content-Type` idênticos** aos de `/api/financas/nao-existe`
-  (rota realmente inexistente); sem token ou com token inválido → 401 (auth antes da flag).
+  então 404 com `code=NAO_ENCONTRADO`, `message="Recurso não encontrado."`, `instance` do path, `Content-Type`
+  literal `application/problem+json` (sem charset) e **`status`, `code`, `title`, `type`, `message`, `detail` e
+  `Content-Type` idênticos** aos do controle `GET /api/nao-existe` (fora do prefixo guardado, que chega ao
+  `ErrosApi` sem passar pelo `FinancasWebConfig`); sem token ou com token inválido → 401 (auth antes da flag).
 - [x] **CA5** — Com a flag ligada, a mesma rota de teste responde 200 com o corpo do controller (o interceptor
   não interfere).
 - [x] **CA6** — Dado um import de `br.com.organizaai.backend.financas` em qualquer classe do núcleo, quando a
   suíte roda, então `ArquiteturaModulosTests` falha nomeando o arquivo; `financas.dominio` não importa Spring/JPA.
 - [x] **CA7** — O teste de arquitetura **não é vazio**: verifica no mínimo 30 arquivos do núcleo e no mínimo os 2
   arquivos de `financas.dominio` existentes (se o scan quebrar, o teste falha em vez de passar em silêncio).
-- [x] **CA8** — Dado `app.modulos.financas.habilitado` vazio (ou só espaços), quando o contexto sobe, então o boot
-  não falha e `financas` sai `false`; com valor não reconhecido (`yes`), então o boot falha com mensagem que cita
-  a propriedade e a variável (RC-11).
-- [x] **CA9** — Dado um `ModuloHabilitado` com `id` duplicado, reservado (`tarefas`), nulo ou vazio, quando o
-  contexto sobe, então `ModulosController` falha a inicialização em vez de sobrescrever o contrato (RC-12).
+- [x] **CA8** — Dado `app.modulos.financas.habilitado` ausente, vazio, só espaços ou só NBSP, quando o contexto
+  sobe, então o boot não falha e `financas` sai `false`; com valor não reconhecido (`yes`), então o boot falha com
+  mensagem que cita a propriedade e a variável (RC-11).
+- [x] **CA9** — Dado um `ModuloHabilitado` com `id` reservado em qualquer caixa/espaço (`tarefas`, `Tarefas`,
+  `TAREFAS`, `tarefas `), duplicado após normalização ou fora do formato (nulo, vazio, com espaço, acento ou
+  maiúscula inválida), quando o contexto sobe, então `ModulosController` falha a inicialização; id com maiúscula
+  válida é normalizado para a chave minúscula (RC-12).
 - [x] **CA-tarefas** — `GET /api/tarefas` autenticado continua 200; suíte existente e gate `--backend` verdes;
   nenhum teste enfraquecido.
 - [x] **CA-flag** — A flag desligada responde 404 e `GET /api/modulos` anuncia `financas=false` (CA1 e CA4).
@@ -184,16 +189,17 @@ As regras abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nom
 ```
 
 > O 404 acima foi verificado contra a rota de teste `FinancasTesteController` (só em `src/test`). O teste
-> `ModulosApiTests.bloqueioIndistinguivelDeRotaInexistente` compara com `GET /api/financas/nao-existe` (rota
-> realmente inexistente) e exige mesmo `status`, `code`, `title`, `type`, `message`, `detail` e o mesmo
-> `Content-Type` exato (`application/problem+json`, sem charset), variando apenas o `instance`.
-> `ModulosComFlagLigadaTests` cobre a flag ligada (integração HTTP com H2).
+> `ModulosApiTests.bloqueioIndistinguivelDeRotaInexistente` usa como controle `GET /api/nao-existe`, **fora** do
+> prefixo guardado (`/api/financas`), provando que a referência vem do `ErrosApi` e não do próprio interceptor;
+> exige mesmo `status`, `code`, `title`, `type`, `message`, `detail` e `Content-Type` exato
+> (`application/problem+json`, sem charset, também fixado como literal no 404 bloqueado), variando apenas o
+> `instance`. `ModulosComFlagLigadaTests` cobre a flag ligada (integração HTTP com H2).
 
 ### 8.3 Configuração
 
 | Nome | Onde | Padrão | Efeito |
 |---|---|---|---|
-| `app.modulos.financas.habilitado` | propriedade Spring | `false` | Liga/desliga o módulo Finanças; vazio/em branco = `false`; qualquer outro valor além de `true`/`false` falha o boot (RC-11) |
+| `app.modulos.financas.habilitado` | propriedade Spring | `false` | Liga/desliga o módulo Finanças; ausente, vazio, espaços ou NBSP = `false`; qualquer outro valor além de `true`/`false` falha o boot (RC-11) |
 | `MODULOS_FINANCAS_HABILITADO` | variável de ambiente | — | Sobrescreve a propriedade por ambiente |
 
 ## 9. Impacto por camada
@@ -202,11 +208,11 @@ As regras abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nom
   - `config/ModuloHabilitado.java` (novo, núcleo): interface `id()` + `habilitado()` que o módulo implementa. É o
     único jeito de o núcleo anunciar um módulo sem importar `financas` (ARQUITETURA §2.2, ADR-0002).
   - `controller/ModulosController.java` (novo, núcleo): `GET /api/modulos` com Bearer; monta
-    `tarefas=true` + cada `ModuloHabilitado` ordenado por `id()`; valida ids (nulo/vazio, duplicado, reservado) no
-    construtor e falha a inicialização (RC-12).
+    `tarefas=true` + cada `ModuloHabilitado`; normaliza e valida ids (formato, reservado, duplicado) no construtor
+    e falha a inicialização (RC-12).
   - `financas/config/FeatureFlagFinancas.java` (novo): `@Component` que lê
-    `app.modulos.financas.habilitado` como texto (RC-11: vazio → `false`, inválido → falha o boot) uma vez e
-    implementa `ModuloHabilitado` com `id="financas"`.
+    `app.modulos.financas.habilitado` como texto (RC-11: ausente/vazio/NBSP → `false`, inválido → falha o boot)
+    uma vez e implementa `ModuloHabilitado` com `id="financas"`.
   - `financas/config/ModuloFinancasInterceptor.java` (novo): `HandlerInterceptor` que responde 404 Problem Details
     (`ProblemasApi` + `JsonMapper`, bytes UTF-8 e `Content-Type` sem charset) idêntico ao 404 do `ErrosApi`
     quando a flag está desligada.
@@ -233,26 +239,27 @@ As regras abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nom
 | `GET /api/modulos` com flag padrão → `tarefas:true`, `financas:false`, `application/json`, `Cache-Control: no-store` | API | integração HTTP | RF-02, CA1, RC-04/RC-10 |
 | `GET /api/modulos` com a flag ligada → `financas=true` | API | integração HTTP | RF-01/02, CA2 |
 | `GET /api/modulos` sem token e com token inválido → 401 `NAO_AUTENTICADO` problem+json | API | integração HTTP | RF-02, CA3, RC-03 |
-| `/api/financas/**` autenticado com a flag desligada → 404 idêntico a rota inexistente (mesmo `Content-Type` exato) | API | integração HTTP | RF-03, CA4, RC-05 |
+| `/api/financas/**` autenticado com a flag desligada → 404 idêntico ao controle `/api/nao-existe` (fora do guard; `Content-Type` literal e comparado) | API | integração HTTP | RF-03, CA4, RC-05 |
 | `/api/financas/**` sem token e com token inválido → 401 (auth antes da flag) | API | integração HTTP | RC-06 |
 | `/api/financas/**` com a flag ligada → 200 do controller | API | integração HTTP | RF-04, CA5 |
-| Flag vazia/em branco não derruba o boot e vale `false`; valor inválido falha o boot com mensagem da propriedade | API | JUnit + `ApplicationContextRunner` | RF-01, CA8, RC-11 |
-| `ModuloHabilitado` com id duplicado, reservado, nulo ou vazio falha a inicialização | API | JUnit | CA9, RC-12 |
+| Flag ausente/vazia/NBSP não derruba o boot e vale `false`; valor inválido falha o boot com mensagem da propriedade | API | JUnit + `ApplicationContextRunner` | RF-01, CA8, RC-11 |
+| `ModuloHabilitado` com id reservado em qualquer caixa, duplicado após normalização ou fora do formato falha a inicialização; id com caixa é normalizado | API | JUnit | CA9, RC-12 |
 | Núcleo não importa `financas` (scan de fontes, contagem mínima) | API | JUnit | RF-05, CA6/CA7 |
 | `financas.dominio` sem Spring/JPA/Jackson | API | JUnit | RF-06 |
 | `GET /api/tarefas` autenticado continua 200 | API | integração HTTP | RF-07, CA-tarefas |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
-Execução final em 2026-11-29: `bash scripts/verify-premium.sh --backend` verde — **118 testes H2**, 0
-falhas/erros/skips (20 novos: 6 de contrato/flag desligada, 2 de flag ligada, 3 de arquitetura, 4 de ids do
-controller e 5 da leitura da flag). O teste de arquitetura foi verificado por mutação: um `import` temporário de
-`financas` em `ModulosController` reprovou o teste nomeando o arquivo e foi revertido antes do gate. A rodada de
-correções da revisão acrescentou o 404 indistinguível (comparação de `Content-Type` exato com
-`/api/financas/nao-existe`), a leitura tolerante da flag (vazio = `false`, inválido falha o boot), a validação de
-ids e o `Cache-Control: no-store`. `--postgres` **não rodou neste ambiente**: o Colima falha ao montar o socket
-para o Ryuk (`operation not supported`) e a variável `TESTCONTAINERS_RYUK_DISABLED=true` não pode ser exportada no
-shell do modo Desktop; os 8 testes PostgreSQL foram ignorados pelo Testcontainers. Não há migration nem SQL nesta
-tarefa; o gate `--postgres` deve ser reexecutado pelo orquestrador/CI com a variável definida (`.auto/config.sh`).
+Execução final em 2026-11-29: `bash scripts/verify-premium.sh --backend` verde — **120 testes H2**, 0
+falhas/erros/skips (22 novos: 6 de contrato/flag desligada, 2 de flag ligada, 3 de arquitetura, 5 de ids do
+controller e 6 da leitura da flag). O teste de arquitetura foi verificado por mutação: um `import` temporário de
+`financas` em `ModulosController` reprovou o teste nomeando o arquivo e foi revertido antes do gate. As duas
+rodadas de correções da revisão acrescentaram: o 404 indistinguível com controle **fora** do prefixo guardado
+(`/api/nao-existe`) e `Content-Type` literal/comparado, a leitura tolerante da flag (ausente/vazio/NBSP = `false`,
+inválido falha o boot), a normalização/validação de ids e o `Cache-Control: no-store`. `--postgres` **não rodou
+neste ambiente**: o Colima falha ao montar o socket para o Ryuk (`operation not supported`) e a variável
+`TESTCONTAINERS_RYUK_DISABLED=true` não pode ser exportada no shell do modo Desktop; os 8 testes PostgreSQL foram
+ignorados pelo Testcontainers. Não há migration nem SQL nesta tarefa; o gate `--postgres` deve ser reexecutado pelo
+orquestrador/CI com a variável definida (`.auto/config.sh`).
 
 ## 11. Questões em aberto
 
@@ -271,10 +278,12 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (detalhe e 
   da autenticação (RC-05/RC-06).
 - **D6 — Teste de arquitetura sem dependência nova:** leitura dos fontes com `java.nio.file`, com contagem mínima
   para não passar vazio (RC-08, CA7).
-- **D8 — Leitura da flag (correção da revisão):** valor vazio/em branco → `false`; `true`/`false` sem diferenciar
-  caixa; qualquer outro texto falha o boot com mensagem citando a propriedade e a variável (RC-11).
-- **D9 — Ids de módulo (correção da revisão):** `ModulosController` valida ids no startup e falha com id nulo,
-  vazio, duplicado ou reservado (`tarefas`), em vez de sobrescrever o contrato (RC-12).
+- **D8 — Leitura da flag (correção da revisão):** ausente/vazio/espaços/só NBSP → `false` (com `strip()`/`isBlank()`
+  e NBSP normalizado, não `trim()`); `true`/`false` sem diferenciar caixa; qualquer outro texto falha o boot com
+  mensagem citando a propriedade e a variável (RC-11).
+- **D9 — Ids de módulo (correção da revisão):** `ModulosController` normaliza (`strip()` + minúsculas) e valida
+  `^[a-z][a-z0-9-]*$`; id inválido, duplicado após normalização ou reservado (`tarefas`, em qualquer caixa) falha
+  a inicialização; a chave exposta é a normalizada (RC-12).
 - **D10 — Guard × 405/415 (adiado):** uma rota financeira mapeada com a flag desligada ainda pode responder
   405/415 em vez de 404. Não há rota real hoje; a correção (rota condicional à flag ou filtro pós-autenticação)
   fica para a F1-T01, antes da primeira rota `/api/financas/**` real. O CORS também precisa incluir
