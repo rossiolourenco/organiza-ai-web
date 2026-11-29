@@ -268,7 +268,7 @@ depois de autenticar e conferir a associação — nunca a partir de parâmetro 
 
 | Item | Quantidade |
 |---|---:|
-| Tabelas | 14 (16 após a V006; 18 após a V008; 19 após a V009) |
+| Tabelas | 14 (16 após a V006; 18 após a V008; 19 após a V009; 20 após a V010) |
 | Usuários | 3 (1 SUPER_ADMIN ativo + 2 contas de teste anonimizadas) |
 | Tarefas | 0 |
 | Categorias | 0 |
