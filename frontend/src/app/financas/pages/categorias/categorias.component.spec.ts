@@ -189,6 +189,29 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(texto()).toContain("Aluguel");
   });
 
+  it("conta todas as subcategorias da raiz, inclusive as arquivadas escondidas pelo filtro (RC-05)", async () => {
+    const transporte: CategoriaFinanceira = { ...moradia, id: 30, nome: "Transporte", cor: null, icone: null };
+    const combustivel: CategoriaFinanceira = { ...aluguel, id: 31, nome: "Combustível", categoriaPaiId: 30 };
+    const estacionamento: CategoriaFinanceira = { ...aluguel, id: 32, nome: "Estacionamento", categoriaPaiId: 30 };
+    await montar([moradia, aluguel, mercadoArquivada, salario, transporte, combustivel, estacionamento]);
+
+    const meta = (id: number): string =>
+      (item(id).querySelector(".categoria-meta")?.textContent ?? "").trim();
+
+    expect(meta(12)).toBe("1 ativa · 1 arquivada");
+    expect(meta(30)).toBe("2 subcategorias");
+
+    const filtro = elemento().querySelector<HTMLInputElement>("#categoria-mostrar-arquivadas")!;
+    filtro.checked = false;
+    filtro.dispatchEvent(new Event("change"));
+    fixture.detectChanges();
+
+    // A filha arquivada sai da árvore, mas continua contada: é ela que bloqueia excluir/arquivar a raiz (RC-05).
+    expect(item(12).querySelector("#categoria-item-14")).toBeNull();
+    expect(meta(12)).toBe("1 ativa · 1 arquivada");
+    expect(meta(30)).toBe("2 subcategorias");
+  });
+
   it("cria uma categoria raiz com Idempotency-Key e recarrega a lista (RF-05)", async () => {
     await montar();
     preencher({ nome: "Mercado", usarCor: false });

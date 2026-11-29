@@ -61,10 +61,12 @@ interface FormularioCategoria {
   icone: FormControl<string>;
 }
 
-/** Raiz com as filhas já na ordem do servidor (nome). */
+/** Raiz com as filhas na ordem do servidor (nome) e a contagem real por estado (o filtro só esconde, não apaga). */
 interface RamoNaLista {
   raiz: CategoriaFinanceira;
   filhas: CategoriaFinanceira[];
+  filhasAtivas: number;
+  filhasArquivadas: number;
 }
 
 /** Seção por natureza; a ordem é sempre despesa → receita (`NATUREZAS_CATEGORIA`). */
@@ -315,6 +317,19 @@ export class CategoriasFinanceirasComponent implements OnInit {
   /** Rótulo acessível da lista de cada natureza (o mesmo texto aparece no título visível). */
   rotuloDaLista(natureza: NaturezaCategoria): string {
     return `Categorias de ${this.rotuloDaNatureza(natureza).toLowerCase()}`;
+  }
+
+  /**
+   * Resumo das subcategorias da raiz, contando **todas** (ativas e arquivadas) — a API recusa excluir/arquivar uma
+   * raiz com filha arquivada (RC-05), então a contagem não pode depender do filtro "Mostrar arquivadas".
+   */
+  resumoDeSubcategorias(ramo: RamoNaLista): string {
+    if (ramo.filhasArquivadas === 0) {
+      return `${ramo.filhasAtivas} ${ramo.filhasAtivas === 1 ? "subcategoria" : "subcategorias"}`;
+    }
+    return `${ramo.filhasAtivas} ${ramo.filhasAtivas === 1 ? "ativa" : "ativas"} · ${ramo.filhasArquivadas} ${
+      ramo.filhasArquivadas === 1 ? "arquivada" : "arquivadas"
+    }`;
   }
 
   /** Cor do marcador: só `#RRGGBB` vira estilo; o resto usa o neutro (nada de `url()`/CSS arbitrário). */
@@ -676,16 +691,18 @@ export class CategoriasFinanceirasComponent implements OnInit {
 
   /** Monta a árvore que a tela desenha: seções por natureza, raízes e filhas na ordem do servidor. */
   private montarSecoes(): void {
-    const visiveis = this.categorias.filter((categoria) => this.mostrarArquivadas || !categoria.arquivada);
-
+    // As filhas são indexadas pela lista completa: a contagem de uma raiz inclui as arquivadas mesmo quando o filtro
+    // as esconde (RC-05), e o recorte do filtro fica só na árvore exibida.
     const filhasPorPai = new Map<number, CategoriaFinanceira[]>();
-    for (const categoria of visiveis) {
+    for (const categoria of this.categorias) {
       const paiId = categoria.categoriaPaiId;
       if (paiId === null) continue;
       const filhas = filhasPorPai.get(paiId) ?? [];
       filhas.push(categoria);
       filhasPorPai.set(paiId, filhas);
     }
+
+    const visiveis = this.categorias.filter((categoria) => this.mostrarArquivadas || !categoria.arquivada);
 
     const secoes: SecaoNaLista[] = [];
     for (const natureza of NATUREZAS_CATEGORIA) {
@@ -696,7 +713,15 @@ export class CategoriasFinanceirasComponent implements OnInit {
       secoes.push({
         natureza,
         rotulo: this.rotuloDaNatureza(natureza),
-        ramos: raizes.map((raiz) => ({ raiz, filhas: filhasPorPai.get(raiz.id) ?? [] })),
+        ramos: raizes.map((raiz) => {
+          const filhas = filhasPorPai.get(raiz.id) ?? [];
+          return {
+            raiz,
+            filhas: filhas.filter((filha) => this.mostrarArquivadas || !filha.arquivada),
+            filhasAtivas: filhas.filter((filha) => !filha.arquivada).length,
+            filhasArquivadas: filhas.filter((filha) => filha.arquivada).length,
+          };
+        }),
       });
     }
     this.secoes = secoes;

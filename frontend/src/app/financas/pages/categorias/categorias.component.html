@@ -206,10 +206,7 @@
                         <span class="badge warning">Arquivada</span>
                       }
                     </div>
-                    <span class="categoria-meta">
-                      {{ ramo.filhas.length }}
-                      {{ ramo.filhas.length === 1 ? "subcategoria" : "subcategorias" }}
-                    </span>
+                    <span class="categoria-meta">{{ resumoDeSubcategorias(ramo) }}</span>
                   </div>
                   <div class="categoria-actions">
                     @if (!ramo.raiz.arquivada) {
