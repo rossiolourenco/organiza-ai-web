@@ -228,8 +228,8 @@ _Última atualização: 2026-11-29_
   `GET/POST/PUT/DELETE /api/financas/lancamentos` com `Idempotency-Key`/replay de `Location`, `versao` no `PUT`,
   409 de conta/categoria em uso/arquivada/concorrência, 422 de natureza/moeda, 404 indistinguível e trilha
   `LANCAMENTO_FINANCEIRO`. Exclusão de conta/categoria com lançamento → 409 (arquivamento como caminho); a exclusão
-  de conta remove lançamentos → categorias → espaço. Limite de corpo 64 KB (413 `CORPO_MUITO_GRANDE`, sem consumir
-  cota), descrição 200/observação 2000 e guarda estática de log financeiro. **Primeiro job agendado**
+  de conta remove lançamentos → categorias → espaço. Limite de corpo 64 KB (413 `CORPO_MUITO_GRANDE`, **consumindo
+  uma escrita da cota**), descrição 200/observação 2000 e guarda estática de log financeiro. **Primeiro job agendado**
   (DD-03/ADR-0012): IP/UA anonimizados após 6 meses por espaço, com `GRANT UPDATE (ip,user_agent)` + política de
   RLS restrita (a trilha continua append-only no resto). **351 testes H2 verdes** na primeira entrega; a rodada
   de correções da revisão (2026-11-29) adicionou o **409 do `DELETE` × edição** com barreira no repositório, o
@@ -238,12 +238,21 @@ _Última atualização: 2026-11-29_
   corte futuro recusado e bean do job condicionado à flag), o **teto de R$ 100 bi** por lançamento, `observacao`
   sem `<`/`>`, o **limite real de 64 KB para `chunked`** (filtro com o mesmo 413, consumindo cota) e a guarda de
   log por instrução multilinha incluindo o handler do núcleo; o índice global de expurgo na trilha foi removido
-  (o `(espaco_id, ocorrido_em)` da V008 serve). **366 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
+  (o `(espaco_id, ocorrido_em)` da V008 serve). A **segunda rodada** (2026-11-29) fechou os achados ALTOS: o
+  trigger da trilha aceita `ator_usuario_id` → `NULL` na exclusão de conta (FK `ON DELETE SET NULL`) preservando
+  a trilha do espaço transferido, e as políticas exigem as **duas** colunas de autoria no INSERT e no UPDATE
+  (A1/A4); o `FormContentFilter` foi desligado e o `usuarioId` legado é lido só da query string (A2); o 413
+  `chunked` consulta a cota e vira 429 quando esgotada (A3); a condição do job usa o parser da flag
+  (`TRUE`/`" true "`), o trigger compara `to_jsonb` (cobre coluna futura), a guarda de log cobre
+  `valorCentavos`/`getDescricao`/`logger` e as anotações `@Transactional` inertes foram removidas (A5–A8).
+  **385 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
   1 de concorrência, 1 de exclusão concorrente, 3 de flag, 2 de mapeamento, 7 da guarda da V011, 3 de
-  propriedades, 2 de expurgo, 4 de unidade do expurgo, 2 do job, 6 da guarda de log, 5 de payload/limite e 7 de
-  `RlsCobertura`); `--postgres` executaria os testes PG e ficou ignorado no ambiente (Ryuk/Colima) — rodar no
-  CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões
-  D72–D96 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+  propriedades, 2 de expurgo, 4 de unidade do expurgo, 2 do job, 7 da guarda de log, 7 de payload/limite, 5 do
+  filtro chunked, 1 da cota chunked, 4 do parser da query, 7 do filtro de autorização, 4 de exclusão de
+  espaço e 9 de `RlsCobertura`); `--postgres` executaria os testes PG e ficou ignorado no ambiente
+  (Ryuk/Colima) — rodar no CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec
+  `docs/specs/F1-T03-lancamentos.md`; decisões D72–D101 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile`
+  pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -350,6 +359,8 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-api (revisão): teto de **R$ 100 bi** por lançamento, `observacao` sem `<`/`>` e **limite real de 64 KB no chunked** (filtro com o mesmo 413); o 413 passou a consumir cota (rate limit antes do limite de corpo) | RN-001/RC-05/RC-08, D1, DECISOES-F1 (D89/D92/D93) |
 | 2026-11-29 | F1-T03-api (revisão): guarda de log por instrução (multilinha + handler do núcleo); lista sem paginação fica como **risco aceito** com dono F1-T06 (único freio: `60 escritas/min`) e PII do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`) registrada como R16 (F3-T07) | DECISOES-F1 (D94–D96), THREAT-MODEL R16 |
 | 2026-11-29 | F1-T03-api (revisão): **366 testes H2 verdes**, 0 falhas/erros/skips; os testes PG ficam ignorados no ambiente (40 reportados) — `--postgres` no CI/Docker antes do merge | spec F1-T03 §12 |
+| 2026-11-29 | F1-T03-api (revisão 2): trigger da trilha aceita `ator_usuario_id` → `NULL` na exclusão de conta (FK) e as políticas de `lancamentos` exigem as **duas** colunas de autoria no INSERT e no UPDATE; `FormContentFilter` desligado e `usuarioId` lido só da query string; 413 chunked consulta a cota (429 quando esgotada); condição do job pelo parser da flag; trigger com comparação `to_jsonb`; guarda de log ampliada; `@Transactional` inertes removidos | ADR-0008/0012, DECISOES-F1 (D97–D101) |
+| 2026-11-29 | F1-T03-api (revisão 2): **385 testes H2 verdes**, 0 falhas/erros/skips; os testes PG seguem ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -365,7 +376,7 @@ _Última atualização: 2026-11-29_
   **Resolvido na F0-T06** (`V007` + `FORCE` + `organiza_ai_app` sem `BYPASSRLS`); resta validar em PostgreSQL real
   (CI/Docker) e executar a janela de deploy na ordem do guia.
 - **Médios pré-existentes:** enumeração no login, lockout remoto, cadastro sem rate limit/oráculo de e-mail; threat model F0-T09.
-- **Baixos:** IAE refletida, 500 loga stack trace, `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
+- **Baixos:** IAE refletida, 500 loga stack trace (valores podem aparecer no `PSQLException` do log — **R17**, dono F1-T10/owner; nenhum detalhe vai ao cliente), `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
 - F0-T02: validar o CA-compat no navegador/app (login + Tarefas); o dono confirma no `/wrap-up`.
 - F0-T03: `--postgres` não rodou no ambiente do modo Desktop (Colima falha ao montar o socket do Ryuk; a env
   `TESTCONTAINERS_RYUK_DISABLED=true` é bloqueada pelo shell do agente). Rodar no CI/na máquina com
@@ -539,14 +550,17 @@ _Última atualização: 2026-11-29_
   fluxo de contas com `Location`/replay/409 e o cenário de RLS de `contas_financeiras`) e todos ficam ignorados neste
   ambiente (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes
   do PR da fase; é a prova de `ddl-auto=validate` da V009, do cascade e das políticas (CA11/CA12 da spec).
-- **F1-T03 — `--postgres` pendente no CI (condição de merge):** o gate executa **33 testes** de
+- **F1-T03 — `--postgres` pendente no CI (condição de merge):** o gate executa a suíte de
   `PostgresIntegrationTests` (fluxo de lançamentos com `Location`/replay/409, FKs compostas por espaço, RLS de
-  `lancamentos` e expurgo de PII por espaço) e ficam ignorados neste ambiente (Ryuk/Colima). Rodar
+  `lancamentos` com as duas colunas de autoria, expurgo de PII por espaço, o ator anulado sem bloquear a
+  exclusão de conta e o trigger genérico) e a base RLS; tudo fica ignorado neste ambiente (Ryuk/Colima). Rodar
   `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`); CA14 da spec pendente.
 - **F1-T03 — payload sem `Content-Length` (chunked): resolvido** — o `LimiteCorpoFinancasFiltro` drena 64 KB + 1
-  e responde o mesmo 413 (consumindo a cota quando há identidade); dentro do limite, o corpo vai ao MVC por um
-  wrapper em memória. Testes: `LancamentosFinanceirosApiTests.corpoChunkedAcimaDoLimiteEh413` (201 no chunked
-  normal) e o caso com a flag desligada (404).
+  e responde o mesmo 413 (consumindo a cota quando há identidade); com a cota esgotada responde 429 +
+  `Retry-After` (sem contar duas vezes); dentro do limite, o corpo vai ao MVC por um wrapper em memória. Testes:
+  `LancamentosFinanceirosApiTests.corpoChunkedAcimaDoLimiteEh413`, `LimiteCorpoFinancasFiltroTests` (fronteira
+  65 536/65 537) e `LimiteCorpoChunkedCotaTests` (413 → 429 → escrita pequena 429). O `FormContentFilter` está
+  desligado e o `usuarioId` legado é lido só da query string (A2).
 - **F1-T03 — teto de parcelas:** não há parcelamento nesta tarefa; o teto entra na F2-T04.
 - **F1-T03 — reatribuição automática (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
   reclassifica/exclui manualmente; a ação em lote é F1-T06.

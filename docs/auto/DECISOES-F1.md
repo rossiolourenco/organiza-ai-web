@@ -1185,25 +1185,31 @@
 - **Motivo:** contrato simples e documentado, dentro do inteiro seguro do JS, muito acima de patrimônio pessoal
   real; protege F1-T05/Fase 3 sem mudar a representação (centavos `long`).
 
-### D90 — Autoria técnica amarrada ao usuário do contexto
-- **Escolha:** a política de INSERT de `lancamentos` exige
-  `(criado_por IS NULL OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)`; a de UPDATE
-  exige o equivalente em `atualizado_por` no `WITH CHECK`. O serviço sempre grava o usuário autenticado e as
-  fixtures podem gravar `NULL`.
-- **Motivo:** defesa em profundidade da trilha (um lançamento não nasce nem é assinado por outro usuário), sem
-  ampliar o contrato; um INSERT direto com autor alheio é `42501` (`PostgresRlsIsolationTests`).
+### D90 — Autoria técnica amarrada ao usuário do contexto (as duas colunas)
+- **Escolha:** as políticas de INSERT **e** UPDATE de `lancamentos` exigem as duas colunas:
+  `(criado_por IS NULL OR criado_por = nullif(current_setting('app.usuario_id', true), '')::bigint)` **e**
+  `(atualizado_por IS NULL OR atualizado_por = ...)`. O serviço sempre grava o usuário autenticado e as
+  fixtures podem gravar `NULL`. A anulação pela FK `ON DELETE SET NULL` (exclusão de conta) não passa pela
+  política: o PostgreSQL executa as verificações de integridade referencial ignorando a RLS; o cenário PG
+  `exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido` prova a anulação sem abortar o delete.
+- **Motivo:** defesa em profundidade da trilha (um lançamento não nasce nem é assinado por outro usuário em
+  nenhuma das colunas), sem ampliar o contrato; INSERT com `atualizado_por` alheio e UPDATE com `criado_por`
+  alheio são `42501` (`PostgresRlsIsolationTests.lancamentosFinanceirosPorEspaco`).
 
-### D91 — Defesa em profundidade da trilha: trigger + sem índice global
+### D91 — Defesa em profundidade da trilha: trigger genérico + sem índice global
 - **Contexto:** o grant de coluna e a política protegem `organiza_ai_app`; um role com `UPDATE` de tabela
   (configuração futura errada) poderia reescrever conteúdo. O índice global em `ocorrido_em` era redundante.
-- **Escolha:** trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`, `FOR EACH ROW`) que recusa
-  qualquer coluna diferente de `ip`/`user_agent` (comparação `IS DISTINCT FROM`, incluindo `antes`/`depois`) e
-  recusa escrever PII nova; teste PG com o superusuário. **Removido** o
+- **Escolha:** trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`, `FOR EACH ROW`) que compara
+  `to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id'` com o `OLD` (comparação genérica: cobre qualquer
+  coluna atual/futura, sem lista fixa) e recusa escrever PII nova; o ator pode ir a `NULL` (FK da exclusão de
+  conta) e não pode ser trocado. Teste PG com o superusuário; guarda estática (`RlsCoberturaMigracoesTests`)
+  falha se o trigger voltar à lista fixa ou perder a exceção do ator. **Removido** o
   `idx_auditoria_financeira_ocorrido_em` da V011 (ainda não aplicada): o job filtra `espaco_id + ocorrido_em` e
   usa o `(espaco_id, ocorrido_em DESC)` da V008. Guarda estática de que não existe `GRANT UPDATE` de tabela e
   teste PG de `has_table_privilege(... 'UPDATE') = false`.
-- **Motivo:** o trigger não substitui a política/coluna (primeira camada), apenas fecha o pior caso; o índice
-  novo só custaria escrita na tabela append-only.
+- **Motivo:** o trigger não substitui a política/coluna (primeira camada), apenas fecha o pior caso; a lista fixa
+  envelheceria a cada coluna nova (e abortava a exclusão de conta pela FK); o índice novo só custaria escrita na
+  tabela append-only.
 
 ### D92 — Rate limit antes do limite de corpo; chunked com limite real
 - **Contexto:** o limite declarado rodava antes do rate limit, então um 413 não consumia cota (flood grátis); e
@@ -1256,3 +1262,71 @@
 - **Aceitos só documentados (item 14):** XFF forjável (R5/F1-T10), retenção de IP/UA em
   `sessoes`/`auditoria_admin`/`tentativas_login` e o conteúdo da trilha (R16/R2, F3-T07) — conferidos no
   threat model/PROGRESS; o que faltava (R16) foi registrado.
+
+### D97 — A1: trigger da trilha aceita o ator indo a NULL na exclusão de conta
+- **Contexto (achado ALTO da 2ª rodada):** a FK `auditoria_financeira.ator_usuario_id ON DELETE SET NULL` executa
+  um UPDATE de integridade referencial ao apagar o usuário. Com o trigger recusando qualquer mudança em
+  `ator_usuario_id`, a exclusão de conta (LGPD) abortava quando a trilha estava num espaço que sobrevive (outro
+  `DONO`/posse transferida).
+- **Opções:** (a) remover a FK/a trilha do espaço compartilhado; (b) anular o ator na aplicação antes do delete
+  (o `delete` de `usuarios` é da `ContaService`, fora do módulo); (c) permitir no trigger somente a transição
+  para `NULL` e continuar recusando a troca por outro usuário.
+- **Escolha:** (c), com `NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id AND NEW.ator_usuario_id IS NOT
+  NULL`; a comparação genérica de conteúdo remove `ator_usuario_id` do JSONB comparado. `lancamentos.criado_por`
+  e `atualizado_por` também são anulados pela FK; as políticas de INSERT/UPDATE continuam exigindo as duas
+  colunas (D90) e o PostgreSQL ignora a RLS nas verificações de RI, então a anulação passa — provado no PG.
+- **Motivo:** preserva a trilha (append-only) e o lançamento no espaço que sobrevive, cumpre a LGPD e não abre a
+  troca de autoria; a alternativa (b) duplicaria a regra de FK no serviço do núcleo (que não importa `financas`,
+  ADR-0002) e (a) perderia histórico. Teste PG obrigatório:
+  `exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido` (204, ator `NULL`, conteúdo intacto, autoria do
+  lançamento `NULL`, nada no espaço do terceiro); H2 cobre a trilha com ator nulo em `ExclusaoContaEspacoTests`.
+
+### D98 — A2: formulário não é lido antes do 401/limite
+- **Contexto:** `AutorizacaoFilter.getParameter("usuarioId")` e o `FormContentFilter` do Spring podiam ler/copiar
+  `application/x-www-form-urlencoded` de PUT/PATCH antes do 401 e do limite de 64 KB (DoS pré-autenticação).
+- **Escolha:** `spring.mvc.formcontent.filter.enabled=false` (a API não usa formulários; teste de contexto prova
+  que o bean sumiu) e leitura manual do primeiro `usuarioId` da query string (`AutorizacaoFilter.usuarioIdDaQuery`,
+  com a mesma decodificação do container: `%XX` e `+`; primeira ocorrência; falha de decode vira texto bruto e
+  403). Testes: parser unitário (encoding/`+`/repetição/ausente), impersonação `%75suarioId` → 403, PUT/PATCH
+  form sem token → 401 com socket que **não envia** o corpo declarado de 70 KB (se o servidor drenar, o teste
+  estoura o timeout), POST form 70 KB autenticado em rota sem `consumes` → 413 e form chunked → 413.
+- **Motivo:** fecha o vetor no ponto certo sem tocar nas rotas de Tarefas/Admin (elas continuam lendo
+  `usuarioId` da query), sem parser próprio de formulário e com uma única regra de decodificação.
+
+### D99 — A3/A9: 429 quando o chunked encontra a cota esgotada
+- **Contexto:** o 413 do `LimiteCorpoFinancasFiltro` registrava a escrita e ignorava a `Decisao`; um cliente já
+  bloqueado continuava recebendo 413 (sem `Retry-After`) e o caminho não consultava o rate limit.
+- **Escolha:** usar a `Decisao` do `LimiteEscritasFinancas`: cota livre → 413 (uma escrita consumida); cota
+  esgotada → 429 `MUITAS_REQUISICOES` + `Retry-After` (mesmo corpo do interceptor, extraído para
+  `LimiteCorpoFinancasInterceptor.responder429`). O filtro responde e não chama a cadeia, então o interceptor
+  não conta de novo. Testes: unidade da fronteira 65 536 aceito/65 537 recusado e prova de **uma** escrita
+  consumida; HTTP com limite 1: 1º chunked grande 413, 2º 429, escrita pequena 429.
+- **Motivo:** o corpo grande deixa de ser um caminho que fura o rate limit e a resposta fica coerente com as
+  demais escritas, sem segundo contador.
+
+### D100 — A5: condição do agendador/job usa o parser da flag
+- **Contexto:** `@ConditionalOnProperty(havingValue="true")` é textual; `TRUE` ou `" true "` ligavam o módulo
+  (`FeatureFlagFinancas`) mas não criavam o agendador/job — o expurgo de PII simplesmente não rodava.
+- **Escolha:** `CondicaoModuloFinancas implements Condition`, lendo `FeatureFlagFinancas.PROPRIEDADE` e chamando
+  `FeatureFlagFinancas.interpretar` (mesmo parser; valor inválido falha a inicialização com a mensagem do RC-11).
+  Aplicada em `FinancasAgendamentoConfig` e `ExpurgoPiiAuditoriaJob`; teste com `ApplicationContextRunner` para
+  `true`, `TRUE`, `" true "`, `false`, `FALSE`, `" false "` e ausente, conferindo agendador **e** job.
+- **Motivo:** uma única interpretação da flag evita divergência entre módulo ligado e job ausente, sem
+  dependência nova.
+
+### D101 — A7: guarda de log pega camelCase, acessores e `logger`
+- **Contexto:** `\bvalor\b` não pegava `valorCentavos`/`getDescricao`, e a chamada só reconhecia `log.`; um
+  `logger.info(...)` passava.
+- **Escolha:** `CHAMADA` aceita `log|logger` (case-insensitive); `TERMO_PROIBIDO` aceita prefixo/sufixo
+  (`valorCentavos`, `getDescricao`, `getSaldo`, `userAgent`) e as formas de IP `ip`, `getIp`, `enderecoIp`,
+  `ipAddress` sem casar "participação"/"script" (alternativas camelCase sensíveis à caixa). Controles positivos
+  para todas as formas e neutro no `logger`; a varredura real continua verde.
+- **Motivo:** o guarda cobre o que o código realmente escreve hoje e o que uma mudança previsível escreveria,
+  sem proibir palavras comuns em mensagens neutras.
+
+### D97–D101 — efeito no escopo
+- Sem dependência, serviço externo, migration destrutiva ou mudança em CI/gate. A V011 continua aditiva e não foi
+  aplicada; `--postgres` segue bloqueado no ambiente (Ryuk/Colima) e é condição de merge no CI (`web-postgres`).
+- Riscos aceitos mantidos: R17 (stack trace do 500 pode conter a linha com valores em `PSQLException`, dono
+  F1-T10/owner — não mexer no log global agora), multipart/importação futura precisa de carve-out do limite de
+  64 KB (F3-T04) e paginação segue na F1-T06.

@@ -22,8 +22,9 @@ para o isolamento.
 ## Decisão
 
 1. **Primeiro job agendado do módulo:** `ExpurgoPiiAuditoriaJob` (`@Scheduled` com primeira execução 1 h após o
-   start e depois a cada 24 h), ligado somente com `app.modulos.financas.habilitado=true`
-   (`FinancasAgendamentoConfig`). Sem dependência nova (Spring Scheduling já está no Boot).
+   start e depois a cada 24 h), ligado somente com a feature flag ligada (`FinancasAgendamentoConfig`). A
+   condição usa o parser de `FeatureFlagFinancas` (não o `havingValue="true"` textual): `true`, `TRUE` e
+   `" true "` ligam o módulo e criam agendador/job. Sem dependência nova (Spring Scheduling já está no Boot).
 2. **Expurgo por espaço, no contexto de RLS:** `ExpurgoPiiAuditoriaService` lista os ids de `usuarios` (tabela do
    núcleo, sem RLS), define `app.usuario_id`, lista os espaços do usuário (política de `espacos`), define
    `app.espaco_id` e executa
@@ -35,10 +36,13 @@ para o isolamento.
    `USING (espaco_id = app.espaco_id AND ocorrido_em < now() - interval '6 months' AND (ip IS NOT NULL OR
    user_agent IS NOT NULL))` e `WITH CHECK (ip IS NULL AND user_agent IS NULL)`.
    **Defesa em profundidade:** o trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`, `FOR EACH ROW`)
-   recusa qualquer coluna diferente de `ip`/`user_agent` (comparação `IS DISTINCT FROM`, inclusive os JSONB
-   `antes`/`depois`) e recusa escrever uma PII nova (só anular) — mesmo um role com `UPDATE` de tabela não
-   consegue reescrever o conteúdo. `UPDATE` de qualquer outra coluna, `DELETE` e `TRUNCATE` continuam negados; a
-   trilha segue imutável no resto.
+   compara `to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id'` com o `OLD` (cobre qualquer coluna
+   atual/futura, sem lista fixa), recusa escrever uma PII nova (só anular) e recusa trocar o ator por outro
+   usuário — mesmo um role com `UPDATE` de tabela não consegue reescrever o conteúdo. A FK
+   `ator_usuario_id ... ON DELETE SET NULL` da exclusão de conta dispara um `UPDATE` de integridade referencial
+   (que ignora a RLS); o trigger aceita o ator indo a `NULL`, preservando a trilha de um espaço que sobrevive
+   (outro `DONO`) e mantendo o conteúdo intacto. `UPDATE` de qualquer outra coluna, `DELETE` e `TRUNCATE`
+   continuam negados; a trilha segue imutável no resto.
 4. **Sem linha de trilha para o expurgo** (manutenção de sistema; a trilha não audita a si mesma) e sem log de
    IP/UA/valor/descrição — só a contagem quando houver linha anonimizada.
 5. **Corte de 6 meses em dois pontos:** `RETENCAO_MESES` no serviço e `interval '6 months'` na política. Mudar a
@@ -47,12 +51,15 @@ para o isolamento.
    agora − 6 meses**: um corte errado de operação/teste não antecipa a anonimização; ampliar a retenção é
    migration/ADR.
 6. **Uma transação por espaço:** o job lista usuários → espaços e, para cada espaço, abre uma transação própria
-   (`REQUIRES_NEW`) com o contexto de RLS. Um espaço com problema desfaz só a própria transação, o run continua
-   e a contagem agregada vai para o log — antes o run inteiro era uma transação.
+   (`TransactionTemplate` com `PROPAGATION_REQUIRES_NEW`) com o contexto de RLS. Um espaço com problema desfaz só
+   a própria transação, o run continua e a contagem agregada vai para o log — antes o run inteiro era uma
+   transação. Os métodos internos (`expurgarEspaco`, `espacosDoUsuario`) **não** têm `@Transactional`: são
+   autochamados e a anotação seria inerte; a fronteira é o template.
 7. **Duas instâncias:** o UPDATE é condicional e idempotente; a segunda execução encontra 0 linhas. A trava
    distribuída da F2-T05 não é necessária para este job.
-8. **Bean do job condicional:** além do `@EnableScheduling` com a flag, o próprio `ExpurgoPiiAuditoriaJob` é
-   `@ConditionalOnProperty` — com o módulo desligado não existe job nem `@Scheduled` remanescente.
+8. **Bean do job condicional:** além do `@EnableScheduling` com a flag, o próprio `ExpurgoPiiAuditoriaJob` usa a
+   condição `CondicaoModuloFinancas` (mesmo parser da flag) — com o módulo desligado não existe job nem
+   `@Scheduled` remanescente; com `TRUE`/`" true "` o job existe.
 
 ## Alternativas consideradas
 

@@ -26,8 +26,9 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 10. Executar **uma vez** `V010__financas_categorias.sql` (aditiva: `categorias_financeiras`, com RLS `FORCE`,
     quatro políticas por `app.espaco_id`, índices únicos e `GRANT` próprio). **V010 antes do jar 4.0** — o jar
     com `CategoriaFinanceira` não sobe sem a tabela (`ddl-auto=validate`); pode entrar junto da V006/V008/V009.
-11. Executar **uma vez** `V011__financas_lancamentos.sql` (aditiva: `lancamentos`, RLS `FORCE`, 4 políticas,
-    FKs compostas por espaço `RESTRICT`, índice de PII e a exceção de expurgo da trilha), **antes do jar 4.0** — o
+11. Executar **uma vez** `V011__financas_lancamentos.sql` (aditiva: `lancamentos`, RLS `FORCE`, 4 políticas com
+    a autoria técnica nas duas colunas, FKs compostas por espaço `RESTRICT`, trigger de defesa da trilha e a
+    exceção de expurgo da trilha), **antes do jar 4.0** — o
     jar com `LancamentoFinanceiro` não sobe sem a tabela (`ddl-auto=validate`); **depois** da V009/V010 (a FK
     composta usa o `UNIQUE (espaco_id, id)` de contas e as categorias).
 12. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
@@ -320,12 +321,24 @@ coordenados; não há script destrutivo de rollback de V004.
 - **RLS na mesma migration** (ADR-0006): `ENABLE` + `FORCE`, quatro políticas por `app.espaco_id`
   (`SELECT`/`INSERT`/`UPDATE`/`DELETE`), `GRANT SELECT, INSERT, UPDATE, DELETE`, `REVOKE TRUNCATE`, `USAGE,
   SELECT` na sequence e `SELECT` ao `organiza_ai_backup`, se existirem.
-- **Expurgo de PII (DD-03/ADR-0012):** índice `auditoria_financeira(ocorrido_em)`; `GRANT UPDATE (ip,
-  user_agent)` (nunca UPDATE de tabela) e política `auditoria_financeira_expurgo_pii FOR UPDATE TO
-  organiza_ai_app` com `espaco_id = app.espaco_id`, `ocorrido_em < now() - interval '6 months'` e `WITH CHECK
-  (ip IS NULL AND user_agent IS NULL)`. É a única exceção ao append-only da trilha; DELETE/TRUNCATE e qualquer
-  outra coluna continuam negados. O job `@Scheduled` do backend percorre os espaços no contexto de RLS (usuário →
-  espaços → UPDATE escopado) com a flag ligada (1 h após o start, depois a cada 24 h).
+- **Expurgo de PII (DD-03/ADR-0012):** **sem índice novo na trilha** — o job filtra `espaco_id + ocorrido_em` e
+  usa o `idx_auditoria_financeira_espaco_data (espaco_id, ocorrido_em DESC)` da V008 (um índice global em
+  `ocorrido_em` seria redundante). `GRANT UPDATE (ip, user_agent)` (nunca UPDATE de tabela) e política
+  `auditoria_financeira_expurgo_pii FOR UPDATE TO organiza_ai_app` com `espaco_id = app.espaco_id`,
+  `ocorrido_em < now() - interval '6 months'` e `WITH CHECK (ip IS NULL AND user_agent IS NULL)`. É a única
+  exceção ao append-only da trilha; DELETE/TRUNCATE e qualquer outra coluna continuam negados.
+  **Trigger `trg_auditoria_financeira_somente_pii`** (`BEFORE UPDATE`, defesa em profundidade para um role com
+  UPDATE de tabela): compara `to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id'` com o `OLD` (cobre
+  qualquer coluna atual/futura, sem lista fixa), recusa PII nova e recusa trocar o ator; aceita
+  `ator_usuario_id` indo a `NULL` porque a FK `ON DELETE SET NULL` da exclusão de conta faz um UPDATE de
+  integridade referencial (o PostgreSQL ignora a RLS nessa verificação) e a trilha de um espaço que sobrevive
+  (outro `DONO`) precisa ser preservada. O job `@Scheduled` do backend percorre os espaços no contexto de RLS
+  (usuário → espaços → UPDATE escopado) com a flag ligada (1 h após o start, depois a cada 24 h); a condição do
+  job usa o parser da flag (`TRUE`/`" true "` também ligam).
+- **Autoria técnica (A4):** as políticas `lancamentos_insercao` e `lancamentos_alteracao` exigem **as duas**
+  colunas (`criado_por` e `atualizado_por`) nulas ou iguais a `app.usuario_id` — o INSERT não nasce com
+  `atualizado_por` alheio e o UPDATE não troca `criado_por` nem assina com outro usuário. A anulação pela FK
+  `ON DELETE SET NULL` ignora a RLS e é coberta pelo teste PG da exclusão de conta.
 - **Só PostgreSQL 17** na parte de RLS/GRANT (`DO $$`): o H2 usa o schema do Hibernate para `lancamentos` e o
   espelho da V008 para a trilha; a paridade é guardada por `LancamentosFinanceirosMapeamentoTests`/
   `LancamentosBaseTests` e o comportamento real (políticas, FKs compostas, cascade e expurgo) pelo

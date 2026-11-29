@@ -98,18 +98,25 @@ histórico não pode ser apagada por acidente.
   `ip`/`user_agent` de linhas **do espaço em contexto** (`app.espaco_id`) com mais de 6 meses. A política de
   UPDATE é `TO organiza_ai_app`, exige `espaco_id = app.espaco_id`, `ocorrido_em < now() - interval '6 months'` e
   `WITH CHECK (ip IS NULL AND user_agent IS NULL)`; o grant é de coluna (`UPDATE (ip, user_agent)`), sem UPDATE
-  de tabela. Um trigger `BEFORE UPDATE` (`trg_auditoria_financeira_somente_pii`) recusa qualquer mudança fora de
-  `ip`/`user_agent` (comparando com `IS DISTINCT FROM`) e qualquer escrita de PII nova, como defesa em
-  profundidade para um role com UPDATE de tabela. O job percorre usuários → espaços, define o contexto de cada
-  espaço e executa o UPDATE escopado **um espaço por transação** (`REQUIRES_NEW`); um espaço com problema não
-  aborta o run. `DELETE`/`TRUNCATE` da trilha continuam negados.
+  de tabela. Um trigger `BEFORE UPDATE` (`trg_auditoria_financeira_somente_pii`) usa comparação genérica
+  (`to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id'` × `OLD`, cobrindo coluna futura sem lista fixa) e
+  recusa qualquer mudança de conteúdo e qualquer escrita de PII nova, como defesa em profundidade para um role
+  com UPDATE de tabela. A FK `ator_usuario_id ON DELETE SET NULL` da exclusão de conta dispara um UPDATE de
+  integridade referencial (ignora a RLS) e o trigger aceita o ator indo a `NULL` (trilha de espaço que sobrevive
+  a outro `DONO` preservada), recusando troca por outro usuário. O job percorre usuários → espaços, define o
+  contexto de cada espaço e executa o UPDATE escopado **um espaço por transação** (`TransactionTemplate` com
+  `REQUIRES_NEW`; sem `@Transactional` nos métodos autochamados); um espaço com problema não aborta o run. A
+  condição do agendador/job usa o parser da flag (`TRUE`/`" true "` também ligam). `DELETE`/`TRUNCATE` da trilha
+  continuam negados.
 - **RN-001 (teto)** o `valorCentavos` do lançamento é positivo **e limitado a `10_000_000_000_000` centavos
   (R$ 100 bi)** — teto de negócio em `LimiteValorLancamento`, acima do qual a resposta é 400 (`DADOS_INVALIDOS`
   na borda, `VALOR_INVALIDO` no serviço). Protege as somas de saldo/relatório (F1-T05/Fase 3) e a precisão dos
   clientes (o teto cabe no inteiro seguro do JavaScript).
 - **Autoria técnica** `lancamentos.criado_por`/`atualizado_por` não podem contradizer o usuário do contexto:
-  a política de INSERT exige `criado_por IS NULL OR criado_por = app.usuario_id` e a de UPDATE exige o
-  equivalente em `atualizado_por` (defesa em profundidade da trilha; o serviço sempre grava o autenticado).
+  **as duas políticas** (INSERT e UPDATE) exigem `criado_por` e `atualizado_por` nulos ou iguais a
+  `app.usuario_id` (defesa em profundidade da trilha; o serviço sempre grava o autenticado). A anulação pela FK
+  `ON DELETE SET NULL` na exclusão de conta ignora a RLS e é provada no PostgreSQL (autoria fica `NULL`, o
+  lançamento e a trilha permanecem).
 - Regras de contrato (RC) desta spec:
   - **RC-01** `lancamentos` (F1-T03): `id`, `espaco_id` (FK `ON DELETE CASCADE`), `tipo VARCHAR(20)` com `CHECK`
     (`RECEITA`,`DESPESA` — os demais tipos entram com F1-T04/F1-T07/F2/F3 por migration aditiva),
@@ -151,16 +158,22 @@ histórico não pode ser apagada por acidente.
     **depois do rate limit**: o 413 consome uma escrita da cota, para um cliente não floodar o servidor com
     corpos gigantes sem limite). Corpo sem `Content-Length` (`Transfer-Encoding: chunked`) é limitado de verdade
     pelo `LimiteCorpoFinancasFiltro` (drena 64 KB + 1 e responde o mesmo 413, também consumindo a cota quando há
-    identidade); dentro do limite, o corpo é entregue ao MVC por um wrapper em memória. O rate limit existente
-    (DD-02) conta as escritas de lançamento; leituras não.
-  - **RC-11** autoria técnica: a política de INSERT de `lancamentos` exige
-    `criado_por IS NULL OR criado_por = app.usuario_id` e a de UPDATE o equivalente em `atualizado_por`; o
-    serviço sempre grava o usuário autenticado e um SQL direto com o autor de outro usuário é `42501`.
+    identidade; **com a cota esgotada responde 429 `MUITAS_REQUISICOES` + `Retry-After`**, sem contar duas
+    vezes); dentro do limite, o corpo é entregue ao MVC por um wrapper em memória. O `FormContentFilter` do
+    Spring está desligado (`spring.mvc.formcontent.filter.enabled=false`): a API não usa formulários e um
+    PUT/PATCH de formulário sem token não pode drenar o corpo antes do 401. O rate limit existente (DD-02) conta
+    as escritas de lançamento; leituras não.
+  - **RC-11** autoria técnica: **as duas** políticas (INSERT e UPDATE) de `lancamentos` exigem `criado_por` **e**
+    `atualizado_por` nulos ou iguais a `app.usuario_id`; o serviço sempre grava o usuário autenticado e um SQL
+    direto com o autor de outro usuário (em qualquer das colunas/operações) é `42501`. A anulação pela FK
+    `ON DELETE SET NULL` na exclusão de conta ignora a RLS (comportamento do PostgreSQL) e é coberta no PG.
   - **RC-09** expurgo de PII: job `@Scheduled` (primeira execução após 1 h, depois a cada 24 h) condicionado à
-    flag **no `@EnableScheduling` e no bean do job** (`@ConditionalOnProperty`); percorre usuários → espaços e, no
+    flag **no `@EnableScheduling` e no bean do job** (`CondicaoModuloFinancas`, o parser da flag — `TRUE` e
+    `" true "` também ligam); percorre usuários → espaços e, no
     contexto de cada espaço, executa `UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id
     = ? AND ocorrido_em < corte AND (ip IS NOT NULL OR user_agent IS NOT NULL)` em **transação própria por espaço**
-    (`REQUIRES_NEW`), com a contagem agregada no log; um espaço com problema não aborta o run. Sem linha de trilha
+    (`TransactionTemplate` com `REQUIRES_NEW`; sem `@Transactional` nos métodos internos autochamados), com a
+    contagem agregada no log; um espaço com problema não aborta o run. Sem linha de trilha
     para o próprio expurgo (manutenção de sistema). O corte de 6 meses existe no serviço (`RETENCAO_MESES`) e na
     política; mudar a retenção exige migration + teste. O serviço recusa corte nulo ou posterior a agora − 6
     meses (a política do banco é a autoridade em produção).
@@ -382,17 +395,19 @@ Não há rota. O job roda na aplicação com a flag ligada, em transação próp
 `UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id = ? AND ocorrido_em < corte AND
 (ip IS NOT NULL OR user_agent IS NOT NULL)`, corte = agora − 6 meses. A política de RLS (espaço + idade +
 `WITH CHECK` nulo), o `GRANT` de coluna e o trigger `trg_auditoria_financeira_somente_pii` impedem qualquer outra
-alteração; um espaço com falha não aborta o run e a contagem agregada vai para o log.
+alteração; o trigger aceita o `ator_usuario_id` indo a `NULL` na exclusão de conta (UPDATE de integridade
+referencial da FK, que ignora a RLS) e preserva a trilha do espaço que sobrevive. Um espaço com falha não
+aborta o run e a contagem agregada vai para o log.
 
 ## 9. Impacto por camada
 
 - **API**
   - `database/migrations/V011__financas_lancamentos.sql` (novo): tabela, CHECKs, FKs compostas por espaço
     `RESTRICT`, `UNIQUE (espaco_id, id)` em `contas_financeiras`, índices, RLS `FORCE`, 4 políticas por
-    `app.espaco_id` (INSERT/UPDATE com autoria amarrada a `app.usuario_id`), `GRANT` mínimo, `SELECT` ao backup,
-    exceção de PII (grant de coluna + política `TO organiza_ai_app` limitada a 6 meses) e trigger
-    `trg_auditoria_financeira_somente_pii` (defesa em profundidade) — aditiva e idempotente, sem índice novo na
-    trilha.
+    `app.espaco_id` (INSERT/UPDATE com as **duas** colunas de autoria amarradas a `app.usuario_id`), `GRANT`
+    mínimo, `SELECT` ao backup, exceção de PII (grant de coluna + política `TO organiza_ai_app` limitada a 6
+    meses) e trigger `trg_auditoria_financeira_somente_pii` com comparação genérica (defesa em profundidade) —
+    aditiva e idempotente, sem índice novo na trilha.
   - `financas/model/LancamentoFinanceiro`, `TipoLancamento` (novos); `EntidadeAuditada` ganha
     `LANCAMENTO_FINANCEIRO`; `ContaFinanceira` espelha `UNIQUE (espaco_id, id)`.
   - `financas/repository/LancamentoFinanceiroRepository` (novo): por espaço, por id+espaço, existência por
@@ -455,7 +470,7 @@ alteração; um espaço com falha não aborta o run e a contagem agregada vai pa
 | Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-14, CA12 |
 | Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente, corte futuro recusado | Service | H2 + JUnit | RF-12, CA13 |
 | Um espaço com falha não aborta o run (transação por espaço) e o job só existe com a flag ligada | Service/Config | JUnit | ADR-0012, RF-12 |
-| Política de expurgo/grant de coluna, trigger da trilha e autoria técnica no INSERT/UPDATE | Banco | Testcontainers | RF-12, RC-11, CA13/CA14 |
+| Política de expurgo/grant de coluna, trigger genérico da trilha (ator anulável) e autoria nas duas colunas no INSERT/UPDATE | Banco | Testcontainers | RF-12, RC-11, CA13/CA14 |
 | Job rodando com o role restrito (`organiza_ai_app`) em dois espaços | Banco | Testcontainers | RF-12, CA13/CA14 |
 | Guarda estática de log financeiro (inclui controle positivo, multilinha e o handler do núcleo) | Repo | JUnit | RF-13 |
 | Propriedade de representação monetária: 1.000 `long` aleatórios preservados no JSON/validação | Domínio | JUnit | RN-001, CA-limite |
@@ -504,19 +519,25 @@ pendências no fim do mesmo arquivo.
   `CATEGORIA_COM_LANCAMENTOS`); exclusão de conta remove lançamentos → categorias → espaço; exclusão × edição
   concorrentes → 409 sem trilha na perdedora.
 - **PII/DD-03:** `ExpurgoPiiAuditoriaService` + job `@Scheduled` (1 h/24 h, condicionado à flag no agendador e
-  no bean) percorre os espaços no contexto de RLS, **um espaço por transação**, e anonimiza IP/UA com mais de 6
-  meses; a política de RLS (espaço + idade) e o trigger impedem qualquer outra alteração; ADR-0012.
+  no bean pelo parser da flag) percorre os espaços no contexto de RLS, **um espaço por transação**
+  (`TransactionTemplate`), e anonimiza IP/UA com mais de 6 meses; a política de RLS (espaço + idade) e o trigger
+  (comparação genérica; ator pode ir a `NULL` na exclusão de conta) impedem qualquer outra alteração; ADR-0012.
 - **Guarda de log:** `LogFinanceiroGuardaTests` une chamadas multilinha, varre o pacote `financas` e o handler
-  de erro do núcleo, reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA e confere
-  `show-sql=false`/`format_sql=false`.
+  de erro do núcleo, reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA (inclusive `valorCentavos`,
+  `getDescricao`, `logger` e `getIp`) e confere `show-sql=false`/`format_sql=false`.
+- **Borda/A2:** o `FormContentFilter` do Spring está desligado e o `AutorizacaoFilter` lê o `usuarioId` legado
+  da query string; PUT/PATCH de formulário sem token responde 401 sem drenar o corpo, `POST` de formulário com
+  70 KB autenticado é 413 e a fronteira 65 536/65 537 bytes do filtro chunked é provada em unidade.
 - **Fora de escopo:** telas web/app, filtros/paginação (F1-T06), transferência/ajuste/cartão/parcelamento/
   recorrência/importação, reatribuição automática e retenção completa da trilha (F3-T07/F4-T01).
-- **Decisões:** D72–D96 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **366 testes H2**, 0 falhas/
+- **Decisões:** D72–D101 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **385 testes H2**, 0 falhas/
   erros/skips: `LancamentosFinanceirosApiTests` (25), `LancamentosFinanceirosConcorrenciaTests` (1),
   `LancamentosFinanceirosExclusaoConcorrenciaTests` (1), `LancamentosFinanceirosFlagDesligadaTests` (3),
   `LancamentosFinanceirosMapeamentoTests` (2), `LancamentosBaseTests` (7), `LancamentoValorPropriedadesTests` (3),
   `ExpurgoPiiAuditoriaTests` (2), `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2),
-  `LogFinanceiroGuardaTests` (6), `LimiteEscritasFinanceirasApiTests` (5) e `RlsCoberturaMigracoesTests` (7).
-  PostgreSQL 17 **pendente de CI/Docker** (40 testes PG reportados como ignorados: `PostgresIntegrationTests` +
-  base RLS; CA14), condição de merge.
+  `LogFinanceiroGuardaTests` (7), `LimiteEscritasFinanceirasApiTests` (7), `LimiteCorpoFinancasFiltroTests` (5),
+  `LimiteCorpoChunkedCotaTests` (1), `AutorizacaoFilterParametrosTests` (4),
+  `AutorizacaoFilterSegurancaTests` (7), `ExclusaoContaEspacoTests` (4) e `RlsCoberturaMigracoesTests` (9).
+  PostgreSQL 17 **pendente de CI/Docker** (a suíte PG continua ignorada no ambiente: `PostgresIntegrationTests`
+  + base RLS, agora com o cenário A1 e as asserções A4; CA14), condição de merge.

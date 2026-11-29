@@ -93,16 +93,13 @@ BEGIN
                 WITH CHECK (ip IS NULL AND user_agent IS NULL)';
             EXECUTE 'CREATE OR REPLACE FUNCTION auditoria_financeira_somente_pii() RETURNS trigger AS $funcao$
                 BEGIN
-                    IF NEW.id IS DISTINCT FROM OLD.id
-                       OR NEW.espaco_id IS DISTINCT FROM OLD.espaco_id
-                       OR NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
-                       OR NEW.ocorrido_em IS DISTINCT FROM OLD.ocorrido_em
-                       OR NEW.entidade IS DISTINCT FROM OLD.entidade
-                       OR NEW.entidade_id IS DISTINCT FROM OLD.entidade_id
-                       OR NEW.operacao IS DISTINCT FROM OLD.operacao
-                       OR NEW.antes IS DISTINCT FROM OLD.antes
-                       OR NEW.depois IS DISTINCT FROM OLD.depois THEN
+                    IF (to_jsonb(NEW) - ''ip'' - ''user_agent'' - ''ator_usuario_id'')
+                       IS DISTINCT FROM (to_jsonb(OLD) - ''ip'' - ''user_agent'' - ''ator_usuario_id'') THEN
                         RAISE EXCEPTION ''auditoria_financeira e append-only: somente ip e user_agent podem ser anulados'';
+                    END IF;
+                    IF NEW.ator_usuario_id IS DISTINCT FROM OLD.ator_usuario_id
+                       AND NEW.ator_usuario_id IS NOT NULL THEN
+                        RAISE EXCEPTION ''auditoria_financeira: o ator somente pode ser anulado'';
                     END IF;
                     IF (NEW.ip IS DISTINCT FROM OLD.ip AND NEW.ip IS NOT NULL)
                        OR (NEW.user_agent IS DISTINCT FROM OLD.user_agent AND NEW.user_agent IS NOT NULL) THEN
@@ -143,7 +140,8 @@ END $$;
 - `auditoria_financeira` é append-only: `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. A única exceção
   é o expurgo de PII (DD-03/ADR-0012): `UPDATE (ip, user_agent)` (coluna, não tabela) + política
   `auditoria_financeira_expurgo_pii` por espaço/6 meses + trigger `trg_auditoria_financeira_somente_pii` (recusa
-  qualquer outra coluna e PII nova). Nunca troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` —
+  conteúdo fora de `ip`/`user_agent` por comparação genérica e PII nova; aceita `ator_usuario_id` → `NULL` na
+  exclusão de conta pela FK `ON DELETE SET NULL`). Nunca troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` —
   reabriria a trilha (ADR-0008).
 - `chaves_idempotencia` não tem sequence (PK `(espaco_id, chave)`) e recebe `DELETE` para o expurgo de 24 h.
 - `contas_financeiras`, `categorias_financeiras` e `lancamentos` recebem DML completo e `REVOKE TRUNCATE` (não

@@ -13,9 +13,9 @@
 - **Fora de escopo:** código de Tarefas/Admin (só o risco de regressão é considerado), operação da VM/Nginx/SSH,
   fornecedor de e-mail, app mobile ainda sem Finanças (a parte `F0-T09-mobile` revisa e assina a seção 8 no
   repositório `organiza-ai`), integrações futuras (IA, Open Finance) — tratadas como ameaças de fase futura.
-- **Evidência usada:** gate `--backend` **204 testes H2 verdes** (209 após as correções M2/M5) e gate `--frontend`
+- **Evidência usada:** gate `--backend` **385 testes H2 verdes** em 2026-11-29 e gate `--frontend`
   **145 testes Karma verdes**;
-  `--postgres` executa **33 testes** (`PostgresIntegrationTests`) e **não roda neste ambiente** (Ryuk/Colima) —
+  a suíte PostgreSQL (`PostgresIntegrationTests` + base RLS) **não roda neste ambiente** (Ryuk/Colima) —
   os itens marcados **PG/CI** têm código e guarda estática, mas a prova em PostgreSQL 17 é pré-requisito do release.
 - **Como ler o status:** `Mitigado` = implementado e provado no gate local · `Mitigado (PG/CI)` = implementado,
   prova depende de PostgreSQL real/CI · `Parcial (fase)` = parte implementada, resto tem fase dona ·
@@ -113,7 +113,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| T1 | Alguém pode alterar dado importante? | Reescrever, apagar ou truncar a `auditoria_financeira` para esconder uma ação | `GRANT SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE` para `organiza_ai_app`; nenhuma política de UPDATE/DELETE de tabela; `TRUNCATE` revogado porque não passa pela RLS. **Exceção única (DD-03/ADR-0012, F1-T03):** `GRANT UPDATE (ip, user_agent)` (só colunas) e política `auditoria_financeira_expurgo_pii` limitada ao espaço em contexto, a linhas com mais de 6 meses e a novos valores nulos (o resto continua negado). **Defesa em profundidade:** trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`) recusa qualquer coluna fora de `ip`/`user_agent` (com `IS DISTINCT FROM`) e a escrita de PII nova — vale até para um role com `UPDATE` de tabela. **Limite:** `auditoria_financeira.espaco_id` tem `ON DELETE CASCADE`, então apagar o espaço apaga a trilha — o append-only protege a aplicação, não a cascata (hoje o espaço pessoal; na Fase 4 apagaria a trilha de todos os membros) | Parcial (**R2**) — privilégio/`42501` provados em `PostgresRlsIsolationTests.trilhaAppendOnlyPorEspaco`/`expurgoDePiiDaTrilhaPorIdade`/`trilhaSomentePiiPorTrigger`/`IdempotenciaBaseTests`; a cascata tem teste na F1-T01 (`ContasFinanceirasApiTests.exclusaoDeContaRemoveTrilhaDoEspaco`), a decisão do espaço compartilhado segue na F4-T01 |
+| T1 | Alguém pode alterar dado importante? | Reescrever, apagar ou truncar a `auditoria_financeira` para esconder uma ação | `GRANT SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE` para `organiza_ai_app`; nenhuma política de UPDATE/DELETE de tabela; `TRUNCATE` revogado porque não passa pela RLS. **Exceção única (DD-03/ADR-0012, F1-T03):** `GRANT UPDATE (ip, user_agent)` (só colunas) e política `auditoria_financeira_expurgo_pii` limitada ao espaço em contexto, a linhas com mais de 6 meses e a novos valores nulos (o resto continua negado). **Defesa em profundidade:** trigger `trg_auditoria_financeira_somente_pii` (`BEFORE UPDATE`) compara `to_jsonb(NEW) - 'ip' - 'user_agent' - 'ator_usuario_id'` com `OLD` (cobre coluna nova), recusa conteúdo fora de `ip`/`user_agent` e PII nova — vale até para um role com `UPDATE` de tabela; `ator_usuario_id` pode ir a `NULL` na exclusão de conta (FK `ON DELETE SET NULL`, UPDATE de RI que ignora a RLS) e nunca ser trocado. **Limite:** `auditoria_financeira.espaco_id` tem `ON DELETE CASCADE`, então apagar o espaço apaga a trilha — o append-only protege a aplicação, não a cascata (hoje o espaço pessoal; na Fase 4 apagaria a trilha de todos os membros) | Parcial (**R2**) — privilégio/`42501` provados em `PostgresRlsIsolationTests.trilhaAppendOnlyPorEspaco`/`expurgoDePiiDaTrilhaPorIdade`/`trilhaSomentePiiPorTrigger`/`IdempotenciaBaseTests`; a cascata e o ator nulo na exclusão de conta têm teste PG (`exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido`), a decisão do espaço compartilhado segue na F4-T01 |
 | T2 | Alguém pode alterar dado importante? | Trocar a resposta gravada de uma chave de idempotência para devolver outro conteúdo no replay | `chaves_idempotencia` sem privilégio de UPDATE; a linha nasce completa com `resposta NOT NULL`; RLS por `app.espaco_id`; o hash é conferido no replay | Mitigado (PG/CI) — `PostgresRlsIsolationTests.chavesIdempotenciaPorEspaco`, `IdempotenciaBaseTests` |
 | T3 | Alguém pode alterar parâmetro da requisição? | Duplo clique/reenvio aplica a criação duas vezes (lançamento, transferência, fatura) | `Idempotency-Key` 8–80 `[A-Za-z0-9._:-]`; hash SHA-256 de operação + corpo canônico; PK `(espaco_id, chave)` decide a corrida; replay devolve a resposta original **inclusive headers próprios** (`Location`, envelope `headers`); efeito e chave na mesma transação | Mitigado — `IdempotenciaFinanceiraApiTests` (replay, 422, 6 threads), `ContasFinanceirasApiTests.replayDaMesmaChaveNaoDuplica` (Location idêntico), `JsonFinanceiroTests`, `ChaveIdempotenciaTests` |
 | T4 | Alguém pode alterar parâmetro da requisição? | Reutilizar a mesma chave em outra rota para obter replay de outra operação | A operação entra no hash (`operacao + "\n" + canonico(corpo)`); mesma chave em outra operação é 422, não replay | Mitigado — `IdempotenciaFinanceiraApiTests.mesmaChaveEmOutraOperacaoFalha`, `JsonFinanceiroTests` |
@@ -159,7 +159,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio e **teto de negócio de R$ 100 bi** (`LimiteValorLancamento`, 400 acima); limite de corpo de 64 KB no declarado (`Content-Length` → 413 `CORPO_MUITO_GRANDE`) **e no chunked** (filtro drena 64 KB + 1 e responde o mesmo 413); o 413 consome uma escrita da cota (rate limit antes do limite declarado e filtro consumindo a cota no chunked), então não há flood grátis; descrição/observação limitadas (200/2000, sem `<>`); o teto de parcelas entra com a F2-T04 (ainda não há parcelamento) | Mitigado (F1-T03) — `LancamentosFinanceirosApiTests.corpoAcimaDoLimiteEh413`/`corpoChunkedAcimaDoLimiteEh413`/`limitesDeTextoEDatas`/`valorCentavosNosLimites`, `LancamentoValorPropriedadesTests` (teto), `LimiteEscritasFinanceirasApiTests.corpoGrandeConsomeCota`; teto de parcelas em F2-T04 |
+| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio e **teto de negócio de R$ 100 bi** (`LimiteValorLancamento`, 400 acima); limite de corpo de 64 KB no declarado (`Content-Length` → 413 `CORPO_MUITO_GRANDE`) **e no chunked** (filtro drena 64 KB + 1 e responde o mesmo 413); o 413 consulta a cota das escritas e, com a cota esgotada, responde 429 `MUITAS_REQUISICOES` + `Retry-After` (sem contar duas vezes), então não há flood grátis; o `FormContentFilter` está desligado e o `usuarioId` legado é lido só da query string — PUT/PATCH de formulário sem token é 401 **sem** drenar o corpo (DoS pré-auth); descrição/observação limitadas (200/2000, sem `<>`); o teto de parcelas entra com a F2-T04 (ainda não há parcelamento) | Mitigado (F1-T03) — `LancamentosFinanceirosApiTests.corpoAcimaDoLimiteEh413`/`corpoChunkedAcimaDoLimiteEh413`/`limitesDeTextoEDatas`/`valorCentavosNosLimites`, `LancamentoValorPropriedadesTests` (teto), `LimiteEscritasFinanceirasApiTests.corpoGrandeConsomeCota`/`formGrandeAutenticadoEh413`/`formChunkedEh413`, `LimiteCorpoFinancasFiltroTests`/`LimiteCorpoChunkedCotaTests`, `AutorizacaoFilterSegurancaTests.formSemTokenNaoDrenaOCorpo`; teto de parcelas em F2-T04 |
 | D2 | Dá para esgotar recurso? | Importação gigante (OFX/CSV) | Futuro: limite de tamanho/linhas, processamento em lote assíncrono, lote desfazível | Futuro (F3-T04) |
 | D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Futuro: índices começando por `espaco_id`, paginação e limites de período/agregação | Futuro (F1-T06/F3) |
 | D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Rate limit em memória de 60 escritas/min por conta (DD-02) em `/api/financas/**`, 429 `MUITAS_REQUISICOES` + `Retry-After`; leituras fora; a PK de idempotência limita o efeito | Mitigado — `LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests` (429, `Retry-After`, GET fora, cota por conta); multi-instância é decisão futura (R6) |
@@ -211,6 +211,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R14 | App sem certificate pinning | Baixo | **Sim (aceito até o 4.0)** — ratificado pelo dono em 2026-11-29 | HTTPS + trust store do SO é o padrão atual; pinning mal mantido derruba o app na renovação do certificado (Let's Encrypt, 90 dias); o app ainda não exibe dado financeiro real | **Revisão obrigatória no checklist de release 4.0 (F1-T10)** |
 | R15 | PostgreSQL 17 sem TLS entre API e banco | Baixo | Sim (aceito) | A conexão é loopback (`127.0.0.1`/`::1`) e o PostgreSQL não escuta fora da máquina (`DEPLOY-VM-SECURITY`); sniff exige root local. TLS e gestão de certificado/rotação têm custo operacional | F1-T10 / janela de deploy 4.0 (2026-12) e revisão de infraestrutura |
 | R16 | IP/user-agent guardados em `sessoes`, `auditoria_admin` e `tentativas_login` sem prazo de expurgo | Baixo | Sim (aceito até a F3-T07) | O expurgo desta fase cobre só a PII da `auditoria_financeira` (DD-03); as tabelas do núcleo guardam IP/UA para segurança/sessão e entram na retenção completa (F3-T07) junto da trilha financeira. Não há rota que leia essas colunas no módulo | F3-T07 (retenção/expurgo de PII e da trilha) |
+| R17 | Stack trace de um 500 pode conter a linha SQL com valores em `PSQLException` (ex.: um INSERT/UPDATE que falhe de forma inesperada) | Baixo | Sim (aceito; log global do núcleo não muda nesta tarefa) | O log completo fica no servidor (não vai ao cliente: `server.error.include-stacktrace=never`, Problem Details sem detalhe) e o caminho é raro/induzido; o guarda de log cobre as chamadas explícitas, não a mensagem de exceção do driver. Desligar/sanitizar o stack trace global é mudança de diagnóstico do núcleo e será avaliada com o dono | F1-T10 / dono do produto (revisar no checklist de release 4.0, 2026-12) |
 
 ## 6. Itens que dependem de decisão do dono
 
@@ -321,12 +322,17 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   divergente), `AdminApiTests` (RBAC), `ErrosContratoComplementoTests` (500 sem detalhe, 404 sem vazar e-mail/token,
   CORS com `Idempotency-Key`), `ProblemasApiTests`.
 - [x] **F1-T03 (API):** lançamentos com `Idempotency-Key`/`versao`/trilha, FK composta por espaço, RLS/4
-  políticas, limites de corpo/texto, expurgo de PII e guarda de log — `LancamentosFinanceirosApiTests` (23),
-  `LancamentosFinanceirosConcorrenciaTests` (1), `LancamentosFinanceirosFlagDesligadaTests` (3),
-  `LancamentosFinanceirosMapeamentoTests` (2), `LancamentosBaseTests` (5), `LancamentoValorPropriedadesTests` (2),
-  `ExpurgoPiiAuditoriaTests` (1), `LogFinanceiroGuardaTests` (4), `LimiteEscritasFinanceirasApiTests` (5, dois
-  novos) e os cenários PG (`lancamentosFinanceirosPorEspaco`, `expurgoDePiiDaTrilhaPorIdade`,
-  `lancamentosFinanceirosPersistemComAuditoriaECascadeNoPostgreSQL`).
+  políticas, limites de corpo/texto, expurgo de PII e guarda de log — `LancamentosFinanceirosApiTests` (25),
+  `LancamentosFinanceirosConcorrenciaTests` (1), `LancamentosFinanceirosExclusaoConcorrenciaTests` (1),
+  `LancamentosFinanceirosFlagDesligadaTests` (3), `LancamentosFinanceirosMapeamentoTests` (2),
+  `LancamentosBaseTests` (7), `LancamentoValorPropriedadesTests` (3), `ExpurgoPiiAuditoriaTests` (2),
+  `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2), `LogFinanceiroGuardaTests` (7),
+  `LimiteEscritasFinanceirasApiTests` (7, incluindo formulário 70 KB e chunked), `LimiteCorpoFinancasFiltroTests`
+  (5, fronteira 65 536/65 537), `LimiteCorpoChunkedCotaTests` (1, 413 → 429), `AutorizacaoFilterParametrosTests`
+  (4), `AutorizacaoFilterSegurancaTests` (7, formulário sem token sem drenar) e os cenários PG
+  (`lancamentosFinanceirosPorEspaco` com as duas colunas de autoria, `expurgoDePiiDaTrilhaPorIdade`,
+  `trilhaSomentePiiPorTrigger`, `lancamentosFinanceirosPersistemComAuditoriaECascadeNoPostgreSQL` e
+  `exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido`).
 - [x] **Web:** `modulos.service.spec.ts` (falha fechada, timeout, geração/limpeza), `financas.guard.spec.ts`,
   `modulo-seletor.component.spec.ts`, `app-shell.component.spec.ts` (logout limpa estado), `problema-api.spec.ts`
   (nunca exibe 5xx/`detail`/protótipo/controle), `dinheiro.spec.ts`, `data.spec.ts`, `idempotencia.spec.ts`,
@@ -349,9 +355,10 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 - [x] **F1-T03 (API):** CRUD de lançamento com `Idempotency-Key`/`versao`/trilha `LANCAMENTO_FINANCEIRO`,
   validação de conta/categoria/natureza/moeda/arquivamento, 409 de conta/categoria em uso, FK composta por espaço
   `RESTRICT`, RLS/4 políticas, limites de corpo/texto e expurgo de PII — `LancamentosFinanceirosApiTests`,
-  `LancamentosFinanceirosConcorrenciaTests`, `LancamentosFinanceirosFlagDesligadaTests`,
-  `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`, `LancamentoValorPropriedadesTests`,
-  `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests`, `LimiteCorpoFinancas*` e os cenários PG.
+  `LancamentosFinanceirosConcorrenciaTests`, `LancamentosFinanceirosExclusaoConcorrenciaTests`,
+  `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
+  `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests`,
+  `LimiteCorpoFinancas*`, `LimiteEscritasFinanceirasApiTests`, `AutorizacaoFilterParametrosTests` e os cenários PG.
 - [x] **F1-T03 (API):** limite de tamanho do corpo/descrição (R6/D1) com teste; o teto de parcelas fica com a
   F2-T04, quando o parcelamento existir (não há campo/endpoint nesta tarefa).
 - [x] **F1-T01/F1-T03 (API):** guarda estática que reprove log de valor/descrição/e-mail/senha/token/IP/UA (além
@@ -377,15 +384,18 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 - [ ] **F1-T01 (mobile, `organiza-ai`):** deep link não aceita `espacoId`/token; sem saldo em `AsyncStorage`;
   `Idempotency-Key` por envio; erro 5xx genérico; sem fila offline de escrita.
 - [ ] **F3-T03:** exportação com escopo pelo espaço, prefixo `'` contra fórmula, sem link público e com expiração.
-- [ ] **F3-T04:** importação com limite de tamanho/linhas, validação de tipo e dedup.
+- [ ] **F3-T04:** importação com limite de tamanho/linhas, validação de tipo e dedup; a rota de importação
+  (multipart/CSV) precisa de **carve-out explícito** do limite de 64 KB do módulo (o limite padrão continua
+  valendo para JSON), com limite próprio e teste de corpo grande.
 - [ ] **F3-T07:** retenção/expurgo da trilha e da PII, exportação LGPD e decisão sobre a trilha na exclusão de conta.
 - [ ] **F4-T01:** papéis `EDITOR`/`LEITOR` sem escalada; leitura de espaço compartilhado; unicidade por índice parcial
   antes de `DONO` adicional (D46).
 - [ ] **F4-T02:** IA com opt-out, payload mínimo e registro no RIPD.
 - [ ] **F4-T05:** Open Finance com escopo mínimo, tokens cifrados por campo e revogação.
 - [ ] **F0-T09-mobile:** revisão/assinatura desta seção no repositório `organiza-ai` (M1–M10).
-- [ ] **CI/release:** `bash scripts/verify-premium.sh --postgres` verde (33 testes) antes do PR da fase — é a
-  evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA que não roda neste ambiente.
+- [ ] **CI/release:** `bash scripts/verify-premium.sh --postgres` verde antes do PR da fase — é a
+  evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA que não roda neste ambiente (a contagem PG varia com a
+  suíte/filtro; o gate exige 0 falhas, 0 erros e 0 ignorados).
 
 ## 10. Manutenção
 
