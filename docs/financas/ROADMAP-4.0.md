@@ -11,7 +11,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 |---|---|---|---|---|---|
 | F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
-| F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
+| F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
@@ -22,6 +22,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
 >
 > **F0-T02:** concluída em 2026-11-28 — 98 testes H2 + 8 PostgreSQL; BUG-01, ressalvas da revisão e bypass do `AutorizacaoFilter` resolvidos. **Pendências de entrega:** hotfix de segurança no 3.3.1 antes da publicação; CA-compat manual; deploy da API após o 3.3.1.
+>
+> **F0-T03:** concluída em 2026-11-29 (modo autônomo) — flag `app.modulos.financas.habilitado` (padrão `false`),
+> `GET /api/modulos` autenticado, 404 de `/api/financas/**` com a flag desligada e testes de arquitetura
+> (núcleo × `financas`, domínio puro); 108 testes H2 verdes. `--postgres` pendente de ambiente (Colima/Ryuk);
+> sem migration. Revisão final e gate do orquestrador em seguida.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

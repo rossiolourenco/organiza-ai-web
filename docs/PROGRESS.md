@@ -1,13 +1,14 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-11-28_
+_Última atualização: 2026-11-29_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
 
 ## Estado atual
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
-  Sem código financeiro de negócio ainda; a F0-T02 entrega só a fundação de erros (`ErroDominio`/Problem Details).
+  Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details) e a
+  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -15,13 +16,19 @@ _Última atualização: 2026-11-28_
 - Concluída em 2026-11-28: **F0-T02** (API) — Problem Details em toda a API, `ErroDominio` no módulo,
   filtro/login/404 de recurso, BUG-01, ressalvas da revisão e hotfix de segurança do `AutorizacaoFilter`;
   gates `--backend` (98 testes H2) e `--postgres` (8 via Colima) verdes.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T03** (API) — flag `app.modulos.financas.habilitado` (padrão
+  `false`, `MODULOS_FINANCAS_HABILITADO`), `GET /api/modulos` autenticado, 404 Problem Details em
+  `/api/financas/**` com a flag desligada e testes de arquitetura (núcleo não importa `financas`, domínio puro);
+  108 testes H2 verdes. Sem migration, sem dependência nova.
 
 ## Em andamento
-- Nenhuma tarefa em andamento. Próxima: F0-T03 (modo autônomo, `docs/financas/AUTOMACAO.md`).
+- Nenhuma tarefa em andamento. Próxima: F0-T04 (seletor de módulo no web e no app, consome `GET /api/modulos`).
 
 ## Próximas tarefas
-1. F0-T03 — feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura.
-2. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+1. F0-T04 — seletor de módulo "Tarefas | Finanças" no web (●) e no app (●), escondido com a flag desligada;
+   ligar `MODULOS_FINANCAS_HABILITADO=true` no ambiente de desenvolvimento para exercitar o seletor.
+2. F0-T05 — espaço financeiro (`V006`) e criação automática; depende de decisão de RLS (F0-T06).
+3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -45,6 +52,9 @@ _Última atualização: 2026-11-28_
 | 2026-11-28 | BUG-01: 404 de recurso de Tarefas/Categorias/Hábitos convertido para `RecursoNaoEncontradoException` (mensagem "Registro não encontrado. Atualize a lista.") | ADR-0007 |
 | 2026-11-28 | **F0-T02 concluída:** Problem Details, `ErroDominio`, BUG-01, revisão e hotfix de segurança; 98 H2 + 8 PostgreSQL verdes; deploy após o 3.3.1 | ADR-0007, spec F0-T02 |
 | 2026-11-28 | 3.3.1 sai da `release/3.3.1`; a main segue para a 4.0 e o deploy da API com Problem Details só acontece depois do 3.3.1 | ROADMAP-4.0 |
+| 2026-11-29 | F0-T03: `/api/modulos` no núcleo com a interface `ModuloHabilitado` implementada por `FeatureFlagFinancas`; corpo plano `{"tarefas":true,"financas":<flag>}`; Bearer obrigatório sem RBAC extra | ADR-0002, ADR-0011, spec F0-T03 |
+| 2026-11-29 | F0-T03: flag padrão `false` em todos os perfis (`MODULOS_FINANCAS_HABILITADO`); módulo desligado responde 404 Problem Details via `HandlerInterceptor` depois da autenticação | ADR-0002, ADR-0007, spec F0-T03 |
+| 2026-11-29 | F0-T03: teste de arquitetura sem ArchUnit (scan com `java.nio.file`), cobrindo núcleo × `financas` e pureza de `financas.dominio` | ADR-0002, spec F0-T03 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -60,6 +70,14 @@ _Última atualização: 2026-11-28_
 - **Médios pré-existentes:** enumeração no login, lockout remoto, cadastro sem rate limit/oráculo de e-mail; threat model F0-T09.
 - **Baixos:** IAE refletida, 500 loga stack trace, `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
 - F0-T02: validar o CA-compat no navegador/app (login + Tarefas); o dono confirma no `/wrap-up`.
+- F0-T03: `--postgres` não rodou no ambiente do modo Desktop (Colima falha ao montar o socket do Ryuk; a env
+  `TESTCONTAINERS_RYUK_DISABLED=true` é bloqueada pelo shell do agente). Rodar no CI/na máquina com
+  `.auto/config.sh` antes do PR da fase; não há migration nem SQL nesta tarefa.
+- F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
+  `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
+  comportamento atual e não exige variável.
+- F0-T04: ligar a flag no ambiente local (`MODULOS_FINANCAS_HABILITADO=true`) para ver o seletor; o teste da
+  flag no web/app deve cobrir os dois estados.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -67,7 +85,16 @@ _Última atualização: 2026-11-28_
 - Auditoria de segurança (2026-11-28): bypass do `AutorizacaoFilter` **confirmado** (`/ap%69/tarefas` e
   `/api;x/tarefas` retornavam 200 sem token) e corrigido com `UrlPathHelper` + fail closed; 4 testes de
   regressão verdes. Os demais achados são pré-existentes/futuros (F0-T09/F0-T06).
-- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados), PR #18. Próximo: F0-T03.
+- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados), PR #18.
+- F0-T03 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T03-feature-flag-e-modulos.md`, decisões
+  em `docs/auto/DECISOES-F0.md`. Arquivos: `config/ModuloHabilitado`, `controller/ModulosController` (núcleo);
+  `financas/config/FeatureFlagFinancas`, `ModuloFinancasInterceptor`, `FinancasWebConfig`; propriedade em
+  `application.properties`; testes `ModulosApiTests` (5), `ModulosComFlagLigadaTests` (2),
+  `ArquiteturaModulosTests` (3) + `FinancasTesteController` (rota de teste em `src/test`).
+- F0-T03: o guard da flag é um `HandlerInterceptor` em `/api/financas/**` (roda depois do `AutorizacaoFilter`:
+  401 antes de 404); com a flag desligada o corpo é o mesmo 404 de rota inexistente do `ErrosApi`. O teste de
+  arquitetura foi validado por mutação (import temporário reprovado) e tem contagem mínima para não passar vazio.
+- F0-T03: 108 testes H2 verdes no gate `--backend`; gate `--postgres` bloqueado pelo ambiente (ver pendências).
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.
