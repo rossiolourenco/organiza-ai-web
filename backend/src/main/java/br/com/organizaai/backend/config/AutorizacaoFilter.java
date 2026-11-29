@@ -7,12 +7,21 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.io.IOException;
 import java.util.Optional;
 
 @Component
 public class AutorizacaoFilter extends OncePerRequestFilter {
+
+    /**
+     * Normaliza o path como o Spring MVC (decodifica %-encoding e remove {@code ;matrix}).
+     * A decisão de autorização não pode usar o {@code getRequestURI()} bruto: o roteamento
+     * do MVC usa o path decodificado, e a divergência permitia bypass (corrigido em 2026-11-28).
+     */
+    private static final UrlPathHelper CAMINHO = new UrlPathHelper();
+
     private final SessaoService sessoes;
     private final UsuarioRepository usuarios;
 
@@ -25,7 +34,18 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         proteger(response);
-        String path = request.getRequestURI();
+        String bruto = request.getRequestURI();
+        String path;
+        try {
+            path = CAMINHO.getPathWithinApplication(request);
+        } catch (IllegalArgumentException e) {
+            erro(response, 400, "Requisição inválida.");
+            return;
+        }
+        if ((bruto.startsWith("/api/") || path.startsWith("/api/")) && caminhoSuspeito(bruto)) {
+            erro(response, 400, "Requisição inválida.");
+            return;
+        }
         boolean publico = request.getMethod().equals("POST")
             && (path.equals("/api/usuarios") || path.equals("/api/usuarios/login"));
         if (!path.startsWith("/api/") || publico || request.getMethod().equals("OPTIONS")) {
@@ -64,6 +84,18 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         request.setAttribute("papelAutenticado", usuario.getPapel());
         request.setAttribute("emailAutenticado", usuario.getEmail());
         chain.doFilter(request, response);
+    }
+
+    /** Falha fechada para paths que o MVC normalizaria de forma diferente do filtro. */
+    private static boolean caminhoSuspeito(String path) {
+        return path.indexOf('%') >= 0
+            || path.indexOf(';') >= 0
+            || path.indexOf('\\') >= 0
+            || path.contains("//")
+            || path.contains("/./")
+            || path.contains("/../")
+            || path.endsWith("/.")
+            || path.endsWith("/..");
     }
 
     private void proteger(HttpServletResponse response) {
