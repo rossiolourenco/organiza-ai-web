@@ -170,8 +170,12 @@ _Última atualização: 2026-11-29_
   completa. **`/financas` redireciona para `contas`** (a casca da F0-T04 ficou sem rota). Arquivos:
   `financas/models/conta-financeira.ts`, `financas/services/conta-financeira.service.ts`,
   `financas/dominio/idempotencia.ts`, `financas/pages/contas/*`, `financas.routes.ts` e `dataHojeApi` em
-  `dominio/data.ts`. **178 testes frontend verdes** no gate `--frontend` (145 + 33); sem dependência, backend ou
-  migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua pendente; a tarefa segue 🟨.
+  `dominio/data.ts`. Correções da revisão/auditoria (D37/D38): erro da data limpo no reset, foco no primeiro inválido
+  e no "Confirmar", rótulos/aria de cor e ícone, `POST` preserva o formulário no 404/409, `bloqueado` nas ações,
+  fallback da chave por `crypto.getRandomValues` (sem `Math.random`) e prova de que nada vai para
+  `localStorage`/`sessionStorage` (W4). **193 testes frontend verdes** no gate `--frontend` (178 + 15); sem
+  dependência, backend ou migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua
+  pendente; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -250,6 +254,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T01-web: saldo inicial negativo por checkbox de sinal + magnitude (campo da F0-T08 intacto) e prévia assinada | RN-010, DECISOES-F1 (D31) |
 | 2026-11-29 | F1-T01-web: `PUT` sem `moeda` e com a `versao` lida; 409 recarrega a lista e encerra a edição | RN-103, DECISOES-F1 (D30/D32) |
 | 2026-11-29 | F1-T01-web: 178 testes frontend verdes no gate `--frontend`; sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
+| 2026-11-29 | F1-T01-web (revisão/auditoria): foco no primeiro inválido e no "Confirmar", rótulos/aria de cor e ícone, `POST` preservado em 404/409 e `bloqueado` nas ações | spec F1-T01 §12.5, DECISOES-F1 (D38) |
+| 2026-11-29 | F1-T01-web (auditoria): `Idempotency-Key` sem `Math.random` (fallback `crypto.getRandomValues`, 32 hex) e prova da ausência de storage financeiro (W4) | DECISOES-F1 (D37), THREAT-MODEL W4/§9.2 |
+| 2026-11-29 | F1-T01-web (revisão): **193 testes frontend verdes** no gate `--frontend` e gate completo verde; nenhum teste enfraquecido | spec F1-T01 §12.3/§12.5 |
 | 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
@@ -307,9 +314,9 @@ _Última atualização: 2026-11-29_
 - **F1-T01-web — lista sem paginação e 429 sem contagem regressiva (baixo):** a API devolve todas as contas do espaço
   e a tela não pagina (volume típico pequeno); o 429 exibe a mensagem do servidor e o `Retry-After` não vira timer.
   Ajustes de produto se o volume/uso crescer.
-- **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 178 testes
-  Karma) cobre o diff, e o gate completo (`bash scripts/verify-premium.sh`) rodou verde no fim da tarefa (backend H2 +
-  package + frontend). Nenhum arquivo de backend/banco/migration foi tocado.
+- **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 193 testes
+  Karma) cobre o diff, e o gate completo (`bash scripts/verify-premium.sh`) rodou verde no fim da tarefa e após as
+  correções da revisão (backend H2 + package + frontend). Nenhum arquivo de backend/banco/migration foi tocado.
 - **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
   `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
   conversão fracionária que a F0-T08 removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa atualizar
@@ -586,13 +593,20 @@ _Última atualização: 2026-11-29_
   (Ryuk/Colima) — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes do PR
   da fase; CA11/CA12 da spec ficam pendentes de CI.
 - F1-T01-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T01-contas-financeiras.md` §12, decisões
-  em `docs/auto/DECISOES-F1.md` (D26–D36). Arquivos novos: `financas/models/conta-financeira.ts`,
+  em `docs/auto/DECISOES-F1.md` (D26–D38). Arquivos novos: `financas/models/conta-financeira.ts`,
   `financas/services/conta-financeira.service.ts`, `financas/dominio/idempotencia.ts`,
   `financas/pages/contas/contas.component.{ts,html,css,spec.ts}`; alterados `financas.routes.ts` (+ spec),
-  `dominio/data.ts` (`dataHojeApi`) e a casca `financas-placeholder` (sem rota). **178 testes frontend verdes** no
-  gate `--frontend` (145 + 33: 22 da tela, 5 do serviço, 3 da chave, 2 da data e 1 de rota novo).
+  `dominio/data.ts` (`dataHojeApi`) e a casca `financas-placeholder` (sem rota). **193 testes frontend verdes** no
+  gate `--frontend` (178 da entrega + 15 da rodada de correções da revisão: 1 de reset da data, 1 da chave e 13 na
+  tela).
 - F1-T01-web: `/financas` redireciona para `/financas/contas`; a lista usa `incluirArquivadas=true` e separa
   ativas/arquivadas; recarregar depois de cada escrita deixa o servidor como fonte da verdade.
+- F1-T01-web (revisão/auditoria, D37/D38): `app-campo-data` limpa o erro local no `writeValue` (reset/cancelar);
+  o envio foca nome → saldo → data e o "Confirmar" da exclusão recebe foco com `aria-label` da conta; `cor`/`ícone`
+  têm `aria-describedby`/`id`; `POST` preserva o formulário no 404/409 (só a edição reseta); `bloqueado =
+  salvando || ocupado` desabilita Editar/Excluir/Atualizar/envio; a chave usa `crypto.getRandomValues` no fallback
+  (32 hex, sem `Math.random`). O teste de renovação da chave foi provado por mutação local (removeu a renovação →
+  falhou; restaurado). W4 provado com `Storage.prototype.setItem` espionado; `THREAT-MODEL.md` atualizado.
 - F1-T01-web: a `Idempotency-Key` nasce na primeira submissão, é reusada só na retentativa do mesmo payload
   (impressão via `JSON.stringify`) e renovada após sucesso ou alteração dos dados; o botão fica desabilitado durante
   o envio. O `PUT` não envia `moeda` (opcional na spec) e envia a `versao` lida; 409 encerra a edição e recarrega.

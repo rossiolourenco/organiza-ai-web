@@ -441,24 +441,43 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
 
 ### 12.3 Execução real (2026-11-29)
 
-`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **178 testes
-Karma/Jasmine**, 0 falhas (145 anteriores + 33 desta tarefa: 22 de `ContasComponent`, 5 de
-`ContaFinanceiraService`, 3 de `chaveIdempotencia`, 2 de `dataHojeApi` e 1 cenário novo de rota; o
-`financas.routes.spec.ts` agora tem 3 cenários: flag on → `contas`, flag off → `/home` em `/financas` e no link
-direto `/financas/contas`). O build mantém o `WARNING` de budget inicial já conhecido (664,43 kB contra 650 kB de aviso;
-erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de Finanças. `--backend`/`--postgres` não se aplicam:
-nenhum arquivo de backend, banco, migration ou SQL foi tocado nesta parte.
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **193 testes
+Karma/Jasmine**, 0 falhas (178 da entrega + 15 da rodada de correções: 1 de regressão do reset em `campo-data`,
+1 do fallback/renovação da `Idempotency-Key` e 13 na tela — foco/aria, `errors[]` de cor/ícone, `icone: null`,
+`POST` preservado em 404/409, erros de ação, bloqueio de ações e W4). O build mantém o `WARNING` de budget inicial
+já conhecido (664,43 kB contra 650 kB de aviso; erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de
+Finanças. `--backend`/`--postgres` não se aplicam ao diff: nenhum arquivo de backend, banco, migration ou SQL foi
+tocado nesta parte.
 
 O **gate completo** do repositório (`bash scripts/verify-premium.sh`, sem modo) também rodou **verde** no fim da
-tarefa: backend H2 + `package`, `tsc`, build e os 178 testes Karma; `--postgres` não se aplica (sem mudança de
-backend/banco).
+tarefa e de novo após as correções: backend H2 (259 testes, inalterado) + `package`, `tsc`, build e os 193 testes
+Karma; `--postgres` não se aplica (sem mudança de backend/banco).
 
 Validação humana pendente: conferir no navegador digitação/cola do saldo, máscara de data, checkbox de saldo
-negativo, cor/ícone e anúncio de erro com leitor de tela (não há teste visual).
+negativo, cor/ícone, o foco após o envio/na confirmação e o anúncio de erro com leitor de tela (não há teste visual).
 
 ### 12.4 Decisões da parte `-web`
 
-`docs/auto/DECISOES-F1.md` D26–D36: escopo só web, `/financas` → `contas`, lista única com
+`docs/auto/DECISOES-F1.md` D26–D38: escopo só web, `/financas` → `contas`, lista única com
 `incluirArquivadas=true`, `Idempotency-Key` por envio com retentativa segura, `PUT` sem `moeda` e com `versao`,
 controle de sinal do saldo, 409 recarregando e saindo da edição, validação de UX espelhando a borda, cor/ícone
-preservados, `dataHojeApi` e ausência de dependência/backend.
+preservados, `dataHojeApi`, ausência de dependência/backend, fallback da chave por `crypto.getRandomValues` (D37) e
+as correções de foco/aria/bloqueio/`POST` preservado (D38).
+
+### 12.5 Correções da revisão/auditoria (rodada 1, 2026-11-29)
+
+| Item | Correção | Evidência |
+|---|---|---|
+| 1 | `app-campo-data.writeValue` limpa `erroInterno` em valor válido/`null`: reset/cancelar não deixa "Data inválida." nem `aria-invalid` | regressão no `campo-data.component.spec.ts` |
+| 2 | Teste de renovação da `Idempotency-Key` assere os 5 envios e a chave nova após sucesso; prova por mutação local (remover `chavePendente = null`) fez o teste falhar e foi restaurada | `contas.component.spec.ts` (RN-100) |
+| 3 | Foco no primeiro inválido ao enviar (nome → saldo → data); os CVAs ganharam `focar()` | teste com `document.activeElement` |
+| 4 | "Confirmar" da exclusão recebe foco ao entrar no DOM (setter do `ViewChild`) e tem `aria-label` com o nome da conta | teste de foco/aria |
+| 5 | `cor`/`icone` com `id` na mensagem, `aria-invalid`/`aria-describedby` no controle; rótulos dos campos customizados ligados por `idCampo`/`<label for>` | teste do `errors[]` e dos rótulos |
+| 6 | `404`/`409` no `POST` preservam o formulário e a chave pendente; só a edição (`PUT`) reseta/recarrega | testes dos dois status no `POST` |
+| 7 | `409`/`404` em arquivar/desarquivar/excluir, `errors[]` de cor/ícone, envio com `icone: null` (CA-web-9) e RN-010 no título do teste de saldo negativo | `contas.component.spec.ts` |
+| 8 | `bloqueado = salvando \|\| ocupado` desabilita Editar/Excluir/Atualizar/envio (e arquivar/desarquivar/confirmar) durante operação em voo | testes com `Subject` em voo e no envio duplicado |
+| 9 | Fallback da `Idempotency-Key` usa `crypto.getRandomValues` (32 hex), sem `Math.random`, com fonte injetável (D37) | `idempotencia.spec.ts` |
+| 10 | W4 provado: nada em `localStorage`/`sessionStorage` na carga/criação/exclusão/401 e estado descartado no destroy | testes com `Storage.prototype.setItem` + `THREAT-MODEL.md` W4/§9.2 |
+| 11 | Casca `financas-placeholder` continua sem rota e a remoção de arquivo segue pendência do dono; contagem de testes e referências atualizadas para 193 | `docs/PROGRESS.md`, este §12.3 |
+
+Nenhum teste existente foi enfraquecido ou removido; Tarefas/Admin/shell e o backend não foram tocados.
