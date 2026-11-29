@@ -85,9 +85,9 @@ de comportamento. **Na dúvida, trate como risco.** O gate, os testes e o `/revi
 
 Hierarquia em conflito: sua instrução explícita > `STACK.md`, ADRs e este arquivo > `AI-GUIDELINES.md` > módulos do dev-standards.
 
-## Modo autônomo (`scripts/auto-fase.sh`)
+## Modo autônomo (`/auto-fase` no Desktop ou `scripts/auto-fase.sh`)
 
-Vale **somente** quando o agente é o `autonomo`, chamado pelo script (`docs/financas/AUTOMACAO.md`). Decisão do dono do
+Vale **somente** quando o agente é o `autonomo` (orquestrador) ou o `executor`, via `/auto-fase <F>` ou o script (`docs/financas/AUTOMACAO.md`). Decisão do dono do
 produto em 2026-11-28: interagir uma vez por fase. Neste modo, estas regras **substituem** a regra 2, a parte "commit"
 da regra 5 e a seção "Quando o plano precisa da sua aprovação":
 
@@ -97,8 +97,9 @@ da regra 5 e a seção "Quando o plano precisa da sua aprovação":
 - **Plano de risco:** não espera aprovação. Salvaguardas obrigatórias no lugar: modelo de risco (o script escolhe),
   subagentes `reviewer` **e** `security-auditor` sem achado bloqueante/alto, teste baseado em propriedades em cálculo
   financeiro, gate completo (e `--postgres` quando toca backend/banco) — rodado pelo agente e de novo pelo script.
-- **Git:** commit local permitido na branch `feature/<ID>-<parte>` criada pelo script. Push, PR e merge são só do
-  script, e só para `fase/<F>`. O PR `fase/<F>` → `main` é aprovado pelo dono no fim da fase.
+- **Git:** commit local permitido — na branch `fase/<F>` (modo Desktop) ou na `feature/<ID>-<parte>` criada pelo script.
+  O agente nunca faz push, PR ou merge. No modo Desktop o dono faz push e abre o PR `fase/<F>` → `main` no fim da fase;
+  no modo script, o script mergeia em `fase/<F>` e só abre o PR para a `main`.
 - **ADR nova:** permitida quando não introduz dependência, serviço externo ou infraestrutura; status
   "Aceita (modo autônomo)" e registro em `DECISOES-<fase>.md`.
 - **Escalonamento — pare e grave o bloqueio em `.auto/resultado.json` quando:**

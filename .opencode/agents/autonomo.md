@@ -32,6 +32,8 @@ permissions:
   - { action: shell, resource: "git branch --show-current", effect: allow }
   - { action: shell, resource: "git rev-parse*", effect: allow }
   - { action: shell, resource: "git add *", effect: allow }
+  - { action: shell, resource: "git switch fase/*", effect: allow }
+  - { action: shell, resource: "git switch -c fase/*", effect: allow }
   - { action: shell, resource: "git commit *", effect: allow }
   - { action: shell, resource: "ls*", effect: allow }
   - { action: shell, resource: "pwd", effect: allow }
