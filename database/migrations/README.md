@@ -8,12 +8,13 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 2. Executar **uma vez** `V002__mobile_produtividade.sql` (se ainda não aplicada).
 3. Executar **uma vez** `V003__premium_produtividade.sql`.
 4. Executar **uma vez** `V004__admin_rbac_seguranca_firewall.sql`.
-5. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
-   `ddl-auto=validate`; sem a V006 o backend não inicia). A V005 é do 3.3.1 e já deve estar aplicada.
-6. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
+5. Executar **uma vez** `V005__planejamento_foco.sql` (3.3.1; se ainda não aplicada).
+6. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
+   `ddl-auto=validate`; sem a V006 o backend não inicia).
+7. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
    as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-7. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-8. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência e console `/admin`.
+8. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+9. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência e console `/admin`.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -125,8 +126,11 @@ coordenados; não há script destrutivo de rollback de V004.
   `DONO/EDITOR/LEITOR` e FKs `ON DELETE CASCADE`.
 - **Sem política RLS nesta migration.** A RLS, o `ContextoEspacoRls` e o usuário de banco sem `BYPASSRLS` são da
   F0-T06 (ADR-0006); as tabelas financeiras de negócio nascem na Fase 1, cada uma com sua política.
-- Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. Validada em H2 modo PostgreSQL
-  (`MigrationTests`) e no PostgreSQL 17 via Testcontainers (`PostgresIntegrationTests`).
+- Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. Validada em **H2 modo
+  PostgreSQL** (`MigrationTests`, que aplica `schema.sql` + V002…V006 e confere tabelas, `UNIQUE` e `CHECK`).
+  A validação em **PostgreSQL 17** (`PostgresIntegrationTests`, com `ddl-auto=validate` e o `initdb` da V006)
+  está **pendente**: os testes foram ignorados neste ambiente pelo Testcontainers/Ryuk (Colima) e rodar o
+  `--postgres` contra PostgreSQL real é **pré-requisito do release** — pendência registrada no `PROGRESS.md`.
 - Consequência de deploy: a API da 4.0 com as entidades de `financas.model` exige a V006 aplicada antes de
   iniciar (`ddl-auto=validate`). A branch `release/3.3.1` não contém essa mudança.
 - Consumida por `GET /api/financas/espaco` (cria no primeiro acesso) e por `DELETE /api/usuarios/conta`

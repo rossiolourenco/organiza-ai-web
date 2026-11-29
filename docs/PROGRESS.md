@@ -32,10 +32,12 @@ _Última atualização: 2026-11-29_
   (≤980 px) e subscrições canceladas no `ngOnDestroy`.
 - Concluída em 2026-11-29 (modo autônomo): **F0-T05** (API) — `V006__financas_base.sql` com `espacos`
   (`dono_usuario_id` único, FK sem cascade) e `espaco_membros` (PK composta, `papel` com CHECK, FKs cascade),
-  **sem RLS** (F0-T06 é a dona); entidades/repositórios em `financas`; criação automática e idempotente do
-  espaço pessoal em `GET /api/financas/espaco` (restrição única + transação própria + releitura, testada com 6
-  threads) e exclusão de conta cobrindo o espaço via interface `ExclusaoContaModulo` no núcleo; **134 testes H2
-  verdes** no gate `--backend`. `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados).
+  **sem RLS** (F0-T06 é a dona); tipos fixados por `@JdbcTypeCode` (`CHAR(3)`/`SMALLINT`) para o
+  `ddl-auto=validate`; entidades/repositórios em `financas`; criação automática e idempotente do espaço pessoal
+  em `GET /api/financas/espaco` (restrição única + transação própria + releitura com retry, testada com 6
+  threads e com conflito real determinístico) e exclusão de conta cobrindo o espaço via interface
+  `ExclusaoContaModulo` no núcleo, inclusive com a flag desligada; **142 testes H2 verdes** no gate `--backend`.
+  `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados) — validação em PostgreSQL 17 **pendente**.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -83,6 +85,8 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T05: `espacos.dono_usuario_id` único identifica o espaço pessoal; criação idempotente por restrição única + transação `REQUIRES_NEW` + releitura, exposta em `GET /api/financas/espaco` (gatilho do "primeiro acesso ao módulo") | ADR-0005, spec F0-T05, DECISOES-F0 (D22–D24) |
 | 2026-11-29 | F0-T05: V006 sem RLS — `espacos`/`espaco_membros` (e as futuras tabelas financeiras) recebem política na F0-T06, dona de RLS, `ContextoEspacoRls` e usuário de banco | ADR-0006, spec F0-T05, DECISOES-F0 (D21) |
 | 2026-11-29 | F0-T05: exclusão de conta remove espaços em que o titular é o único `DONO` e o retira dos demais; núcleo chama a interface `ExclusaoContaModulo` implementada por `financas` (núcleo não importa o módulo); FK de `dono_usuario_id` sem cascade | ADR-0005, spec F0-T05, DECISOES-F0 (D25) |
+| 2026-11-29 | F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) + `EspacoMapeamentoTests`, porque `columnDefinition` não protege o `ddl-auto=validate` contra `bpchar`/`int2` | spec F0-T05, DECISOES-F0 (D28) |
+| 2026-11-29 | F0-T05 (revisão): só `uk_espacos_dono_usuario`/SQLState 23505 é corrida (FK/CHECK/PK relançados), releitura com 3 tentativas e teste determinístico do conflito; README registra PostgreSQL 17 como pendente e a V005 entra na ordem | spec F0-T05, DECISOES-F0 (D29/D30) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -127,10 +131,20 @@ _Última atualização: 2026-11-29_
 - **F0-T05 — `--postgres` não validado no ambiente:** o `ryuk` não sobe no Colima (`operation not supported`) e
   os **11 testes de `PostgresIntegrationTests`** (3 novos: constraints/idempotência, exclusão de conta e espaço
   compartilhado) foram ignorados; o gate `--postgres` reprova por isso. Rodar no CI/na máquina com Docker antes
-  do PR da fase — é a única evidência de `ddl-auto=validate` contra a V006.
-- **F0-T06 — entrada registrada:** `espacos` não tem `espaco_id` (é a raiz do isolamento); a política dela precisa
-  ser `id = current_setting('app.espaco_id', true)::bigint` e a de `espaco_membros`
-  `espaco_id = current_setting('app.espaco_id', true)::bigint`.
+  do PR da fase — é a única evidência de `ddl-auto=validate` contra a V006 (a paridade de tipo está coberta por
+  `EspacoMapeamentoTests` no H2, mas não substitui o PostgreSQL real).
+- **Fase 4 — posse transferida × `uk_espacos_dono_usuario` (LGPD):** quando o titular é `DONO` e há outro
+  `DONO`, `ExclusaoContaFinancas` transfere a posse; se o destinatário já tiver espaço pessoal, o `UPDATE`
+  viola a unicidade e a exclusão de conta falha (`500`), **bloqueando o direito de eliminação**. A Fase 4 troca
+  a unicidade por índice parcial (`WHERE pessoal`) e precisa de teste com destinatário sem espaço e com espaço
+  próprio. **Gatilho:** primeira entrega de espaço compartilhado.
+- **Fase 4 — dono inativo na transferência:** filtrar candidatos por `status = ATIVO` (hoje só existe o
+  espaço pessoal e o caso é inalcançável).
+- **F0-T06 — RLS de `espacos`/`espaco_membros`:** `espacos` não tem `espaco_id`; além da política das tabelas
+  financeiras, a F0-T06 precisa de política de **bootstrap** em `espacos` por
+  `current_setting('app.usuario_id', true)::bigint`, leitura de `espaco_membros` por `usuario_id`,
+  `FORCE ROW LEVEL SECURITY`, usuário de banco **não-dono** (sem `BYPASSRLS`) e teste conectando **como o
+  usuário da aplicação** — hoje o `SET LOCAL` sozinho é inócuo se a aplicação for dona das tabelas.
 - **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
   pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
 
@@ -176,17 +190,24 @@ _Última atualização: 2026-11-29_
   colapsada os rótulos completos são ocultados e os botões mantêm `aria-label`/`title`. 73 testes no gate
   `--frontend`.
 - F0-T05 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T05-espaco-financeiro.md`, decisões em
-  `docs/auto/DECISOES-F0.md` (D21–D27). Arquivos: `database/migrations/V006__financas_base.sql`;
+  `docs/auto/DECISOES-F0.md` (D21–D30). Arquivos: `database/migrations/V006__financas_base.sql`;
   `financas/model/{Espaco,MembroEspaco,MembroEspacoId,PapelEspaco}`;
   `financas/repository/{EspacoRepository,MembroEspacoRepository}`;
   `financas/service/{EspacoPessoalService,CriacaoEspacoPessoal,ExclusaoContaFinancas}`;
   `financas/controller/EspacoFinanceiroController` + `financas/dto/EspacoResponse`;
   `config/ExclusaoContaModulo` (núcleo) e `ContaService` (hooks de exclusão); testes
-  `EspacoFinanceiroApiTests` (6), `EspacoFinanceiroFlagDesligadaTests` (2), `EspacoPessoalServiceTests` (4),
-  `ExclusaoContaEspacoTests` (2), `MigrationTests` (V006) e 3 novos em `PostgresIntegrationTests`.
+  `EspacoFinanceiroApiTests` (6), `EspacoFinanceiroFlagDesligadaTests` (3), `EspacoPessoalServiceTests` (6),
+  `EspacoPessoalClassificacaoTests` (4), `EspacoMapeamentoTests` (1), `ExclusaoContaEspacoTests` (2),
+  `MigrationTests` (V006) e 3 novos em `PostgresIntegrationTests`.
+- F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) e guardados por
+  `EspacoMapeamentoTests` (metamodelo do Hibernate, sem Docker); o `catch` da criação só absorve
+  `uk_espacos_dono_usuario`/23505 (FK/CHECK/PK relançados) e a releitura tenta 3 vezes com `onSpinWait`;
+  conflito real coberto por `@MockitoSpyBean` com transação própria; exclusão de conta testada com a flag
+  desligada; `README` das migrations registra PostgreSQL 17 como pendente e inclui a V005 na ordem.
 - F0-T05: o espaço pessoal é resolvido por `dono_usuario_id` (único); `GET /api/financas/espaco` cria no primeiro
   acesso e devolve o mesmo espaço depois, com Bearer e o guard da flag (404 desligado, 401 sem sessão). A
-  concorrência é resolvida pela restrição única + `REQUIRES_NEW` + releitura, sem `ON CONFLICT` específico.
+  concorrência é resolvida pela restrição única + `REQUIRES_NEW` + releitura com 3 tentativas, sem `ON CONFLICT`
+  específico; só a violação de `uk_espacos_dono_usuario` é tratada como corrida.
 - F0-T05: `DELETE /api/usuarios/conta` continua 204 e sem corpo; o núcleo chama `ExclusaoContaModulo`, que apaga o
   espaço de dono único, transfere a posse quando há outro `DONO` e remove o vínculo do titular dos demais.
 - F0-T05: `--postgres` segue bloqueado pelo Ryuk/Colima (11 testes ignorados). Antes da F0-T06, rodar o gate

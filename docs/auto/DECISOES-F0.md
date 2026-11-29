@@ -238,9 +238,10 @@
   de isolamento que a F0-T06 entrega; espalhar metade da política agora deixaria o módulo com RLS inócuo (a
   aplicação ainda é dona das tabelas) e sem teste. Exceção consciente ao "política na mesma migration" da
   ARQUITETURA §3: a decisão do orquestrador separa a tarefa e a F0-T06 tem a migration própria para políticas.
-  **Entrada para a F0-T06:** `espacos` não tem `espaco_id` (é a raiz do isolamento); a política dela precisa ser
-  `id = current_setting('app.espaco_id', true)::bigint` e a de `espaco_membros`
-  `espaco_id = current_setting('app.espaco_id', true)::bigint`.
+  **Entrada para a F0-T06 (ajustada na revisão, ver D30):** `espacos` não tem `espaco_id` (é a raiz do
+  isolamento) e precisa de política de **bootstrap** por `current_setting('app.usuario_id', true)::bigint`
+  (dono) para criar/ler o próprio espaço; `espaco_membros` precisa de leitura pelo `usuario_id`. Sem
+  `FORCE ROW LEVEL SECURITY` e sem usuário de banco não-dono, a RLS é inócua.
 
 ### D22 — Identificação do espaço pessoal: `dono_usuario_id` único
 - **Contexto:** ADR-0005 diz que cada usuário recebe **um** espaço pessoal, criado de forma idempotente. O modelo
@@ -314,3 +315,62 @@
   composta de `espaco_membros`; `Long` para as FKs (padrão de `Planejamento`, sem `@ManyToOne`).
 - **Motivo:** preserva o modelo documentado (`CHAR(3)`/`SMALLINT`) sem segunda anotação não usada no projeto e
   mantém o DDL do H2 (`create`) próximo do PostgreSQL. Sem dependência nova.
+
+## Correções da revisão da F0-T05-api (2026-11-29)
+
+### D28 — Tipos JDBC fixados por `@JdbcTypeCode` + teste de mapeamento (substitui D27)
+- **Contexto:** o `columnDefinition` **não** isola a coluna da validação de tipo: o Hibernate continua esperando
+  o tipo JDBC do atributo (`VARCHAR`/`INTEGER`) e, contra PostgreSQL 17, compara com `bpchar`/`int2` e falha
+  (`Schema-validation: wrong column type`) — a API não sobe. A revisão reprovou o ponto.
+- **Opções:** (a) migrar o modelo para `VARCHAR(3)`/`INTEGER`; (b) fixar o tipo JDBC com
+  `@JdbcTypeCode(SqlTypes.CHAR)` e `@JdbcTypeCode(SqlTypes.SMALLINT)` (com `Short`), removendo o
+  `columnDefinition`; (c) `@JdbcType` customizado.
+- **Escolha:** (b), mantendo `MODELO-DE-DADOS.md` (`CHAR(3)`/`SMALLINT`). `EspacoResponse.diaInicioMes`
+  continua `int` (`Short#intValue()`). Novo `EspacoMapeamentoTests` (H2, `SessionFactory`/`EntityMappingType`)
+  assere os tipos JDBC esperados de `espacos`: `CHAR` (moeda), `SMALLINT` (dia), `TIMESTAMP_WITH_TIMEZONE`
+  (`Instant`) e `BIGINT` (dono). Verificado por mutação: sem o `@JdbcTypeCode`, o teste falha com
+  `expected 1 but was 12`.
+- **Motivo:** é a única opção que preserva o modelo e faz a expectativa do validador bater com `bpchar`/`int2`
+  (`Types.CHAR`/`Types.SMALLINT`). O teste roda no `--backend` (sem Docker) e impede a regressão que o ambiente
+  atual não consegue detectar.
+
+### D29 — `catch` estreito por constraint/SQLState + retry curto na releitura
+- **Contexto:** capturar qualquer `DataIntegrityViolationException` tratava como "corrida" falhas que não são
+  (FK de usuário inexistente, CHECK, PK de `espaco_membros`), mascarando dados inconsistentes; e a releitura
+  imediata podia não ver o commit da vencedora (H2 intermitente).
+- **Opções:** (a) manter o `catch` amplo; (b) classificar por SQLState (23505) e nome da constraint
+  (`uk_espacos_dono_usuario`), relançando o resto; (c) só nome da constraint.
+- **Escolha:** (b), em `EspacoPessoalService.corridaDeCriacao` (pacote-visível, testado em
+  `EspacoPessoalClassificacaoTests`): aceita `uk_espacos_dono_usuario` pelo nome (inclusive quando o Hibernate
+  extrai de mensagem do H2) ou SQLState 23505 sem outra constraint conhecida (`pk_espacos*`); FK (23503),
+  CHECK (23514), NOT NULL (23502) e demais casos são relançados. A releitura tenta até 3 vezes com
+  `Thread.onSpinWait()` antes de falhar com `IllegalStateException`.
+- **Motivo:** o fluxo só deve absorver a corrida prevista; o resto precisa falhar alto (fail closed). A
+  classificação por SQLState + nome cobre H2 e PostgreSQL sem parsing frágil. Testes: unidade da classificação;
+  conflito real determinístico via `@MockitoSpyBean` (transação `REQUIRES_NEW` grava a vencedora e a criação
+  real falha na constraint → devolve o mesmo espaço); violação 23503 relançada sem criar nada; 6 threads.
+
+### D30 — Documentação e índice
+- **Contexto:** o README afirmava validação em PostgreSQL 17 que **não** aconteceu (11 testes ignorados por
+  Ryuk/Colima) e pulava a V005 na ordem de aplicação; a V006 criava índice redundante em `dono_usuario_id`
+  (a `UNIQUE` já indexa).
+- **Escolha:** README passa a dizer "validada em H2; PostgreSQL 17 **pendente**, pré-requisito do release";
+  ordem de aplicação inclui a V005 (passo 5) e a V006 (passo 6), renumerada; `idx_espacos_dono_usuario`
+  removido da V006 (não aplicada em produção).
+- **Motivo:** documentação não pode afirmar evidência inexistente; o runbook precisa ser executável na ordem;
+  o índice duplicado só custa escrita/espaço.
+
+## Pendências registradas para Fase 4 / F0-T06 (não implementadas na F0-T05)
+
+- **Fase 4 — posse transferida × unicidade (LGPD):** `ExclusaoContaFinancas` transfere a posse para o `DONO`
+  mais antigo quando não é o único; se esse novo `DONO` já tiver espaço pessoal, o `UPDATE` viola
+  `uk_espacos_dono_usuario` e a exclusão de conta falha (`500`), bloqueando o direito de eliminação. A Fase 4,
+  ao trocar a unicidade por índice parcial (`WHERE pessoal`), precisa de teste com os **dois** cenários
+  (destinatário sem espaço e destinatário com espaço pessoal próprio) e de decisão para o segundo.
+- **Fase 4 — dono inativo:** o `DONO` escolhido para receber a posse pode estar `INATIVO`/bloqueado; filtrar
+  por `status = ATIVO` (e cair para o próximo `DONO`) quando a Fase 4 tiver mais de um espaço/membro.
+- **F0-T06 — RLS de `espacos`/`espaco_membros`:** `espacos` não tem `espaco_id`, então precisa de política de
+  **bootstrap** por `current_setting('app.usuario_id', true)::bigint` (dono) e leitura do próprio espaço; a
+  política de leitura de `espaco_membros` usa `usuario_id`; além disso `FORCE ROW LEVEL SECURITY`, usuário de
+  banco não-dono (sem `BYPASSRLS`) e teste de isolamento conectando **como o usuário da aplicação** (não como
+  owner) — hoje o `SET LOCAL app.espaco_id` sozinho é inócuo se a aplicação for dona das tabelas.

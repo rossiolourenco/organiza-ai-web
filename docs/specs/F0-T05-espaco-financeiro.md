@@ -290,12 +290,14 @@ HTTP/1.1 204 No Content
 | Suíte existente (Tarefas, Admin, Conta, Módulos) verde | API | suíte existente | RF-10, CA-tarefas |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
-Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **134 testes H2**, 0
-falhas/erros/skips (14 novos: 6 de `EspacoFinanceiroApiTests`, 2 de `EspacoFinanceiroFlagDesligadaTests`, 4 de
-`EspacoPessoalServiceTests`, 2 de `ExclusaoContaEspacoTests`; `MigrationTests` ganhou as asserções da V006 sem
-mudar a contagem). O teste de concorrência (6 threads) foi exercitado no H2 com a mesma restrição única do
-PostgreSQL e passou; o teste de arquitetura (`ArquiteturaModulosTests`) continua verde com o hook
-`ExclusaoContaModulo` no núcleo.
+Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **142 testes H2**, 0
+falhas/erros/skips (6 de `EspacoFinanceiroApiTests`, 3 de `EspacoFinanceiroFlagDesligadaTests` — inclui a
+exclusão de conta com a flag desligada —, 6 de `EspacoPessoalServiceTests` — inclui conflito real determinístico
+e violação de FK relançada —, 4 de `EspacoPessoalClassificacaoTests`, 1 de `EspacoMapeamentoTests`, 2 de
+`ExclusaoContaEspacoTests`, além do `MigrationTests` com a V006). O teste de concorrência (6 threads) roda no H2
+com a mesma restrição única do PostgreSQL; o de mapeamento (`EspacoMapeamentoTests`) foi validado por mutação
+(sem `@JdbcTypeCode`, acusa `expected 1 but was 12`);
+o teste de arquitetura (`ArquiteturaModulosTests`) continua verde com o hook `ExclusaoContaModulo` no núcleo.
 
 `bash scripts/verify-premium.sh --postgres` **falhou no ambiente** (não no código): o container `ryuk` não sobe
 (`mkdir /Users/.../docker.sock: operation not supported`) e os **11 testes de `PostgresIntegrationTests` foram
@@ -307,7 +309,7 @@ com Docker (`.auto/config.sh`). Nenhuma evidência de `ddl-auto=validate` com a 
 ## 11. Questões em aberto
 
 Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, opções e motivo) em
-`docs/auto/DECISOES-F0.md` (seção F0-T05-api, D21–D27):
+`docs/auto/DECISOES-F0.md` (seção F0-T05-api, D21–D30):
 
 - **D21 — Escopo e RLS:** só `-api`; `espacos`/`espaco_membros` nascem sem política e a RLS fica com a F0-T06,
   dona de RLS, do `ContextoEspacoRls` e do usuário de banco (exceção explícita ao "política na mesma migration"
@@ -324,6 +326,14 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, 
   posse. `dono_usuario_id` sem cascade (falha alto em vez de apagar dado de terceiros).
 - **D26 — Dados fixos do espaço pessoal:** `"Espaço pessoal"`, `BRL`, `America/Sao_Paulo`, dia 1; sem dado
   pessoal duplicado e sem tela de configuração nesta tarefa.
-- **D27 — Tipos no Java:** `columnDefinition` para `CHAR(3)`/`SMALLINT` (mesmo padrão de `TEXT` no projeto) e
-  `@IdClass` para a PK composta, mantendo o DDL do H2 (`create`) próximo do PostgreSQL para o
-  `ddl-auto=validate` do gate `--postgres`.
+- **D27 — Tipos no Java (substituído por D28 na revisão):** primeira tentativa com `columnDefinition`.
+- **D28 — Tipos JDBC com `@JdbcTypeCode` (correção da revisão):** `moedaPadrao` com
+  `@JdbcTypeCode(SqlTypes.CHAR)` e `diaInicioMes` como `Short` com `@JdbcTypeCode(SqlTypes.SMALLINT)`, sem
+  `columnDefinition`; `EspacoResponse.diaInicioMes` continua `int`. `EspacoMapeamentoTests` assere os tipos JDBC
+  esperados (`CHAR`, `SMALLINT`, `TIMESTAMP_WITH_TIMEZONE`, `BIGINT`) e falha se alguém voltar a `VARCHAR`.
+- **D29 — Conflito real, classificação e retry (correção da revisão):** só `uk_espacos_dono_usuario`/SQLState
+  23505 é tratado como corrida (FK/CHECK/PK relançados); releitura com 3 tentativas e `Thread.onSpinWait()`; teste
+  determinístico do conflito via `@MockitoSpyBean` com transação própria da vencedora.
+- **D30 — README, V005 e índice (correção da revisão):** README passa a registrar a validação em PostgreSQL 17
+  como **pendente** (pré-requisito do release), a ordem inclui a V005 e a V006 renumeradas, e o
+  `idx_espacos_dono_usuario` redundante saiu da V006.

@@ -20,8 +20,7 @@ CREATE TABLE IF NOT EXISTS espacos (
     criado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     CONSTRAINT uk_espacos_dono_usuario UNIQUE (dono_usuario_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_espacos_dono_usuario ON espacos(dono_usuario_id);
+-- Sem índice extra em dono_usuario_id: a constraint UNIQUE já cria o índice (PostgreSQL e H2).
 
 -- Vínculo entre usuário e espaço. PK composta garante um papel por par; `ON DELETE CASCADE` nas duas FKs
 -- porque o vínculo é dado derivado (o espaço é apagado pelo fluxo de exclusão de conta, ADR-0005).

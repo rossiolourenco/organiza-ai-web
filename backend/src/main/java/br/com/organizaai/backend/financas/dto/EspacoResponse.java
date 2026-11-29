@@ -11,7 +11,7 @@ import br.com.organizaai.backend.financas.model.Espaco;
 public record EspacoResponse(Long id, String nome, String moedaPadrao, String fuso, int diaInicioMes) {
 
     public static EspacoResponse de(Espaco espaco) {
-        int diaInicioMes = espaco.getDiaInicioMes() == null ? 1 : espaco.getDiaInicioMes();
+        int diaInicioMes = espaco.getDiaInicioMes() == null ? 1 : espaco.getDiaInicioMes().intValue();
         return new EspacoResponse(espaco.getId(), espaco.getNome(), espaco.getMoedaPadrao(),
             espaco.getFuso(), diaInicioMes);
     }
