@@ -137,11 +137,13 @@ migrations valerem:
 Resultado: **20 tabelas** em `public` após a V010.
 
 > **Exclusão manual de espaço com a V010 aplicada.** A FK autorreferente de `categorias_financeiras` é
-> `RESTRICT` (simples e composta por espaço). Um `DELETE FROM espacos WHERE id = ...` com categorias existentes
-> falha com SQLState **`23503`** (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`).
-> Remova primeiro as filhas do espaço (`categoria_pai_id IS NOT NULL`) e depois as raízes, ou use o fluxo de
-> exclusão de conta da API (mesma ordem em `ExclusaoContaFinancas`, que também apaga a trilha/chaves). Não use
-> `TRUNCATE` (não passa pela RLS e a role da aplicação não tem o privilégio).
+> `RESTRICT` (simples e composta por espaço). Um `DELETE FROM espacos WHERE id = ...` **pode** falhar com
+> SQLState **`23503`** (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`)
+> quando o espaço tem raízes **com filhas**: a cascata apaga em ordem não controlada e o `RESTRICT` bloqueia se
+> a raiz for apagada antes da filha. Sem filhas, a cascata funciona. Remova primeiro as filhas do espaço
+> (`categoria_pai_id IS NOT NULL`) e depois as raízes, ou use o fluxo de exclusão de conta da API (mesma ordem
+> em `ExclusaoContaFinancas`, que também apaga a trilha/chaves). Não use `TRUNCATE` (não passa pela RLS e a role
+> da aplicação não tem o privilégio).
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 

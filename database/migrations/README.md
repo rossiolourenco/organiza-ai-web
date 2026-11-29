@@ -272,17 +272,24 @@ coordenados; não há script destrutivo de rollback de V004.
 - **FK composta e auto-referência:** além da FK simples do pai (`RESTRICT`), a tabela tem
   `(espaco_id, categoria_pai_id) → categorias_financeiras(espaco_id, id) ON DELETE RESTRICT` (destino
   `UNIQUE (espaco_id, id)`) e `CHECK (categoria_pai_id IS NULL OR categoria_pai_id <> id)`. O pai precisa ser do
-  mesmo espaço e uma categoria não pode ser pai de si mesma; o índice `(espaco_id, categoria_pai_id)` apoia a
-  busca de filhas e o `RESTRICT`.
-- **Exclusão manual de espaço por SQL:** a partir da V010, `DELETE FROM espacos WHERE id = ...` falha com
-  `23503` enquanto houver categorias (`fk_categorias_financeiras_pai_fkey` ou
-  `fk_categorias_financeiras_pai_espaco_fkey`). Apague primeiro as filhas e depois as raízes do espaço
+  mesmo espaço e uma categoria não pode ser pai de si mesma. A FK simples é defesa em profundidade redundante à
+  composta, mantida pelo nome explícito do erro (`fk_categorias_financeiras_pai_fkey`); o índice
+  `(categoria_pai_id)` apoia a busca de filhas e o `RESTRICT` da FK simples no `DELETE` de uma raiz.
+- **Exclusão manual de espaço por SQL:** a partir da V010, `DELETE FROM espacos WHERE id = ...` **pode** falhar
+  com `23503` quando o espaço tem raízes **com filhas**: a cascata de `espacos` apaga as categorias em ordem não
+  controlada e, se a raiz for apagada antes da filha, o `RESTRICT` da FK do pai
+  (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`) bloqueia. Sem filhas, a
+  cascata funciona. Para excluir um espaço com categorias, apague primeiro as filhas e depois as raízes do espaço
   (`DELETE ... WHERE espaco_id = ? AND categoria_pai_id IS NOT NULL` e, em seguida, `WHERE espaco_id = ?`) — a
   mesma ordem de `ExclusaoContaFinancas` — ou use o fluxo de exclusão de conta da API. Não use `TRUNCATE`: ele
   não passa pela RLS e a role da aplicação não tem o privilégio.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
   /api/financas/categorias` e por `/arquivar`/`/desarquivar` (F1-T02). O conjunto padrão (36 categorias) é
   semeado pelo backend na criação do espaço pessoal, não pela migration.
+- **Rascunho anterior da V010 (somente desenvolvimento):** `CREATE TABLE IF NOT EXISTS` não atualiza uma tabela
+  já criada por um rascunho anterior. Um ambiente de desenvolvimento que aplicou esse rascunho deve executar
+  `DROP TABLE categorias_financeiras` (sem dado de produção; a 4.0 não foi publicada) e aplicar a V010 final.
+  Não há script destrutivo no repositório.
 - **Efeito no deploy:** o jar 4.0 com `CategoriaFinanceira` exige a V010 aplicada **antes de subir**
   (`ddl-auto=validate`), junto da V006/V008/V009; a V007 continua sendo a única que fica para depois do backend
   novo (§3.1 do guia de deploy).
