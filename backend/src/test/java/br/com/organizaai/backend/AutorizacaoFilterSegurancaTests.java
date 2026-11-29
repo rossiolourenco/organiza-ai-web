@@ -76,6 +76,20 @@ class AutorizacaoFilterSegurancaTests {
             response.body());
     }
 
+    /** Escrita com {@code application/x-www-form-urlencoded} (o vetor do IDOR por `usuarioId` no corpo). */
+    private Resultado form(String method, String path, String corpo, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .header("Content-Type", "application/x-www-form-urlencoded");
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        var response = client.send(builder.method(method, HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response.body());
+    }
+
     private Conta conta() throws Exception {
         String email = UUID.randomUUID() + "@demo.invalid";
         var criada = call("POST", "/usuarios",
@@ -162,6 +176,28 @@ class AutorizacaoFilterSegurancaTests {
                     metodo + " de formulário sem token deveria ser 401 antes do corpo: " + status);
             }
         }
+    }
+
+    @Test
+    @DisplayName("A2/IDOR — formulário em escrita é 415 depois do 401 e antes de qualquer rota")
+    void escritaComFormularioEh415() throws Exception {
+        var conta = conta();
+        String corpo = "usuarioId=" + conta.id;
+
+        var semToken = form("POST", "/api/tarefas?usuarioId=" + conta.id, corpo, null);
+        assertEquals(401, semToken.status, "sem token o 401 continua primeiro, sem ler o corpo");
+
+        for (String path : List.of("/api/tarefas?usuarioId=" + conta.id, "/api/nao-existe")) {
+            var resultado = form("POST", path, corpo, conta.token);
+            assertEquals(415, resultado.status, path + ": formulário em escrita é 415");
+            assertEquals("MIDIA_NAO_SUPORTADA", resultado.body.get("code").asString(), path);
+            assertEquals("A API usa application/json.", resultado.body.get("message").asString(), path);
+            assertEquals(path.contains("?") ? path.substring(0, path.indexOf('?')) : path,
+                resultado.body.get("instance").asString(), path);
+        }
+        // A regra é do método/mídia, não da rota: não há enumeração nem efeito colateral.
+        assertEquals(0, call("GET", "/tarefas?usuarioId=" + conta.id, null, conta.token).body.size(),
+            "a escrita recusada não criou tarefa");
     }
 
     @Test

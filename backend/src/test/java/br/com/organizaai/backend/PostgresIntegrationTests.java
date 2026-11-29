@@ -1013,48 +1013,79 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             long usuarioA = login.body.get("id").asLong();
 
             // Expurgo de PII (DD-03/ADR-0012) com o role restrito: a política de RLS + o grant de coluna são a
-            // autoridade; o serviço roda um espaço por transação e não enxerga o espaço alheio no contexto.
+            // autoridade. O teste exercita o caminho público do job (`expurgar(corte)`); `expurgarEspaco` e
+            // `espacosDoUsuario` são package-private e só existem dentro do TransactionTemplate (ADR-0012 §6).
             java.time.OffsetDateTime agora = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+            java.time.OffsetDateTime corte = agora.minusMonths(7);
+            java.time.OffsetDateTime antiga = corte.minusDays(1);
             long usuarioB;
             long espacoB;
             long antigaA;
             long antigaB;
             long recenteA;
+            long recenteB;
             try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
                     urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
                 usuarioB = usuario(admin, "rls-expurgo");
                 espacoB = inserirEspaco(admin, "Espaço do expurgo", usuarioB);
-                antigaA = inserirTrilha(admin, espacoId, usuarioA, agora.minusMonths(7),
-                    "203.0.113.201", "Agente antigo A");
-                antigaB = inserirTrilha(admin, espacoB, usuarioB, agora.minusMonths(7),
-                    "203.0.113.202", "Agente antigo B");
+                antigaA = inserirTrilha(admin, espacoId, usuarioA, antiga, "203.0.113.201", "Agente antigo A");
+                antigaB = inserirTrilha(admin, espacoB, usuarioB, antiga, "203.0.113.202", "Agente antigo B");
                 recenteA = inserirTrilha(admin, espacoId, usuarioA, agora.minusDays(1),
                     "203.0.113.203", "Agente recente A");
+                recenteB = inserirTrilha(admin, espacoB, usuarioB, agora.minusDays(1),
+                    "203.0.113.204", "Agente recente B");
             }
 
             br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService expurgo =
                 app.getBean(br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService.class);
-            assertEquals(1, expurgo.expurgarEspaco(usuarioA, espacoId, agora.minusMonths(7)),
-                "um espaço por transação: só a linha antiga do espaço A");
-            assertEquals(1, jdbc.queryForObject("select count(*) from auditoria_financeira"
-                + " where id = ? and ip is null and user_agent is null", Integer.class, antigaA),
-                "a linha antiga do espaço em contexto foi anonimizada");
+            assertTrue(expurgo.expurgar(corte) >= 2,
+                "o job percorre os espaços e anonimiza a PII antiga dos dois");
+            assertNull(jdbc.queryForObject("select ip from auditoria_financeira where id = ?",
+                String.class, antigaA), "a linha antiga do espaço A foi anonimizada");
+            assertNull(jdbc.queryForObject("select ip from auditoria_financeira where id = ?",
+                String.class, antigaB), "a linha antiga do espaço B também (cada espaço no próprio contexto)");
             assertEquals("203.0.113.203", jdbc.queryForObject(
                 "select ip from auditoria_financeira where id = ?", String.class, recenteA),
-                "a linha recente mantém a PII");
-            assertEquals("203.0.113.202", jdbc.queryForObject(
-                "select ip from auditoria_financeira where id = ?", String.class, antigaB),
-                "outro espaço não é tocado no contexto do primeiro");
+                "a linha recente de A mantém a PII");
+            assertEquals("203.0.113.204", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, recenteB),
+                "a linha recente de B mantém a PII");
             assertEquals("LANCAMENTO_FINANCEIRO", jdbc.queryForObject(
                 "select entidade from auditoria_financeira where id = ?", String.class, antigaA),
                 "o conteúdo da trilha não muda");
+            assertEquals(0, expurgo.expurgar(corte), "a segunda execução é idempotente");
 
-            assertTrue(expurgo.expurgar() >= 1, "o job percorre os espaços e anonimiza a PII antiga");
+            // Um espaço com falha não derruba o run: o TransactionTemplate desfaz só a transação daquele espaço e
+            // a contagem soma os concluídos. O wrapper falha apenas no UPDATE do espaço B.
+            long novaAntigaA;
+            long novaAntigaB;
+            try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                    urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+                novaAntigaA = inserirTrilha(admin, espacoId, usuarioA, antiga, "203.0.113.205", "Falha A");
+                novaAntigaB = inserirTrilha(admin, espacoB, usuarioB, antiga, "203.0.113.206", "Falha B");
+            }
+            javax.sql.DataSource fonteApp = app.getBean(javax.sql.DataSource.class);
+            JdbcTemplate jdbcComFalha = new JdbcTemplate(fonteApp) {
+                @Override
+                public int update(String sql, Object... argumentos) {
+                    if (sql.contains("update auditoria_financeira") && argumentos.length > 0
+                        && ((Number) argumentos[0]).longValue() == espacoB) {
+                        throw new IllegalStateException("falha simulada no espaço do expurgo");
+                    }
+                    return super.update(sql, argumentos);
+                }
+            };
+            var expurgoComFalha = new br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService(
+                jdbcComFalha,
+                app.getBean(br.com.organizaai.backend.financas.config.ContextoEspacoRls.class),
+                app.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+            assertEquals(1, expurgoComFalha.expurgar(corte),
+                "só o espaço que concluiu entra na contagem; o B falhou e foi desfeito");
             assertNull(jdbc.queryForObject("select ip from auditoria_financeira where id = ?",
-                String.class, antigaB), "a linha antiga do outro espaço é anonimizada no contexto dele");
-            assertEquals("203.0.113.203", jdbc.queryForObject(
-                "select ip from auditoria_financeira where id = ?", String.class, recenteA),
-                "a linha recente continua intacta no run completo");
+                String.class, novaAntigaA), "o espaço sem falha foi anonimizado");
+            assertEquals("203.0.113.206", jdbc.queryForObject(
+                "select ip from auditoria_financeira where id = ?", String.class, novaAntigaB),
+                "o espaço com falha não foi tocado (transação desfeita) e o run continuou");
 
             // O role restrito continua sem UPDATE de tabela: outra coluna da trilha é 42501.
             var negado = org.junit.jupiter.api.Assertions.assertThrows(

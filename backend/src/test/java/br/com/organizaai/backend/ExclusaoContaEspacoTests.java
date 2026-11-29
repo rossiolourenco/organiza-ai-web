@@ -185,7 +185,8 @@ class ExclusaoContaEspacoTests {
 
     @Test
     @DisplayName("RC-06 — espaço próprio apagado, espaço alheio preservado no mesmo fluxo")
-    void exclusaoCombinaEspacoProprioEEspacoAlheio() throws Exception {        var titular = conta();
+    void exclusaoCombinaEspacoProprioEEspacoAlheio() throws Exception {
+        var titular = conta();
         var outroDono = conta();
         var leitor = conta();
         long espacoDoTitular = call("GET", "/financas/espaco", null, titular.token).body.get("id").asLong();

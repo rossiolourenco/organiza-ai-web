@@ -33,6 +33,16 @@ class PremiumApiTests {
         return new Result(response.statusCode(), response.body().isBlank() ? null : json.readTree(response.body()));
     }
 
+    /** Escrita com corpo de formulário: precisa ser 415 (a API usa JSON), sem virar `@RequestParam`. */
+    Result form(String method, String path, String corpo, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", "application/x-www-form-urlencoded");
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        var response = client.send(builder.method(method, HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        return new Result(response.statusCode(), response.body().isBlank() ? null : json.readTree(response.body()));
+    }
+
     Account account() throws Exception {
         String email = UUID.randomUUID() + "@demo.invalid";
         assertEquals(200, call("POST", "/usuarios",
@@ -81,6 +91,27 @@ class PremiumApiTests {
         assertEquals(404, call("DELETE", "/tarefas/" + id + "/definitivo?usuarioId=" + b.id, null, b.token).status);
         assertEquals(403, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, b.token).status);
         assertEquals(1, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, a.token).body.size());
+    }
+
+    @Test void formComUsuarioIdDeOutroNaoRestauraTarefaAlheia() throws Exception {
+        var a = account();
+        var b = account();
+        long id = call("POST", path(a), task(), a.token).body.get("id").asLong();
+        assertEquals(204, call("DELETE", path(id, a), null, a.token).status);
+
+        // Antes da correção, o corpo de formulário virava `@RequestParam usuarioId` e B restaurava a tarefa de A.
+        var ataque = form("POST", "/tarefas/" + id + "/restaurar", "usuarioId=" + a.id, b.token);
+
+        assertEquals(415, ataque.status, "formulário em escrita é recusado antes do controller");
+        assertEquals("MIDIA_NAO_SUPORTADA", ataque.body.get("code").asString());
+        assertEquals("A API usa application/json.", ataque.body.get("message").asString());
+        assertEquals(1, call("GET", "/tarefas/lixeira?usuarioId=" + a.id, null, a.token).body.size(),
+            "a tarefa de A continua na lixeira, sem dado de A devolvido a B");
+        assertEquals(0, call("GET", path(a), null, a.token).body.size(), "nada foi restaurado");
+
+        // O caminho legítimo (usuarioId na query) continua funcionando.
+        assertEquals(200, call("POST", "/tarefas/" + id + "/restaurar?usuarioId=" + a.id, null, a.token).status);
+        assertEquals(1, call("GET", path(a), null, a.token).body.size());
     }
 
     @Test void deletingAlreadyDeletedTaskIsNotFound() throws Exception {

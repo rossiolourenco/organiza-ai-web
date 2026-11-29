@@ -121,8 +121,10 @@ class ExpurgoPiiAuditoriaTests {
         assertThrows(IllegalArgumentException.class, () -> expurgo.expurgar(agora));
         assertThrows(IllegalArgumentException.class,
             () -> expurgo.expurgar(agora.minusMonths(6).plusDays(1)));
+        // `expurgarEspaco` é package-private (a fronteira é o TransactionTemplate): o corte inválido é provado
+        // no caminho público e a validação interna dele fica em ExpurgoPiiAuditoriaServiceTests.
         assertThrows(IllegalArgumentException.class,
-            () -> expurgo.expurgarEspaco(usuarioA, espacoA, agora.plusYears(1)));
+            () -> expurgo.expurgar(agora.plusYears(1)));
 
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ? and ip is not null",

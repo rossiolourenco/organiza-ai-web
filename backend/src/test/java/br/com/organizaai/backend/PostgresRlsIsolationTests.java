@@ -749,6 +749,80 @@ abstract class PostgresRlsIsolationTests {
         }
     }
 
+    @Test
+    @DisplayName("A1/LGPD — com o role restrito, excluir a conta anula autoria/trilha sob RLS e preserva o outro espaço")
+    void exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito() throws Exception {
+        Fixtures f = fixtures();
+        java.time.OffsetDateTime antiga = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC)
+            .minusMonths(7).minusDays(1);
+        String conteudo = "coalesce(antes::text, '') || '||' || coalesce(depois::text, '') || '||' || entidade"
+            + " || '||' || operacao || '||' || entidade_id || '||' || espaco_id";
+        long contaA;
+        long contaB;
+        long categoriaA;
+        long categoriaB;
+        long lancamentoA;
+        long lancamentoB;
+        long trilhaA;
+        long trilhaB;
+        String conteudoA;
+        String conteudoB;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta do titular");
+            categoriaA = inserirCategoria(admin, f.espacoA(), null, "Categoria do titular", "DESPESA");
+            contaB = inserirConta(admin, f.espacoB(), "Conta do outro dono");
+            categoriaB = inserirCategoria(admin, f.espacoB(), null, "Categoria do outro dono", "DESPESA");
+            lancamentoA = inserirLancamento(admin, f.espacoA(), contaA, categoriaA, "Almoço do titular",
+                f.usuarioA(), f.usuarioA());
+            lancamentoB = inserirLancamento(admin, f.espacoB(), contaB, categoriaB, "Almoço do outro dono",
+                f.usuarioB(), f.usuarioB());
+            trilhaA = inserirTrilha(admin, f.espacoA(), f.usuarioA(), lancamentoA, antiga,
+                "203.0.113.81", "Agente do titular", "{\"descricao\":\"antes\"}", "{\"descricao\":\"depois\"}");
+            trilhaB = inserirTrilha(admin, f.espacoB(), f.usuarioB(), lancamentoB, antiga,
+                "203.0.113.82", "Agente do outro dono", "{\"descricao\":\"antes B\"}",
+                "{\"descricao\":\"depois B\"}");
+            // Outro DONO no espaço do titular (F4): o espaço sobrevive e a trilha/lançamento ficam sem o titular.
+            vinculo(admin, f.espacoA(), f.usuarioB(), "DONO");
+            conteudoA = texto(admin, "select " + conteudo + " from auditoria_financeira where id = " + trilhaA);
+            conteudoB = texto(admin, "select " + conteudo + " from auditoria_financeira where id = " + trilhaB);
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            definir(app, "app.transferencia_posse", f.espacoA());
+            assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioB()
+                + " where id = " + f.espacoA()), "posse transferida ao outro DONO (mesma marca da exclusão)");
+            assertEquals(1, executar(app, "delete from espaco_membros where espaco_id = " + f.espacoA()
+                + " and usuario_id = " + f.usuarioA()), "o titular sai do vínculo");
+            assertEquals(1, executar(app, "delete from usuarios where id = " + f.usuarioA()),
+                "o role restrito apaga a conta; as FKs ON DELETE SET NULL anulam a autoria sob RLS");
+
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, numero(app, "select count(*) from lancamentos where id = " + lancamentoA
+                + " and criado_por is null and atualizado_por is null"),
+                "lançamento preservado com criado_por/atualizado_por anulados");
+            assertEquals("Almoço do titular", texto(app,
+                "select descricao from lancamentos where id = " + lancamentoA),
+                "conteúdo do lançamento intacto");
+            assertEquals(1, numero(app, "select count(*) from auditoria_financeira where id = " + trilhaA
+                + " and ator_usuario_id is null"), "trilha preservada com o ator anulado pela FK, sob RLS");
+            assertEquals(conteudoA, texto(app,
+                "select " + conteudo + " from auditoria_financeira where id = " + trilhaA),
+                "o conteúdo da trilha não muda");
+
+            definir(app, "app.espaco_id", f.espacoB());
+            assertEquals(1, numero(app, "select count(*) from lancamentos where id = " + lancamentoB
+                + " and criado_por = " + f.usuarioB() + " and atualizado_por = " + f.usuarioB()),
+                "o outro espaço não é tocado");
+            assertEquals(1, numero(app, "select count(*) from auditoria_financeira where id = " + trilhaB
+                + " and ator_usuario_id = " + f.usuarioB()), "a trilha do outro espaço mantém o ator");
+            assertEquals(conteudoB, texto(app,
+                "select " + conteudo + " from auditoria_financeira where id = " + trilhaB),
+                "o conteúdo do outro espaço não muda");
+        });
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
@@ -926,15 +1000,25 @@ abstract class PostgresRlsIsolationTests {
     static long inserirTrilha(Connection conexao, long espacoId, long usuarioId,
                               java.time.OffsetDateTime ocorridoEm, String ip, String userAgent)
         throws SQLException {
+        return inserirTrilha(conexao, espacoId, usuarioId, 1L, ocorridoEm, ip, userAgent, null, null);
+    }
+
+    /** Variante com entidade e retratos `antes`/`depois`, para provar que o conteúdo da trilha não muda. */
+    static long inserirTrilha(Connection conexao, long espacoId, long usuarioId, long entidadeId,
+                              java.time.OffsetDateTime ocorridoEm, String ip, String userAgent,
+                              String antes, String depois) throws SQLException {
         try (PreparedStatement comando = conexao.prepareStatement(
             "insert into auditoria_financeira(espaco_id, ator_usuario_id, ocorrido_em, ip, user_agent, "
-                + "entidade, entidade_id, operacao) values (?, ?, ?, ?, ?, 'LANCAMENTO_FINANCEIRO', 1, 'CRIAR') "
-                + "returning id")) {
+                + "entidade, entidade_id, operacao, antes, depois) values (?, ?, ?, ?, ?, "
+                + "'LANCAMENTO_FINANCEIRO', ?, 'CRIAR', cast(? as jsonb), cast(? as jsonb)) returning id")) {
             comando.setLong(1, espacoId);
             comando.setLong(2, usuarioId);
             comando.setObject(3, ocorridoEm);
             comando.setString(4, ip);
             comando.setString(5, userAgent);
+            comando.setLong(6, entidadeId);
+            comando.setString(7, antes);
+            comando.setString(8, depois);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);

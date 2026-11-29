@@ -33,7 +33,11 @@ import java.util.List;
  *
  * <p><b>Transação:</b> a fronteira é o {@code TransactionTemplate} (não há {@code @Transactional} nos métodos
  * internos, que são autochamados e ignorariam a anotação); é isso que isola a falha por espaço e aplica o
- * {@code set_config} na conexão da transação corrente.</p>
+ * {@code set_config} na conexão da transação corrente. Os métodos internos ({@code expurgarEspaco},
+ * {@code espacosDoUsuario}) são <b>package-private</b>: não existe caminho transacional externo para eles — quem
+ * está fora do pacote só alcança {@link #expurgar()} / {@link #expurgar(OffsetDateTime)}, que abrem o
+ * {@code TransactionTemplate} e definem o contexto de RLS. Um chamador externo sem transação cairia no fail-closed
+ * do {@code ContextoEspacoRls} (ADR-0012 §6).</p>
  *
  * <p>O corte é calculado no relógio da aplicação (UTC) para funcionar igual no H2 e no PostgreSQL; a política do
  * banco usa {@code now() - interval '6 months'}. Um pequeno desvio de relógio só adia uma linha (o banco recusa
@@ -115,10 +119,15 @@ public class ExpurgoPiiAuditoriaService {
      * Anonimiza a PII de <b>um</b> espaço. Roda dentro do {@code TransactionTemplate} de {@link #expurgar()}
      * (chamada interna: uma anotação {@code @Transactional} aqui seria inerte).
      *
+     * <p><b>Package-private de propósito:</b> a fronteira transacional é o {@link TransactionTemplate}; não existe
+     * caminho para chamar este método de fora do pacote (e portanto sem transação/contexto de RLS). Um chamador
+     * externo cairia no fail-closed do {@code ContextoEspacoRls} ou aplicaria o {@code set_config} fora da conexão
+     * da transação — o único caminho público é {@link #expurgar()} / {@link #expurgar(OffsetDateTime)}.</p>
+     *
      * @return linhas anonimizadas ({@code 0} quando não havia PII antiga)
      * @throws IllegalArgumentException corte nulo ou posterior a agora − 6 meses
      */
-    public int expurgarEspaco(long usuarioId, long espacoId, OffsetDateTime corte) {
+    int expurgarEspaco(long usuarioId, long espacoId, OffsetDateTime corte) {
         validarCorte(corte);
         contextoRls.definirUsuario(usuarioId);
         contextoRls.definirEspaco(espacoId);
@@ -129,8 +138,11 @@ public class ExpurgoPiiAuditoriaService {
      * Espaços do usuário no contexto de RLS (somente leitura). Isolado para o job poder listar antes de abrir a
      * transação de escrita de cada espaço; roda no {@code TransactionTemplate} de leitura (sem anotação, que
      * seria inerte na chamada interna).
+     *
+     * <p><b>Package-private de propósito:</b> depende de {@code app.usuario_id} definido na transação corrente;
+     * só o job (mesmo pacote) pode chamá-lo, sempre dentro do {@link #leitura}.</p>
      */
-    public List<Long> espacosDoUsuario(long usuarioId) {
+    List<Long> espacosDoUsuario(long usuarioId) {
         contextoRls.definirUsuario(usuarioId);
         return jdbc.queryForList(ESPACOS_DO_USUARIO, Long.class, usuarioId);
     }

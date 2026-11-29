@@ -210,32 +210,34 @@ class LimiteEscritasFinanceirasApiTests {
     }
 
     @Test
-    @DisplayName("A2/D1 — POST de formulário acima de 64 KB autenticado é 413 (nem chega ao controller)")
-    void formGrandeAutenticadoEh413() throws Exception {
+    @DisplayName("A2/D1 — POST de formulário autenticado é 415 antes de ler o corpo (a API usa JSON)")
+    void formDeclaradoAutenticadoEh415() throws Exception {
         Conta conta = conta();
         String corpo = "usuarioId=" + conta.id + "&observacao=" + "x".repeat(70 * 1024);
 
         var resultado = form("POST", "/financas/contas/1/arquivar", corpo, conta.token, true);
 
-        assertEquals(413, resultado.status, resultado.body == null ? "" : resultado.body.toString());
-        assertEquals("CORPO_MUITO_GRANDE", resultado.body.get("code").asString());
+        assertEquals(415, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("MIDIA_NAO_SUPORTADA", resultado.body.get("code").asString());
+        assertEquals("A API usa application/json.", resultado.body.get("message").asString());
     }
 
     @Test
-    @DisplayName("A2/D1 — POST de formulário em chunked (sem Content-Length) também é 413")
-    void formChunkedEh413() throws Exception {
+    @DisplayName("A2/D1 — formulário em chunked também é 415 pelo cabeçalho, sem drenar o corpo")
+    void formChunkedAutenticadoEh415() throws Exception {
         Conta conta = conta();
         String corpo = "usuarioId=" + conta.id + "&observacao=" + "x".repeat(70 * 1024);
 
         var resultado = form("POST", "/financas/contas/1/arquivar", corpo, conta.token, false);
 
-        assertEquals(413, resultado.status, resultado.body == null ? "" : resultado.body.toString());
-        assertEquals("CORPO_MUITO_GRANDE", resultado.body.get("code").asString());
+        assertEquals(415, resultado.status, resultado.body == null ? "" : resultado.body.toString());
+        assertEquals("MIDIA_NAO_SUPORTADA", resultado.body.get("code").asString());
     }
 
     @Test
     @DisplayName("RC-08/F1-T03 — corpo acima de 64 KB é 413 e consome uma escrita (não é caminho livre)")
-    void corpoGrandeConsomeCota() throws Exception {        Conta conta = conta();
+    void corpoGrandeConsomeCota() throws Exception {
+        Conta conta = conta();
         String gigante = json.writeValueAsString(Map.of(
             "tipo", "DESPESA", "descricao", "Grande", "valorCentavos", 1,
             "data", "2026-11-29", "contaId", 1, "categoriaId", 1,

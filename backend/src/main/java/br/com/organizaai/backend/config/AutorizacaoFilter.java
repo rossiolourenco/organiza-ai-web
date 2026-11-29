@@ -7,6 +7,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
@@ -17,7 +18,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Autentica o Bearer token e coloca o usuário autenticado na requisição (RBAC do núcleo).
@@ -31,10 +34,23 @@ import java.util.Optional;
  * desligado ({@code spring.mvc.formcontent.filter.enabled=false}) e o parâmetro legado {@code usuarioId} é lido
  * só da query string por {@link #usuarioIdDaQuery(String)} — um PUT/PATCH de formulário sem token não drena o
  * corpo antes do 401 (DoS pré-autenticação).</p>
+ *
+ * <p><b>Escritas de formulário são recusadas (415):</b> depois da autenticação/autorização e antes do controller,
+ * {@code POST}/{@code PUT}/{@code PATCH}/{@code DELETE} com {@code application/x-www-form-urlencoded} recebem
+ * {@code 415} Problem Details sem ler o corpo. Sem essa regra, um corpo de formulário viraria parâmetro de
+ * {@code @RequestParam}: o filtro só vê a query string e um usuário autenticado poderia enviar
+ * {@code usuarioId} de outra conta no corpo (IDOR em rotas legadas como
+ * {@code POST /api/tarefas/{id}/restaurar}). A API usa JSON; {@code multipart} e leituras seguem normais.</p>
  */
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE - 1000)
 public class AutorizacaoFilter extends OncePerRequestFilter {
+
+    /** Métodos que mudam estado; só eles podem carregar {@code usuarioId} em formulário. */
+    private static final Set<String> ESCRITAS = Set.of("POST", "PUT", "PATCH", "DELETE");
+
+    /** Mensagem única do 415 de formulário (a API não usa {@code form-urlencoded}). */
+    static final String MENSAGEM_FORMULARIO = "A API usa application/json.";
 
     /**
      * Normaliza o path como o Spring MVC (decodifica %-encoding e remove {@code ;matrix}).
@@ -108,10 +124,38 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
             return;
         }
 
+        // Depois da autenticação/autorização (401/403 continuam primeiro) e antes do controller: formulário em
+        // escrita é recusado pelo cabeçalho, sem ler o corpo. Isso fecha o IDOR de `@RequestParam usuarioId` no
+        // corpo (o filtro só vê a query string) e não deixa o container parsear o formulário.
+        if (escritaComFormulario(request.getMethod(), request.getContentType())) {
+            erro(request, response, 415, "MIDIA_NAO_SUPORTADA", "Mídia não suportada", MENSAGEM_FORMULARIO);
+            return;
+        }
+
         request.setAttribute("usuarioAutenticado", usuario.getId());
         request.setAttribute("papelAutenticado", usuario.getPapel());
         request.setAttribute("emailAutenticado", usuario.getEmail());
         chain.doFilter(request, response);
+    }
+
+    /**
+     * {@code true} quando a requisição é uma escrita com corpo de formulário.
+     *
+     * <p>A decisão usa só o método e o cabeçalho {@code Content-Type} — nunca lê o corpo. O tipo é comparado sem
+     * os parâmetros ({@code charset}) e sem diferenciar caixa; um {@code Content-Type} inválido não é tratado aqui
+     * (o MVC responde o 415 normal).</p>
+     */
+    static boolean escritaComFormulario(String metodo, String tipoConteudo) {
+        if (metodo == null || tipoConteudo == null || tipoConteudo.isBlank()
+            || !ESCRITAS.contains(metodo.toUpperCase(Locale.ROOT))) {
+            return false;
+        }
+        try {
+            return MediaType.APPLICATION_FORM_URLENCODED
+                .isCompatibleWith(MediaType.parseMediaType(tipoConteudo));
+        } catch (InvalidMediaTypeException invalido) {
+            return false;
+        }
     }
 
     /**
