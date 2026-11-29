@@ -65,4 +65,16 @@ class RequisicaoInfoTests {
         String segundo = info.correlacao();
         assertEquals(primeiro, segundo);
     }
+
+    @Test
+    void ipComXForwardedForLongoEhLimitadoA45Caracteres() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Forwarded-For", "a".repeat(80) + ", 203.0.113.10");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        String ip = info.ip();
+
+        assertNotNull(ip);
+        assertEquals(45, ip.length(), "auditoria_financeira.ip é VARCHAR(45)");
+    }
 }

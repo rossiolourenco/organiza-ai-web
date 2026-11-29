@@ -482,6 +482,10 @@
 - **Motivo:** (a) misturaria dois data sources e a conexão do Spring é superusuária; (b) é o único jeito de
   provar a RLS de verdade. (c) sozinho não prova comportamento. Limitação registrada: sem Docker o
   `--postgres` não roda neste ambiente e os testes Testcontainers são ignorados.
+- **Atualização F0-T09 (2026-11-29):** a classe tem hoje **13 `@Test`** (7 da entrega original + 4 das correções da
+  F0-T06 + 2 da F0-T07), todos herdados por `PostgresIntegrationTests`, que executa **25 testes** no gate
+  (`11` de fluxo + `13` de RLS + o Spring+JPA como `organiza_ai_app`). A contagem "7 cenários" acima é a da
+  entrega original e foi corrigida nos documentos que citam o total.
 
 ### D38 — Efeito no comportamento atual (H2 e produção)
 - **Contexto:** a tarefa mexe em isolamento e no usuário de banco; é preciso deixar explícito o que muda.
@@ -1076,3 +1080,67 @@
   CI/Docker; sem ele não há evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA em PostgreSQL 17.
 - **Riscos com gatilho na F1-T01:** 405/415 do guard (R7), rate limit (R6), IP/UA da trilha (R5), expurgo de
   chaves (R9), guarda estática de log financeiro, teto de parcelas e replay com headers.
+
+## Correções da auditoria de segurança da F0-T09 (2026-11-29)
+
+### D81 — M1: `append-only` não alcança a cascata; T1 rebaixada e decisão registrada
+- **Contexto:** a trilha é append-only por privilégio para a aplicação, mas `auditoria_financeira.espaco_id` tem
+  `ON DELETE CASCADE`: apagar o espaço apaga a trilha. Hoje só existe o espaço pessoal; na Fase 4 a exclusão de
+  conta apagaria a trilha de **todos** os membros do espaço compartilhado.
+- **Escolha:** T1 passa a `Parcial (R2)`, com o limite explicado no texto; R2 registra a decisão necessária
+  (`SET NULL`/pseudonimização do `espaco_id` para preservar a trilha anonimizada × `RESTRICT` + expurgo explícito
+  na exclusão) e a seção 9.2 ganha o teste da cascata a criar na F1/F4.
+- **Motivo:** chamar de "mitigado" o que a cascata contorna seria falso; a escolha mexe no modelo/LGPD e não pode
+  ser tomada pelo agente sem teste do comportamento.
+
+### D82 — M2: IP da trilha limitado a 45 no núcleo
+- **Contexto:** `RequisicaoInfo` cortava o IP em 64, mas `auditoria_financeira.ip` é `VARCHAR(45)` — a primeira
+  escrita da trilha falharia com IP longo (o núcleo usa 64 em `sessoes`/`tentativas`).
+- **Escolha:** constante `LIMITE_IP = 45` em `RequisicaoInfo`, usada no XFF e no `remoteAddr`, sem mudar contrato
+  de log; teste `RequisicaoInfoTests.ipComXForwardedForLongoEhLimitadoA45Caracteres` (80 caracteres → 45).
+- **Motivo:** alinha o código ao modelo/documento e prova o limite no gate `--backend`; o caminho de log do núcleo
+  não muda (continua recebendo o valor já recortado).
+
+### D83 — M3/M4: severidade e "aberto no lançamento 4.0?" nos riscos aceitos
+- **Contexto:** a tabela de riscos não dizia o que fica aberto no 4.0 nem a severidade, e R10–R13 não tinham
+  tarefa/data de revisão.
+- **Escolha:** novas colunas `Severidade` (herdando alto/médio/baixo do `PROGRESS`) e `Aberto no lançamento 4.0?`.
+  R2/R3/R4 ficam **abertos** com um mínimo antecipado (retenção/expurgo e teste da cascata na F1-T01; criptografia
+  do dump no checklist de release F1-T10); R9 tem o expurgo **antecipado** para a F1-T01; R10–R13 recebem tarefa
+  ou data (F1-T10, tarefa de segurança do núcleo até 2026-12-15, janela de deploy 2026-12).
+- **Motivo:** transparência para o release e gatilho verificável; sem isso "aceito" vira dívida sem dono.
+
+### D84 — M5: guarda estática de RLS por tabela nas migrations
+- **Contexto:** a cobertura de RLS era provada tabela a tabela; uma tabela nova com `espaco_id` podia nascer sem
+  `FORCE`, sem política ou fora da lista de startup sem a suíte reprovar.
+- **Escolha:** `RlsCoberturaMigracoesTests` varre `database/migrations/V*.sql`: toda `CREATE TABLE` com
+  `espaco_id` precisa estar em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS`; toda tabela da lista precisa existir,
+  ter `ENABLE` e `FORCE ROW LEVEL SECURITY` e ao menos uma `CREATE POLICY` em alguma migration. `espacos` (raiz,
+  sem `espaco_id`) é coberto pela lista/política, não pela varredura de `espaco_id`. Testes sintéticos provam a
+  mensagem com o nome da tabela.
+- **Motivo:** rede de segurança da Fase 1 sem Docker. Pendente para a F1-T01: incluir a tabela nova na lista e o
+  teste de isolamento do repositório (o guarda já falha se esquecer).
+
+### D85 — B1–B12: precisão do threat model
+- **Escolhas:** B1 atribuição corrigida (401 em `EspacoFinanceiroApiTests`; 404 da flag em
+  `EspacoFinanceiroFlagDesligadaTests`); B2 "indistinguível" → mesmos campos de contrato, `instance` difere; B3
+  contagem de `PostgresRlsIsolationTests` = 13 `@Test` (25 no gate) e nota em D37; B4 filtro por `espacoId` é
+  regra da ADR (`Parcial (F1-T01)` para tabelas novas); B5 S5 → `Parcial (F1-T10)` com checklist; B6 status fora do
+  vocabulário normalizados; B7 E7 → validação de DTO financeiro na F1; B8 CSP **não** conta como mitigação ativa
+  até a política existir (registrado em §6); B9 seção de supply chain (lockfiles, auditoria de dependências,
+  Actions, `supply-chain.md`); B10 ameaça de lost update (`@Version`/409, `Parcial (F1-T01)`); B12
+  `ator_usuario_id` vira `NULL` quando a conta do ator sai do espaço compartilhado (`SET NULL`), perdendo a
+  autoria — decisão na F4-T01. (B11 não foi emitido pela auditoria.)
+- **Motivo:** cada achado era de precisão/coerência; corrigir o texto evita que o documento prometa mais do que o
+  código faz e mantém a rastreabilidade dos testes.
+
+## Pendências adicionadas pelas correções da F0-T09
+
+- **F1-T01 — guarda de RLS automática:** incluir a tabela financeira nova em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS`
+  e no teste de isolamento; `RlsCoberturaMigracoesTests` já reprova se faltar política/`FORCE`/lista.
+- **F1/F4 — cascata da auditoria:** decidir `SET NULL`/pseudonimização × `RESTRICT` + expurgo e testar a exclusão de
+  conta no espaço pessoal e no compartilhado (R2).
+- **F1-T01/F1-T10 — mínimos de R2/R3/R4:** retenção/expurgo e teste da cascata; criptografia do dump no checklist de
+  release; log de exclusão/exportação. R9 (expurgo de chaves) antecipado para a F1-T01.
+- **R10–R13:** revisão amarrada a F1-T10, tarefa de segurança do núcleo (até 2026-12-15) ou janela de deploy
+  (2026-12), conforme a tabela.

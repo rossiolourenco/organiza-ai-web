@@ -79,8 +79,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `organiza_ai_app`/verificação de startup, `Idempotency-Key`, trilha append-only e PII, retenção, token em
 > `localStorage`, flag/404, 405/415, backup com `BYPASSRLS`, erro sem detalhe, exportação/IA/Open Finance), 15 riscos
 > aceitos com "revisar em", 8 itens de decisão do dono e a lista de testes existentes × faltantes com fase.
-> **Sem código, migration ou dependência**; gate completo verde. A seção Mobile está marcada como **pendente de
-> revisão/assinatura** no repositório `organiza-ai` (`F0-T09-mobile`) — a tarefa fica 🟨 até lá.
+> **Sem contrato, migration ou dependência**; gate completo verde (204 H2 + 145 Karma). Correções da auditoria:
+> IP da trilha limitado a 45 em `RequisicaoInfo` (com teste), `RlsCoberturaMigracoesTests` para toda tabela com
+> `espaco_id`, T1 rebaixada (cascata da trilha) e riscos com severidade/"aberto no 4.0" — **209 testes H2**. A seção
+> Mobile está marcada como **pendente de revisão/assinatura** no repositório `organiza-ai` (`F0-T09-mobile`) — a
+> tarefa fica 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

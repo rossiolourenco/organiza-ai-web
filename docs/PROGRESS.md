@@ -99,8 +99,16 @@ _Última atualização: 2026-11-29_
   erro sem detalhe, exportação/IA/Open Finance futuras), 15 riscos aceitos com "revisar em", 8 itens de decisão do
   dono, seções Web e Mobile (mobile marcada como pendente de assinatura no `organiza-ai`) e a lista de testes
   existentes × faltantes com fase. Spec `docs/specs/F0-T09-threat-model.md` aprovada no modo autônomo. **Sem
-  código, migration, dependência ou contrato novo**; gate completo verde (**204 testes H2 + 145 frontend**;
+  migration ou dependência nova**; gate completo verde (**204 testes H2 + 145 frontend**;
   `--postgres` segue pendente no ambiente).
+- Correções da auditoria de segurança da **F0-T09** (2026-11-29, mesma tarefa): T1 rebaixada para `Parcial (R2)`
+  porque a exclusão de conta apaga a trilha por `ON DELETE CASCADE` (decisão `SET NULL`/pseudonimização ×
+  `RESTRICT` + expurgo e teste da cascata na F1/F4); IP da trilha limitado a **45** em `RequisicaoInfo` (era 64,
+  `auditoria_financeira.ip` é `VARCHAR(45)`) com teste; riscos aceitos ganham **severidade** e **“aberto no
+  lançamento 4.0?”** (R2/R3/R4 abertos com mínimo na F1-T01/F1-T10; R9 antecipado; R10–R13 com tarefa/data); novo
+  `RlsCoberturaMigracoesTests` exige `ENABLE`/`FORCE`/política e presença na lista de startup para toda tabela com
+  `espaco_id`; texto corrigido (401×404, `instance`, 13 `@Test`, CSP pendente, supply chain, lost update, autor
+  `NULL` em espaço compartilhado). **209 testes H2 verdes**; sem migration/dependência e Tarefas/Admin intactos.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -303,6 +311,12 @@ _Última atualização: 2026-11-29_
   CI/Docker; sem ele não há evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA em PostgreSQL 17.
 - **F0-T09 — riscos com gatilho na F1-T01:** 405/415 do guard, rate limit, IP/UA da trilha, expurgo de chaves,
   guarda estática de log financeiro, teto de parcelas e replay com headers.
+- **F0-T09 (correções) — F1-T01:** a tabela financeira nova entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e
+  no teste de isolamento; `RlsCoberturaMigracoesTests` já reprova se faltar `ENABLE`/`FORCE`/política/lista.
+- **F0-T09 (correções) — cascata da auditoria (F1/F4):** decidir `SET NULL`/pseudonimização × `RESTRICT` + expurgo
+  e testar a exclusão de conta no espaço pessoal e no compartilhado (R2); hoje a trilha sai em cascata.
+- **F0-T09 (correções) — mínimos de R2/R3/R4:** retenção/expurgo e teste da cascata na F1-T01; criptografia do dump
+  no checklist de release (F1-T10); log de exclusão/exportação. R9 (expurgo de chaves) antecipado para a F1-T01.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -427,8 +441,9 @@ _Última atualização: 2026-11-29_
   Web; a seção Mobile (armazenamento local, SecureStore, deep links, offline/retry, anexos, notificações, pinning)
   está marcada como pendente de assinatura no `organiza-ai` e a tarefa fica 🟨. O threat model usa status honesto
   (`Mitigado` × `Mitigado (PG/CI)` × `Parcial/Planejado/Futuro (fase)` × `Aceito (R#)`), 15 riscos aceitos com
-  "revisar em", 8 itens de decisão do dono e a lista de testes por classe. Nenhum código, teste, migration ou
-  contrato mudou; gate completo verde (204 H2 + 145 Karma); `--postgres` segue pendente no ambiente.
+  "revisar em", 8 itens de decisão do dono e a lista de testes por classe. Gate completo verde (204 H2 + 145 Karma)
+  na entrega original; `--postgres` segue pendente no ambiente. As correções da auditoria (M1–M5/B1–B12) adicionam
+  D81–D85, o teste de IP ≤ 45 e `RlsCoberturaMigracoesTests`, elevando o backend a **209 testes H2**.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

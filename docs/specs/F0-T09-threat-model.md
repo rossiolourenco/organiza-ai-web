@@ -54,7 +54,7 @@ documento cobre isolamento/RLS, contexto, roles, idempotência, trilha/PII, rete
 | RF-10 | Tem seção **Mobile** com as ameaças do app (armazenamento local, SecureStore, deep links, offline, câmera/anexos futuros), marcada como **pendente de revisão/assinatura** no repositório `organiza-ai` | Must |
 | RF-11 | Lista os testes de segurança **existentes** que provam cada mitigação, por nome de classe, e os **faltantes** com a fase dona | Must |
 | RF-12 | O documento é a fonte de verdade citada por `SEGURANCA-LGPD.md` e pela spec; não edita `dev-standards/` | Must |
-| RF-13 | Nenhum código de produção, migration, dependência, contrato de API ou teste é alterado; Tarefas/Admin não regridem | Must |
+| RF-13 | Nenhum contrato de API, migration ou dependência é alterado; a correção M2 ajusta apenas o limite interno de IP em `RequisicaoInfo` e a M5 adiciona teste, sem tocar Tarefas/Admin | Must |
 
 ## 4. Regras de negócio e de contrato
 
@@ -111,8 +111,9 @@ contrato do documento (RC) e aparecem nos critérios de aceite.
   faltantes com fase.
 - [x] **CA10** — `docs/auto/DECISOES-F0.md` registra D73–D80 e o `PROGRESS.md`/roadmap refletem 🟨 até a parte
   mobile.
-- [x] **CA11** — `git diff` contém só documentação (`docs/`, `.auto/`); nenhum código, teste, migration, gate,
-  `AGENTS.md`, `opencode.jsonc`, `.opencode/`, `.github/` ou `dev-standards/` alterado.
+- [x] **CA11** — `git diff` não toca `AGENTS.md`, `opencode.jsonc`, `.opencode/`, `.github/`, `dev-standards/`,
+  scripts de gate, `.env`, Tarefas/Admin ou migrations; as correções da auditoria alteram só
+  `backend/.../security/RequisicaoInfo.java` (limite de IP) e dois testes, além da documentação.
 - [x] **CA-tarefas** — Nenhuma rota, tela ou teste de Tarefas/Admin é tocado; gate completo verde.
 - [x] **CA-flag** — A documentação mantém o comportamento da flag (404 de módulo desligado, 401 antes da flag) e
   registra a lacuna de 405/415 para a F1-T01.
@@ -137,14 +138,18 @@ contrato do documento (RC) e aparecem nos critérios de aceite.
 |---|---|
 | `docs/financas/THREAT-MODEL.md` | novo — threat model STRIDE do módulo |
 | `docs/specs/F0-T09-threat-model.md` | novo — esta spec |
-| `docs/auto/DECISOES-F0.md` | D73–D80 |
+| `docs/auto/DECISOES-F0.md` | D73–D80 e D81–D85 (correções da auditoria) |
+| `backend/.../security/RequisicaoInfo.java` | limite do IP da trilha de 64 para 45 (correção M2) |
+| `backend/src/test/.../RequisicaoInfoTests.java` | teste do IP ≤ 45 (correção M2) |
+| `backend/src/test/.../RlsCoberturaMigracoesTests.java` | guarda estática de RLS por tabela (correção M5) |
 | `docs/PROGRESS.md`, `docs/financas/ROADMAP-4.0.md` | status 🟨 e pendências |
 
 ## 9. Impacto por camada
 
-- **API:** nenhuma mudança de código; o documento referencia `AutorizacaoFilter`, `ContextoEspacoRls`,
-  `VerificacaoUsuarioRls`, `IdempotenciaFinanceira`, `JsonFinanceiro`, `TransacoesIdempotencia`, `V006`–`V008` e as
-  classes de teste existentes.
+- **API:** nenhuma mudança de contrato; a correção M2 ajusta o limite interno do IP em `RequisicaoInfo` (64 → 45,
+  igual a `auditoria_financeira.ip`) e a M5 adiciona `RlsCoberturaMigracoesTests`. O documento referencia
+  `AutorizacaoFilter`, `ContextoEspacoRls`, `VerificacaoUsuarioRls`, `IdempotenciaFinanceira`, `JsonFinanceiro`,
+  `TransacoesIdempotencia`, `V006`–`V008` e as classes de teste existentes.
 - **Web:** nenhuma mudança de código; a seção Web descreve o estado atual (`ModulosService`, `financasGuard`,
   `traduzirErroApi`, `authInterceptor`, `SessionService`) e o que falta na F1.
 - **Mobile:** nenhuma mudança neste repositório; a seção Mobile é requisito para a `F0-T09-mobile` no `organiza-ai`.
@@ -164,20 +169,23 @@ contrato do documento (RC) e aparecem nos critérios de aceite.
 | Riscos aceitos com motivo e "revisar em"; decisões do dono | documentação | revisão | RF-07/08, CA5/CA6 |
 | Seções Web e Mobile; Mobile marcada como pendente | documentação | revisão | RF-09/10, CA7/CA8 |
 | Testes existentes por classe e faltantes com fase | documentação | revisão | RF-11, CA9 |
-| Nenhum código/teste/gate/config alterado | repo | `git diff --stat` + gate | RF-13, CA11 |
-| Gate completo | repo | script | DoD |
+| IP do XFF limitado a 45 (coluna `VARCHAR(45)`) | API | JUnit (`RequisicaoInfoTests`) | M2/CA3 |
+| Toda tabela com `espaco_id` tem RLS/FORCE/política e está na lista de startup | API/repo | JUnit estático (`RlsCoberturaMigracoesTests`) | M5/CA3 |
+| Nenhum contrato/gate/migration alterado | repo | `git diff --stat` + gate | RF-13, CA11 |
+| Gate do backend | repo | script | DoD |
 
-Não há teste automatizado novo: a tarefa não altera comportamento. A verificação é o diff documental + o gate
-completo (`bash scripts/verify-premium.sh`), executado mesmo sem mudança de código para provar que nada quebrou.
+Na entrega original não havia teste automatizado novo. As correções da auditoria (M2/M5) adicionam 5 testes:
+`RequisicaoInfoTests.ipComXForwardedForLongoEhLimitadoA45Caracteres` e os 4 de `RlsCoberturaMigracoesTests`.
 
 ### Resultado real da execução (2026-11-29)
 
-- `bash scripts/verify-premium.sh`: **verde** — versões consistentes (`3.3.1-rc.2`), `dev-standards` na tag,
-  paridade 3.3.1, TypeScript, build Angular, **145 testes Karma/Jasmine verdes**, backend **204 testes H2**
-  (0 falhas/erros) e package. `git diff --check` sem achado.
+- `bash scripts/verify-premium.sh`: **verde** (entrega original) — versões consistentes (`3.3.1-rc.2`),
+  `dev-standards` na tag, paridade 3.3.1, TypeScript, build Angular, **145 testes Karma/Jasmine verdes**, backend
+  **204 testes H2** (0 falhas/erros) e package. `git diff --check` sem achado.
+- Correções da auditoria: `bash scripts/verify-premium.sh --backend` → **209 testes H2**, 0 falhas/erros/skips
+  (204 + 1 de `RequisicaoInfoTests` + 4 de `RlsCoberturaMigracoesTests`).
 - `PostgresIntegrationTests` (25) e `PostgresRlsIsolationTests` (7) ficam **`Skipped`** neste ambiente
-  (Ryuk/Colima), como nas tarefas anteriores; o gate `--postgres` continua pendente no CI/Docker.
-- Nenhum arquivo de código, teste, migration, gate ou configuração foi alterado (só `docs/` e `.auto/`).
+  (Ryuk/Colima); o gate `--postgres` continua pendente no CI/Docker (o `--backend` exclui a classe por desenho).
 
 ## 11. Questões em aberto
 
@@ -192,3 +200,6 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
 - **D78 — Sem ADR e sem código.**
 - **D79 — Seção Mobile como requisito a assinar no app.**
 - **D80 — Riscos pré-existentes do núcleo entram como aceitos, sem correção nesta tarefa.**
+- **D81–D85 — Correções da auditoria:** T1 rebaixada e decisão da cascata da trilha (R2/F1/F4); IP da trilha em 45
+  com teste; severidade/"aberto no 4.0" e mínimos antecipados; guarda `RlsCoberturaMigracoesTests`; precisão do
+  threat model (B1–B12, incluindo supply chain e lost update).
