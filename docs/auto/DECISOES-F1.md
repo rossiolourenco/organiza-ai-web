@@ -917,3 +917,49 @@
   natureza/nível não mudam e oferece excluir + recriar.
 - **`-mobile`:** continua pendente no repositório `organiza-ai`; o contrato da spec §8 e esta entrega web são a
   referência de comportamento (inclusive o aviso de nome reservado por arquivada).
+
+## Correções da revisão da F1-T02-web (rodada 1)
+
+### D68 — Componente renomeado para `CategoriasFinanceirasComponent`
+- **Contexto:** `financas/pages/categorias` declarava `CategoriasComponent`, o mesmo identificador da tela de
+  Tarefas. As rotas lazy e os arquivos são separados, mas dois símbolos iguais confundem busca, import automático e
+  stack trace.
+- **Escolha:** renomear classe, seletor (`app-categorias-financeiras`), spec e import da rota; o caminho
+  `financas/pages/categorias/` e o comportamento não mudam.
+- **Motivo:** custo mecânico e nenhum contrato/tela de Tarefas tocado; o nome deixa claro que é a categoria
+  financeira, não a de Tarefas.
+
+### D69 — Foco depois de salvar e no erro da exclusão
+- **Contexto:** durante o salvamento o botão de envio fica desabilitado e o foco cai no `body`; na falha da
+  exclusão o "Confirmar" some e a linha pode nem voltar (404 de categoria excluída em outra sessão).
+- **Escolha:** (a) o foco vai para o título do formulário (`tabindex="-1"`, consumido no `next` da recarga que segue
+  o salvamento); (b) no erro da exclusão, o foco vai para o título da lista e `focoPendenteNoExcluir` é zerado.
+- **Motivo:** o título anuncia o estado novo ("Criar categoria"/"Editar categoria") e o próximo Tab segue um caminho
+  previsível (WCAG 2.4.3); zerar a pendência evita foco fantasma numa linha que pode não existir mais.
+
+### D70 — Subcategorias contadas com as arquivadas
+- **Contexto:** a contagem vinha das filhas visíveis; uma raiz com filha arquivada mostrava menos subcategorias do
+  que as que o servidor considera ao recusar `DELETE`/`arquivar` com 409 `CATEGORIA_COM_SUBCATEGORIAS` (RC-05).
+- **Opções:** (a) manter a contagem visível e explicar o bloqueio num texto; (b) contar em `this.categorias` e
+  sinalizar as ocultas como "N ativas · M arquivadas"; (c) esconder o "Excluir" quando houver arquivada.
+- **Escolha:** (b). O filtro "Mostrar arquivadas" continua só de exibição; a contagem é imune a ele.
+- **Motivo:** informa o motivo do 409 sem remover uma ação que é válida quando as filhas somem; (c) tiraria a ação
+  sem explicar e (a) não daria o número.
+
+### D71 — Sufixo do 409 só com `message`, rota com a flag desligada e órfãs da paginação
+- **Contexto:** o tradutor de erro tem fallback por status; um 409 `CATEGORIA_DUPLICADA` sem `message` viraria
+  "alterado por outra pessoa" e o sufixo de arquivada contradiria o texto. O reviewer também pediu o cenário de rota
+  com a flag desligada e lembrou que `montarSecoes` descarta filha cuja raiz não está na página.
+- **Escolha:** (a) o sufixo exige `message` textual do servidor (`temMensagemDoServidor`, com letra/número); (b)
+  cenário de `/financas/categorias` com a flag desligada em `financas.routes.spec.ts` (a proteção é a do pai,
+  barata de cobrir); (c) **não** antecipar paginação — fica registrado que `montarSecoes` precisa anexar a filha à
+  raiz da página (ou a uma seção própria) quando a A3 entrar.
+- **Motivo:** (a) evita duas frases contraditórias; (b) fecha a cobertura sem duplicar lógica; (c) é decisão de
+  produto já pendente e hoje a API devolve todas as categorias em uma chamada.
+
+### Pendências desta rodada
+
+- **Órfãs de `montarSecoes` com paginação (A3):** a lista não pagina hoje; quando paginar, a filha cuja raiz ficou
+  fora da página não pode desaparecer (raiz sintética ou seção "sem categoria principal"). Gatilho F1-T06/Fase 4.
+- **Evidência PostgreSQL (CA12/CA13)** continua condição de merge; nenhum arquivo de backend/banco foi tocado.
+- **`-mobile`** segue pendente no repositório `organiza-ai`.

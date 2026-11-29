@@ -211,10 +211,14 @@ _Última atualização: 2026-11-29_
   descarta o formulário e a chave pendente (W4). O `PUT` envia só `nome`/`cor`/`icone`/`versao` (natureza e nível
   são imutáveis e ficam de fora do corpo); o 409 `CATEGORIA_DUPLICADA` explica o nome reservado por categoria
   arquivada (fecha a pendência do reviewer #9/D60) e a sub-navegação `app-financas-nav` (Contas · Categorias) deixa
-  a tela alcançável sem tocar no shell nem no menu de Tarefas. **229 testes frontend verdes** no gate `--frontend`
-  (tsc + build; 200 anteriores + 29 novos: 5 do serviço, 2 da navegação, 20 do componente e 2 das rotas). Sem
-  dependência, backend ou migration; `--postgres` não se aplica. A parte `-mobile` continua pendente; a tarefa
-  segue 🟨. Spec §13; decisões D62–D67.
+  a tela alcançável sem tocar no shell nem no menu de Tarefas. **234 testes frontend verdes** no gate `--frontend`
+  (tsc + build; 200 anteriores + 34 novos: 5 do serviço, 2 da navegação, 25 do componente e 2 das rotas). Sem
+  dependência, backend ou migration; `--postgres` não se aplica. A rodada 1 da revisão renomeou o componente para
+  `CategoriasFinanceirasComponent` (colidia com a tela de Tarefas), devolveu o foco ao título do formulário depois
+  de salvar e ao título da lista quando a exclusão falha, passou a contar subcategorias arquivadas ("N ativas · M
+  arquivadas"), provou o bloqueio de editar/enviar durante a recarga (com mutação), só acrescenta o aviso de arquivada
+  quando o `message` veio do servidor e cobriu `/financas/categorias` com a flag desligada. A parte `-mobile` continua
+  pendente; a tarefa segue 🟨. Spec §13; decisões D62–D71.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -307,6 +311,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T02-web: `PUT` sem `natureza`/`categoriaPaiId` (opcionais no RC-04 e imutáveis na tela), evitando o 400 de `null` explícito na filha | RC-04, DECISOES-F1 (D63) |
 | 2026-11-29 | F1-T02-web: 409 `CATEGORIA_DUPLICADA` acrescido do aviso de nome reservado por arquivada (comparação NFC + `strip` sensível a caixa, só para o texto) e sub-navegação `app-financas-nav` sem tocar no shell | reviewer #9/D60, DECISOES-F1 (D64/D66) |
 | 2026-11-29 | F1-T02-web: **229 testes frontend verdes** no gate `--frontend` (200 + 29); sem backend, banco, migration ou dependência nova; `problema-api.ts` intacto | spec F1-T02 §13, DECISOES-F1 (D65/D67) |
+| 2026-11-29 | F1-T02-web (revisão): componente renomeado para `CategoriasFinanceirasComponent` (colidia com Tarefas), foco no título do formulário após salvar e no título da lista ao falhar a exclusão; subcategorias contadas com as arquivadas ("N ativas · M arquivadas") | reviewer #1/#3/#4/#7, DECISOES-F1 (D68/D69) |
+| 2026-11-29 | F1-T02-web (revisão): sufixo de nome reservado só sobre `message` do servidor, `Escape` no contêiner da linha, `aria-label` no Cancelar e `/financas/categorias` coberta com a flag desligada | reviewer #6/#8/#10, DECISOES-F1 (D70/D71) |
+| 2026-11-29 | F1-T02-web (revisão): **234 testes frontend verdes** (200 + 34), incluindo `acoesBloqueadas` na recarga provado por mutação; sem backend/banco | spec F1-T02 §13 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -332,8 +339,8 @@ _Última atualização: 2026-11-29_
   ficam provados no PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); **30
   testes** PG ficam ignorados no ambiente local (Ryuk/Colima). CA12/CA13 seguem pendentes de CI, não concluídos.
 - **F1-T02 — pendências de produto/UX (baixas):** teto/paginação de categorias (auditor A3; decidir na F1-T06 ou
-  no início da Fase 4) e nome de categoria arquivada reservado visível no `-web` (reviewer #9; a tela deve
-  explicar o 409 ao usuário).
+  no início da Fase 4). Quando a lista paginar, `montarSecoes` precisa anexar a filha cuja raiz ficou fora da página
+  (hoje ela seria órfã e sumiria) — a tela atual não pagina. O nome arquivado reservado já é explicado no `-web`.
 - **F1-T02 — conjunto padrão em espaços antigos (baixo):** espaços de desenvolvimento criados antes da V010 não
   recebem as 36 categorias; a 4.0 não foi publicada, então não há produção. Se houver ambiente com dados, decidir
   backfill/“restaurar padrão”. As telas `-web`/`-mobile` continuam pendentes.

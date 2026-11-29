@@ -494,9 +494,12 @@ pendências no fim do mesmo arquivo.
   servidor); 409/404 na edição saem da edição e recarregam; 401 descarta o formulário e a chave pendente (W4).
 - **Acessibilidade/UX:** pt-BR, estados carregando/vazio/erro/sucesso, `role="alert"` para erro e `role="status"`
   para sucesso, foco no primeiro inválido, ações bloqueadas durante operação em voo e recarga.
-- **Testes:** `CategoriaFinanceiraService` (5), `FinancasNavComponent` (2), `CategoriasComponent` (20) e 2 cenários
-  novos em `financas.routes.spec.ts` — **29 testes** somados, suíte frontend **229 verdes** no gate `--frontend`
-  (tsc + build + Karma) e nenhum teste existente enfraquecido.
-- **Decisões:** D62–D67 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Fora desta parte:** `-mobile`, teto/paginação da lista (A3), mover categoria de nível e qualquer mudança de
-  contrato/backend/migration.
+- **Testes:** `CategoriaFinanceiraService` (5), `FinancasNavComponent` (2), `CategoriasFinanceirasComponent` (25) e
+  5 cenários em `financas.routes.spec.ts` (2 novos) — **34 testes** somados, suíte frontend **234 verdes** no gate
+  `--frontend` (tsc + build + Karma) e nenhum teste existente enfraquecido. A rodada 1 da revisão renomeou o
+  componente para não colidir com a tela de Tarefas e acrescentou: foco no título do formulário depois de salvar,
+  contagem de subcategorias arquivadas ("N ativas · M arquivadas"), bloqueio de editar/enviar durante a recarga
+  provado por mutação, 409 sem `message` sem o sufixo de arquivada e `/financas/categorias` com a flag desligada.
+- **Decisões:** D62–D71 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Fora desta parte:** `-mobile`, teto/paginação da lista (A3; quando paginar, `montarSecoes` não pode descartar
+  filha cuja raiz ficou fora da página), mover categoria de nível e qualquer mudança de contrato/backend/migration.
