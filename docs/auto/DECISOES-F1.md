@@ -500,6 +500,66 @@
   digitou no `POST` é dele. O teste do `POST` comprova a diferença de comportamento em relação ao `PUT` (D32) sem
   alterar o contrato da API.
 
+## Correções da revisão/auditoria da F1-T01-web (rodada 2)
+
+### D39 — `campo-data.writeValue` limpa o erro local em todos os ramos
+- **Contexto:** a revisão apontou que o ramo de descarte (valor fora do contrato `AAAA-MM-DD`) deixava `erroInterno`
+  antigo; o campo ficava vazio, vermelho e com `aria-invalid` depois de um `reset`/`writeValue` inválido.
+- **Escolha:** unificar os três ramos em uma expressão: o valor só é exibido quando é `string` e `dataApiValida`;
+  qualquer outro valor vira `null` e o `erroInterno` é sempre limpo antes de desenhar. O descarte do valor fora do
+  contrato continua (nada de formato ambíguo).
+- **Motivo:** o erro local pertence à digitação atual, não ao valor anterior; a escrita do formulário é a fonte da
+  verdade. Coberto por novo teste que reproduz "Data inválida." e depois escreve `2026-13-01`.
+
+### D40 — Foco devolvido ao "Excluir" e ao título da lista; `Escape` cancela
+- **Contexto:** ao cancelar a confirmação de exclusão, o "Confirmar" focado era destruído e o foco caía no `body`;
+  depois de excluir a linha, o mesmo acontecia. Não havia atalho de teclado para cancelar.
+- **Escolha:** `@ViewChildren("excluirConta")` com `id` por conta (`conta-excluir-<id>`); ao cancelar
+  (`cancelarExclusao`) a tela guarda a conta e o setter da query devolve o foco ao "Excluir" quando ele volta ao DOM.
+  `Escape` nos botões "Confirmar"/"Cancelar" chama o mesmo cancelamento. Depois de excluir, o foco vai para o título
+  da lista (`#titulo-lista-contas`, `tabindex="-1"`); em erro de ação de exclusão, o foco volta ao "Excluir" da conta.
+- **Motivo:** WCAG 2.4.3 — o foco não pode se perder quando o elemento focado é removido. O padrão do setter é o
+  mesmo já usado no foco do "Confirmar" (D38) e não depende de `setTimeout`/`afterNextRender` em teste.
+
+### D41 — 401 limpa o formulário e a chave pendente no componente
+- **Contexto:** a auditoria/revisão apontou que o 401 dependia só da navegação do `authInterceptor` para tirar o
+  formulário da tela; se a navegação falhasse ou demorasse, o dado financeiro digitado e a `Idempotency-Key` seguiam
+  em memória.
+- **Escolha:** em `tratarErroDeEscrita`, para `401`, encerrar a edição (`contaEditando = null`), descartar
+  `chavePendente` e `resetarFormulario()`, mantendo a mensagem segura de sessão expirada. O interceptor continua
+  sendo o responsável por remover token/usuário e navegar.
+- **Motivo:** defesa em profundidade e W4 (nada de dado financeiro residual). O teste prova o formulário limpo e que
+  a retentativa do mesmo payload usa uma chave nova.
+
+### D42 — Ações bloqueadas durante a recarga e mensagem de escrita preservada
+- **Contexto:** `ocupado` era desligado antes de `carregar()` terminar; uma ação feita na janela da recarga podia
+  editar com a `versao` velha (409 espúrio). Além disso, um erro da recarga que segue um 409/404 podia sobrescrever a
+  mensagem da escrita que a motivou.
+- **Escolha:** novo `acoesBloqueadas = bloqueado || carregando`, usado nos `disabled` (Editar, Arquivar, Excluir,
+  Confirmar, Cancelar, Desarquivar, Atualizar e envio) e nos guardas de `salvar`/`editar`/`pedirExclusao`/
+  `executarAcao`. `carregar(preservarErro = true)` é usado depois de 409/404 e não apaga a mensagem da escrita; a
+  mensagem é gravada **depois** do reset/recarga (o reset emite `valueChanges`, que limpa `erro`).
+- **Motivo:** o servidor continua sendo a fonte da verdade; a tela não oferece uma edição que já nasce condenada, e o
+  usuário vê a causa real (conflito) mesmo se a lista também falhar ao recarregar. Coberto por dois testes com
+  `Subject` (recarga pendente e recarga que falha).
+
+### D43 — Evidência W4 limitada ao que o teste prova
+- **Contexto:** a revisão apontou que o teste W4 clicava em "Excluir" e "Cancelar", sem confirmar a exclusão, e que a
+  metade "descarta o estado no destroy" só repetia a espionagem de `setItem`.
+- **Escolha:** o primeiro teste agora confirma a exclusão (`excluir` → `of(undefined)`) e assere que não houve
+  `setItem`; os dois testes conferem `localStorage.length === 0` e `sessionStorage.length === 0` (pega escrita por
+  propriedade, além de `setItem`). O segundo teste foi renomeado para "não persiste o formulário no 401 e nada vai ao
+  storage ao destruir", pois é isso que ele prova. `THREAT-MODEL.md` (W4/§9.2) e a spec §12.5/§12.6 foram alinhados.
+- **Motivo:** evidência não pode afirmar mais do que o teste exercita; a cobertura de storage fica mais forte sem
+  inventar um comportamento de persistência que o componente não tem.
+
+### D44 — Moeda padrão em espaço vazio: fallback `BRL` explícito até a F4-T03
+- **Contexto:** com a lista vazia, `get moeda()` cai em `BRL` em vez de consultar `espacos.moeda_padrao`.
+- **Escolha:** manter o fallback e documentá-lo no código; **não** chamar `GET /api/financas/espaco` só para exibir a
+  moeda. Registrar a pendência com o gatilho "primeira moeda diferente de BRL / F4-T03" aqui e no `PROGRESS.md`.
+- **Motivo:** `espacos.moeda_padrao` só aceita `BRL` até a F4-T03 e uma chamada extra no formulário ampliaria o
+  contrato e a superfície por um valor que não pode variar hoje. Na F4-T03 a tela passa a ler a moeda do espaço.
+
 ## Pendências registradas na F1-T01-web
 
 - **Casca `financas-placeholder` sem rota (limpeza do dono):** o componente e o spec da F0-T04 continuam no
@@ -515,5 +575,8 @@
   pequeno. Paginação/ordenação configurável é decisão de produto se o volume crescer.
 - **429 sem contagem regressiva (baixo):** a mensagem do servidor (`Retry-After`) é exibida como texto; não há timer
   na tela. Reenvio manual é possível depois do aviso.
+- **Moeda do espaço vazio (baixo, D44):** o campo de saldo mostra `BRL` quando o espaço ainda não tem conta e não
+  consulta `espacos.moeda_padrao`. Gatilho para revisitar: **primeira moeda diferente de BRL / F4-T03** (multimoeda);
+  até lá o fallback é explícito no código e não há chamada extra a `GET /api/financas/espaco`.
 - **Limite de escritas por instância (DD-02):** o 429 é por instância; a tela só reage ao status (pendência de
   infraestrutura já registrada na API).

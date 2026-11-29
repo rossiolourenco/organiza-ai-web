@@ -441,16 +441,16 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
 
 ### 12.3 Execução real (2026-11-29)
 
-`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **193 testes
-Karma/Jasmine**, 0 falhas (178 da entrega + 15 da rodada de correções: 1 de regressão do reset em `campo-data`,
-1 do fallback/renovação da `Idempotency-Key` e 13 na tela — foco/aria, `errors[]` de cor/ícone, `icone: null`,
-`POST` preservado em 404/409, erros de ação, bloqueio de ações e W4). O build mantém o `WARNING` de budget inicial
-já conhecido (664,43 kB contra 650 kB de aviso; erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de
-Finanças. `--backend`/`--postgres` não se aplicam ao diff: nenhum arquivo de backend, banco, migration ou SQL foi
-tocado nesta parte.
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **200 testes
+Karma/Jasmine**, 0 falhas (178 da entrega + 15 da rodada 1 + 7 da rodada 2: 1 de regressão do `campo-data` e 6 na
+tela — 401 resetando formulário/chave, bloqueio na recarga, mensagem de 409 preservada sobre erro de recarga e
+foco/`Escape` na confirmação de exclusão). O build mantém o `WARNING` de budget inicial já conhecido (664,43 kB
+contra 650 kB de aviso; erro em 1 MB) — herdado da F0-T04 e ampliado pelo chunk lazy de Finanças.
+`--backend`/`--postgres` não se aplicam ao diff: nenhum arquivo de backend, banco, migration ou SQL foi tocado nesta
+parte.
 
 O **gate completo** do repositório (`bash scripts/verify-premium.sh`, sem modo) também rodou **verde** no fim da
-tarefa e de novo após as correções: backend H2 (259 testes, inalterado) + `package`, `tsc`, build e os 193 testes
+tarefa e de novo após as correções: backend H2 (259 testes, inalterado) + `package`, `tsc`, build e os 200 testes
 Karma; `--postgres` não se aplica (sem mudança de backend/banco).
 
 Validação humana pendente: conferir no navegador digitação/cola do saldo, máscara de data, checkbox de saldo
@@ -458,11 +458,12 @@ negativo, cor/ícone, o foco após o envio/na confirmação e o anúncio de erro
 
 ### 12.4 Decisões da parte `-web`
 
-`docs/auto/DECISOES-F1.md` D26–D38: escopo só web, `/financas` → `contas`, lista única com
+`docs/auto/DECISOES-F1.md` D26–D44: escopo só web, `/financas` → `contas`, lista única com
 `incluirArquivadas=true`, `Idempotency-Key` por envio com retentativa segura, `PUT` sem `moeda` e com `versao`,
 controle de sinal do saldo, 409 recarregando e saindo da edição, validação de UX espelhando a borda, cor/ícone
-preservados, `dataHojeApi`, ausência de dependência/backend, fallback da chave por `crypto.getRandomValues` (D37) e
-as correções de foco/aria/bloqueio/`POST` preservado (D38).
+preservados, `dataHojeApi`, ausência de dependência/backend, fallback da chave por `crypto.getRandomValues` (D37),
+as correções de foco/aria/bloqueio/`POST` preservado (D38) e as da rodada 2 (D39–D44: `writeValue`, foco/`Escape`,
+401, bloqueio na recarga, evidência W4 e moeda padrão).
 
 ### 12.5 Correções da revisão/auditoria (rodada 1, 2026-11-29)
 
@@ -477,7 +478,18 @@ as correções de foco/aria/bloqueio/`POST` preservado (D38).
 | 7 | `409`/`404` em arquivar/desarquivar/excluir, `errors[]` de cor/ícone, envio com `icone: null` (CA-web-9) e RN-010 no título do teste de saldo negativo | `contas.component.spec.ts` |
 | 8 | `bloqueado = salvando \|\| ocupado` desabilita Editar/Excluir/Atualizar/envio (e arquivar/desarquivar/confirmar) durante operação em voo | testes com `Subject` em voo e no envio duplicado |
 | 9 | Fallback da `Idempotency-Key` usa `crypto.getRandomValues` (32 hex), sem `Math.random`, com fonte injetável (D37) | `idempotencia.spec.ts` |
-| 10 | W4 provado: nada em `localStorage`/`sessionStorage` na carga/criação/exclusão/401 e estado descartado no destroy | testes com `Storage.prototype.setItem` + `THREAT-MODEL.md` W4/§9.2 |
-| 11 | Casca `financas-placeholder` continua sem rota e a remoção de arquivo segue pendência do dono; contagem de testes e referências atualizadas para 193 | `docs/PROGRESS.md`, este §12.3 |
+| 10 | W4 provado para a tela: nada gravado via `Storage.prototype.setItem` na carga, criação, exclusão e 401; a rodada 2 fortaleceu a evidência (exclusão confirmada, `localStorage.length`/`sessionStorage.length` zero e reset do formulário no 401) — ver §12.6 | testes W4 no `contas.component.spec.ts` + `THREAT-MODEL.md` W4/§9.2 |
+| 11 | Casca `financas-placeholder` continua sem rota e a remoção de arquivo segue pendência do dono; contagem de testes e referências atualizadas para 193 (200 após a rodada 2) | `docs/PROGRESS.md`, este §12.3 |
 
 Nenhum teste existente foi enfraquecido ou removido; Tarefas/Admin/shell e o backend não foram tocados.
+
+### 12.6 Correções da revisão/auditoria (rodada 2, 2026-11-29)
+
+| Item | Correção | Evidência |
+|---|---|---|
+| 1 | `writeValue` do `app-campo-data` unificado: limpa `erroInterno` também ao descartar valor fora do contrato (campo não fica vazio e vermelho) e mantém o descarte | novo teste de regressão no `campo-data.component.spec.ts` |
+| 2 | W4 alinhado ao que o teste prova: exclusão **confirmada** no primeiro teste, `localStorage.length`/`sessionStorage.length` zero e segundo teste renomeado para "não persiste o formulário no 401 e nada vai ao storage ao destruir" | 2 testes W4 + `THREAT-MODEL.md` W4/§9.2 |
+| 3 | Foco devolvido ao "Excluir" da conta ao cancelar (setter do `ViewChildren` por `id`), `Escape` cancela a confirmação e, após excluir, o foco vai para o título da lista (`tabindex="-1"`) | testes de foco/cancelamento/`Escape` e de foco no título |
+| 4 | 401 encerra a edição, descarta `chavePendente` e reseta o formulário no componente, sem depender da navegação do interceptor; a retentativa usa chave nova | teste de 401 com renovação da chave |
+| 5 | `acoesBloqueadas = bloqueado \|\| carregando` desabilita ações/envio durante a recarga; `carregar(true)` preserva a mensagem de 409/404 sobre erro de recarga | testes com `Subject` (recarga pendente e recarga que falha) |
+| 6 | Moeda em espaço vazio: fallback `BRL` explícito no código, sem `GET /api/financas/espaco` extra; pendência registrada com o gatilho "primeira moeda diferente de BRL / F4-T03" (D44) | comentário no `get moeda()` + `DECISOES-F1` D44/`PROGRESS.md` |

@@ -243,7 +243,7 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 | W1 | XSS (dependência, erro do servidor, conteúdo colado) rouba o token (R1) | Angular escapa interpolação; nenhum `innerHTML`; `message` sanitizada; HSTS/frame DENY documentados e CSP **pendente** (§6); API com `default-src 'none'` | `problema-api.spec.ts` (sanitização/limites), revisão de template |
 | W2 | Clickjacking induz uma ação financeira | `frame DENY` documentado no Nginx; CSP **pendente** (§6); a API nega frame | `DEPLOY-VM-NGINX.md` §4 (operação) |
 | W3 | Usuário adultera o estado local para "ligar" Finanças | O servidor decide; guard e seletor leem `GET /api/modulos`; preferência local não autoriza | `financas.guard.spec.ts`, `modulos.service.spec.ts`, `modulo-seletor.component.spec.ts` |
-| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; a tela de contas (F1-T01-web) mantém lista/formulário só em memória, não usa `localStorage`/`sessionStorage` e recarrega do servidor (sem cache) | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage", "não persiste o formulário no 401 e descarta o estado no destroy", com `Storage.prototype.setItem` espionado), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
+| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; a tela de contas (F1-T01-web) mantém lista/formulário só em memória, não usa `localStorage`/`sessionStorage` e recarrega do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
 | W5 | CSRF | Bearer em header não é enviado automaticamente pelo navegador; sem cookie de sessão, não se aplica. Se R1 mudar para cookie, CSRF passa a ser obrigatório | — (decisão do dono) |
 | W6 | Erro do servidor exibido cru (HTML/stack) | `traduzirErroApi` usa texto local para 5xx/rede/2xx-3xx e nunca `detail` | `problema-api.spec.ts` |
 | W7 | Valor/data digitados geram número errado (arredondamento/precisão) | Formatação e leitura por inteiros; sem `parseFloat`/`toFixed`; data sem fuso; o backend revalida na F1 | `dinheiro.spec.ts`, `data.spec.ts`, `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts` |
@@ -350,8 +350,10 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 - [x] **F1-T01 (API):** expurgo de `chaves_idempotencia` após 24 h, no contexto do espaço, com teste (R9).
 - [x] **F1-T01 (web):** nenhum valor financeiro em `localStorage`/`sessionStorage`; limpar cache/estado no logout e
   no 401; recarregar tela financeira sem cache. Evidência: `contas.component.spec.ts` espiona
-  `Storage.prototype.setItem` na carga, na criação, na exclusão e no 401, e destrói o fixture; o
-  `authInterceptor` limpa a sessão no 401, o shell limpa o estado de módulos e a lista é recarregada do servidor.
+  `Storage.prototype.setItem` na carga, na criação, na exclusão **confirmada** e no 401, confere
+  `localStorage.length`/`sessionStorage.length` iguais a zero (pega escrita por propriedade) e destrói o fixture; no
+  401 a tela também reseta o formulário e a chave pendente. O `authInterceptor` limpa a sessão no 401, o shell limpa o
+  estado de módulos e a lista é recarregada do servidor.
 - [ ] **F1-T01 (mobile, `organiza-ai`):** deep link não aceita `espacoId`/token; sem saldo em `AsyncStorage`;
   `Idempotency-Key` por envio; erro 5xx genérico; sem fila offline de escrita.
 - [ ] **F3-T03:** exportação com escopo pelo espaço, prefixo `'` contra fórmula, sem link público e com expiração.

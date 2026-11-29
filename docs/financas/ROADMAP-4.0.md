@@ -139,10 +139,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > ativas/arquivadas (valor/data em pt-BR), criação com `Idempotency-Key` por envio e reuso seguro na retentativa,
 > edição com `versao` e 409 (recarrega e sai da edição), arquivar/desarquivar/exclusão com confirmação, saldo inicial
 > negativo por controle de sinal explícito (o campo da F0-T08 coleta magnitude), cor/ícone preservados na
-> substituição completa e erros por campo do Problem Details; `/financas` redireciona para `contas`. **193 testes
-> frontend verdes** no gate `--frontend` (178 + 15 da revisão/auditoria); sem dependência, backend ou migration. A
-> parte `-mobile` continua pendente e a tarefa segue 🟨. Decisões D26–D38 em `docs/auto/DECISOES-F1.md`; a casca
-> `financas-placeholder` ficou sem rota (remoção de arquivo bloqueada no executor — limpeza do dono).
+> substituição completa e erros por campo do Problem Details; `/financas` redireciona para `contas`. **200 testes
+> frontend verdes** no gate `--frontend` (178 + 22 da revisão/auditoria, rodadas 1–2); sem dependência, backend ou
+> migration. A parte `-mobile` continua pendente e a tarefa segue 🟨. Decisões D26–D44 em `docs/auto/DECISOES-F1.md`;
+> a casca `financas-placeholder` ficou sem rota (remoção de arquivo bloqueada no executor — limpeza do dono).
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
