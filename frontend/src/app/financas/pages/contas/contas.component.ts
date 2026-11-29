@@ -6,6 +6,7 @@ import { Observable } from "rxjs";
 
 import { CampoDataComponent } from "../../components/campo-data/campo-data.component";
 import { CampoDinheiroComponent } from "../../components/campo-dinheiro/campo-dinheiro.component";
+import { FinancasNavComponent } from "../../components/financas-nav/financas-nav.component";
 import { dataApiValida, dataHojeApi, formatarDataApi } from "../../dominio/data";
 import { formatarCentavos, normalizarMoeda } from "../../dominio/dinheiro";
 import { chaveIdempotencia } from "../../dominio/idempotencia";
@@ -80,7 +81,7 @@ interface FormularioConta {
 @Component({
   selector: "app-financas-contas",
   standalone: true,
-  imports: [ReactiveFormsModule, CampoDinheiroComponent, CampoDataComponent],
+  imports: [ReactiveFormsModule, CampoDinheiroComponent, CampoDataComponent, FinancasNavComponent],
   templateUrl: "./contas.component.html",
   styleUrl: "./contas.component.css",
 })

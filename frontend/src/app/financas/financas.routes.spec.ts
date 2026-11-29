@@ -7,6 +7,7 @@ import { of } from "rxjs";
 import { financasGuard } from "./financas.guard";
 import { FINANCAS_ROUTES } from "./financas.routes";
 import { ModulosService } from "../services/modulos.service";
+import { CategoriaFinanceiraService } from "./services/categoria-financeira.service";
 import { ContaFinanceiraService } from "./services/conta-financeira.service";
 
 @Component({
@@ -42,6 +43,10 @@ describe("rotas de Finanças", () => {
           provide: ContaFinanceiraService,
           useValue: { listar: () => of([]) },
         },
+        {
+          provide: CategoriaFinanceiraService,
+          useValue: { listar: () => of([]) },
+        },
       ],
     });
   }
@@ -55,6 +60,17 @@ describe("rotas de Finanças", () => {
     expect(TestBed.inject(Router).url).toBe("/financas/contas");
     expect(harness.routeNativeElement?.textContent).toContain("Contas");
     expect(harness.routeNativeElement?.textContent).toContain("Nenhuma conta ainda");
+  });
+
+  it("abre a tela de categorias em /financas/categorias com a flag ligada", async () => {
+    configurar(true);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/categorias");
+
+    expect(TestBed.inject(Router).url).toBe("/financas/categorias");
+    expect(harness.routeNativeElement?.textContent).toContain("Categorias");
+    expect(harness.routeNativeElement?.textContent).toContain("Nenhuma categoria ainda");
   });
 
   it("redireciona /financas para /home com a flag desligada, sem quebrar o app", async () => {

@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from "@angular/common/http";
 import { ComponentFixture, TestBed } from "@angular/core/testing";
+import { provideRouter } from "@angular/router";
 import { Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
@@ -84,6 +85,7 @@ describe("ContasComponent", () => {
     await TestBed.configureTestingModule({
       imports: [ContasComponent],
       providers: [
+        provideRouter([]),
         {
           provide: ContaFinanceiraService,
           useValue: { listar, criar, atualizar, arquivar, desarquivar, excluir },
