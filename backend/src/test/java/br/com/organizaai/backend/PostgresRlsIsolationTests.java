@@ -178,6 +178,98 @@ abstract class PostgresRlsIsolationTests {
         }
     }
 
+    @Test
+    @DisplayName("A2 — auto-vínculo DONO em espaço alheio é recusado mesmo com o contexto errado")
+    void autoVinculoEmEspacoAlheioFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                // O WITH CHECK exige que o espaço em contexto seja do próprio usuário: contexto errado não
+                // transforma o atacante em DONO de espaço alheio.
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                        + f.espacoB() + ", " + f.usuarioA() + ", 'DONO')"));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("A2 — vínculo em nome de outro usuário é recusado pela política")
+    void vinculoEmNomeDeOutroUsuarioFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                        + f.espacoB() + ", " + f.usuarioB() + ", 'DONO')"));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("M1/M3 — membro não apaga nem toma a posse do espaço")
+    void membroNaoApagaNemAssumeEspacoAlheio() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            vinculo(admin, f.espacoB(), f.usuarioA(), "LEITOR");
+        }
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                assertEquals(0, executar(app, "delete from espacos where id = " + f.espacoB()),
+                    "somente o dono apaga o espaço");
+                assertEquals(0, executar(app, "update espacos set dono_usuario_id = " + f.usuarioA()
+                    + " where id = " + f.espacoB()), "somente o dono altera o espaço");
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("M3/RC — troca de dono exige a marca de transferência de posse da exclusão de conta")
+    void transferenciaDePosseExigeMarca() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                        + " where id = " + f.espacoA()));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "sem a marca de transferência o novo dono é recusado: " + falha.getSQLState());
+
+                // A transação ficou abortada pela violação: recomeça antes da tentativa válida.
+                app.rollback();
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                definir(app, "app.transferencia_posse", f.espacoA());
+                assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                    + " where id = " + f.espacoA()), "com a marca a posse é transferida");
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {

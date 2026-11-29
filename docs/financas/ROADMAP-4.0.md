@@ -45,12 +45,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > verdes**; `--postgres` **não rodou** no ambiente (Ryuk/Colima), com 11 testes PostgreSQL ignorados.
 >
 > **F0-T06:** concluída em 2026-11-29 (modo autônomo) — `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL
-> SECURITY`, políticas por tabela (bootstrap de `espacos` por `app.usuario_id` e leitura por dono/associação;
-> `espaco_membros` por `espaco_id`/`usuario_id`, escrita só no espaço em contexto) e `GRANT` mínimo para
-> `organiza_ai_app`; `ContextoEspacoRls` (`set_config(..., true)` na transação, no-op no H2, fail closed);
-> criação do espaço e exclusão de conta adaptadas; guia de deploy com os dois usuários de banco e validação.
-> **154 testes H2 verdes**; testes de isolamento em Testcontainers (7 cenários herdados por
-> `PostgresIntegrationTests`) **não executados** aqui (Ryuk/Colima) — `--postgres` pendente no CI/Docker.
+> SECURITY`, políticas por tabela (leitura/exclusão de `espacos` **só pelo dono**, troca de dono apenas com
+> `app.transferencia_posse`; `espaco_membros` por vínculo/usuário com escrita no próprio usuário e dono do espaço)
+> e `GRANT` mínimo para `organiza_ai_app` (sem UPDATE em `espaco_membros`); `ContextoEspacoRls` (`set_config(...,
+> true)` na transação, guards de transação/usuário/associação, fail closed); `DB_USERNAME` obrigatório e
+> verificação de startup do usuário restrito; backup com role dedicada `BYPASSRLS`; guia de deploy com os usuários,
+> `GRANT`s, ordem, validação e reversão. **161 testes H2 verdes**; testes de isolamento e o fluxo Spring+JPA
+> conectado como `organiza_ai_app` em Testcontainers (23 cenários herdados por `PostgresIntegrationTests`)
+> **não executados** aqui (Ryuk/Colima) — **`--postgres` pendente no CI/Docker** antes do PR da fase.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

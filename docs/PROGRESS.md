@@ -48,6 +48,14 @@ _Última atualização: 2026-11-29_
   estática da V007; guia de deploy com os dois usuários de banco e validação. **154 testes H2 verdes**;
   `--postgres` segue bloqueado pelo ambiente (18 testes ignorados: 11 + 7 de RLS) e é **pré-requisito do
   release**.
+- Correções da auditoria/revisão da **F0-T06** (2026-11-29, mesma tarefa): vínculo de `espaco_membros` amarrado
+  ao próprio usuário e ao dono do espaço (`UNIQUE`+`WITH CHECK`), `definirEspaco` confirma a associação e exige
+  `definirUsuario` antes (A2); `DB_USERNAME` sem default e verificação de startup que falha com usuário
+  superusuário/`BYPASSRLS`/dono (A1); `espacos` só o dono apaga/altera, com `app.transferencia_posse` para a
+  exclusão de conta (M1/M3); `espaco_membros` sem `UPDATE` e default privileges só `SELECT, INSERT` (M2/M5);
+  backup com role dedicada `BYPASSRLS` e consultas manuais sob `FORCE` documentadas; novo teste Spring+JPA
+  conectado como `organiza_ai_app`. **161 testes H2 verdes**; `--postgres` agora executa 23 testes (11 + 11 de
+  RLS + o Spring+JPA) e todos ficam ignorados no ambiente (Ryuk/Colima).
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -102,6 +110,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T06: `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL SECURITY` e 4 políticas idempotentes por tabela; `espacos` lê por dono/associação (bootstrap por `app.usuario_id`, nunca só pelo contexto) e `espaco_membros` lê por `espaco_id`/`usuario_id` com escrita restrita ao espaço em contexto | ADR-0006, spec F0-T06, DECISOES-F0 (D31–D33) |
 | 2026-11-29 | F0-T06: `ContextoEspacoRls` usa `set_config(..., true)` na transação corrente (equivalente a `SET LOCAL`), é no-op no H2 e falha fechado sem transação/conexão transacional; criação do espaço e exclusão de conta definem usuário e espaço | ADR-0006, spec F0-T06, DECISOES-F0 (D34) |
 | 2026-11-29 | F0-T06: dois usuários de banco — `organiza_ai` (dono/migração) e `organiza_ai_app` (runtime, `NOSUPERUSER NOBYPASSRLS`, só DML + sequences); V007 só depois do backend novo com `DB_USERNAME=organiza_ai_app`, com validação por `pg_roles`/`pg_class`/`pg_policies` no guia de deploy | ADR-0006, spec F0-T06, DECISOES-F0 (D36) |
+| 2026-11-29 | F0-T06 (auditoria A2/M1–M3): vínculo de `espaco_membros` exige próprio usuário + dono do espaço; `espacos` só o dono apaga/altera e a troca de dono exige `app.transferencia_posse`; `definirEspaco` confirma a associação | ADR-0006, spec F0-T06, DECISOES-F0 (D39/D42) |
+| 2026-11-29 | F0-T06 (auditoria A1/M2/M5): `DB_USERNAME` sem default, verificação de startup do usuário restrito (`app.rls.exigir-usuario-restrito`), `espaco_membros` sem UPDATE e default privileges só SELECT/INSERT | ADR-0006, spec F0-T06, DECISOES-F0 (D40/D41/D43) |
+| 2026-11-29 | F0-T06 (revisão): backup com role `organiza_ai_backup` (`BYPASSRLS`, só leitura), consultas manuais sob `FORCE` documentadas e teste Spring+JPA conectado como `organiza_ai_app` dentro de `PostgresIntegrationTests` | ADR-0006, spec F0-T06, DECISOES-F0 (D44/D45) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -164,15 +175,22 @@ _Última atualização: 2026-11-29_
   usuário da aplicação** — hoje o `SET LOCAL` sozinho é inócuo se a aplicação for dona das tabelas.
   **Implementado na F0-T06** (`V007`, `ContextoEspacoRls`, `organiza_ai_app`, `PostgresRlsIsolationTests`).
 - **F0-T06 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
-  **18 testes** (11 de `PostgresIntegrationTests` + 7 de RLS herdados) e todos ficam ignorados. É a única evidência
-  de que as políticas e o `FORCE` funcionam em PostgreSQL 17; rodar no CI/na máquina com Docker antes do PR da
-  fase. `ddl-auto=validate` com a V007 também só é provado ali.
+  **23 testes** (11 de `PostgresIntegrationTests` + 11 de RLS herdados + o Spring+JPA como `organiza_ai_app`) e
+  todos ficam ignorados. É a única evidência de que as políticas, o `FORCE`, a verificação de startup e o fluxo
+  com usuário restrito funcionam em PostgreSQL 17; rodar no CI/na máquina com Docker antes do PR da fase.
+  `ddl-auto=validate` com a V007 também só é provado ali.
 - **F0-T06 — janela de deploy:** a V007 exige o backend com `ContextoEspacoRls` no ar e `DB_USERNAME=organiza_ai_app`;
   aplicá-la antes quebra `GET /api/financas/espaco` e a exclusão de conta (ordem no
   `docs/DEPLOY-VM-POSTGRESQL.md` §3.1). Smoke test obrigatório na janela.
 - **F0-T06 — contexto é do servidor:** a RLS é a segunda camada de *tenant*; a associação do usuário ao espaço
-  (`EspacoAtual`) entra na F1-T01 e é o que impede um `app.espaco_id` forjado. `espaco_membros` confia no
-  contexto para listar os membros do espaço ativo (necessário ao fluxo de exclusão de conta).
+  (`EspacoAtual`) entra na F1-T01 e é o que impede um `app.espaco_id` forjado. `definirEspaco` já confirma a
+  associação no banco; `espaco_membros` exige dono do espaço na escrita.
+- **F0-T06 — backup (resolvido no runbook):** com `FORCE`, o usuário da aplicação não serve para `pg_dump`; a role
+  `organiza_ai_backup` (`BYPASSRLS`, só `SELECT`) ou `postgres` via `runuser` faz o dump
+  (`docs/DEPLOY-VM-BACKUP.md`). Consultas manuais como dono também são filtradas (§5.2 do guia de deploy).
+- **F0-T06 — Fase 4 (compartilhamento):** a leitura de `espacos` é só do dono e a escrita de `espaco_membros`
+  exige dono do espaço; quando houver espaço compartilhado, a migration da Fase 4 amplia a leitura do membro e o
+  `UPDATE` de papel (e concede o privilégio), junto do `EspacoAtual`.
 - **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
   pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
 
@@ -252,8 +270,13 @@ _Última atualização: 2026-11-29_
 - F0-T06: `set_config(nome, valor, true)` é o equivalente parametrizável de `SET LOCAL`; o componente só age em
   PostgreSQL (H2 é no-op), exige transação e conexão transacional (fail closed) e a associação ao espaço é
   responsabilidade do servidor (`EspacoAtual`, F1-T01) — a RLS é a segunda camada.
-- F0-T06: `--postgres` executou 18 testes e todos foram ignorados (Ryuk/Colima). Rodar no CI/na máquina com Docker
+- F0-T06: `--postgres` executou 23 testes e todos foram ignorados (Ryuk/Colima). Rodar no CI/na máquina com Docker
   antes do PR da fase; é a única evidência das políticas e do `FORCE` em PostgreSQL 17.
+- F0-T06 (correções da auditoria/revisão, commit desta rodada): `ContextoEspacoRls.definirEspaco` exige
+  `definirUsuario` antes e confirma a associação (dono ou membro) com `SELECT` na transação; `espacos` passou a ser
+  **dono-only** na leitura/exclusão para permitir a checagem de dono em `espaco_membros` sem recursão; a exclusão de
+  conta marca `app.transferencia_posse` antes do `UPDATE`. **161 testes H2** (novos `ConfiguracaoRlsTests` e 3 de
+  `ContextoEspacoRlsTests`). Fase 4 amplia leitura de membro e papel.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

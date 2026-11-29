@@ -48,6 +48,9 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
                 membros.removerVinculosDoEspaco(espaco.getId());
                 espacos.delete(espaco);
             } else {
+                // A política de UPDATE de `espacos` só aceita a troca de dono quando o espaço está marcado na
+                // variável `app.transferencia_posse` (V007): o titular deixa de ser dono na mesma transação.
+                contextoRls.definirTransferenciaDePosse(espaco.getId());
                 espaco.setDonoUsuarioId(outrosDonos.get(0));
                 espacos.save(espaco);
             }

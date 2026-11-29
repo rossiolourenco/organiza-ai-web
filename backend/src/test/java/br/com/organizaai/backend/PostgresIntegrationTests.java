@@ -1,9 +1,14 @@
 package br.com.organizaai.backend;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -67,7 +72,9 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         .withCopyFileToContainer(script("migrations/V006__financas_base.sql"),
             "/docker-entrypoint-initdb.d/06-v006.sql")
         .withCopyFileToContainer(script("migrations/V007__financas_rls.sql"),
-            "/docker-entrypoint-initdb.d/07-v007.sql");
+            "/docker-entrypoint-initdb.d/07-v007.sql")
+        // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/08-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -95,7 +102,12 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     record Conta(long id, String email, String token) {}
 
     Resultado call(String method, String path, Object body, String token) throws Exception {
-        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+        return callEm(port, method, path, body, token);
+    }
+
+    /** Mesma chamada HTTP, contra uma porta explícita (aplicação secundária do teste de RLS). */
+    Resultado callEm(int porta, String method, String path, Object body, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + porta + "/api" + path))
             .header("Content-Type", "application/json");
         if (token != null) builder.header("Authorization", "Bearer " + token);
         var response = client.send(builder.method(method, body == null
@@ -506,6 +518,51 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "nome de constraint não pode vazar");
     }
 
+    @Test
+    @DisplayName("A1 — a aplicação conectada como organiza_ai_app executa o fluxo financeiro com RLS")
+    void aplicacaoConectadaComoUsuarioRestritoExecutaFluxoFinanceiro() throws Exception {
+        SpringApplicationBuilder construtor = new SpringApplicationBuilder(OrganizaAiBackendApplication.class)
+            .profiles("postgres-it")
+            .web(WebApplicationType.SERVLET);
+        try (ConfigurableApplicationContext app = construtor.run(
+                "--server.port=0",
+                "--spring.main.banner-mode=off",
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + USUARIO_APP,
+                "--spring.datasource.password=" + SENHA_APP,
+                "--spring.datasource.hikari.maximum-pool-size=4",
+                "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.jpa.show-sql=false",
+                "--app.modulos.financas.habilitado=true",
+                "--app.rls.exigir-usuario-restrito=true")) {
+
+            int portaApp = ((WebServerApplicationContext) app).getWebServer().getPort();
+            JdbcTemplate jdbcApp = app.getBean(JdbcTemplate.class);
+            assertEquals(USUARIO_APP, jdbcApp.queryForObject("select current_user", String.class),
+                "a aplicação precisa conectar com o usuário restrito (a verificação de startup passou)");
+
+            String email = UUID.randomUUID() + "@rls-app.invalid";
+            assertEquals(200, callEm(portaApp, "POST", "/usuarios",
+                Map.of("nome", "DEMO RLS App", "email", email, "senha", "Senha-rls-2026"), null).status,
+                "cadastro com o usuário restrito");
+            var login = callEm(portaApp, "POST", "/usuarios/login",
+                Map.of("email", email, "senha", "Senha-rls-2026"), null);
+            assertEquals(200, login.status);
+            String token = login.body.get("token").asString();
+
+            var espaco = callEm(portaApp, "GET", "/financas/espaco", null, token);
+            assertEquals(200, espaco.status, "GET /api/financas/espaco com RLS e usuário restrito");
+            long espacoId = espaco.body.get("id").asLong();
+
+            assertEquals(204, callEm(portaApp, "DELETE", "/usuarios/conta",
+                Map.of("senha", "Senha-rls-2026"), token).status,
+                "exclusão de conta com RLS e usuário restrito");
+
+            assertEquals(0, jdbc.queryForObject("select count(*) from espacos where id = ?",
+                Integer.class, espacoId), "espaço removido na exclusão de conta");
+        }
+    }
+
     Resultado callComMidia(String method, String path, String corpo, String contentType, String token)
         throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
@@ -524,7 +581,16 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
     /** Script de papéis de teste (cria `organiza_ai_app` antes da V007). Só existe no container do teste. */
     private static MountableFile papeis() {
-        Path relativo = Path.of("src", "test", "resources", "rls", "00-papeis-teste.sql");
+        return recurso("00-papeis-teste.sql");
+    }
+
+    /** Privilégios do usuário da aplicação nas tabelas de Tarefas/conta/Admin (espelha o runbook). */
+    private static MountableFile privilegios() {
+        return recurso("08-privilegios-teste.sql");
+    }
+
+    private static MountableFile recurso(String nome) {
+        Path relativo = Path.of("src", "test", "resources", "rls", nome);
         if (Files.isRegularFile(relativo)) {
             return MountableFile.forHostPath(relativo.toAbsolutePath());
         }

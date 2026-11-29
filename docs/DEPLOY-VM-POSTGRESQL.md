@@ -34,28 +34,43 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 - A aplicação usa `organiza_ai_app`, nunca `postgres` nem o dono.
 - `organiza_ai_homolog` e `organiza_ai_restore_test` existem apenas para ensaio.
 - Nenhuma das duas roles é superusuária e nenhuma tem `BYPASSRLS`.
+- O **backup** usa uma terceira role, `organiza_ai_backup`, só leitura e com `BYPASSRLS` (ou o superusuário
+  `postgres` via `runuser`): o usuário da aplicação não serve para `pg_dump` sob `FORCE` — ver
+  `DEPLOY-VM-BACKUP.md`.
 
 ### 2.1 Privilégios do usuário da aplicação (executar como `organiza_ai`, dono)
 
-A V007 já concede o mínimo das tabelas do espaço financeiro (`espacos`, `espaco_membros`). Para o resto do
-schema (Tarefas, Admin, conta), conceda DML e sequences — **sem** DDL, `TRUNCATE` ou `REFERENCES`:
+A V007 já concede o mínimo das tabelas do espaço financeiro (`espacos`: SELECT/INSERT/UPDATE/DELETE;
+`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE). Para o resto do schema (Tarefas, Admin, conta), conceda DML
+por grupo de tabelas — **sem** DDL, `TRUNCATE` ou `REFERENCES`:
 
 ```sql
 GRANT CONNECT ON DATABASE organiza_ai TO organiza_ai_app;
 GRANT USAGE ON SCHEMA public TO organiza_ai_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO organiza_ai_app;
+
+-- Tarefas, conta e Admin: DML explícito (finanças ficam com o GRANT da V007, mais restrito).
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    usuarios, categorias, tarefas, sessoes, tarefa_conclusoes, habitos, habito_registros,
+    tentativas_login, auditoria_admin, politicas_seguranca, firewall_regras, firewall_historico,
+    firewall_snapshots, firewall_estado, planejamentos, sessoes_foco
+TO organiza_ai_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO organiza_ai_app;
 
--- Tabelas e sequences que ainda nascerem com o owner de migração herdam o mesmo mínimo.
+-- Tabelas que nascerem com o owner de migração herdam apenas SELECT/INSERT por padrão.
+-- UPDATE/DELETE são concedidos explicitamente na migration de cada tabela que precise deles,
+-- para uma tabela nova não nascer com escrita ampla por esquecimento.
 ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO organiza_ai_app;
+    GRANT SELECT, INSERT ON TABLES TO organiza_ai_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO organiza_ai_app;
 ```
 
 - Isso vale para `organiza_ai_homolog` também (repita como owner do banco de ensaio).
-- Tabelas *append-only* (ex.: futura `auditoria_financeira`) recebem privilégio restrito na migration delas —
-  não use esta concessão larga como desculpa para dar `UPDATE`/`DELETE` nelas.
+- Tabelas *append-only* (ex.: futura `auditoria_financeira`, F0-T07) recebem só `INSERT`/`SELECT`; a migration
+  delas faz `REVOKE UPDATE, DELETE` se o default ou um `GRANT` anterior tiver concedido algo a mais.
+- `espaco_membros` **não** recebe `UPDATE`: troca de papel (Fase 4) terá mecanismo próprio e concederá o
+  privilégio junto da regra.
+- Não use `GRANT ... ON ALL TABLES` depois da V007: reabriria `UPDATE` em `espaco_membros`.
 
 ## 3. Migrações aplicadas
 
@@ -78,14 +93,20 @@ quebraria `GET /api/financas/espaco` e a exclusão de conta. Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
 2. Publicar o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (a aplicação já
-   define o contexto de RLS; sem a V007 o `set_config` é inofensivo).
+   define o contexto de RLS; sem a V007 o `set_config` é inofensivo). **`DB_USERNAME` não tem default**: sem a
+   variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
+   A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
+   tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`; desligue só em teste/diagnóstico.
 3. Aplicar a V006, se ainda não estiver aplicada (o backend exige: `ddl-auto=validate`).
 4. Aplicar a **V007** como `organiza_ai`.
 5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; exclusão de
    conta → 204; Tarefas intactas.
 
-Reversão: voltar o backend **e** manter a role `organiza_ai_app` (funciona com ou sem as políticas); não há
-`DROP POLICY` no runbook — as políticas não atrapalham o backend novo e a role de aplicação é o estado final.
+Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
+`organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a
+V007 aplicada **quebra** `GET /api/financas/espaco` e a exclusão de conta. `ALTER TABLE ... NO FORCE ROW LEVEL
+SECURITY`/`DISABLE ROW LEVEL SECURITY` só como último recurso, com registro do motivo, janela e restauração
+imediata depois; não há `DROP POLICY` no runbook.
 
 ## 4. Correção de ownership
 
@@ -117,16 +138,23 @@ O owner continua sendo o usuário de **migração** (`organiza_ai`). Não transf
 - Hibernate conectou em `jdbc:postgresql://127.0.0.1:5432/organiza_ai`.
 - Dialect PostgreSQL, versão 17.12.
 - Nenhum erro de validação após ownership.
-- `SHOW`/log de startup mostra `current_user = organiza_ai_app` (nunca `postgres`).
+- `SHOW`/log de startup mostra `current_user = organiza_ai_app` (nunca `postgres`); a verificação de startup
+  (`app.rls.exigir-usuario-restrito`) não falhou.
 
 ### 5.2 Roles e RLS (executar como `postgres` ou como owner)
 
+> **Atenção:** com `FORCE ROW LEVEL SECURITY`, consultas manuais feitas **como dono** (`organiza_ai`) em
+> `espacos`/`espaco_membros` também são filtradas (sem `app.usuario_id`/`app.espaco_id` no `psql`, o resultado é
+> vazio). Para inspeção use o superusuário `postgres`, a role de backup (`BYPASSRLS`) ou defina o contexto na
+> sessão (`SET app.usuario_id = ...`). O `pg_dump` segue a mesma regra — ver `DEPLOY-VM-BACKUP.md`.
+
 ```sql
--- Nenhuma das roles pode ser superusuária nem ignorar RLS.
+-- Nenhuma das roles pode ser superusuária nem ignorar RLS (a de backup é a exceção: BYPASSRLS).
 SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
 FROM pg_roles
-WHERE rolname IN ('organiza_ai', 'organiza_ai_app');
--- esperado: rolsuper = f e rolbypassrls = f nas duas.
+WHERE rolname IN ('organiza_ai', 'organiza_ai_app', 'organiza_ai_backup');
+-- esperado: organiza_ai/organiza_ai_app com rolsuper = f e rolbypassrls = f;
+--           organiza_ai_backup com rolbypassrls = t (somente leitura, ver DEPLOY-VM-BACKUP.md).
 
 -- O dono de todas as tabelas é o usuário de migração.
 SELECT tableowner, count(*) FROM pg_tables
@@ -138,7 +166,8 @@ SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
 WHERE relname IN ('espacos', 'espaco_membros');
 -- esperado: t | t nas duas.
 
--- Políticas criadas (4 por tabela).
+-- Políticas criadas (4 por tabela): espacos por dono, com a marca de transferência no WITH CHECK;
+-- espaco_membros por usuário/dono do espaço (sem leitura ampla pelo contexto).
 SELECT tablename, policyname, cmd FROM pg_policies
 WHERE schemaname = 'public' AND tablename IN ('espacos', 'espaco_membros')
 ORDER BY tablename, policyname;
@@ -147,6 +176,7 @@ ORDER BY tablename, policyname;
 SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants
 WHERE grantee = 'organiza_ai_app' AND table_name IN ('espacos', 'espaco_membros')
 ORDER BY table_name, privilege_type;
+-- esperado: espacos S/I/U/D; espaco_membros S/I/D (sem UPDATE).
 ```
 
 Prova funcional (sem expor dado real): conectar como `organiza_ai_app` e, em transação, conferir que sem

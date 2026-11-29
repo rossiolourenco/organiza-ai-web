@@ -152,21 +152,27 @@ coordenados; não há script destrutivo de rollback de V004.
 - `ALTER TABLE espacos|espaco_membros ENABLE ROW LEVEL SECURITY` **e** `FORCE ROW LEVEL SECURITY` — o dono
   também fica sujeito às políticas, por isso a aplicação usa um usuário não-dono (ADR-0006).
 - Contexto de sessão por transação (definido pelo `ContextoEspacoRls`, com `set_config(..., true)`):
-  `app.usuario_id` (usuário autenticado) e `app.espaco_id` (espaço ativo). Sem contexto, as políticas não casam
-  nenhuma linha (fail closed).
+  `app.usuario_id` (usuário autenticado), `app.espaco_id` (espaço ativo) e `app.transferencia_posse` (espaço cuja
+  posse está sendo transferida; só a exclusão de conta define). Sem contexto, as políticas não casam nenhuma
+  linha (fail closed).
 - Políticas idempotentes (`DROP POLICY IF EXISTS` antes de `CREATE POLICY`), quatro por tabela:
-  - `espacos`: leitura/atualização/exclusão por `dono_usuario_id = app.usuario_id` **ou** existência de vínculo
-    do usuário no espaço (`EXISTS` em `espaco_membros`, Fase 4) — **não** por `app.espaco_id`, para um contexto
-    apontando para o espaço de outra pessoa não revelar a linha; inserção com `WITH CHECK` de
-    `dono_usuario_id = app.usuario_id` (bootstrap do próprio espaço).
-  - `espaco_membros`: leitura/exclusão por `espaco_id = app.espaco_id` **ou** `usuario_id = app.usuario_id`
-    ("meus espaços"); inserção/atualização com `WITH CHECK` de `espaco_id = app.espaco_id` (não dá para inserir
-    vínculo em espaço alheio). O contexto é definido pelo servidor depois de conferir a associação — a RLS é a
-    segunda camada de *tenant*, não substitui o `EspacoAtual`.
-- `GRANT SELECT, INSERT, UPDATE, DELETE` nas duas tabelas e `USAGE, SELECT` na `espacos_id_seq` ao role
-  `organiza_ai_app`, **se ele existir** (o role é criado pelo DBA no runbook
-  `docs/DEPLOY-VM-POSTGRESQL.md` §2). Sem DDL, `TRUNCATE`, `REFERENCES` ou `BYPASSRLS`.
+  - `espacos`: leitura **só do dono** (`dono_usuario_id = app.usuario_id`), sem `app.espaco_id` e sem consultar
+    `espaco_membros` (é o que evita recursão entre as políticas); inserção com `WITH CHECK` do dono (bootstrap);
+    atualização só do dono (`USING`), com `WITH CHECK` aceitando o novo dono apenas quando o espaço está em
+    `app.transferencia_posse`; exclusão só do dono. Membro não apaga nem assume o espaço de outra pessoa.
+  - `espaco_membros`: leitura dos próprios vínculos **ou** dos vínculos de um espaço do qual o usuário é dono;
+    inserção/atualização só no espaço em contexto, no próprio usuário e em espaço do qual ele é dono (bloqueia
+    auto-vínculo `DONO` em espaço alheio mesmo com contexto errado); exclusão dos próprios vínculos ou dos
+    vínculos de espaço próprio.
+- `GRANT SELECT, INSERT, UPDATE, DELETE` em `espacos` (o UPDATE é da transferência de posse) e
+  `SELECT, INSERT, DELETE` em `espaco_membros` (sem UPDATE: troca de papel da Fase 4 terá mecanismo próprio),
+  mais `USAGE, SELECT` na `espacos_id_seq`, ao role `organiza_ai_app`, **se ele existir** (o role é criado pelo DBA
+  no runbook `docs/DEPLOY-VM-POSTGRESQL.md` §2). Sem DDL, `TRUNCATE`, `REFERENCES` ou `BYPASSRLS`.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Reverter a aplicação sem reverter a RLS exige o
-  backend com `ContextoEspacoRls` (as políticas ficam).
+  backend com `ContextoEspacoRls` (as políticas ficam); `NO FORCE`/`DISABLE` só como último recurso, com registro.
 - **Ordem:** depois do backend com `DB_USERNAME=organiza_ai_app` no ar — ver `docs/DEPLOY-VM-POSTGRESQL.md` §3.1.
-- No H2 dos testes nada muda: `ContextoEspacoRls` é no-op e as rotas/contratos são os mesmos da V006.
+- No H2 dos testes as variáveis de sessão são no-op, mas o guard de `ContextoEspacoRls` (transação, usuário antes
+  do espaço e associação) continua valendo; rotas e contratos são os mesmos da V006.
+- **Fase 4 (fora desta migration):** quando existir espaço compartilhado, a leitura de `espacos` para o membro e
+  o `UPDATE` de `espaco_membros` (papel) entram em migration própria; hoje o contexto de `definirEspaco` exige
+  espaço do qual o usuário é dono.

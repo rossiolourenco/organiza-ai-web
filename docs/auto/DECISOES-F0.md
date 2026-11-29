@@ -511,3 +511,86 @@
   separar os privilégios (sem `UPDATE`/`DELETE`) e considerar `ALTER DEFAULT PRIVILEGES` por tabela.
 - **`ALTER DEFAULT PRIVILEGES`:** o runbook cobre as tabelas futuras do owner/migrador; se a Fase 1 criar tabelas
   com outro owner, repetir o passo.
+
+## Correções da auditoria de segurança e da revisão da F0-T06-api (2026-11-29)
+
+### D39 — A2: vínculo amarrado ao usuário e associação conferida antes do contexto
+- **Contexto:** o achado alto A2 apontou que `espaco_membros_insercao` só exigia `espaco_id = app.espaco_id`.
+  Com um `app.espaco_id` errado (bug futuro), um `INSERT` de vínculo para si mesmo transformaria o usuário em
+  `DONO` de espaço alheio — escalada persistente. O auditor pediu `usuario_id = app.usuario_id` no `WITH CHECK` e
+  defesa em profundidade no `ContextoEspacoRls`.
+- **Opções:** (a) só o `usuario_id` na política; (b) `usuario_id` + verificação de dono do espaço via subconsulta
+  na política; (c) (b) + guard de associação no componente.
+- **Escolha:** (b) e (c). `espaco_membros_insercao/alteracao` passam a exigir `espaco_id = app.espaco_id` **e**
+  `usuario_id = app.usuario_id` **e** `EXISTS` de `espacos` com `dono_usuario_id = app.usuario_id`.
+  `ContextoEspacoRls.definirEspaco` exige `definirUsuario` na mesma transação e confirma a associação com um
+  `SELECT` na conexão da transação (dono ou membro); sem linha, falha fechado.
+- **Motivo:** o guard sozinho não protege um caminho que esqueça o componente; a política sozinha não impede o
+  contexto forjado. Juntos, o banco recusa o vínculo em espaço alheio **e** a aplicação nunca abre o contexto.
+  Para a subconsulta não gerar recursão, `espacos` deixou de consultar `espaco_membros` (leitura só do dono). O
+  teste exigido (`app.espaco_id` alheio + `INSERT` para si → `42501`) passa a ser verdadeiro no banco.
+- **Efeito colateral aceito:** membro (não dono) de um espaço compartilhado ainda não consegue ler a linha de
+  `espacos` nem abrir contexto de PG — Fase 4 (hoje só existe espaço pessoal; o guard funciona no H2 e é
+  ampliado junto da política de compartilhamento).
+
+### D40 — A1(a): `DB_USERNAME` obrigatório, sem default
+- **Contexto:** o achado alto A1 começou pela configuração: com `${DB_USERNAME:postgres}`, esquecer a variável
+  derrubava a aplicação no superusuário e a RLS virava decoração sem sinal.
+- **Opções:** (a) manter o default; (b) `${DB_USERNAME}` sem default, falhando o startup; (c) validar só no
+  startup.
+- **Escolha:** (b). Perfil `local` (H2) sobrescreve `spring.datasource.username`; o perfil `postgres-it` recebe o
+  DataSource do `@ServiceConnection` (container) e o Spring Boot tolera o placeholder não resolvido em
+  `application.properties`. O teste estático (`ConfiguracaoRlsTests`) reprova se o default voltar.
+- **Motivo:** erro de configuração num kill switch de isolamento precisa ser barulhento; (c) deixaria o valor
+  errado passar até a primeira consulta.
+
+### D41 — A1(b): verificação de startup do usuário restrito
+- **Contexto:** mesmo com a variável certa, um deploy pode apontar para um usuário dono/superusuário.
+- **Opções:** (a) só documentar; (b) `ApplicationRunner` com consulta ao catálogo; (c) job externo.
+- **Escolha:** (b), `VerificacaoUsuarioRls`, controlado por `app.rls.exigir-usuario-restrito` (padrão `true`;
+  `false` em `application-postgres-it.properties`, porque o container de teste é superusuário de propósito).
+  Falha quando `current_user` é superusuário, tem `rolbypassrls` ou é dono de `espacos`/`espaco_membros`.
+- **Motivo:** o erro aparece no deploy, não no primeiro vazamento; a mensagem cita o usuário e o guia, sem senha.
+  Teste H2 garante que é no-op fora do PostgreSQL; o teste Spring+JPA (D45) prova que passa com
+  `organiza_ai_app`.
+
+### D42 — M1/M3: membro não apaga nem assume o espaço; transferência marcada
+- **Contexto:** a revisão apontou que `espacos_exclusao`/`espacos_alteracao` incluíam "membro", então um membro
+  poderia apagar o espaço ou tomar a posse. A transferência da exclusão de conta também dependia do vínculo do
+  titular existir, o que podia bloquear o direito de eliminação.
+- **Escolha:** `espacos_exclusao` só dono; `espacos_alteracao` `USING` só dono e `WITH CHECK` com
+  `dono_usuario_id = app.usuario_id OR id = app.transferencia_posse`. `ContextoEspacoRls.definirTransferenciaDePosse`
+  define a variável e é chamado **somente** pela `ExclusaoContaFinancas`, antes do `UPDATE`.
+- **Motivo:** RBAC dentro do tenant passa a existir na camada de banco sem abrir mão do fluxo de exclusão de
+  conta (que continua possível mesmo se o vínculo do titular tiver se perdido). Testes em PostgreSQL cobrem
+  membro apagando/alterando (0 linhas) e a troca de dono com/sem a marca (`42501`).
+
+### D43 — M2/M5: privilégios ainda menores
+- **Contexto:** nenhum fluxo usava `UPDATE` em `espaco_membros`, e o default de `ALTER DEFAULT PRIVILEGES`
+  concedia escrita ampla a tabelas futuras.
+- **Escolha:** `espaco_membros` recebe só `SELECT, INSERT, DELETE`; `ALTER DEFAULT PRIVILEGES` passa a
+  `SELECT, INSERT`; `UPDATE`/`DELETE` são explícitos na migration de cada tabela; `auditoria_financeira` (F0-T07)
+  nascerá com `REVOKE UPDATE, DELETE` se preciso. Runbook e `RlsMigrationTests` cobrem.
+- **Motivo:** princípio do menor privilégio e append-only por privilégio quando a tabela existir; a política de
+  UPDATE fica pronta para a Fase 4, que concederá o privilégio junto da regra de papel.
+
+### D44 — Backup e consultas manuais sob `FORCE`
+- **Contexto:** o runbook de backup usava `DB_USERNAME` da aplicação; com `FORCE` e usuário sem `BYPASSRLS`, o
+  `pg_dump` sairia filtrado (ou falharia), e consultas manuais como dono também são filtradas.
+- **Escolha:** role dedicada `organiza_ai_backup` (`LOGIN BYPASSRLS`, só `SELECT`) ou `runuser -u postgres`;
+  script lê `BACKUP_DB_USER/BACKUP_DB_PASSWORD`; nota no §5.2 do guia de deploy e no README de restauração
+  (roles/`GRANT`s não vão no dump).
+- **Motivo:** backup quebrado é perda de dado; a exceção de `BYPASSRLS` fica restrita a uma role de leitura.
+
+### D45 — Prova Spring+JPA com a role de aplicação (no gate que roda no CI)
+- **Contexto:** o requisito pede um `@SpringBootTest` conectado como `organiza_ai_app`, mas o gate `--postgres`
+  executa **somente** `-Dtest=PostgresIntegrationTests`; uma classe separada nunca rodaria no CI.
+- **Opções:** (a) classe nova (não roda no CI); (b) teste dentro de `PostgresIntegrationTests` subindo um segundo
+  contexto Spring com as credenciais do role via argumentos de linha de comando.
+- **Escolha:** (b). O método sobe `SpringApplicationBuilder(OrganizaAiBackendApplication.class)` com
+  `spring.datasource.url/username/password` e `app.rls.exigir-usuario-restrito=true`, afirma
+  `current_user = organiza_ai_app`, faz cadastro/login, `GET /api/financas/espaco` → 200 e
+  `DELETE /api/usuarios/conta` → 204. O `initdb` de teste ganhou `08-privilegios-teste.sql` (mesmo conjunto do
+  §2.1) e continua sem Docker neste ambiente — o teste é ignorado junto da classe no CI.
+- **Motivo:** é a única forma de a evidência Spring+JPA+RLS rodar no gate existente sem alterar `scripts/`
+  (proibido). Também prova a verificação de startup com um usuário restrito.
