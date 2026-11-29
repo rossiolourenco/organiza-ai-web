@@ -560,6 +560,43 @@ describe("ContasComponent", () => {
     expect(confirmar.getAttribute("aria-label")).toBe("Confirmar exclusão de Conta corrente");
   });
 
+  it("devolve o foco ao Excluir da conta ao cancelar a confirmação (WCAG 2.4.3, rodada 2)", async () => {
+    await montar();
+
+    clicar("Excluir");
+    expect(document.activeElement).toBe(botao("Confirmar"));
+
+    clicar("Cancelar");
+
+    expect(texto()).not.toContain("Confirmar");
+    const excluir = botao("Excluir");
+    expect(excluir.id).toBe("conta-excluir-42");
+    expect(document.activeElement).toBe(excluir);
+  });
+
+  it("cancela a confirmação com Escape e devolve o foco ao Excluir (rodada 2)", async () => {
+    await montar();
+    clicar("Excluir");
+
+    botao("Confirmar").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    fixture.detectChanges();
+
+    expect(texto()).not.toContain("Confirmar");
+    expect(document.activeElement).toBe(botao("Excluir"));
+  });
+
+  it("leva o foco ao título da lista depois de excluir a conta (WCAG 2.4.3, rodada 2)", async () => {
+    await montar();
+
+    clicar("Excluir");
+    clicar("Confirmar");
+
+    const titulo = elemento().querySelector("#titulo-lista-contas") as HTMLElement;
+    expect(excluir).toHaveBeenCalledOnceWith(42);
+    expect(titulo.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(titulo);
+  });
+
   it("liga os erros de cor e ícone do servidor aos controles (aria-describedby, D38)", async () => {
     await montar();
     preencherContaNova();
@@ -698,21 +735,7 @@ describe("ContasComponent", () => {
     expect(botao("Editar").disabled).toBeFalse();
   });
 
-  it("não grava valor financeiro em localStorage/sessionStorage durante a tela (W4)", async () => {
-    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
-    await montar();
-    preencherContaNova();
-    criar.and.returnValue(of(contaCorrente));
-
-    enviar();
-    clicar("Excluir");
-    clicar("Cancelar");
-
-    expect(gravar).not.toHaveBeenCalled();
-  });
-
-  it("não persiste o formulário no 401 e descarta o estado no destroy (W4)", async () => {
-    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+  it("limpa o formulário e a chave pendente no 401, sem depender do interceptor (rodada 2)", async () => {
     await montar();
     preencherContaNova();
     criar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
@@ -720,10 +743,119 @@ describe("ContasComponent", () => {
     enviar();
 
     expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+    expect(componente.form.controls.nome.value).toBe("");
+    expect(componente.form.controls.saldoInicialCentavos.value).toBeNull();
+    expect(componente.form.controls.dataSaldoInicial.value).toBe(dataHojeApi());
+    expect(componente.contaEditando).toBeNull();
+
+    const primeira = criar.calls.argsFor(0)[1] as string;
+    criar.and.returnValue(of(contaCorrente));
+    preencherContaNova();
+    enviar();
+
+    // A chave foi descartada no 401: o mesmo payload, reenviado depois, usa uma chave nova.
+    expect(criar.calls.count()).toBe(2);
+    expect(criar.calls.argsFor(1)[1]).not.toBe(primeira);
+  });
+
+  it("bloqueia as ações e o envio enquanto a lista recarrega, evitando editar com versão velha (rodada 2)", async () => {
+    await montar();
+    const recarga = new Subject<ContaFinanceira[]>();
+    listar.and.returnValue(recarga.asObservable());
+
+    componente.carregar();
+    fixture.detectChanges();
+
+    expect(componente.carregando).toBeTrue();
+    expect(componente.acoesBloqueadas).toBeTrue();
+    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
+
+    componente.editar(contaCorrente);
+    expect(componente.contaEditando).toBeNull();
+
+    preencherContaNova();
+    componente.salvar();
+    expect(criar).not.toHaveBeenCalled();
+
+    recarga.next([contaCorrente]);
+    recarga.complete();
+    fixture.detectChanges();
+
+    expect(componente.carregando).toBeFalse();
+    expect(componente.acoesBloqueadas).toBeFalse();
+    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeFalse();
+    componente.editar(contaCorrente);
+    expect(componente.contaEditando?.id).toBe(42);
+  });
+
+  it("mantém a mensagem do 409 quando a recarga seguinte falha (rodada 2)", async () => {
+    await montar();
+    clicar("Editar");
+    atualizar.and.returnValue(
+      throwError(() =>
+        problema(409, {
+          code: "CONFLITO_CONCORRENCIA",
+          message: "A conta foi alterada por outra sessão. Recarregue e tente novamente.",
+        }),
+      ),
+    );
+    const recarga = new Subject<ContaFinanceira[]>();
+    listar.and.returnValue(recarga.asObservable());
+
+    enviar();
+
+    expect(texto()).toContain("A conta foi alterada por outra sessão. Recarregue e tente novamente.");
+    expect(componente.carregando).toBeTrue();
+
+    recarga.error(problema(500));
+    fixture.detectChanges();
+
+    // O erro da recarga aparece na lista, mas não apaga a mensagem do conflito que a motivou.
+    expect(texto()).toContain("A conta foi alterada por outra sessão. Recarregue e tente novamente.");
+    expect(texto()).toContain("Não foi possível carregar as contas.");
+    expect(componente.erroDeCarga).toBeTrue();
+    expect(componente.carregando).toBeFalse();
+  });
+
+  it("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    localStorage.clear();
+    sessionStorage.clear();
+    await montar();
+    preencherContaNova();
+
+    enviar();
+    clicar("Excluir");
+    clicar("Confirmar");
+
+    expect(excluir).toHaveBeenCalledOnceWith(42);
+    expect(texto()).toContain("Conta excluída.");
     expect(gravar).not.toHaveBeenCalled();
+    // Pega escrita por propriedade (`localStorage.x = ...`), não só por `setItem`.
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("não persiste o formulário no 401 e nada vai ao storage ao destruir (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    localStorage.clear();
+    sessionStorage.clear();
+    await montar();
+    preencherContaNova();
+    criar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+
+    enviar();
+
+    expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+    expect(componente.form.controls.nome.value).toBe("");
+    expect(gravar).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
 
     fixture.destroy();
 
     expect(gravar).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
   });
 });

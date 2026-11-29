@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from "@angular/common/http";
-import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from "@angular/core";
+import { Component, DestroyRef, ElementRef, OnInit, QueryList, ViewChild, ViewChildren, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from "@angular/forms";
 import { Observable } from "rxjs";
@@ -108,6 +108,7 @@ export class ContasComponent implements OnInit {
   @ViewChild("campoNome") private campoNome?: ElementRef<HTMLInputElement>;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
   @ViewChild(CampoDataComponent) private campoData?: CampoDataComponent;
+  @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
 
   /**
    * Foco no "Confirmar" assim que ele entra no DOM: o botão "Excluir" sai do lugar e o foco cairia no `body`.
@@ -118,6 +119,20 @@ export class ContasComponent implements OnInit {
     if (!ref || !this.focoPendenteNaConfirmacao) return;
     this.focoPendenteNaConfirmacao = false;
     ref.nativeElement.focus();
+  }
+
+  /**
+   * Devolve o foco ao "Excluir" da mesma conta quando a confirmação é cancelada (o botão focado é destruído).
+   * Assim como o foco no "Confirmar", roda no setter da query, depois de o novo botão entrar no DOM.
+   */
+  @ViewChildren("excluirConta")
+  private set botoesExcluir(refs: QueryList<ElementRef<HTMLButtonElement>>) {
+    const contaId = this.focoPendenteNoExcluir;
+    if (contaId === null) return;
+    const alvo = refs.find((ref) => ref.nativeElement.id === `conta-excluir-${contaId}`);
+    if (!alvo) return;
+    this.focoPendenteNoExcluir = null;
+    alvo.nativeElement.focus();
   }
 
   readonly form = new FormGroup<FormularioConta>({
@@ -143,6 +158,9 @@ export class ContasComponent implements OnInit {
 
   /** Pedido de foco pendente no "Confirmar" da exclusão, consumido pelo setter do `ViewChild`. */
   private focoPendenteNaConfirmacao = false;
+
+  /** Conta cujo "Excluir" deve receber o foco ao sair da confirmação, consumido pelo setter do `ViewChildren`. */
+  private focoPendenteNoExcluir: number | null = null;
 
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
@@ -185,7 +203,21 @@ export class ContasComponent implements OnInit {
     return this.salvando || this.ocupado;
   }
 
-  /** Moeda exibida no campo de saldo: a da conta em edição, a do espaço (primeira conta) ou BRL. */
+  /**
+   * Ações da lista e envio que dependem de estado do servidor (lista e `versao`) ficam bloqueados também durante a
+   * recarga: `ocupado` cai antes de `carregar()` terminar e editar com a `versao` velha geraria 409 espúrio (D42).
+   */
+  get acoesBloqueadas(): boolean {
+    return this.bloqueado || this.carregando;
+  }
+
+  /**
+   * Moeda exibida no campo de saldo: a da conta em edição, a da primeira conta do espaço ou `BRL`.
+   *
+   * FALLBACK EXPLÍCITO (D44): `espacos.moeda_padrao` só aceita `BRL` até a F4-T03, então a tela não chama
+   * `GET /api/financas/espaco` só para exibir a moeda e usa `BRL` quando a lista está vazia. Revisitar na primeira
+   * moeda diferente de BRL / F4-T03 (ver `docs/auto/DECISOES-F1.md` e `docs/PROGRESS.md`).
+   */
   get moeda(): string {
     return normalizarMoeda(this.contaEditando?.moeda ?? this.contas[0]?.moeda ?? "BRL");
   }
@@ -290,11 +322,11 @@ export class ContasComponent implements OnInit {
     return conta.cor !== null && COR_VALIDA.test(conta.cor) ? conta.cor : "var(--surface-2)";
   }
 
-  carregar(): void {
+  carregar(preservarErro = false): void {
     const geracao = ++this.geracaoCarga;
     this.carregando = true;
     this.erroDeCarga = false;
-    this.erro = null;
+    if (!preservarErro) this.erro = null;
     this.contasService.listar(true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (contas) => {
         if (geracao !== this.geracaoCarga) return;
@@ -305,13 +337,14 @@ export class ContasComponent implements OnInit {
         if (geracao !== this.geracaoCarga) return;
         this.carregando = false;
         this.erroDeCarga = true;
-        this.erro = traduzirErroApi(erro).mensagem;
+        // A recarga que segue um 409/404 não pode sobrescrever a mensagem da escrita que a motivou (D42).
+        if (!preservarErro || this.erro === null) this.erro = traduzirErroApi(erro).mensagem;
       },
     });
   }
 
   salvar(): void {
-    if (this.bloqueado) return;
+    if (this.acoesBloqueadas) return;
 
     const dados = this.dadosDoFormulario();
     if (!dados) return;
@@ -340,7 +373,7 @@ export class ContasComponent implements OnInit {
   }
 
   editar(conta: ContaFinanceira): void {
-    if (this.bloqueado || conta.arquivada) return;
+    if (this.acoesBloqueadas || conta.arquivada) return;
 
     this.contaEditando = conta;
     this.confirmandoExclusao = null;
@@ -376,25 +409,29 @@ export class ContasComponent implements OnInit {
   }
 
   pedirExclusao(conta: ContaFinanceira): void {
-    if (this.bloqueado) return;
+    if (this.acoesBloqueadas) return;
     this.focoPendenteNaConfirmacao = true;
     this.confirmandoExclusao = conta.id;
   }
 
   cancelarExclusao(): void {
+    const contaId = this.confirmandoExclusao;
     this.confirmandoExclusao = null;
+    // O "Confirmar"/"Cancelar" sai do DOM ao cancelar; o setter do `ViewChildren` devolve o foco ao "Excluir".
+    if (contaId !== null) this.focoPendenteNoExcluir = contaId;
   }
 
   excluir(conta: ContaFinanceira): void {
-    this.executarAcao(conta, "Conta excluída.", (id) => this.contasService.excluir(id));
+    this.executarAcao(conta, "Conta excluída.", (id) => this.contasService.excluir(id), true);
   }
 
   private executarAcao(
     conta: ContaFinanceira,
     mensagem: string,
     acao: (id: number) => Observable<unknown>,
+    focarLista = false,
   ): void {
-    if (this.bloqueado) return;
+    if (this.acoesBloqueadas) return;
 
     this.ocupado = true;
     this.erro = null;
@@ -406,6 +443,8 @@ export class ContasComponent implements OnInit {
         this.confirmandoExclusao = null;
         this.removerEdicaoSeFor(conta.id);
         this.feedback = mensagem;
+        // A linha excluída (e o botão focado) saiu do DOM: o foco vai para o título da lista (WCAG 2.4.3).
+        if (focarLista) this.tituloLista?.nativeElement.focus();
         this.carregar();
       },
       error: (erro: HttpErrorResponse) => this.tratarErroDeAcao(erro, conta.id),
@@ -426,15 +465,25 @@ export class ContasComponent implements OnInit {
     this.erro = null;
     this.errosServidor = {};
 
+    // 401: a sessão já caiu; não deixa dado financeiro digitado nem a chave presa em memória, mesmo que o
+    // interceptor ainda não tenha navegado para o login (defesa em profundidade, W4).
+    if (erro.status === 401) {
+      this.contaEditando = null;
+      this.chavePendente = null;
+      this.resetarFormulario();
+    }
+
     // Versão vencida, conta arquivada ou excluída em outra sessão: a edição não continua com estado velho (D32).
     // Na CRIAÇÃO (POST) o formulário é preservado: um 409/404 ali pode ser a flag desligada e o usuário não perde
     // o preenchimento; a chave pendente continua valendo para a retentativa (D38).
     if (ehEdicao && (erro.status === 409 || erro.status === 404)) {
       this.contaEditando = null;
       this.resetarFormulario();
-      this.carregar();
+      this.carregar(true);
     }
 
+    // A mensagem da escrita é gravada depois do reset/recarga: `resetarFormulario` emite `valueChanges` (que limpa
+    // `erro`) e a recarga preserva esta mensagem em vez de sobrescrevê-la com um erro de carga (D42).
     const problema = traduzirErroApi(erro);
     this.erro = problema.mensagem;
     this.errosServidor = problema.campos;
@@ -442,11 +491,14 @@ export class ContasComponent implements OnInit {
 
   private tratarErroDeAcao(erro: HttpErrorResponse, contaId: number): void {
     this.ocupado = false;
+    const eraExclusao = this.confirmandoExclusao === contaId;
     this.confirmandoExclusao = null;
+    // A confirmação fechou e o botão focado saiu do DOM; o "Excluir" da conta recebe o foco de volta quando voltar.
+    if (eraExclusao) this.focoPendenteNoExcluir = contaId;
 
     if (erro.status === 409 || erro.status === 404) {
       this.removerEdicaoSeFor(contaId);
-      this.carregar();
+      this.carregar(true);
     }
 
     this.erro = traduzirErroApi(erro).mensagem;
