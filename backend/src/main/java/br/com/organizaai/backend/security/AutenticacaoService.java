@@ -35,21 +35,28 @@ public class AutenticacaoService {
         this.requisicao = requisicao;
     }
 
-    public record Resultado(int status, Map<String, Object> corpo) {}
+    public sealed interface LoginResultado permits Resultado, Falha {
+    }
+
+    public record Resultado(int status, Map<String, Object> corpo) implements LoginResultado {
+    }
+
+    public record Falha(int status, String codigo, String mensagem) implements LoginResultado {
+    }
 
     @Transactional
-    public Resultado login(String emailInformado, String senha) {
+    public LoginResultado login(String emailInformado, String senha) {
         PoliticaSeguranca regra = politica.obter();
         String email = emailInformado == null ? "" : emailInformado.trim().toLowerCase();
         if (email.isBlank() || senha == null || senha.isBlank())
-            return erro(401, "E-mail ou senha incorretos.");
+            return erro(401, "CREDENCIAIS_INVALIDAS", "E-mail ou senha incorretos.");
 
         long falhas = tentativas.falhasRecentes(email, regra.getJanelaMinutos());
         if (falhas >= regra.getMaxTentativas()) {
             tentativas.registrar(email, false, "RATE_LIMIT");
             auditoria.registrar(null, email, null, "LOGIN_BLOQUEADO_RATE_LIMIT", "autenticacao", null,
                 "BLOQUEADO", "Limite de tentativas excedido.");
-            return erro(429, "Muitas tentativas. Aguarde alguns minutos e tente novamente.");
+            return erro(429, "MUITAS_TENTATIVAS", "Muitas tentativas. Aguarde alguns minutos e tente novamente.");
         }
 
         Optional<Usuario> encontrado = usuarios.findByEmailIgnoreCase(email);
@@ -57,7 +64,7 @@ public class AutenticacaoService {
             tentativas.registrar(email, false, "CREDENCIAIS");
             auditoria.registrar(null, email, null, "LOGIN_FALHA", "autenticacao", null, "FALHA",
                 "Credenciais inválidas.");
-            return erro(401, "E-mail ou senha incorretos.");
+            return erro(401, "CREDENCIAIS_INVALIDAS", "E-mail ou senha incorretos.");
         }
 
         Usuario usuario = encontrado.get();
@@ -67,7 +74,7 @@ public class AutenticacaoService {
             tentativas.registrar(email, false, "CONTA_INDISPONIVEL");
             auditoria.registrar(usuario, "LOGIN_FALHA", "usuario", usuario.getId(), "FALHA",
                 "Conta " + usuario.getStatus() + ".");
-            return erro(403, "Conta indisponível. Procure um administrador.");
+            return erro(403, "CONTA_INDISPONIVEL", "Conta indisponível. Procure um administrador.");
         }
 
         if (!encoder.matches(senha, usuario.getSenha())) {
@@ -84,7 +91,8 @@ public class AutenticacaoService {
                     tentativas.registrar(email, false, "RATE_LIMIT_SUPER_ADMIN");
                     auditoria.registrar(usuario, "LOGIN_RATE_LIMIT_SUPER_ADMIN", "usuario", usuario.getId(),
                         "BLOQUEADO", "Limite de tentativas atingido; status mantido ATIVO por proteção do último SUPER_ADMIN.");
-                    return erro(429, "Muitas tentativas. Aguarde alguns minutos e tente novamente.");
+                    return erro(429, "MUITAS_TENTATIVAS",
+                        "Muitas tentativas. Aguarde alguns minutos e tente novamente.");
                 }
                 usuario.setStatus(StatusConta.BLOQUEADO);
                 usuario.setBloqueadoAte(Instant.now().plus(regra.getBloqueioMinutos(), ChronoUnit.MINUTES));
@@ -94,9 +102,9 @@ public class AutenticacaoService {
                 tentativas.registrar(email, false, "BLOQUEIO_TEMPORARIO");
                 auditoria.registrar(usuario, "CONTA_BLOQUEADA_AUTOMATICA", "usuario", usuario.getId(),
                     "SUCESSO", "Bloqueio temporário de " + regra.getBloqueioMinutos() + " minutos.");
-                return erro(429, "Muitas tentativas. Conta bloqueada temporariamente.");
+                return erro(429, "MUITAS_TENTATIVAS", "Muitas tentativas. Conta bloqueada temporariamente.");
             }
-            return erro(401, "E-mail ou senha incorretos.");
+            return erro(401, "CREDENCIAIS_INVALIDAS", "E-mail ou senha incorretos.");
         }
 
         usuario.setUltimoLoginEm(Instant.now());
@@ -146,7 +154,7 @@ public class AutenticacaoService {
         }
     }
 
-    private Resultado erro(int status, String mensagem) {
-        return new Resultado(status, Map.of("message", mensagem));
+    private Falha erro(int status, String codigo, String mensagem) {
+        return new Falha(status, codigo, mensagem);
     }
 }

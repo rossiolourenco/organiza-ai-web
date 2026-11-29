@@ -6,6 +6,7 @@ import br.com.organizaai.backend.dto.ExcluirContaRequest;
 import br.com.organizaai.backend.dto.LoginRequest;
 import br.com.organizaai.backend.dto.PerfilRequest;
 import br.com.organizaai.backend.dto.PerfilResponse;
+import br.com.organizaai.backend.config.ProblemasApi;
 import br.com.organizaai.backend.model.Papel;
 import br.com.organizaai.backend.model.StatusConta;
 import br.com.organizaai.backend.model.Usuario;
@@ -98,7 +99,13 @@ public class UsuarioController {
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest loginRequest) {
         var resultado = autenticacao.login(loginRequest.getEmail(), loginRequest.getSenha());
-        return ResponseEntity.status(resultado.status()).body(resultado.corpo());
+        if (resultado instanceof AutenticacaoService.Falha falha) {
+            var problema = ProblemasApi.criar(falha.status(), falha.codigo(),
+                ProblemasApi.titulo(falha.codigo(), falha.status()), falha.mensagem());
+            return ProblemasApi.resposta(problema);
+        }
+        var sucesso = (AutenticacaoService.Resultado) resultado;
+        return ResponseEntity.status(sucesso.status()).body(sucesso.corpo());
     }
 
     @PostMapping("/logout")

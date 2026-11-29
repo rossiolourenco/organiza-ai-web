@@ -5,27 +5,54 @@ import br.com.organizaai.backend.repository.UsuarioRepository;
 import br.com.organizaai.backend.service.SessaoService;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.util.Optional;
 
 @Component
 public class AutorizacaoFilter extends OncePerRequestFilter {
+
+    /**
+     * Normaliza o path como o Spring MVC (decodifica %-encoding e remove {@code ;matrix}).
+     * A decisão de autorização não pode usar o {@code getRequestURI()} bruto: o roteamento
+     * do MVC usa o path decodificado, e a divergência permitia bypass (bypass corrigido em 2026-11-28).
+     */
+    private static final UrlPathHelper CAMINHO = new UrlPathHelper();
+
     private final SessaoService sessoes;
     private final UsuarioRepository usuarios;
+    private final JsonMapper json;
 
-    public AutorizacaoFilter(SessaoService sessoes, UsuarioRepository usuarios) {
+    public AutorizacaoFilter(SessaoService sessoes, UsuarioRepository usuarios, JsonMapper json) {
         this.sessoes = sessoes;
         this.usuarios = usuarios;
+        this.json = json;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         proteger(response);
-        String path = request.getRequestURI();
+        String bruto = request.getRequestURI();
+        String path;
+        try {
+            path = CAMINHO.getPathWithinApplication(request);
+        } catch (IllegalArgumentException e) {
+            erro(request, response, 400, "REQUISICAO_INVALIDA", "Requisição inválida",
+                "Requisição inválida.");
+            return;
+        }
+        if ((bruto.startsWith("/api/") || path.startsWith("/api/")) && caminhoSuspeito(bruto)) {
+            erro(request, response, 400, "REQUISICAO_INVALIDA", "Requisição inválida",
+                "Requisição inválida.");
+            return;
+        }
         boolean publico = request.getMethod().equals("POST")
             && (path.equals("/api/usuarios") || path.equals("/api/usuarios/login"));
         if (!path.startsWith("/api/") || publico || request.getMethod().equals("OPTIONS")) {
@@ -37,26 +64,29 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         String token = header != null && header.startsWith("Bearer ") ? header.substring(7) : null;
         Optional<Long> usuarioId = sessoes.autenticar(token);
         if (usuarioId.isEmpty()) {
-            erro(response, 401, "Sessão expirada. Entre novamente.");
+            erro(request, response, 401, "NAO_AUTENTICADO", "Não autenticado",
+                "Sessão expirada. Entre novamente.");
             return;
         }
 
         Optional<Usuario> encontrado = usuarios.findById(usuarioId.get());
         if (encontrado.isEmpty() || encontrado.get().getStatus()
             != br.com.organizaai.backend.model.StatusConta.ATIVO) {
-            erro(response, 403, "Conta indisponível. Procure um administrador.");
+            erro(request, response, 403, "CONTA_INDISPONIVEL", "Conta indisponível",
+                "Conta indisponível. Procure um administrador.");
             return;
         }
         Usuario usuario = encontrado.get();
 
         String informado = request.getParameter("usuarioId");
         if (informado != null && !informado.equals(usuario.getId().toString())) {
-            erro(response, 403, "Acesso não permitido.");
+            erro(request, response, 403, "SEM_PERMISSAO", "Acesso negado", "Acesso não permitido.");
             return;
         }
 
         if (path.startsWith("/api/admin/") && (usuario.getPapel() == null || !usuario.getPapel().administrador())) {
-            erro(response, 403, "Acesso administrativo não permitido.");
+            erro(request, response, 403, "SEM_PERMISSAO", "Acesso negado",
+                "Acesso administrativo não permitido.");
             return;
         }
 
@@ -64,6 +94,18 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         request.setAttribute("papelAutenticado", usuario.getPapel());
         request.setAttribute("emailAutenticado", usuario.getEmail());
         chain.doFilter(request, response);
+    }
+
+    /** Falha fechada para paths que o MVC normalizaria de forma diferente do filtro. */
+    private static boolean caminhoSuspeito(String path) {
+        return path.indexOf('%') >= 0
+            || path.indexOf(';') >= 0
+            || path.indexOf('\\') >= 0
+            || path.contains("//")
+            || path.contains("/./")
+            || path.contains("/../")
+            || path.endsWith("/.")
+            || path.endsWith("/..");
     }
 
     private void proteger(HttpServletResponse response) {
@@ -76,9 +118,13 @@ public class AutorizacaoFilter extends OncePerRequestFilter {
         response.setHeader("Cache-Control", "no-store");
     }
 
-    private void erro(HttpServletResponse response, int status, String mensagem) throws IOException {
+    private void erro(HttpServletRequest request, HttpServletResponse response, int status,
+                      String codigo, String titulo, String mensagem) throws IOException {
+        ProblemDetail problema = ProblemasApi.criar(status, codigo, titulo, mensagem,
+            request.getRequestURI());
         response.setStatus(status);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"message\":\"" + mensagem.replace("\"", "'") + "\"}");
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write(json.writeValueAsString(problema));
     }
 }
