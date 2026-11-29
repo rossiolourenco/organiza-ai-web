@@ -243,7 +243,7 @@ abstract class PostgresRlsIsolationTests {
     }
 
     @Test
-    @DisplayName("M3/RC — troca de dono exige a marca de transferência de posse da exclusão de conta")
+    @DisplayName("M1/M3/RC — troca de dono exige a marca do próprio espaço em app.transferencia_posse")
     void transferenciaDePosseExigeMarca() throws Exception {
         Fixtures f = fixtures();
         try (Connection app = conectarApp()) {
@@ -251,19 +251,30 @@ abstract class PostgresRlsIsolationTests {
             try {
                 definir(app, "app.usuario_id", f.usuarioA());
                 definir(app, "app.espaco_id", f.espacoA());
-                SQLException falha = assertThrows(SQLException.class,
+                SQLException semMarca = assertThrows(SQLException.class,
                     () -> executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
                         + " where id = " + f.espacoA()));
-                assertTrue(falha.getSQLState().startsWith("42501"),
-                    "sem a marca de transferência o novo dono é recusado: " + falha.getSQLState());
+                assertTrue(semMarca.getSQLState().startsWith("42501"),
+                    "sem a marca de transferência o novo dono é recusado: " + semMarca.getSQLState());
 
-                // A transação ficou abortada pela violação: recomeça antes da tentativa válida.
+                // A transação ficou abortada pela violação: recomeça antes da próxima tentativa.
+                app.rollback();
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                // Marca de OUTRO espaço (o bug do M1 quando o UPDATE é adiado): também recusada.
+                definir(app, "app.transferencia_posse", f.espacoB());
+                SQLException marcaErrada = assertThrows(SQLException.class,
+                    () -> executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                        + " where id = " + f.espacoA()));
+                assertTrue(marcaErrada.getSQLState().startsWith("42501"),
+                    "marca de outro espaço não autoriza a troca: " + marcaErrada.getSQLState());
+
                 app.rollback();
                 definir(app, "app.usuario_id", f.usuarioA());
                 definir(app, "app.espaco_id", f.espacoA());
                 definir(app, "app.transferencia_posse", f.espacoA());
                 assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
-                    + " where id = " + f.espacoA()), "com a marca a posse é transferida");
+                    + " where id = " + f.espacoA()), "com a marca do próprio espaço a posse é transferida");
             } finally {
                 app.rollback();
             }

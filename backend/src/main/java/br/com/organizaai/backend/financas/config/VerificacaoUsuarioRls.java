@@ -27,7 +27,8 @@ public class VerificacaoUsuarioRls implements ApplicationRunner {
 
     /**
      * Uma linha: usuário atual, se é superusuário, se tem {@code BYPASSRLS} e se é dono de alguma tabela do
-     * espaço financeiro.
+     * espaço financeiro. A contagem considera só o schema `public`; se as tabelas ainda não existirem (V006 não
+     * aplicada), a verificação não as cobre — o `ddl-auto=validate` falha antes por outro motivo.
      */
     private static final String VERIFICAR_USUARIO = """
         select current_user,
@@ -36,6 +37,7 @@ public class VerificacaoUsuarioRls implements ApplicationRunner {
                (select count(*)
                   from pg_class c
                  where c.relkind = 'r'
+                   and c.relnamespace = 'public'::regnamespace
                    and c.relname in ('espacos', 'espaco_membros')
                    and pg_get_userbyid(c.relowner) = current_user)
         """;

@@ -26,10 +26,18 @@ class ConfiguracaoRlsTests {
         Path.of("src", "test", "resources", "application-postgres-it.properties");
     private static final Path DEPLOY = Path.of("..", "docs", "DEPLOY-VM-POSTGRESQL.md");
     private static final Path BACKUP = Path.of("..", "docs", "DEPLOY-VM-BACKUP.md");
+    private static final Path INSTALL = Path.of("..", "docs", "DEPLOY-VM-INSTALLATION.md");
+    private static final Path PRODUCTION = Path.of("..", "docs", "PRODUCTION-DEPLOYMENT.md");
+    private static final Path ADMIN = Path.of("..", "docs", "ADMIN-DEPLOYMENT.md");
 
     static String ler(Path arquivo) throws IOException {
         assertTrue(Files.isRegularFile(arquivo), "arquivo ausente: " + arquivo.toAbsolutePath());
         return Files.readString(arquivo, StandardCharsets.UTF_8);
+    }
+
+    /** Linhas aparadas: comparação exata de `CHAVE=valor` (evita `organiza_ai` casar com `organiza_ai_app`). */
+    static java.util.Set<String> linhas(String texto) {
+        return texto.lines().map(String::strip).collect(java.util.stream.Collectors.toSet());
     }
 
     @Test
@@ -57,7 +65,7 @@ class ConfiguracaoRlsTests {
     }
 
     @Test
-    @DisplayName("A1 — o runbook documenta usuário restrito, validação e a janela de deploy")
+    @DisplayName("A1 — o runbook documenta usuário restrito, validação, backup e a janela de deploy")
     void runbookDocumentaUsuarioRestrito() throws IOException {
         String guia = ler(DEPLOY);
 
@@ -66,8 +74,24 @@ class ConfiguracaoRlsTests {
         assertTrue(guia.contains("relforcerowsecurity"), "validação de FORCE por pg_class");
         assertTrue(guia.contains("app.rls.exigir-usuario-restrito"),
             "a verificação de startup precisa estar documentada");
-        assertTrue(guia.contains("pg_dump") || guia.contains("backup"),
-            "o efeito da RLS no backup precisa aparecer na janela de deploy");
+        assertTrue(guia.contains("organiza_ai_backup"), "role de backup documentada no guia");
+    }
+
+    @Test
+    @DisplayName("A1/runbooks — todo runbook de deploy usa o usuário restrito, com remissão ao guia")
+    void runbooksUsamUsuarioRestrito() throws IOException {
+        for (Path runbook : new Path[] {INSTALL, PRODUCTION, ADMIN}) {
+            String texto = ler(runbook);
+            java.util.Set<String> linhas = linhas(texto);
+            assertTrue(linhas.contains("DB_USERNAME=organiza_ai_app"),
+                runbook.getFileName() + " deve usar DB_USERNAME=organiza_ai_app");
+            for (String antigo : new String[] {"DB_USERNAME=organiza_ai", "DB_USERNAME=organiza"}) {
+                assertFalse(linhas.contains(antigo),
+                    runbook.getFileName() + " ainda manda " + antigo + " (a RLS seria ignorada)");
+            }
+            assertTrue(texto.contains("DEPLOY-VM-POSTGRESQL.md"),
+                runbook.getFileName() + " precisa remeter a DEPLOY-VM-POSTGRESQL.md §2–3.1");
+        }
     }
 
     @Test
@@ -78,6 +102,9 @@ class ConfiguracaoRlsTests {
         assertTrue(backup.contains("BYPASSRLS") || backup.contains("runuser -u postgres")
                 || backup.contains("sudo -u postgres"),
             "o dump precisa de role de backup com BYPASSRLS ou do superusuário postgres");
+        assertTrue(backup.contains("ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai")
+                && backup.contains("TO organiza_ai_backup"),
+            "tabelas financeiras futuras precisam nascer legíveis pelo backup (SELECT default)");
         assertFalse(backup.contains("DB_USER=$(grep '^DB_USERNAME='"),
             "o dump não pode usar o DB_USERNAME da aplicação");
     }

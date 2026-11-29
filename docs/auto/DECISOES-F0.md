@@ -594,3 +594,31 @@
   §2.1) e continua sem Docker neste ambiente — o teste é ignorado junto da classe no CI.
 - **Motivo:** é a única forma de a evidência Spring+JPA+RLS rodar no gate existente sem alterar `scripts/`
   (proibido). Também prova a verificação de startup com um usuário restrito.
+
+### D46 — Fase 4: índice parcial antes de habilitar `DONO` adicional
+- **Contexto:** `uk_espacos_dono_usuario` (UNIQUE em `dono_usuario_id`) é o que identifica o espaço pessoal. Ao
+  transferir a posse para um `DONO` que já tem espaço próprio (Fase 4), o `UPDATE` viola a unicidade e a exclusão
+  de conta falha. O M1 (flush imediato da transferência) resolve a ordem da marca; a colisão de unicidade é outra.
+- **Escolha:** registrar que a Fase 4 **troca a unicidade por índice parcial** (`WHERE pessoal`) na migration de
+  compartilhamento, **antes** de permitir mais de um `DONO`/espaço por usuário, com teste dos dois cenários
+  (destinatário sem espaço e com espaço pessoal).
+- **Motivo:** sem o índice, habilitar `DONO` adicional cria uma falha de LGPD (direito de eliminação) já prevista
+  na revisão da F0-T05. Nada a fazer na F0-T06: hoje o único espaço é o pessoal.
+
+### D47 — Ajustes finais da re-revisão/re-auditoria (sem achado bloqueante/alto)
+- **Contexto:** a re-revisão pediu sete ajustes pontuais, nenhum mudando o desenho.
+- **Escolhas:**
+  (a) **M1:** o `UPDATE` de transferência usa `saveAndFlush` (a marca `app.transferencia_posse` vale para um espaço
+  só); o H2 prova o flush imediato e a ordem (`InOrder` + spy do repositório) e o PG prova que a marca de outro
+  espaço é recusada — o cenário "dois espaços no laço" só existe na Fase 4 (`uk_espacos_dono_usuario`).
+  (b) **B3:** `verify(definirTransferenciaDePosse)` no teste de espaço compartilhado.
+  (c) **Backup:** `ALTER DEFAULT PRIVILEGES` de `SELECT` (tabelas e sequences) para `organiza_ai_backup` e smoke
+  test do dump com `pg_restore -l | grep espacos`.
+  (d) **Runbooks:** `DEPLOY-VM-INSTALLATION`, `PRODUCTION-DEPLOYMENT` e `ADMIN-DEPLOYMENT` usam
+  `DB_USERNAME=organiza_ai_app`, com remissão ao guia; `ConfiguracaoRlsTests` passa a lê-los.
+  (e) **Janela:** V006 **antes** do backend novo (com `ddl-auto=validate` ele não sobe sem as tabelas).
+  (f) **B1:** a verificação de dono filtra `relnamespace = 'public'` e documenta que tabelas inexistentes não
+  são cobertas.
+  (g) **Comentários:** a política de UPDATE de `espaco_membros` será reescrita na Fase 4 (não está pronta), o
+  javadoc de `definirEspaco` fala só em dono e migration/DML como dono sob `FORCE` afeta 0 linhas em silêncio.
+- **Motivo:** fechar os pontos de operação/documentação sem ampliar o escopo da tarefa.

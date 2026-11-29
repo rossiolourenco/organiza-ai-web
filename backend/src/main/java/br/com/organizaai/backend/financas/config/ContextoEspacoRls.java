@@ -56,8 +56,9 @@ public class ContextoEspacoRls {
     private static final String DEFINIR_CONTEXTO = "select set_config(?, ?, true)";
 
     /**
-     * Confirma que o espaço existe e é do usuário (dono ou membro). Em PostgreSQL a RLS ainda filtra a consulta;
-     * em H2 é a checagem completa. Sem linha, o contexto não é aplicado (fail closed).
+     * Confirma que o espaço existe e é do usuário (dono). Em PostgreSQL a RLS ainda filtra a consulta; em H2 é a
+     * checagem completa. Sem linha, o contexto não é aplicado (fail closed). O ramo de vínculo do usuário fica
+     * para a Fase 4 (hoje a política de `espacos` é dono-only, então o membro não chega aqui em PostgreSQL).
      */
     private static final String CONFIRMAR_ASSOCIACAO = """
         select 1
@@ -98,9 +99,9 @@ public class ContextoEspacoRls {
     /**
      * Define o espaço ativo na transação corrente.
      *
-     * <p>Exige {@link #definirUsuario(Long)} antes e confirma que o espaço é do usuário (dono ou membro) antes de
-     * aplicar o contexto: um id de espaço vindo de bug/entrada errada não vira acesso — a RLS é a segunda camada,
-     * esta é a primeira.</p>
+     * <p>Exige {@link #definirUsuario(Long)} antes e confirma que o espaço é do usuário (dono) antes de aplicar o
+     * contexto: um id de espaço vindo de bug/entrada errada não vira acesso — a RLS é a segunda camada, esta é a
+     * primeira. (O compartilhamento da Fase 4 ampliará a política e este guard para membros.)</p>
      *
      * @throws IllegalStateException sem transação ativa, com id nulo, sem usuário definido ou sem associação
      */

@@ -23,6 +23,13 @@ GRANT CONNECT ON DATABASE organiza_ai TO organiza_ai_backup;
 GRANT USAGE ON SCHEMA public TO organiza_ai_backup;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO organiza_ai_backup;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO organiza_ai_backup;
+
+-- Tabelas e sequences que nascerem com o owner de migração (as financeiras da Fase 1, por exemplo) já
+-- nascem legíveis pelo backup. Sem isto, uma tabela nova fica fora do `pg_dump` por falta de SELECT.
+ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
+    GRANT SELECT ON TABLES TO organiza_ai_backup;
+ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
+    GRANT SELECT ON SEQUENCES TO organiza_ai_backup;
 -- `BYPASSRLS` só no backup: a aplicação continua com `organiza_ai_app`, sem o atributo.
 ```
 
@@ -48,6 +55,9 @@ flock -n 9 || exit 0
 # Role de backup com BYPASSRLS (ou `runuser -u postgres -- pg_dump ...`).
 pg_dump -h 127.0.0.1 -U "$DB_USER" -d organiza_ai -Fc -f "$FILE"
 pg_restore -l "$FILE" >/dev/null
+# Smoke test do conteúdo: o dump precisa trazer as tabelas financeiras (RLS/FORCE não podem esvaziá-lo).
+pg_restore -l "$FILE" | grep -q 'TABLE public espacos' \
+  || { echo "$(date -Is) ERRO dump sem espacos" >>"$LOG"; exit 1; }
 chmod 600 "$FILE"
 find "$DIR" -type f -name 'organiza_ai-*.dump' -mtime +14 -delete
 echo "$(date -Is) OK $FILE" >>"$LOG"

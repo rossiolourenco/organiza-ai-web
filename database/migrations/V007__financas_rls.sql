@@ -75,7 +75,8 @@ CREATE POLICY espacos_exclusao ON espacos
 --     abre nada: a condição por `espaco_id` exige que o usuário seja dono do espaço;
 --   * escrita (INSERT/UPDATE): só no espaço em contexto, no próprio usuário e em espaço do qual ele é dono.
 --     As três condições impedem auto-vínculo `DONO` em espaço alheio mesmo com contexto errado (escalada
---     persistente). Convite/papel da Fase 4 terá mecanismo próprio (o role não recebe UPDATE — ver GRANT);
+--     persistente). O convite/papel da Fase 4 terá mecanismo próprio: a política de UPDATE abaixo será reescrita
+--     naquela migration (não está "pronta" e o role não recebe UPDATE — ver GRANT);
 --   * exclusão: os próprios vínculos ou os vínculos de um espaço do qual é dono.
 -- A consulta a `espacos` aqui é segura porque as políticas de `espacos` não consultam `espaco_membros`.
 -- ---------------------------------------------------------------------------------------------------------

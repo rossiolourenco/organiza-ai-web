@@ -106,40 +106,47 @@ Nenhuma RN de dinheiro se aplica (não há valor, saldo, parcela nem cálculo). 
 
 ## 6. Critérios de aceite
 
+> Marcação: `[x]` = provado no gate `--backend` (H2/estático); `[ ]` = depende de PostgreSQL/Testcontainers e só
+> fecha no CI/Docker (o `--postgres` não roda neste ambiente — ver §10).
+
 - [ ] **CA1** — Dada a V007 aplicada em PostgreSQL 17 após a V006, então `espacos` e `espaco_membros` têm
   `relrowsecurity = true` **e** `relforcerowsecurity = true`, e as políticas de leitura/inserção/atualização/
-  exclusão existem para as duas tabelas.
+  exclusão existem para as duas tabelas. *(PG/CI)*
 - [ ] **CA2** — Conectado como `organiza_ai_app` (`rolsuper=false`, `rolbypassrls=false`, não dono), sem definir
-  contexto, `SELECT count(*) FROM espacos` e `FROM espaco_membros` devolvem `0`.
+  contexto, `SELECT count(*) FROM espacos` e `FROM espaco_membros` devolvem `0`. *(PG/CI)*
 - [ ] **CA3** — Com `app.usuario_id` e `app.espaco_id` do próprio espaço, a linha do próprio espaço é lida, a
-  do outro **não**, e um `UPDATE` no próprio espaço afeta 1 linha.
+  do outro **não**, e um `UPDATE` no próprio espaço afeta 1 linha. *(PG/CI)*
 - [ ] **CA4** — Com `app.espaco_id` de outro espaço, o espaço alheio **não** é lido (nem a configuração) e o
-  `UPDATE` nele afeta 0 linhas; o próprio espaço continua visível apenas pela política de bootstrap (dono).
+  `UPDATE` nele afeta 0 linhas; o próprio espaço continua visível apenas pela política de bootstrap (dono). *(PG/CI)*
 - [ ] **CA5** — Com `app.usuario_id` do titular e sem espaço, o bootstrap funciona: `SELECT` do próprio espaço
-  (por `dono_usuario_id`) devolve a linha e `INSERT` de um espaço novo para ele é aceito.
+  (por `dono_usuario_id`) devolve a linha e `INSERT` de um espaço novo para ele é aceito. *(PG/CI)*
 - [ ] **CA6** — Com o contexto do próprio espaço, `INSERT INTO espaco_membros(espaco_id = <alheio>, …)` falha com
-  violação de política (SQLState `42501`); criar espaço em nome de outro usuário também.
-- [ ] **CA7** — No H2, as variáveis de sessão são no-op dentro de transação, `suportaRls()` é `false` e chamar
+  violação de política (SQLState `42501`); criar espaço em nome de outro usuário também. *(PG/CI)*
+- [x] **CA7** — No H2, as variáveis de sessão são no-op dentro de transação, `suportaRls()` é `false` e chamar
   sem transação (ou com id nulo), `definirEspaco` sem `definirUsuario` ou com espaço inexistente/de outro usuário
   lança `IllegalStateException`; a verificação de usuário restrito é no-op.
-- [ ] **CA8** — `EspacoPessoalService` e `ExclusaoContaFinancas` chamam `definirUsuario`/`definirEspaco` (teste
-  com `@MockitoSpyBean`) e a exclusão usa `definirTransferenciaDePosse`; a suíte H2 existente segue verde.
-- [ ] **CA9** — `RlsMigrationTests` (lê a V007 em disco) reprova se faltar `ENABLE`/`FORCE`, `WITH CHECK`,
+- [x] **CA8** — `EspacoPessoalService` e `ExclusaoContaFinancas` chamam `definirUsuario`/`definirEspaco`,
+  `definirTransferenciaDePosse` e a transferência é flushada na hora (`saveAndFlush`, spy de repositório); a suíte
+  H2 existente segue verde.
+- [x] **CA9** — `RlsMigrationTests` (lê a V007 em disco) reprova se faltar `ENABLE`/`FORCE`, `WITH CHECK`,
   `DROP POLICY IF EXISTS`, `current_setting` das variáveis, `GRANT` mínimo (sem UPDATE em `espaco_membros`),
   dono-only na exclusão, marca de transferência, `usuario_id` no INSERT de vínculo, ou se aparecer
   `DROP TABLE`/`DROP COLUMN`/`BYPASSRLS`.
-- [ ] **CA10** — Nenhuma rota nova; `GET /api/financas/espaco` e `DELETE /api/usuarios/conta` mantêm status,
-  corpo e erros; flag desligada continua 404.
+- [x] **CA10** — Nenhuma rota nova; `GET /api/financas/espaco` e `DELETE /api/usuarios/conta` mantêm status,
+  corpo e erros; flag desligada continua 404 (H2).
 - [ ] **CA11 (A2)** — Com `app.espaco_id` alheio, auto-vínculo `DONO` e vínculo em nome de outro usuário falham
-  (`42501`); membro não apaga nem assume a posse do espaço; a troca de dono exige `app.transferencia_posse`.
-- [ ] **CA12 (A1)** — `DB_USERNAME` sem default; verificação de startup ligada por padrão e desligada só no
-  perfil `postgres-it`; teste estático reprova se a configuração/documentação regredir.
+  (`42501`); membro não apaga nem assume a posse do espaço; a troca de dono exige `app.transferencia_posse`
+  (marca certa/errada). *(PG/CI)*
+- [x] **CA12 (A1)** — `DB_USERNAME` sem default; verificação de startup ligada por padrão e desligada só no
+  perfil `postgres-it`; `ConfiguracaoRlsTests` reprova se a configuração ou os runbooks regredirem.
 - [ ] **CA13 (Spring + JPA)** — Aplicação conectada como `organiza_ai_app` (não dono, sem `BYPASSRLS`) faz
   `GET /api/financas/espaco` → 200 e `DELETE /api/usuarios/conta` → 204, com `current_user = organiza_ai_app`.
-- [ ] **CA-backup** — O runbook de backup usa role dedicada com `BYPASSRLS` (ou `postgres`), não o usuário da
-  aplicação; consultas manuais como dono sob `FORCE` estão documentadas.
-- [ ] **CA-tarefas** — `GET /api/tarefas`, `/api/categorias`, `/api/habitos`, `/api/produtividade`,
-  `/api/modulos`, Admin e a suíte existente verdes; nenhum teste enfraquecido.
+  *(PG/CI)*
+- [x] **CA-backup** — O runbook de backup usa role dedicada com `BYPASSRLS` (ou `postgres`), `ALTER DEFAULT
+  PRIVILEGES` de SELECT para tabelas futuras, smoke test do dump com tabela financeira; consultas manuais como
+  dono sob `FORCE` estão documentadas.
+- [x] **CA-tarefas** — `GET /api/tarefas`, `/api/categorias`, `/api/habitos`, `/api/produtividade`,
+  `/api/modulos`, Admin e a suíte existente verdes (H2); nenhum teste enfraquecido.
 
 ## 7. Requisitos não-funcionais
 
@@ -233,15 +240,16 @@ mantêm o contrato da F0-T05:
 
 ### Resultado real da execução (2026-11-29, com as correções da auditoria/revisão)
 
-- `bash scripts/verify-premium.sh --backend`: **verde** — **161 testes H2**, 0 falhas/erros/skips (154 da
-  entrega anterior + 4 de `ConfiguracaoRlsTests` + 3 novos de `ContextoEspacoRlsTests`).
+- `bash scripts/verify-premium.sh --backend`: **verde** — **163 testes H2**, 0 falhas/erros/skips (161 da rodada
+  anterior + 1 de `ExclusaoContaEspacoTests` que prova o flush imediato da transferência/M1 + 1 de
+  `ConfiguracaoRlsTests` que guarda os runbooks de deploy).
 - `bash scripts/verify-premium.sh --postgres`: **não roda neste ambiente** — o container `ryuk` não sobe
   (`operation not supported` no socket do Colima) e o Testcontainers **ignora** os testes: o gate executa
   `23` testes (`11` de `PostgresIntegrationTests` + `11` cenários de RLS herdados + o teste Spring+JPA como
   `organiza_ai_app`) e todos ficam `Skipped`, reprovando exatamente por isso.
 - **Provado em H2:** guards de transação/usuário/associação do `ContextoEspacoRls`, no-op das variáveis, guarda
-  estática da V007 e da configuração (incl. dono-only, transferência, `usuario_id`, `GRANT` sem UPDATE), fluxo
-  HTTP e exclusão de conta sem regressão.
+  estática da V007 e da configuração (incl. dono-only, transferência, `usuario_id`, `GRANT` sem UPDATE), ordem do
+  flush da transferência de posse, runbooks usando `organiza_ai_app`, fluxo HTTP e exclusão de conta sem regressão.
 - **Pendente no CI/PostgreSQL real:** políticas e `FORCE` efetivos, os cinco cenários de ataque (`42501`),
   `ddl-auto=validate` com a V007 e o fluxo Spring+JPA conectado como `organiza_ai_app`. É a evidência que fecha
   a tarefa antes do PR da fase.
@@ -267,3 +275,6 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, 
 - **D39–D45 (correções da auditoria/revisão):** associação e `usuario_id` no vínculo, `DB_USERNAME` obrigatório
   e verificação de startup, dono-only + marca de transferência, `espaco_membros` sem UPDATE, default privileges
   mínimos, backup sob `FORCE` e a prova Spring+JPA com a role de aplicação.
+- **D46–D47 (ajustes finais):** a Fase 4 troca a unicidade por índice parcial **antes** de habilitar `DONO`
+  adicional; e os sete ajustes pontuais (flush da transferência, `verify` da marca, defaults do backup, runbooks,
+  ordem da janela, dono restrito ao schema `public` e comentários) sem mudança de desenho.

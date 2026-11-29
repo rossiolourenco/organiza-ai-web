@@ -50,7 +50,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > e `GRANT` mínimo para `organiza_ai_app` (sem UPDATE em `espaco_membros`); `ContextoEspacoRls` (`set_config(...,
 > true)` na transação, guards de transação/usuário/associação, fail closed); `DB_USERNAME` obrigatório e
 > verificação de startup do usuário restrito; backup com role dedicada `BYPASSRLS`; guia de deploy com os usuários,
-> `GRANT`s, ordem, validação e reversão. **161 testes H2 verdes**; testes de isolamento e o fluxo Spring+JPA
+> `GRANT`s, ordem, validação e reversão. **163 testes H2 verdes**; testes de isolamento e o fluxo Spring+JPA
 > conectado como `organiza_ai_app` em Testcontainers (23 cenários herdados por `PostgresIntegrationTests`)
 > **não executados** aqui (Ryuk/Colima) — **`--postgres` pendente no CI/Docker** antes do PR da fase.
 

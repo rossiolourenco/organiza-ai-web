@@ -171,6 +171,9 @@ coordenados; não há script destrutivo de rollback de V004.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Reverter a aplicação sem reverter a RLS exige o
   backend com `ContextoEspacoRls` (as políticas ficam); `NO FORCE`/`DISABLE` só como último recurso, com registro.
 - **Ordem:** depois do backend com `DB_USERNAME=organiza_ai_app` no ar — ver `docs/DEPLOY-VM-POSTGRESQL.md` §3.1.
+- **Atenção em migration/manutenção:** `FORCE` também vale para o dono. Um `UPDATE`/`DELETE` em tabela financeira
+  rodando como `organiza_ai` (dono) **sem contexto** afeta 0 linhas em silêncio — não é "sem dados". Defina
+  `set_config` na sessão ou use `postgres`/a role de backup para inspeção e correção manual.
 - No H2 dos testes as variáveis de sessão são no-op, mas o guard de `ContextoEspacoRls` (transação, usuário antes
   do espaço e associação) continua valendo; rotas e contratos são os mesmos da V006.
 - **Fase 4 (fora desta migration):** quando existir espaço compartilhado, a leitura de `espacos` para o membro e

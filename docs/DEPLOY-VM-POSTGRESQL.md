@@ -92,12 +92,13 @@ A V007 liga `FORCE ROW LEVEL SECURITY`. Aplicá-la com o backend antigo (conecta
 quebraria `GET /api/financas/espaco` e a exclusão de conta. Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
-2. Publicar o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (a aplicação já
+2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
+   sem `espacos`/`espaco_membros`.
+3. Publicar o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (a aplicação já
    define o contexto de RLS; sem a V007 o `set_config` é inofensivo). **`DB_USERNAME` não tem default**: sem a
    variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
    tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`; desligue só em teste/diagnóstico.
-3. Aplicar a V006, se ainda não estiver aplicada (o backend exige: `ddl-auto=validate`).
 4. Aplicar a **V007** como `organiza_ai`.
 5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; exclusão de
    conta → 204; Tarefas intactas.
@@ -147,6 +148,10 @@ O owner continua sendo o usuário de **migração** (`organiza_ai`). Não transf
 > `espacos`/`espaco_membros` também são filtradas (sem `app.usuario_id`/`app.espaco_id` no `psql`, o resultado é
 > vazio). Para inspeção use o superusuário `postgres`, a role de backup (`BYPASSRLS`) ou defina o contexto na
 > sessão (`SET app.usuario_id = ...`). O `pg_dump` segue a mesma regra — ver `DEPLOY-VM-BACKUP.md`.
+>
+> Isso vale também para **DML em migration/script de manutenção**: `UPDATE`/`DELETE` em tabela financeira rodando
+> como dono sob `FORCE` afeta **0 linhas em silêncio** — confira a contagem e defina o contexto (ou rode como
+> `postgres`) quando a intenção for corrigir dados.
 
 ```sql
 -- Nenhuma das roles pode ser superusuária nem ignorar RLS (a de backup é a exceção: BYPASSRLS).

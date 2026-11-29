@@ -56,6 +56,13 @@ _Última atualização: 2026-11-29_
   backup com role dedicada `BYPASSRLS` e consultas manuais sob `FORCE` documentadas; novo teste Spring+JPA
   conectado como `organiza_ai_app`. **161 testes H2 verdes**; `--postgres` agora executa 23 testes (11 + 11 de
   RLS + o Spring+JPA) e todos ficam ignorados no ambiente (Ryuk/Colima).
+- Ajustes finais da re-revisão/re-auditoria (sem achado bloqueante/alto): transferência de posse com
+  `saveAndFlush` (a marca da RLS vale para um espaço só — M1) e prova no H2 + cenário de marca errada no PG;
+  `verify` de `definirTransferenciaDePosse` no teste de espaço compartilhado (B3); `ALTER DEFAULT PRIVILEGES` de
+  `SELECT` para a role de backup e smoke test do dump com tabela financeira; runbooks de instalação/produção/Admin
+  passam a usar `organiza_ai_app` (guard estático); ordem da janela corrigida (V006 → backend → V007); verificação
+  de dono restrita ao schema `public` (B1); nota de DML como dono sob `FORCE` (0 linhas em silêncio); CAs marcados
+  por onde foram provados. **163 testes H2 verdes**.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -164,8 +171,9 @@ _Última atualização: 2026-11-29_
 - **Fase 4 — posse transferida × `uk_espacos_dono_usuario` (LGPD):** quando o titular é `DONO` e há outro
   `DONO`, `ExclusaoContaFinancas` transfere a posse; se o destinatário já tiver espaço pessoal, o `UPDATE`
   viola a unicidade e a exclusão de conta falha (`500`), **bloqueando o direito de eliminação**. A Fase 4 troca
-  a unicidade por índice parcial (`WHERE pessoal`) e precisa de teste com destinatário sem espaço e com espaço
-  próprio. **Gatilho:** primeira entrega de espaço compartilhado.
+  a unicidade por índice parcial (`WHERE pessoal`) **antes** de permitir `DONO` adicional, com teste com
+  destinatário sem espaço e com espaço próprio. **Gatilho:** primeira entrega de espaço compartilhado.
+  *(F0-T06 corrigiu só a ordem do flush da transferência — D46; a colisão de unicidade segue.)*
 - **Fase 4 — dono inativo na transferência:** filtrar candidatos por `status = ATIVO` (hoje só existe o
   espaço pessoal e o caso é inalcançável).
 - **F0-T06 — RLS de `espacos`/`espaco_membros`:** `espacos` não tem `espaco_id`; além da política das tabelas
@@ -276,7 +284,9 @@ _Última atualização: 2026-11-29_
   `definirUsuario` antes e confirma a associação (dono ou membro) com `SELECT` na transação; `espacos` passou a ser
   **dono-only** na leitura/exclusão para permitir a checagem de dono em `espaco_membros` sem recursão; a exclusão de
   conta marca `app.transferencia_posse` antes do `UPDATE`. **161 testes H2** (novos `ConfiguracaoRlsTests` e 3 de
-  `ContextoEspacoRlsTests`). Fase 4 amplia leitura de membro e papel.
+  `ContextoEspacoRlsTests`). Fase 4 amplia leitura de membro e papel. Rodada final: `saveAndFlush` na transferência
+  (M1), `verify` da marca no H2 (B3), backup com `SELECT` default, runbooks com `organiza_ai_app`, V006 antes do
+  backend na janela, dono restrito ao schema `public` (B1) e CAs por onde foram provados — **163 testes H2**.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

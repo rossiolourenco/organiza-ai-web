@@ -1,9 +1,12 @@
 package br.com.organizaai.backend;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
+import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.PapelEspaco;
+import br.com.organizaai.backend.financas.repository.EspacoRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +25,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -49,6 +54,9 @@ class ExclusaoContaEspacoTests {
 
     @MockitoSpyBean
     ContextoEspacoRls contextoRls;
+
+    @MockitoSpyBean
+    EspacoRepository espacos;
 
     record Resultado(int status, JsonNode body) {
     }
@@ -117,12 +125,36 @@ class ExclusaoContaEspacoTests {
         assertEquals(0, jdbc.queryForObject("select count(*) from usuarios where id = ?",
             Integer.class, titular.id));
 
-        // RLS (F0-T06): o fluxo define o usuário e o espaço antes de ler/transferir/apagar.
+        // RLS (F0-T06): o fluxo define o usuário e o espaço antes de ler/transferir/apagar, e a transferência
+        // de posse usa a marca do próprio espaço (B3).
         verify(contextoRls, atLeastOnce()).definirUsuario(titular.id);
         verify(contextoRls, atLeastOnce()).definirEspaco(espacoId);
+        verify(contextoRls, atLeastOnce()).definirTransferenciaDePosse(espacoId);
 
         // O espaço transferido continua acessível para o novo dono.
         assertEquals(200, call("GET", "/financas/espaco", null, outroDono.token).status);
+    }
+
+    @Test
+    @DisplayName("M1/RC-06 — a transferência de posse é gravada imediatamente, com a marca do próprio espaço")
+    void transferenciaDePosseGravaImediatamente() throws Exception {
+        var titular = conta();
+        var outroDono = conta();
+        long espacoId = call("GET", "/financas/espaco", null, titular.token).body.get("id").asLong();
+        membro(espacoId, outroDono.id, PapelEspaco.DONO, OffsetDateTime.now().plusSeconds(1));
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-atual-2026"), titular.token).status);
+
+        // Limite do H2: não há RLS e `uk_espacos_dono_usuario` impede dois espaços do mesmo titular hoje, então o
+        // cenário "dois espaços no laço" (um transferido, outro apagado) só existe na Fase 4 — esse cenário e o
+        // efeito da política (marca certa/errada) estão em PostgresRlsIsolationTests. Aqui fica a correção do M1:
+        // a transferência é flushada logo depois de definir a marca do próprio espaço (saveAndFlush), e não no
+        // flush final do método — que faria o WITH CHECK falhar quando houver mais de um espaço.
+        InOrder ordem = inOrder(contextoRls, espacos);
+        ordem.verify(contextoRls).definirEspaco(espacoId);
+        ordem.verify(contextoRls).definirTransferenciaDePosse(espacoId);
+        ordem.verify(espacos).saveAndFlush(any(Espaco.class));
     }
 
     @Test

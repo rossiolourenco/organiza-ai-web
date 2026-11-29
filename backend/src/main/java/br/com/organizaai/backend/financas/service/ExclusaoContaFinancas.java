@@ -52,7 +52,10 @@ public class ExclusaoContaFinancas implements ExclusaoContaModulo {
                 // variável `app.transferencia_posse` (V007): o titular deixa de ser dono na mesma transação.
                 contextoRls.definirTransferenciaDePosse(espaco.getId());
                 espaco.setDonoUsuarioId(outrosDonos.get(0));
-                espacos.save(espaco);
+                // Flush imediato: a marca abaixo vale só para UM espaço. Se o UPDATE ficasse para o flush final
+                // do método, `app.transferencia_posse` já apontaria para o último espaço do laço e o WITH CHECK
+                // falharia no titular com mais de um espaço (Fase 4).
+                espacos.saveAndFlush(espaco);
             }
         }
         // Remove o titular dos espaços restantes (DONO transferido, EDITOR ou LEITOR).
