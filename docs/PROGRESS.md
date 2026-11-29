@@ -253,7 +253,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T01-web: `Idempotency-Key` por payload, reusada em retentativa idêntica e renovada após sucesso/alteração; botão bloqueado no envio | RN-100/101, DECISOES-F1 (D29) |
 | 2026-11-29 | F1-T01-web: saldo inicial negativo por checkbox de sinal + magnitude (campo da F0-T08 intacto) e prévia assinada | RN-010, DECISOES-F1 (D31) |
 | 2026-11-29 | F1-T01-web: `PUT` sem `moeda` e com a `versao` lida; 409 recarrega a lista e encerra a edição | RN-103, DECISOES-F1 (D30/D32) |
-| 2026-11-29 | F1-T01-web: 178 testes frontend verdes no gate `--frontend`; sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
+| 2026-11-29 | F1-T01-web: 178 testes frontend verdes na entrega (193 após as correções da rodada 1); sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
 | 2026-11-29 | F1-T01-web (revisão/auditoria): foco no primeiro inválido e no "Confirmar", rótulos/aria de cor e ícone, `POST` preservado em 404/409 e `bloqueado` nas ações | spec F1-T01 §12.5, DECISOES-F1 (D38) |
 | 2026-11-29 | F1-T01-web (auditoria): `Idempotency-Key` sem `Math.random` (fallback `crypto.getRandomValues`, 32 hex) e prova da ausência de storage financeiro (W4) | DECISOES-F1 (D37), THREAT-MODEL W4/§9.2 |
 | 2026-11-29 | F1-T01-web (revisão): **193 testes frontend verdes** no gate `--frontend` e gate completo verde; nenhum teste enfraquecido | spec F1-T01 §12.3/§12.5 |
