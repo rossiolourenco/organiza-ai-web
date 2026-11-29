@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import br.com.organizaai.backend.financas.service.JsonFinanceiro;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -16,6 +17,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -129,6 +131,20 @@ class ContasFinanceirasApiTests {
         return jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ? and entidade = 'CONTA_FINANCEIRA'"
                 + " and operacao = ?", Integer.class, espacoId, operacao);
+    }
+
+    /** {@code errors[]} do Problem Details contém o campo? */
+    static boolean temErro(JsonNode corpo, String campo) {
+        JsonNode erros = corpo == null ? null : corpo.get("errors");
+        if (erros == null || !erros.isArray()) {
+            return false;
+        }
+        for (JsonNode erro : erros) {
+            if (campo.equals(erro.get("campo").asString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
@@ -267,6 +283,140 @@ class ContasFinanceirasApiTests {
         assertEquals(-5000, comNegativo.body.get("saldoInicialCentavos").asLong());
         assertEquals(201, comZero.status);
         assertEquals(0, comZero.body.get("saldoInicialCentavos").asLong());
+    }
+
+    @Test
+    @DisplayName("RN-001/ADR-0003 — centavos fracionários, string e fora do long são 400 (sem coerção)")
+    void saldoNaoInteiroEh400() throws Exception {
+        Conta conta = conta();
+        List<Object> invalidos = List.of(1234.56, 1234.0, "1234", true);
+
+        for (Object invalido : invalidos) {
+            Map<String, Object> dados = dadosConta();
+            dados.put("saldoInicialCentavos", invalido);
+            var resultado = call("POST", "/financas/contas", dados, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "saldo inválido: " + invalido);
+            assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString(), "saldo: " + invalido);
+            assertTrue(temErro(resultado.body, "saldoInicialCentavos"),
+                "errors[] do campo para " + invalido + ": " + resultado.body);
+        }
+
+        // Fora do intervalo de long: o Jackson cria BigIntegerNode, que não cabe em long.
+        String foraDoLong = "{\"nome\":\"Fora do long\",\"tipo\":\"CORRENTE\","
+            + "\"dataSaldoInicial\":\"2026-11-01\",\"saldoInicialCentavos\":9223372036854775808}";
+        var resultado = chamar("POST", "/financas/contas", foraDoLong, "application/json", conta.token,
+            UUID.randomUUID().toString());
+        assertEquals(400, resultado.status);
+        assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+        assertTrue(temErro(resultado.body, "saldoInicialCentavos"), resultado.body.toString());
+
+        assertEquals(0, contasDoUsuario(conta.id), "nenhum centavo inválido foi gravado");
+    }
+
+    @Test
+    @DisplayName("CA-limite — Long.MAX_VALUE e Long.MIN_VALUE são preservados sem truncar")
+    void saldoLongMaxMinPreservados() throws Exception {
+        Conta conta = conta();
+        Map<String, Object> maximo = dadosConta();
+        maximo.put("nome", "Saldo máximo");
+        maximo.put("saldoInicialCentavos", Long.MAX_VALUE);
+        Map<String, Object> minimo = dadosConta();
+        minimo.put("nome", "Saldo mínimo");
+        minimo.put("saldoInicialCentavos", Long.MIN_VALUE);
+
+        var comMaximo = call("POST", "/financas/contas", maximo, conta.token,
+            UUID.randomUUID().toString());
+        var comMinimo = call("POST", "/financas/contas", minimo, conta.token,
+            UUID.randomUUID().toString());
+
+        assertEquals(201, comMaximo.status, comMaximo.body == null ? "" : comMaximo.body.toString());
+        assertEquals(Long.MAX_VALUE, comMaximo.body.get("saldoInicialCentavos").asLong());
+        assertEquals(201, comMinimo.status);
+        assertEquals(Long.MIN_VALUE, comMinimo.body.get("saldoInicialCentavos").asLong());
+        assertEquals(Long.MAX_VALUE, jdbc.queryForObject(
+            "select saldo_inicial_centavos from contas_financeiras where id = ?", Long.class,
+            comMaximo.body.get("id").asLong()));
+        assertEquals(Long.MIN_VALUE, jdbc.queryForObject(
+            "select saldo_inicial_centavos from contas_financeiras where id = ?", Long.class,
+            comMinimo.body.get("id").asLong()));
+    }
+
+    @Test
+    @DisplayName("D19 — nome com controle/< > é 400; acentos continuam válidos")
+    void nomeComCaractereInvalidoEh400() throws Exception {
+        Conta conta = conta();
+        for (String invalido : List.of("Conta <corrente>", "Conta\tcorrente", "Conta\u007Fcorrente")) {
+            Map<String, Object> dados = dadosConta();
+            dados.put("nome", invalido);
+            var resultado = call("POST", "/financas/contas", dados, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "nome inválido: " + invalido);
+            assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+            assertTrue(temErro(resultado.body, "nome"), resultado.body.toString());
+        }
+
+        var acentuado = criar(conta, "  Conta poupança çã  ");
+        assertEquals(201, acentuado.status);
+        assertEquals("Conta poupança çã", acentuado.body.get("nome").asString(), "trim e acentos preservados");
+    }
+
+    @Test
+    @DisplayName("D19 — ícone é slug minúsculo; inválido é 400 e vazio equivale a nulo")
+    void iconeInvalidoEh400() throws Exception {
+        Conta conta = conta();
+        for (String invalido : List.of("Bank", "conta_bancaria", "-bank", "bank!", "x".repeat(41))) {
+            Map<String, Object> dados = dadosConta();
+            dados.put("icone", invalido);
+            var resultado = call("POST", "/financas/contas", dados, conta.token,
+                UUID.randomUUID().toString());
+            assertEquals(400, resultado.status, "ícone inválido: " + invalido);
+            assertEquals("DADOS_INVALIDOS", resultado.body.get("code").asString());
+            assertTrue(temErro(resultado.body, "icone"), resultado.body.toString());
+        }
+
+        Map<String, Object> valido = dadosConta();
+        valido.put("icone", "bank-2");
+        assertEquals(201, call("POST", "/financas/contas", valido, conta.token,
+            UUID.randomUUID().toString()).status);
+        Map<String, Object> vazio = dadosConta();
+        vazio.put("nome", "Sem ícone");
+        vazio.put("icone", "");
+        var semIcone = call("POST", "/financas/contas", vazio, conta.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, semIcone.status);
+        assertTrue(semIcone.body.get("icone").isNull(), "ícone vazio vira nulo");
+    }
+
+    @Test
+    @DisplayName("ADR-0008/H2 — o snapshot da trilha é JSON válido e parseável pelo JsonFinanceiro")
+    void snapshotDaTrilhaEhJsonValido() throws Exception {
+        Conta conta = conta();
+        long id = criar(conta, "Conta com trilha").body.get("id").asLong();
+        long espacoId = espacoDe(conta.id);
+
+        String depoisCriar = jdbc.queryForObject(
+            "select depois from auditoria_financeira where espaco_id = ? and operacao = 'CRIAR'",
+            String.class, espacoId);
+        JsonNode criado = JsonFinanceiro.ler(depoisCriar);
+        assertEquals("Conta com trilha", criado.get("nome").asString());
+        assertEquals(123456, criado.get("saldoInicialCentavos").asLong());
+        assertEquals("2026-11-01", criado.get("dataSaldoInicial").asString());
+        assertEquals("BRL", criado.get("moeda").asString());
+        assertTrue(criado.get("arquivada").isBoolean());
+
+        assertEquals(200, call("PUT", "/financas/contas/" + id, Map.of(
+            "nome", "Conta alterada", "tipo", "CORRENTE", "saldoInicialCentavos", 10,
+            "dataSaldoInicial", "2026-11-01", "versao", 0), conta.token).status);
+        JsonNode antesAlterar = JsonFinanceiro.ler(jdbc.queryForObject(
+            "select antes from auditoria_financeira where espaco_id = ? and operacao = 'ALTERAR'",
+            String.class, espacoId));
+        JsonNode depoisAlterar = JsonFinanceiro.ler(jdbc.queryForObject(
+            "select depois from auditoria_financeira where espaco_id = ? and operacao = 'ALTERAR'",
+            String.class, espacoId));
+        assertEquals("Conta com trilha", antesAlterar.get("nome").asString());
+        assertEquals("Conta alterada", depoisAlterar.get("nome").asString());
+        assertEquals(1, depoisAlterar.get("versao").asInt());
     }
 
     @Test

@@ -5,6 +5,7 @@ import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
+import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.ContaFinanceiraAtualizacaoRequest;
 import br.com.organizaai.backend.financas.dto.ContaFinanceiraCriacaoRequest;
 import br.com.organizaai.backend.financas.model.ContaFinanceira;
@@ -16,6 +17,7 @@ import br.com.organizaai.backend.financas.repository.EspacoRepository;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -23,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Casos de uso das contas financeiras (RF-010/011/013, F1-T01).
@@ -47,7 +50,12 @@ public class ContaFinanceiraService {
 
     /** Mesmo limite do DTO/coluna: defesa em profundidade para chamadas internas. */
     private static final int NOME_MAXIMO = 80;
-    private static final int ICONE_MAXIMO = 40;
+
+    /** Caracteres que um nome de conta não pode ter: controle (C0/C1) e os delimitadores de HTML. */
+    private static final Pattern NOME_INVALIDO = Pattern.compile("[\\p{Cntrl}<>]");
+
+    /** Ícone é um slug: minúsculas, números e hífen, 1–40; vazio/nulo vira nulo em {@link #textoOpcional}. */
+    private static final Pattern ICONE_VALIDO = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
 
     private final ContaFinanceiraRepository contas;
     private final EspacoRepository espacos;
@@ -93,8 +101,8 @@ public class ContaFinanceiraService {
         ContaFinanceira conta = new ContaFinanceira();
         conta.setEspacoId(espacoId);
         conta.setMoeda(moedaEspaco);
-        aplicar(conta, dados.nome(), dados.tipo(), dados.saldoInicialCentavos(), dados.dataSaldoInicial(),
-            dados.cor(), dados.icone());
+        aplicar(conta, dados.nome(), dados.tipo(), centavos(dados.saldoInicialCentavos()),
+            dados.dataSaldoInicial(), dados.cor(), dados.icone());
         conta = contas.saveAndFlush(conta);
         auditoria.registrar(usuarioId, espacoId, EntidadeAuditada.CONTA_FINANCEIRA, conta.getId(),
             OperacaoAuditoria.CRIAR, null, retrato(conta));
@@ -114,8 +122,8 @@ public class ContaFinanceiraService {
             throw new ConflitoConcorrenciaException();
         }
         Map<String, Object> antes = retrato(conta);
-        aplicar(conta, dados.nome(), dados.tipo(), dados.saldoInicialCentavos(), dados.dataSaldoInicial(),
-            dados.cor(), dados.icone());
+        aplicar(conta, dados.nome(), dados.tipo(), centavos(dados.saldoInicialCentavos()),
+            dados.dataSaldoInicial(), dados.cor(), dados.icone());
         conta.setAtualizadoEm(Instant.now());
         conta = gravar(conta);
         auditoria.registrar(usuarioId, espacoId, EntidadeAuditada.CONTA_FINANCEIRA, conta.getId(),
@@ -191,6 +199,9 @@ public class ContaFinanceiraService {
         if (nomeLimpo.isEmpty() || nomeLimpo.length() > NOME_MAXIMO) {
             throw new IllegalArgumentException("Nome obrigatório, até 80 caracteres.");
         }
+        if (NOME_INVALIDO.matcher(nomeLimpo).find()) {
+            throw new IllegalArgumentException("Nome não pode conter caracteres de controle, '<' ou '>'.");
+        }
         conta.setNome(nomeLimpo);
         conta.setTipo(tipo(tipo));
         conta.setSaldoInicialCentavos(saldoInicialCentavos);
@@ -200,10 +211,22 @@ public class ContaFinanceiraService {
         conta.setDataSaldoInicial(dataSaldoInicial);
         conta.setCor(textoOpcional(cor));
         String iconeLimpo = textoOpcional(icone);
-        if (iconeLimpo != null && iconeLimpo.length() > ICONE_MAXIMO) {
-            throw new IllegalArgumentException("Ícone deve ter até 40 caracteres.");
+        if (iconeLimpo != null && !ICONE_VALIDO.matcher(iconeLimpo).matches()) {
+            throw new IllegalArgumentException(
+                "Ícone deve usar apenas minúsculas, números e hífen, até 40 caracteres.");
         }
         conta.setIcone(iconeLimpo);
+    }
+
+    /**
+     * Centavos estritamente inteiros (ADR-0003): o DTO já valida na borda, mas chamadas internas não podem
+     * depender de coerção do Jackson. Um decimal, string ou valor fora do {@code long} é 400.
+     */
+    private static long centavos(JsonNode valor) {
+        if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()) {
+            throw new ValorInvalidoException("Informe o valor em centavos inteiros (sem casas decimais).");
+        }
+        return valor.longValue();
     }
 
     private static TipoConta tipo(String tipo) {

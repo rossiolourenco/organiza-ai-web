@@ -5,20 +5,24 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDate;
 
 /**
  * Atualização completa de conta financeira ({@code PUT /api/financas/contas/{id}}, F1-T01).
  *
- * <p>Substituição completa (RC-04): os mesmos campos da criação, sem {@code moeda} — a moeda da conta é a do
- * espaço e não muda até a Fase 4. {@code versao} é obrigatória (RN-103): é a versão que o cliente leu e quer
- * sobrescrever; divergência vira 409 {@code CONFLITO_CONCORRENCIA}.</p>
+ * <p>Substituição completa (RC-04): os mesmos campos da criação (a moeda é validada na D20). {@code versao} é
+ * obrigatória (RN-103): é a versão que o cliente leu e quer sobrescrever; divergência vira 409
+ * {@code CONFLITO_CONCORRENCIA}. {@code saldoInicialCentavos} segue a mesma regra de inteiro do POST
+ * ({@link CentavosInteiros}); nome/ícone mantêm as restrições de D19.</p>
  */
 public record ContaFinanceiraAtualizacaoRequest(
 
     @NotBlank(message = "Nome obrigatório.")
     @Size(max = 80, message = "Nome deve ter até 80 caracteres.")
+    @Pattern(regexp = "^[^\\p{Cntrl}<>]*$",
+        message = "Nome não pode conter caracteres de controle, '<' ou '>'.")
     String nome,
 
     @NotBlank(message = "Tipo obrigatório.")
@@ -27,7 +31,8 @@ public record ContaFinanceiraAtualizacaoRequest(
     String tipo,
 
     @NotNull(message = "Saldo inicial obrigatório.")
-    Long saldoInicialCentavos,
+    @CentavosInteiros
+    JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")
     LocalDate dataSaldoInicial,
@@ -36,6 +41,8 @@ public record ContaFinanceiraAtualizacaoRequest(
     String cor,
 
     @Size(max = 40, message = "Ícone deve ter até 40 caracteres.")
+    @Pattern(regexp = "^$|^[a-z0-9][a-z0-9-]{0,39}$",
+        message = "Ícone deve usar apenas minúsculas, números e hífen, até 40 caracteres.")
     String icone,
 
     @NotNull(message = "Versão obrigatória.")

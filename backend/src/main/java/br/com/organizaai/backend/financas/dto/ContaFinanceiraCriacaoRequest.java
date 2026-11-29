@@ -4,6 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.JsonNode;
 
 import java.time.LocalDate;
 
@@ -15,13 +16,19 @@ import java.time.LocalDate;
  * {@code String} com padrão para o erro sair como {@code DADOS_INVALIDOS} com o campo, em vez de um JSON
  * ilegível; o serviço converte para {@link br.com.organizaai.backend.financas.model.TipoConta}.</p>
  *
- * <p>{@code saldoInicialCentavos} aceita negativo (RN-010) e {@code moeda} é opcional: ausente assume a do
- * espaço; presente precisa ser igual (D4). {@code dataSaldoInicial} é {@code AAAA-MM-DD} (DATE, sem fuso).</p>
+ * <p>{@code saldoInicialCentavos} é um {@link JsonNode} validado por {@link CentavosInteiros}: só número inteiro
+ * JSON dentro do intervalo de {@code long} (aceita negativo, RN-010); decimal, string e inteiro fora do
+ * intervalo são 400, sem a coerção silenciosa do Jackson. {@code moeda} é opcional: ausente assume a do espaço;
+ * presente precisa ser igual (D4). {@code dataSaldoInicial} é {@code AAAA-MM-DD} (DATE, sem fuso). O nome não
+ * aceita caracteres de controle nem {@code <}/{@code >} (acentos continuam válidos) e o ícone é um slug
+ * minúsculo com hífen (D19).</p>
  */
 public record ContaFinanceiraCriacaoRequest(
 
     @NotBlank(message = "Nome obrigatório.")
     @Size(max = 80, message = "Nome deve ter até 80 caracteres.")
+    @Pattern(regexp = "^[^\\p{Cntrl}<>]*$",
+        message = "Nome não pode conter caracteres de controle, '<' ou '>'.")
     String nome,
 
     @NotBlank(message = "Tipo obrigatório.")
@@ -30,7 +37,8 @@ public record ContaFinanceiraCriacaoRequest(
     String tipo,
 
     @NotNull(message = "Saldo inicial obrigatório.")
-    Long saldoInicialCentavos,
+    @CentavosInteiros
+    JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")
     LocalDate dataSaldoInicial,
@@ -43,6 +51,8 @@ public record ContaFinanceiraCriacaoRequest(
     String cor,
 
     @Size(max = 40, message = "Ícone deve ter até 40 caracteres.")
+    @Pattern(regexp = "^$|^[a-z0-9][a-z0-9-]{0,39}$",
+        message = "Ícone deve usar apenas minúsculas, números e hífen, até 40 caracteres.")
     String icone
 ) {
 }
