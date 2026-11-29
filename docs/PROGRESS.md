@@ -36,7 +36,7 @@ _Última atualização: 2026-11-29_
   `ddl-auto=validate`; entidades/repositórios em `financas`; criação automática e idempotente do espaço pessoal
   em `GET /api/financas/espaco` (restrição única + transação própria + releitura com retry, testada com 6
   threads e com conflito real determinístico) e exclusão de conta cobrindo o espaço via interface
-  `ExclusaoContaModulo` no núcleo, inclusive com a flag desligada; **142 testes H2 verdes** no gate `--backend`.
+  `ExclusaoContaModulo` no núcleo, inclusive com a flag desligada; **144 testes H2 verdes** no gate `--backend`.
   `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados) — validação em PostgreSQL 17 **pendente**.
 
 ## Em andamento
@@ -86,7 +86,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T05: V006 sem RLS — `espacos`/`espaco_membros` (e as futuras tabelas financeiras) recebem política na F0-T06, dona de RLS, `ContextoEspacoRls` e usuário de banco | ADR-0006, spec F0-T05, DECISOES-F0 (D21) |
 | 2026-11-29 | F0-T05: exclusão de conta remove espaços em que o titular é o único `DONO` e o retira dos demais; núcleo chama a interface `ExclusaoContaModulo` implementada por `financas` (núcleo não importa o módulo); FK de `dono_usuario_id` sem cascade | ADR-0005, spec F0-T05, DECISOES-F0 (D25) |
 | 2026-11-29 | F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) + `EspacoMapeamentoTests`, porque `columnDefinition` não protege o `ddl-auto=validate` contra `bpchar`/`int2` | spec F0-T05, DECISOES-F0 (D28) |
-| 2026-11-29 | F0-T05 (revisão): só `uk_espacos_dono_usuario`/SQLState 23505 é corrida (FK/CHECK/PK relançados), releitura com 3 tentativas e teste determinístico do conflito; README registra PostgreSQL 17 como pendente e a V005 entra na ordem | spec F0-T05, DECISOES-F0 (D29/D30) |
+| 2026-11-29 | F0-T05 (revisão): só `uk_espacos_dono_usuario` com evidência positiva (nome/texto da unicidade + 23505) é corrida — constraint desconhecida/FK/CHECK/PK relançam; releitura com 3 tentativas e 10 ms de pausa; teste determinístico do conflito; README registra PostgreSQL 17 como pendente e a V005 entra na ordem | spec F0-T05, DECISOES-F0 (D29/D30) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -197,11 +197,12 @@ _Última atualização: 2026-11-29_
   `financas/controller/EspacoFinanceiroController` + `financas/dto/EspacoResponse`;
   `config/ExclusaoContaModulo` (núcleo) e `ContaService` (hooks de exclusão); testes
   `EspacoFinanceiroApiTests` (6), `EspacoFinanceiroFlagDesligadaTests` (3), `EspacoPessoalServiceTests` (6),
-  `EspacoPessoalClassificacaoTests` (4), `EspacoMapeamentoTests` (1), `ExclusaoContaEspacoTests` (2),
+  `EspacoPessoalClassificacaoTests` (5), `EspacoMapeamentoTests` (2), `ExclusaoContaEspacoTests` (2),
   `MigrationTests` (V006) e 3 novos em `PostgresIntegrationTests`.
 - F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) e guardados por
-  `EspacoMapeamentoTests` (metamodelo do Hibernate, sem Docker); o `catch` da criação só absorve
-  `uk_espacos_dono_usuario`/23505 (FK/CHECK/PK relançados) e a releitura tenta 3 vezes com `onSpinWait`;
+  `EspacoMapeamentoTests`, que confere o metamodelo **e** o DDL da V006 (sem Docker); o `catch` da criação só
+  absorve `uk_espacos_dono_usuario` com evidência positiva (nome/texto da unicidade) e SQLState 23505 —
+  constraint desconhecida, FK, CHECK, PK são relançadas; releitura com 3 tentativas e 10 ms entre elas;
   conflito real coberto por `@MockitoSpyBean` com transação própria; exclusão de conta testada com a flag
   desligada; `README` das migrations registra PostgreSQL 17 como pendente e inclui a V005 na ordem.
 - F0-T05: o espaço pessoal é resolvido por `dono_usuario_id` (único); `GET /api/financas/espaco` cria no primeiro

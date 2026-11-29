@@ -290,13 +290,14 @@ HTTP/1.1 204 No Content
 | Suíte existente (Tarefas, Admin, Conta, Módulos) verde | API | suíte existente | RF-10, CA-tarefas |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
-Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **142 testes H2**, 0
+Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **144 testes H2**, 0
 falhas/erros/skips (6 de `EspacoFinanceiroApiTests`, 3 de `EspacoFinanceiroFlagDesligadaTests` — inclui a
 exclusão de conta com a flag desligada —, 6 de `EspacoPessoalServiceTests` — inclui conflito real determinístico
-e violação de FK relançada —, 4 de `EspacoPessoalClassificacaoTests`, 1 de `EspacoMapeamentoTests`, 2 de
-`ExclusaoContaEspacoTests`, além do `MigrationTests` com a V006). O teste de concorrência (6 threads) roda no H2
-com a mesma restrição única do PostgreSQL; o de mapeamento (`EspacoMapeamentoTests`) foi validado por mutação
-(sem `@JdbcTypeCode`, acusa `expected 1 but was 12`);
+e violação de FK relançada —, 5 de `EspacoPessoalClassificacaoTests`, 2 de `EspacoMapeamentoTests` (mapeamento e
+DDL da V006), 2 de `ExclusaoContaEspacoTests`, além do `MigrationTests` com a V006). O teste de concorrência (6
+threads) roda no H2 com a mesma restrição única do PostgreSQL; o de mapeamento (`EspacoMapeamentoTests`) foi
+validado por mutação (sem `@JdbcTypeCode`, acusa `expected 1 but was 12`) e lê a V006 para garantir que os dois
+lados declaram os mesmos tipos;
 o teste de arquitetura (`ArquiteturaModulosTests`) continua verde com o hook `ExclusaoContaModulo` no núcleo.
 
 `bash scripts/verify-premium.sh --postgres` **falhou no ambiente** (não no código): o container `ryuk` não sobe

@@ -327,9 +327,9 @@
   `columnDefinition`; (c) `@JdbcType` customizado.
 - **Escolha:** (b), mantendo `MODELO-DE-DADOS.md` (`CHAR(3)`/`SMALLINT`). `EspacoResponse.diaInicioMes`
   continua `int` (`Short#intValue()`). Novo `EspacoMapeamentoTests` (H2, `SessionFactory`/`EntityMappingType`)
-  assere os tipos JDBC esperados de `espacos`: `CHAR` (moeda), `SMALLINT` (dia), `TIMESTAMP_WITH_TIMEZONE`
-  (`Instant`) e `BIGINT` (dono). Verificado por mutação: sem o `@JdbcTypeCode`, o teste falha com
-  `expected 1 but was 12`.
+  assere os tipos JDBC esperados de `espacos` (`CHAR`, `SMALLINT`, `TIMESTAMP_WITH_TIMEZONE`, `BIGINT`) **e** lê
+  `database/migrations/V006__financas_base.sql` para exigir o mesmo DDL — mudança em um dos lados quebra a
+  suíte. Verificado por mutação: sem o `@JdbcTypeCode`, o teste falha com `expected 1 but was 12`.
 - **Motivo:** é a única opção que preserva o modelo e faz a expectativa do validador bater com `bpchar`/`int2`
   (`Types.CHAR`/`Types.SMALLINT`). O teste roda no `--backend` (sem Docker) e impede a regressão que o ambiente
   atual não consegue detectar.
@@ -341,12 +341,14 @@
 - **Opções:** (a) manter o `catch` amplo; (b) classificar por SQLState (23505) e nome da constraint
   (`uk_espacos_dono_usuario`), relançando o resto; (c) só nome da constraint.
 - **Escolha:** (b), em `EspacoPessoalService.corridaDeCriacao` (pacote-visível, testado em
-  `EspacoPessoalClassificacaoTests`): aceita `uk_espacos_dono_usuario` pelo nome (inclusive quando o Hibernate
-  extrai de mensagem do H2) ou SQLState 23505 sem outra constraint conhecida (`pk_espacos*`); FK (23503),
-  CHECK (23514), NOT NULL (23502) e demais casos são relançados. A releitura tenta até 3 vezes com
-  `Thread.onSpinWait()` antes de falhar com `IllegalStateException`.
-- **Motivo:** o fluxo só deve absorver a corrida prevista; o resto precisa falhar alto (fail closed). A
-  classificação por SQLState + nome cobre H2 e PostgreSQL sem parsing frágil. Testes: unidade da classificação;
+  `EspacoPessoalClassificacaoTests`): exige **evidência positiva** — SQLState 23505 **e** nome da constraint ou
+  texto da violação de unicidade citando `uk_espacos_dono_usuario`/`dono_usuario_id`. 23505 de constraint
+  desconhecida, FK (23503), CHECK (23514), NOT NULL (23502) e PK (`pk_espacos*`) são relançadas (fail closed). A
+  releitura faz até 3 tentativas com 10 ms de `LockSupport.parkNanos` entre elas (≤ 20 ms no pior caso, sem
+  depender de "H2 intermitente").
+- **Motivo:** o fluxo só deve absorver a corrida prevista, com prova de que a violação é a nossa constraint; sem
+  evidência, falhar alto é mais seguro do que inventar um "espaço criado". O backoff limitado dá tempo ao commit
+  da vencedora sem bloquear a requisição. Testes: unidade da classificação (inclui 23505 desconhecido → `false`);
   conflito real determinístico via `@MockitoSpyBean` (transação `REQUIRES_NEW` grava a vencedora e a criação
   real falha na constraint → devolve o mesmo espaço); violação 23503 relançada sem criar nada; 6 threads.
 

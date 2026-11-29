@@ -27,10 +27,22 @@ class EspacoPessoalClassificacaoTests {
     }
 
     @Test
-    @DisplayName("RC-03 — SQLState 23505 é a corrida de criação")
-    void unicidadeEhCorrida() {
-        assertTrue(EspacoPessoalService.corridaDeCriacao(
+    @DisplayName("RC-03 — 23505 com a evidência da constraint (nome ou coluna) é a corrida de criação")
+    void unicidadeDoEspacoEhCorrida() {
+        assertTrue(EspacoPessoalService.corridaDeCriacao(new DataIntegrityViolationException(
+            "unicidade", new SQLException(
+                "Unique index or primary key violation: uk_espacos_dono_usuario ON espacos(dono_usuario_id)",
+                "23505"))));
+    }
+
+    @Test
+    @DisplayName("RC-03 — 23505 de constraint desconhecida não é corrida (relança, fail closed)")
+    void unicidadeDeConstraintDesconhecidaNaoEhCorrida() {
+        assertFalse(EspacoPessoalService.corridaDeCriacao(
             new DataIntegrityViolationException("unicidade", sql("23505"))));
+        assertFalse(EspacoPessoalService.corridaDeCriacao(new DataIntegrityViolationException(
+            "unicidade", new SQLException("duplicate key value violates unique constraint \"outra_chave\"",
+                "23505"))));
     }
 
     @Test

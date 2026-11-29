@@ -126,11 +126,12 @@ coordenados; não há script destrutivo de rollback de V004.
   `DONO/EDITOR/LEITOR` e FKs `ON DELETE CASCADE`.
 - **Sem política RLS nesta migration.** A RLS, o `ContextoEspacoRls` e o usuário de banco sem `BYPASSRLS` são da
   F0-T06 (ADR-0006); as tabelas financeiras de negócio nascem na Fase 1, cada uma com sua política.
-- Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. Validada em **H2 modo
-  PostgreSQL** (`MigrationTests`, que aplica `schema.sql` + V002…V006 e confere tabelas, `UNIQUE` e `CHECK`).
-  A validação em **PostgreSQL 17** (`PostgresIntegrationTests`, com `ddl-auto=validate` e o `initdb` da V006)
-  está **pendente**: os testes foram ignorados neste ambiente pelo Testcontainers/Ryuk (Colima) e rodar o
-  `--postgres` contra PostgreSQL real é **pré-requisito do release** — pendência registrada no `PROGRESS.md`.
+- Aditiva e idempotente (`IF NOT EXISTS`); nenhuma tabela existente é alterada. O `MigrationTests` aplica
+  `schema.sql` + V002…V006 em H2 modo PostgreSQL e **exercita `espacos`/`espaco_membros`** (`UNIQUE`,
+  `CHECK` de `papel` e `ON DELETE CASCADE`); a checagem explícita de existência de cada tabela é do
+  `PostgresIntegrationTests`, ainda **pendente**: os testes foram ignorados neste ambiente pelo
+  Testcontainers/Ryuk (Colima) e rodar o `--postgres` contra PostgreSQL real é **pré-requisito do release** —
+  pendência registrada no `PROGRESS.md`.
 - Consequência de deploy: a API da 4.0 com as entidades de `financas.model` exige a V006 aplicada antes de
   iniciar (`ddl-auto=validate`). A branch `release/3.3.1` não contém essa mudança.
 - Consumida por `GET /api/financas/espaco` (cria no primeiro acesso) e por `DELETE /api/usuarios/conta`

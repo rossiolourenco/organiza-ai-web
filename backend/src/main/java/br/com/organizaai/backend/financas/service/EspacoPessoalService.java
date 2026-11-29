@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.sql.SQLException;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Resolve o espaço pessoal do usuário, criando-o no primeiro acesso ao módulo (ADR-0005, RC-03).
@@ -31,11 +32,11 @@ public class EspacoPessoalService {
     static final String RESTRICAO_ESPACO_PESSOAL = "uk_espacos_dono_usuario";
 
     /**
-     * Tentativas de releitura após o conflito. O commit da requisição vencedora pode não estar visível no
-     * instante exato em que a perdedora recebe a violação (H2 intermitente); 3 tentativas com
-     * {@link Thread#onSpinWait()} cobrem a janela sem espera longa.
+     * Tentativas de releitura e pausa entre elas. Cobre a janela entre a violação de unicidade e a visibilidade
+     * do commit da vencedora com um limite duro: 3 tentativas, 10 ms entre elas (≤ 20 ms no pior caso).
      */
     static final int TENTATIVAS_RELEITURA = 3;
+    static final long ESPERA_ENTRE_TENTATIVAS_NANOS = 10_000_000L;
 
     private final EspacoRepository espacos;
     private final CriacaoEspacoPessoal criacao;
@@ -78,41 +79,43 @@ public class EspacoPessoalService {
             if (encontrado.isPresent()) {
                 return encontrado;
             }
-            Thread.onSpinWait();
+            if (tentativa < TENTATIVAS_RELEITURA - 1) {
+                LockSupport.parkNanos(ESPERA_ENTRE_TENTATIVAS_NANOS);
+            }
         }
         return Optional.empty();
     }
 
     /**
-     * {@code true} apenas quando a falha de integridade é a violação de {@code uk_espacos_dono_usuario}
-     * (SQLState {@code 23505}). FK ({@code 23503}), CHECK ({@code 23514}), NOT NULL ({@code 23502}) e
-     * unicidade de outra constraint ({@code pk_espacos}, {@code pk_espaco_membros}) não são corrida.
+     * {@code true} somente com evidência positiva de que a violação de integridade é a de
+     * {@code uk_espacos_dono_usuario} (SQLState {@code 23505} **e** nome da constraint ou o texto da violação de
+     * unicidade citando {@code uk_espacos_dono_usuario}/{@code dono_usuario_id}). Constraint desconhecida, FK
+     * ({@code 23503}), CHECK ({@code 23514}), NOT NULL ({@code 23502}) e unicidade de {@code pk_espacos*} são
+     * relançadas — nunca viram "espaço criado" (fail closed).
      */
     static boolean corridaDeCriacao(Throwable falha) {
-        boolean unicidade = false;
         for (Throwable causa = falha; causa != null; causa = causa.getCause()) {
-            String nome = causa instanceof ConstraintViolationException hibernate
-                ? hibernate.getConstraintName() : null;
-            String texto = ((nome == null ? "" : nome) + " " + causa.getMessage())
-                .toLowerCase(Locale.ROOT);
-            if (texto.contains(RESTRICAO_ESPACO_PESSOAL)) {
-                return true;
-            }
-            if (texto.contains("pk_espacos") || texto.contains("pk_espaco_membros")) {
-                return false;
-            }
+            String texto = textoNormalizado(causa);
             String sqlState = sqlState(causa);
-            if ("23503".equals(sqlState) || "23514".equals(sqlState) || "23502".equals(sqlState)) {
+            if (texto.contains("pk_espacos") || texto.contains("pk_espaco_membros")
+                || "23503".equals(sqlState) || "23514".equals(sqlState) || "23502".equals(sqlState)) {
                 return false;
             }
-            if ("23505".equals(sqlState)) {
-                unicidade = true;
+            if ("23505".equals(sqlState)
+                && (texto.contains(RESTRICAO_ESPACO_PESSOAL) || texto.contains("dono_usuario_id"))) {
+                return true;
             }
             if (causa.getCause() == causa) {
                 break;
             }
         }
-        return unicidade;
+        return false;
+    }
+
+    private static String textoNormalizado(Throwable causa) {
+        String nome = causa instanceof ConstraintViolationException hibernate
+            ? hibernate.getConstraintName() : null;
+        return ((nome == null ? "" : nome) + " " + causa.getMessage()).toLowerCase(Locale.ROOT);
     }
 
     private static String sqlState(Throwable causa) {
