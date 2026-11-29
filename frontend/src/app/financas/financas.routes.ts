@@ -1,6 +1,6 @@
 import { Routes } from "@angular/router";
 
-import { CategoriasComponent } from "./pages/categorias/categorias.component";
+import { CategoriasFinanceirasComponent } from "./pages/categorias/categorias.component";
 import { ContasComponent } from "./pages/contas/contas.component";
 
 /**
@@ -12,5 +12,5 @@ import { ContasComponent } from "./pages/contas/contas.component";
 export const FINANCAS_ROUTES: Routes = [
   { path: "", pathMatch: "full", redirectTo: "contas" },
   { path: "contas", component: ContasComponent },
-  { path: "categorias", component: CategoriasComponent },
+  { path: "categorias", component: CategoriasFinanceirasComponent },
 ];

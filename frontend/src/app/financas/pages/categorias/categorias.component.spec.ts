@@ -5,7 +5,7 @@ import { Subject, of, throwError } from "rxjs";
 
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
-import { CategoriasComponent } from "./categorias.component";
+import { CategoriasFinanceirasComponent } from "./categorias.component";
 
 const moradia: CategoriaFinanceira = {
   id: 12,
@@ -67,9 +67,9 @@ interface ValoresFormulario {
   icone?: string;
 }
 
-describe("CategoriasComponent", () => {
-  let fixture: ComponentFixture<CategoriasComponent>;
-  let componente: CategoriasComponent;
+describe("CategoriasFinanceirasComponent", () => {
+  let fixture: ComponentFixture<CategoriasFinanceirasComponent>;
+  let componente: CategoriasFinanceirasComponent;
   let listar: jasmine.Spy;
   let criar: jasmine.Spy;
   let atualizar: jasmine.Spy;
@@ -86,7 +86,7 @@ describe("CategoriasComponent", () => {
     excluirSpy = jasmine.createSpy("excluir").and.returnValue(of(undefined));
 
     await TestBed.configureTestingModule({
-      imports: [CategoriasComponent],
+      imports: [CategoriasFinanceirasComponent],
       providers: [
         provideRouter([]),
         {
@@ -103,7 +103,7 @@ describe("CategoriasComponent", () => {
       ],
     }).compileComponents();
 
-    fixture = TestBed.createComponent(CategoriasComponent);
+    fixture = TestBed.createComponent(CategoriasFinanceirasComponent);
     componente = fixture.componentInstance;
     fixture.detectChanges();
     fixture.detectChanges();
@@ -477,7 +477,7 @@ describe("CategoriasComponent", () => {
     excluirSpy = jasmine.createSpy("excluir");
 
     await TestBed.configureTestingModule({
-      imports: [CategoriasComponent],
+      imports: [CategoriasFinanceirasComponent],
       providers: [
         provideRouter([]),
         {
@@ -494,7 +494,7 @@ describe("CategoriasComponent", () => {
       ],
     }).compileComponents();
 
-    fixture = TestBed.createComponent(CategoriasComponent);
+    fixture = TestBed.createComponent(CategoriasFinanceirasComponent);
     componente = fixture.componentInstance;
     fixture.detectChanges();
     fixture.detectChanges();

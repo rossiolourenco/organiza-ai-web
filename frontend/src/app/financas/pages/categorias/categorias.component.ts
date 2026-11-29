@@ -110,13 +110,13 @@ function nomeComparavel(nome: string): string {
  * por uma categoria arquivada (D64).
  */
 @Component({
-  selector: "app-financas-categorias",
+  selector: "app-categorias-financeiras",
   standalone: true,
   imports: [ReactiveFormsModule, FinancasNavComponent],
   templateUrl: "./categorias.component.html",
   styleUrl: "./categorias.component.css",
 })
-export class CategoriasComponent implements OnInit {
+export class CategoriasFinanceirasComponent implements OnInit {
   readonly naturezas = NATUREZAS_CATEGORIA;
   readonly rotulosNatureza: Record<NaturezaCategoria, string> = {
     DESPESA: "Despesa",
