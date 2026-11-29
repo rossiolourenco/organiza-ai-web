@@ -19,6 +19,22 @@
 -- `chave_idempotencia` não é coluna: o mecanismo é `chaves_idempotencia` (V008).
 BEGIN;
 
+-- Destino da FK composta da conta (o de categoria já existe desde a V010 como
+-- uk_categorias_financeiras_espaco_id). Precisa existir ANTES do CREATE TABLE de lancamentos: o PostgreSQL exige
+-- que as colunas referenciadas pela FK já tenham a unicidade. `IF NOT EXISTS` por nome/tabela, não por posição.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint
+         WHERE conname = 'uk_contas_financeiras_espaco_id'
+           AND conrelid = 'contas_financeiras'::regclass
+    ) THEN
+        ALTER TABLE contas_financeiras
+            ADD CONSTRAINT uk_contas_financeiras_espaco_id UNIQUE (espaco_id, id);
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS lancamentos (
     id BIGSERIAL PRIMARY KEY,
     espaco_id BIGINT NOT NULL,
@@ -79,21 +95,6 @@ CREATE INDEX IF NOT EXISTS idx_lancamentos_conta_data
     ON lancamentos(espaco_id, conta_id, data);
 CREATE INDEX IF NOT EXISTS idx_lancamentos_categoria_data
     ON lancamentos(espaco_id, categoria_id, data);
-
--- Destino da FK composta da conta (o de categoria já existe desde a V010 como
--- uk_categorias_financeiras_espaco_id). `IF NOT EXISTS` por nome/tabela, não por posição.
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-          FROM pg_constraint
-         WHERE conname = 'uk_contas_financeiras_espaco_id'
-           AND conrelid = 'contas_financeiras'::regclass
-    ) THEN
-        ALTER TABLE contas_financeiras
-            ADD CONSTRAINT uk_contas_financeiras_espaco_id UNIQUE (espaco_id, id);
-    END IF;
-END $$;
 
 -- ---------------------------------------------------------------------------------------------------------
 -- RLS por `app.espaco_id` com FORCE (o dono também é filtrado; a aplicação conecta como role não-dona sem
