@@ -13,8 +13,8 @@
 - **Fora de escopo:** código de Tarefas/Admin (só o risco de regressão é considerado), operação da VM/Nginx/SSH,
   fornecedor de e-mail, app mobile ainda sem Finanças (a parte `F0-T09-mobile` revisa e assina a seção 8 no
   repositório `organiza-ai`), integrações futuras (IA, Open Finance) — tratadas como ameaças de fase futura.
-- **Evidência usada:** gate `--backend` **388 testes H2 verdes** em 2026-11-29 (verificação final) e gate `--frontend`
-  **234 testes Karma verdes**;
+- **Evidência usada:** gate completo (`bash scripts/verify-premium.sh`) com **394 testes H2 verdes** e **234 testes
+  Karma verdes** em 2026-11-29 (rodada final da F1-T03-api);
   a suíte PostgreSQL (`PostgresIntegrationTests` + base RLS, **36 testes**) **não roda neste ambiente**
   (Ryuk/Colima) —
   os itens marcados **PG/CI** têm código e guarda estática, mas a prova em PostgreSQL 17 é pré-requisito do release.
@@ -53,8 +53,8 @@ Navegador (Angular)                         App Expo (organiza-ai)
 1. Web/app → HTTPS → Nginx → `127.0.0.1:8080` (a porta 8080 não responde externamente; PostgreSQL só em
    loopback).
 2. `AutorizacaoFilter` autentica o Bearer, barra conta inativa e `usuarioId` divergente na **query string**,
-   recusa escrita com `application/x-www-form-urlencoded` (415, sem ler o corpo) e aplica `no-store`/headers de
-   segurança na resposta.
+   exige **JSON** em toda escrita com corpo sob `/api/**` (415 para form/multipart/`text/plain`/ausente/malformado,
+   sem ler o corpo — allowlist de `Content-Type`) e aplica `no-store`/headers de segurança na resposta.
 3. `ModuloFinancasInterceptor` responde 404 com a flag desligada, **depois** da autenticação.
 4. No módulo, o espaço ativo vem da sessão + associação conferida pelo servidor — nunca de `espacoId` do cliente
    (ADR-0005); na F0-T05 a única rota real é `GET /api/financas/espaco`, que cria o espaço pessoal no primeiro acesso.
@@ -105,7 +105,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
 | S1 | Alguém pode se passar por outro usuário? | Token de sessão roubado (XSS, aparelho compartilhado, extensão) usado para acessar Finanças | Token opaco de 32 bytes (43 caracteres), hash SHA-256 no banco, expiração de 7 dias (máx. 30), revogação no logout/401; Bearer em header (cookies não são usados, então CSRF não se aplica hoje); API responde `no-store`; Nginx com HSTS/frame DENY documentados (CSP pendente — §6); token nunca logado | Parcial (**R1**) — o elo fraco é o armazenamento no navegador; ver R1 |
-| S2 | Alguém pode se passar por outro usuário/serviço? | Cliente troca `usuarioId`, `espacoId` ou id de recurso para agir como outra pessoa | `AutorizacaoFilter` recusa `usuarioId` divergente **na query string** (403) e escrita com corpo de formulário (415, antes do controller e sem ler o corpo — fecha o IDOR de `@RequestParam usuarioId` no form); espaço sempre resolvido no servidor (ADR-0005); `ContextoEspacoRls` confirma a associação; recurso de outro espaço responde 404 (ADR-0006) | Mitigado (`PremiumApiTests` 403 na query e `formComUsuarioIdDeOutroNaoRestauraTarefaAlheia` 415, `EspacoFinanceiroApiTests` CA4, `ContextoEspacoRlsTests`, `AutorizacaoFilterParametrosTests`/`AutorizacaoFilterSegurancaTests`) |
+| S2 | Alguém pode se passar por outro usuário/serviço? | Cliente troca `usuarioId`, `espacoId` ou id de recurso para agir como outra pessoa | `AutorizacaoFilter` recusa `usuarioId` divergente **na query string** (403) e aplica **allowlist JSON** em escritas com corpo (415, antes do controller e sem ler o corpo — fecha o IDOR de `@RequestParam usuarioId` por form, multipart e `Content-Type` malformado); espaço sempre resolvido no servidor (ADR-0005); `ContextoEspacoRls` confirma a associação; recurso de outro espaço responde 404 (ADR-0006) | Mitigado (`PremiumApiTests` 403 na query e `formComUsuarioIdDeOutroNaoRestauraTarefaAlheia`/`multipartComUsuarioIdDeOutroNaoRestauraTarefaAlheia`/`midiaMalformadaNaoRestauraTarefaAlheia` 415, além de Hábitos/Categorias; `EspacoFinanceiroApiTests` CA4, `ContextoEspacoRlsTests`, `AutorizacaoFilterParametrosTests`/`AutorizacaoFilterSegurancaTests`). **Dívida estrutural R18:** o `@RequestParam usuarioId` legado deve migrar para o usuário da sessão (F1-T10 ou tarefa própria) |
 | S3 | Alguém pode se passar por outro usuário/serviço? | Injeção nos comandos que definem o contexto de RLS (`SET LOCAL`/`set_config`) | `set_config(?, ?, true)` com bind JDBC; nenhum valor concatenado; sem transação/conexão transacional falha fechado | Mitigado (`ContextoEspacoRlsTests`, `RlsMigrationTests`) |
 | S4 | Um serviço pode se passar pela aplicação? | API sobe com role dona/superusuária/`BYPASSRLS` e a RLS vira decoração | `DB_USERNAME` sem default; `VerificacaoUsuarioRls` (padrão `true`) falha o boot se `current_user` for superusuário, tiver `BYPASSRLS` ou for dono de tabela financeira; runbook com `NOSUPERUSER NOBYPASSRLS` | Mitigado (PG/CI) — `ConfiguracaoRlsTests`, `PostgresRlsIsolationTests` CA1, `PostgresIntegrationTests` (Spring+JPA como `organiza_ai_app`) |
 | S5 | Um serviço pode se passar pela aplicação? | Uso da role de backup (ou do dono) no caminho normal da aplicação | Runtime sempre com `organiza_ai_app`; backup em runbook separado com role dedicada só de leitura | Parcial (F1-T10) — `ConfiguracaoRlsTests` guarda o runbook; falta o checklist de deploy validar as credenciais em execução |
@@ -145,7 +145,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 | I2 | Dado pode vazar? | Consulta rodar sem contexto e devolver tudo | `current_setting(..., true)` nulo/`''` → política não casa nenhuma linha; `ContextoEspacoRls` falha fechado sem transação/usuário | Mitigado (PG/CI) — `PostgresRlsIsolationTests.semContextoNaoLeNada`, `ContextoEspacoRlsTests` |
 | I3 | Dado pode vazar por erro/log? | 500/validação devolver stack trace, SQL, e-mail ou detalhe interno | `ErrosApi` responde 500 genérico com `correlationId`; `include-message=never`, `include-stacktrace=never`; `show-sql=false`; cliente ignora `detail`/5xx | Mitigado — `ErrosContratoComplementoTests` (500 sem detalhe), `ProblemasApiTests`, `problema-api.spec.ts` (500/502/200/302, bidi, limites) |
 | I4 | Dado pode vazar por cache? | Resposta financeira ficar em cache de navegador/proxy/histórico | `Cache-Control: no-store` aplicado pelo `AutorizacaoFilter` em toda a API; F1 deve limpar estado financeiro no logout e recarregar sem cache | Parcial (F1-T01) — `ModulosApiTests` (no-store); teste de armazenamento do web falta |
-| I5 | Dado pode vazar? | Módulo desligado revelar que existe por 404/405/415 | `GET`/escrita com a flag desligada respondem 404 com os mesmos campos de contrato (`status`, `code`, `title`, `type`, `message`, `detail` e `Content-Type`); **`instance` difere pelo path**. 405/415 (método/mídia decididos antes do handler) passam pelo `ModuloFinancasErrosResolver` e respondem o mesmo 404, sem `Allow`/`Accept` | Mitigado — `ModulosApiTests` (mesmos campos × controle), `EspacoFinanceiroFlagDesligadaTests` e `ContasFinanceirasFlagDesligadaTests` (R7) |
+| I5 | Dado pode vazar? | Módulo desligado revelar que existe por 404/405/415 | `GET`/escrita com a flag desligada respondem 404 com os mesmos campos de contrato (`status`, `code`, `title`, `type`, `message`, `detail` e `Content-Type`); **`instance` difere pelo path**. 405 (método decidido antes do handler) passa pelo `ModuloFinancasErrosResolver` e responde o mesmo 404, sem `Allow`/`Accept`. **415 de mídia é da allowlist global do `AutorizacaoFilter`**: escrita com corpo não JSON é 415 uniforme **antes do guard**, com a flag ligada ou desligada, sem revelar a rota; com a flag ligada o `ErrosApi` mantém o 415 do MVC | Mitigado — `ModulosApiTests` (mesmos campos × controle), `EspacoFinanceiroFlagDesligadaTests`, `ContasFinanceirasFlagDesligadaTests`/`CategoriasFinanceirasFlagDesligadaTests`/`LancamentosFinanceirosFlagDesligadaTests` (R7; o 405 continua 404 e o 415 de `text/plain` é uniforme) |
 | I6 | Dado pode vazar para log? | Logar valor, descrição, e-mail, token ou SQL/parâmetros | `spring.jpa.show-sql=false`, `format_sql=false`; nenhum valor financeiro em log novo; a guarda estática varre o pacote `financas` e reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA; 500 registra correlação e stack no servidor, não no cliente | Mitigado — `LogFinanceiroGuardaTests` (inclui controle positivo e `show-sql`), `ErrosContratoComplementoTests` |
 | I7 | Dado pode vazar? | PII da trilha (IP/UA) exposta a outro espaço ou sem prazo de guarda | RLS por `app.espaco_id`; IP cortado em 45 (`RequisicaoInfo`, igual ao `VARCHAR(45)`) e UA em 255; visível só na trilha do próprio espaço (F1); **IP/UA anonimizados após 6 meses** pelo job no contexto de cada espaço (DD-03/ADR-0012), um espaço por transação e com trigger de defesa em profundidade; a trilha em si segue na F3-T07. **Fora do escopo desta tarefa:** IP/UA guardados em `sessoes`, `auditoria_admin` e `tentativas_login` (núcleo) continuam sem expurgo — risco **R16**, F3-T07 | Parcial (**R2**) — `RequisicaoInfoTests.ipComXForwardedForLongoEhLimitadoA45Caracteres`, `ExpurgoPiiAuditoriaTests`, `PostgresRlsIsolationTests.expurgoDePiiDaTrilhaPorIdade`, `PostgresIntegrationTests.aplicacaoConectadaComoUsuarioRestritoExecutaFluxoFinanceiro`; retenção da trilha na F3-T07 |
 | I8 | Dado pode vazar? | Backup com `BYPASSRLS` contém todos os espaços | Role dedicada só de leitura, fora da aplicação; senha em ambiente; acesso ao arquivo restrito à VM | Aceito (**R3**) — criptografia no checklist 4.0 (F1-T10) e retenção na F3-T07 |
@@ -161,7 +161,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 
 | ID | Pergunta | Ameaça identificada | Mitigação | Status |
 |---|---|---|---|---|
-| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio e **teto de negócio de R$ 100 bi** (`LimiteValorLancamento`, 400 acima); limite de corpo de 64 KB no declarado (`Content-Length` → 413 `CORPO_MUITO_GRANDE`) **e no chunked** (filtro drena 64 KB + 1 e responde o mesmo 413); o 413 consulta a cota das escritas e, com a cota esgotada, responde 429 `MUITAS_REQUISICOES` + `Retry-After` (sem contar duas vezes), então não há flood grátis; o `FormContentFilter` está desligado e **escrita com `application/x-www-form-urlencoded` é 415 pelo cabeçalho, sem ler o corpo** (além do IDOR, evita o parse do form antes do 401/limite); PUT/PATCH de formulário sem token é 401 **sem** drenar o corpo (DoS pré-auth); descrição/observação limitadas (200/2000, sem `<>`); o teto de parcelas entra com a F2-T04 (ainda não há parcelamento) | Mitigado (F1-T03) — `LancamentosFinanceirosApiTests.corpoAcimaDoLimiteEh413`/`corpoChunkedAcimaDoLimiteEh413`/`limitesDeTextoEDatas`/`valorCentavosNosLimites`, `LancamentoValorPropriedadesTests` (teto), `LimiteEscritasFinanceirasApiTests.corpoGrandeConsomeCota`/`formDeclaradoAutenticadoEh415`/`formChunkedAutenticadoEh415`, `LimiteCorpoFinancasFiltroTests`/`LimiteCorpoChunkedCotaTests`, `AutorizacaoFilterSegurancaTests.formSemTokenNaoDrenaOCorpo`; teto de parcelas em F2-T04 |
+| D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio e **teto de negócio de R$ 100 bi** (`LimiteValorLancamento`, 400 acima); limite de corpo de 64 KB no declarado (`Content-Length` → 413 `CORPO_MUITO_GRANDE`) **e no chunked** (filtro drena 64 KB + 1 e responde o mesmo 413); o 413 consulta a cota das escritas e, com a cota esgotada, responde 429 `MUITAS_REQUISICOES` + `Retry-After` (sem contar duas vezes), então não há flood grátis; o `FormContentFilter` está desligado e a **allowlist JSON recusa form, multipart, texto, mídia ausente/malformada em escrita com corpo** com 415 pelos cabeçalhos, sem ler o corpo (além do IDOR, evita o parse de form/multipart antes do 401/limite); PUT/PATCH de formulário sem token é 401 **sem** drenar o corpo (DoS pré-auth); descrição/observação limitadas (200/2000, sem `<>`); o teto de parcelas entra com a F2-T04 (ainda não há parcelamento) | Mitigado (F1-T03) — `LancamentosFinanceirosApiTests.corpoAcimaDoLimiteEh413`/`corpoChunkedAcimaDoLimiteEh413`/`limitesDeTextoEDatas`/`valorCentavosNosLimites`, `LancamentoValorPropriedadesTests` (teto), `LimiteEscritasFinanceirasApiTests.corpoGrandeConsomeCota`/`formDeclaradoAutenticadoEh415`/`formChunkedAutenticadoEh415`, `LimiteCorpoFinancasFiltroTests`/`LimiteCorpoChunkedCotaTests`, `AutorizacaoFilterSegurancaTests.formSemTokenNaoDrenaOCorpo`; teto de parcelas em F2-T04 |
 | D2 | Dá para esgotar recurso? | Importação gigante (OFX/CSV) | Futuro: limite de tamanho/linhas, processamento em lote assíncrono, lote desfazível | Futuro (F3-T04) |
 | D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Futuro: índices começando por `espaco_id`, paginação e limites de período/agregação | Futuro (F1-T06/F3) |
 | D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Rate limit em memória de 60 escritas/min por conta (DD-02) em `/api/financas/**`, 429 `MUITAS_REQUISICOES` + `Retry-After`; leituras fora; a PK de idempotência limita o efeito | Mitigado — `LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests` (429, `Retry-After`, GET fora, cota por conta); multi-instância é decisão futura (R6) |
@@ -203,7 +203,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R4 | Sem auditoria de leitura, exportação e respostas 401/403 | Baixo | Sim (trilha completa na F3-T07); mínimo na F1-T01 | Minimização de dados e custo; a trilha cobre escrita (ADR-0008). Mínimo: registrar exclusão/exportação no log de aplicação na F1-T01 | F1-T01 (mínimo) e F3-T07 (trilha de leitura/exportação) |
 | R5 | `X-Forwarded-For` forjável na trilha (primeiro valor) | Baixo | Sim (baixo, aceito) | A API fica atrás do Nginx e a porta 8080 não responde externamente, mas o Nginx acrescenta o IP do proxy ao header e o primeiro valor pode vir do cliente; IP é acessório e truncado. A trilha da F1-T01 já grava IP/UA via `RequisicaoInfo` (45/255) | F1-T10 / hardening do Nginx (`real_ip`/`X-Real-IP`) |
 | R6 | Sem rate limit nas rotas de escrita financeira | Médio | Não — implementado na F1-T01 (uma instância) | A partir da F1-T01, 60 escritas/min por conta em `/api/financas/**` (DD-02), contador em memória, 429 + `Retry-After`, leituras fora do limite. Com mais de uma instância do backend o contador é por instância — trava distribuída é decisão futura | F1-T01 ✅ (`LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests`); multi-instância no ADR de jobs/multi-instância antes da F2-T05 |
-| R7 | 405/415 revelam que a rota `/api/financas/**` existe com a flag desligada | Médio | Não — corrigido na F1-T01 | `ModuloFinancasErrosResolver` responde o mesmo 404 do guard quando o método/mídia é decidido antes do handler (mapping), sem `Allow`/`Accept`; com a flag ligada o `ErrosApi` segue respondendo 405/415 | F1-T01 ✅ — `ContasFinanceirasFlagDesligadaTests.metodoEMidiaNaoVazamORecurso` e `flagLigadaMantemContratoDeMetodoEMidia` |
+| R7 | 405/415 revelam que a rota `/api/financas/**` existe com a flag desligada | Médio | Não — ajustado na F1-T01/F1-T03 | 405 do mapping vira o mesmo 404 do guard pelo `ModuloFinancasErrosResolver`, sem `Allow`/`Accept`. **415 de mídia não depende da rota nem da flag**: a allowlist JSON do `AutorizacaoFilter` responde 415 uniforme antes do guard para escrita com corpo não JSON; com a flag ligada o contrato segue o do MVC | F1-T01 ✅ (`ContasFinanceirasFlagDesligadaTests.metodoEMidiaNaoVazamORecurso`) e F1-T03 ✅ (`CategoriasFinanceirasFlagDesligadaTests`/`LancamentosFinanceirosFlagDesligadaTests`; `text/plain` agora é 415 da borda) |
 | R8 | O contexto de RLS é confiado ao servidor; papel (`DONO`/`EDITOR`/`LEITOR`) no espaço é regra de aplicação | Médio | Não — inalcançável até F4-T01 | A RLS protege *tenant*; um bug que abra contexto de espaço ao qual o usuário pertence não é revalidado por política dentro do espaço | F4-T01 (espaço compartilhado) |
 | R9 | `chaves_idempotencia` guarda a resposta financeira sem expurgo agendado | Médio | Não — expurgo implementado na F1-T01 | A cada nova chave do espaço, as chaves com mais de 24 h do mesmo espaço são apagadas na mesma transação (contexto de `app.espaco_id`, sem job nem contexto privilegiado). Espaço sem novas escritas mantém as chaves antigas até a próxima escrita (dado do próprio usuário, inacessível a outros) | F1-T01 ✅ — `ExpurgoChavesIdempotenciaTests`; retenção da trilha segue na F3-T07 |
 | R10 | `GET /api/modulos` revela a existência do módulo a qualquer conta ativa | Baixo | Sim (aceito) | A flag não é segredo; exige autenticação e o corpo não traz dado pessoal | F1-T10 — checklist de release 4.0 (2026-12) |
@@ -214,6 +214,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R15 | PostgreSQL 17 sem TLS entre API e banco | Baixo | Sim (aceito) | A conexão é loopback (`127.0.0.1`/`::1`) e o PostgreSQL não escuta fora da máquina (`DEPLOY-VM-SECURITY`); sniff exige root local. TLS e gestão de certificado/rotação têm custo operacional | F1-T10 / janela de deploy 4.0 (2026-12) e revisão de infraestrutura |
 | R16 | IP/user-agent guardados em `sessoes`, `auditoria_admin` e `tentativas_login` sem prazo de expurgo | Baixo | Sim (aceito até a F3-T07) | O expurgo desta fase cobre só a PII da `auditoria_financeira` (DD-03); as tabelas do núcleo guardam IP/UA para segurança/sessão e entram na retenção completa (F3-T07) junto da trilha financeira. Não há rota que leia essas colunas no módulo | F3-T07 (retenção/expurgo de PII e da trilha) |
 | R17 | Stack trace de um 500 pode conter a linha SQL com valores em `PSQLException` (ex.: um INSERT/UPDATE que falhe de forma inesperada) | Baixo | Sim (aceito; log global do núcleo não muda nesta tarefa) | O log completo fica no servidor (não vai ao cliente: `server.error.include-stacktrace=never`, Problem Details sem detalhe) e o caminho é raro/induzido; o guarda de log cobre as chamadas explícitas, não a mensagem de exceção do driver. Desligar/sanitizar o stack trace global é mudança de diagnóstico do núcleo e será avaliada com o dono | F1-T10 / dono do produto (revisar no checklist de release 4.0, 2026-12) |
+| R18 | Estrutura legada de `@RequestParam Long usuarioId` em Tarefas/Hábitos/Categorias: o usuário ainda é aceito do cliente, não derivado da sessão; a segurança depende da borda (query × corpo) e de futuros carve-outs | Médio | Não — mitigado pela allowlist JSON; dívida estrutural registrada | A allowlist JSON do `AutorizacaoFilter` recusa form/multipart/mídia inválida em escrita com corpo, e a query divergente é 403; porém um carve-out futuro (ex.: importação multipart) ou uma rota nova que leia `getParameter` pode reabrir a impersonação. Trocar os controllers/serviços para `request.getAttribute("usuarioAutenticado")` (e ajustar o contrato com Web/Mobile) remove a dependência da borda | **F1-T10 ou tarefa própria de segurança** (registrada em `DECISOES-F1` D107 e na spec F1-T03 §11) |
 
 ## 6. Itens que dependem de decisão do dono
 
@@ -320,9 +321,10 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `EspacoPessoalServiceTests` + `EspacoPessoalClassificacaoTests` (corrida e classificação de constraint),
   `ExclusaoContaEspacoTests` (dono único, dois `DONO`, espaço alheio preservado, transferência imediata),
   `ContaApiTests` (204 e erros inalterados). O **404** da flag é de `EspacoFinanceiroFlagDesligadaTests`.
-- [x] **Borda/erros:** `AutorizacaoFilterSegurancaTests` (bypass por path), `PremiumApiTests` (403 com `usuarioId`
-  divergente), `AdminApiTests` (RBAC), `ErrosContratoComplementoTests` (500 sem detalhe, 404 sem vazar e-mail/token,
-  CORS com `Idempotency-Key`), `ProblemasApiTests`.
+- [x] **Borda/erros:** `AutorizacaoFilterSegurancaTests` (bypass por path e 415 da allowlist), `PremiumApiTests`
+  (403 com `usuarioId` divergente e IDOR por form/multipart/mídia malformada), `AdminApiTests` (RBAC),
+  `ErrosContratoComplementoTests` (500 sem detalhe, 404 sem vazar e-mail/token, CORS com `Idempotency-Key`),
+  `ProblemasApiTests`.
 - [x] **F1-T03 (API):** lançamentos com `Idempotency-Key`/`versao`/trilha, FK composta por espaço, RLS/4
   políticas, limites de corpo/texto, expurgo de PII e guarda de log — `LancamentosFinanceirosApiTests` (25),
   `LancamentosFinanceirosConcorrenciaTests` (1), `LancamentosFinanceirosExclusaoConcorrenciaTests` (1),
@@ -331,8 +333,8 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2), `LogFinanceiroGuardaTests` (7),
   `LimiteEscritasFinanceirasApiTests` (7, incluindo formulário 70 KB/chunked → 415), `LimiteCorpoFinancasFiltroTests`
   (5, fronteira 65 536/65 537), `LimiteCorpoChunkedCotaTests` (1, 413 → 429), `AutorizacaoFilterParametrosTests`
-  (5, parser da query e a regra do formulário), `AutorizacaoFilterSegurancaTests` (8, formulário sem token sem
-  drenar e formulário autenticado → 415) e os cenários PG
+  (7, parser da query, allowlist e detecção de corpo), `AutorizacaoFilterSegurancaTests` (8, form/mídia sem token
+  sem drenar e escrita não JSON autenticada → 415) e os cenários PG
   (`lancamentosFinanceirosPorEspaco` com as duas colunas de autoria, `expurgoDePiiDaTrilhaPorIdade`,
   `trilhaSomentePiiPorTrigger`, `lancamentosFinanceirosPersistemComAuditoriaECascadeNoPostgreSQL`,
   `exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido` e
@@ -350,8 +352,9 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   e `PostgresRlsIsolationTests.contasFinanceirasPorEspaco`.
 - [x] **F1-T01 (API):** trilha gravada na mesma transação da criação/edição/exclusão, com ator do contexto e
   imutáveis bloqueados; 409 de `@Version` na segunda gravação — `ContasFinanceirasApiTests`, `ContasBaseTests`.
-- [x] **F1-T01 (API):** `405`/`415` com a flag desligada também respondem o 404 com os mesmos campos de contrato
-  (apenas `instance` difere) — R7.
+- [x] **F1-T01 (API):** `405` com a flag desligada também responde o 404 com os mesmos campos de contrato
+  (apenas `instance` difere) — R7. **Nota F1-T03:** o **415 de mídia** passou a ser uniforme da allowlist JSON do
+  `AutorizacaoFilter` antes do guard (não revela a rota); o 405 continua 404.
 - [x] **F1-T01 (API):** rate limit das escritas financeiras (429 + `Retry-After`, R6) e validação dos inteiros de
   dinheiro na borda (centavos estritamente inteiros). O limite de payload e o teto de parcelas são do **lançamento**
   (F1-T03; o teto de parcelas fica com a F2-T04) — contas não têm parcelamento.
@@ -363,11 +366,14 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
   `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `LogFinanceiroGuardaTests`,
   `LimiteCorpoFinancas*`, `LimiteEscritasFinanceirasApiTests`, `AutorizacaoFilterParametrosTests` e os cenários PG.
-- [x] **F1-T03 (API, verificação final):** escrita com `application/x-www-form-urlencoded` recusada com 415 antes
-  do controller (fecha o IDOR de `usuarioId` no corpo — `PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia`
-  e `AutorizacaoFilterSegurancaTests.escritaComFormularioEh415`) e a exclusão de conta anulando
-  `ator_usuario_id`/`criado_por`/`atualizado_por` pela FK **sob RLS com o role da aplicação**
-  (`PostgresRlsIsolationTests.exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito`), com o outro espaço intacto.
+- [x] **F1-T03 (API, verificação final):** escrita com corpo não JSON (form, **multipart**, `text/plain`, ausente ou
+  malformado) recusada com 415 antes do controller pela **allowlist JSON** — fecha o IDOR de `usuarioId` no corpo
+  (`PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia`, `multipartComUsuarioIdDeOutroNaoRestauraTarefaAlheia`,
+  `midiaMalformadaNaoRestauraTarefaAlheia`, `multipartNaoAlteraHabitosNemCategoriasDeOutroUsuario`;
+  `AutorizacaoFilterSegurancaTests.escritaComFormularioEh415`), com JSON `charset`/`chunked` e `DELETE` sem corpo
+  intactos; a exclusão de conta anulando `ator_usuario_id`/`criado_por`/`atualizado_por` pela FK **sob RLS com o
+  role da aplicação** (`PostgresRlsIsolationTests.exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito`), com o outro
+  espaço intacto.
 - [x] **F1-T03 (API):** limite de tamanho do corpo/descrição (R6/D1) com teste; o teto de parcelas fica com a
   F2-T04, quando o parcelamento existir (não há campo/endpoint nesta tarefa).
 - [x] **F1-T01/F1-T03 (API):** guarda estática que reprove log de valor/descrição/e-mail/senha/token/IP/UA (além
@@ -394,8 +400,9 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   `Idempotency-Key` por envio; erro 5xx genérico; sem fila offline de escrita.
 - [ ] **F3-T03:** exportação com escopo pelo espaço, prefixo `'` contra fórmula, sem link público e com expiração.
 - [ ] **F3-T04:** importação com limite de tamanho/linhas, validação de tipo e dedup; a rota de importação
-  (multipart/CSV) precisa de **carve-out explícito** do limite de 64 KB do módulo (o limite padrão continua
-  valendo para JSON), com limite próprio e teste de corpo grande.
+  (multipart/CSV) precisa de **carve-out explícito** da allowlist JSON do `AutorizacaoFilter` **e** do limite de
+  64 KB do módulo (o limite padrão continua valendo para JSON), com `consumes = MULTIPART_FORM_DATA` próprio,
+  limite próprio e sem `@RequestParam` de usuário (dono/usuário vem da sessão).
 - [ ] **F3-T07:** retenção/expurgo da trilha e da PII, exportação LGPD e decisão sobre a trilha na exclusão de conta.
 - [ ] **F4-T01:** papéis `EDITOR`/`LEITOR` sem escalada; leitura de espaço compartilhado; unicidade por índice parcial
   antes de `DONO` adicional (D46).

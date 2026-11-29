@@ -61,7 +61,7 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
 | RF-09 | Toda criação/edição/exclusão/arquivamento grava `auditoria_financeira` (`CRIAR`/`ALTERAR`/`EXCLUIR`), com ator, IP/UA e snapshots `antes`/`depois` (ADR-0008) | Must |
 | RF-10 | A moeda da conta é a do espaço (`espacos.moeda_padrao`); `moeda` divergente no request é 422 `MOEDA_INCOMPATIVEL` | Must |
 | RF-11 | Escritas em `/api/financas/**` são limitadas a 60/min por conta (DD-02), em memória, com 429 Problem Details `MUITAS_REQUISICOES` e `Retry-After`; leituras não contam | Must |
-| RF-12 | Com a flag desligada, qualquer método em rota financeira existente responde o mesmo 404 do guard — inclusive 405/415 não vazam o caminho (R7) | Must |
+| RF-12 | Com a flag desligada, qualquer método em rota financeira existente responde o mesmo 404 do guard — o 405 não vaza o caminho; o **415 de mídia** é uniforme da allowlist do `AutorizacaoFilter` desde a F1-T03 (não revela a rota) (R7) | Must |
 | RF-13 | O expurgo de `chaves_idempotencia` com mais de 24 h roda no contexto do espaço (R9), junto de cada nova chave | Must |
 | RF-14 | A conta nova entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e no initdb do `PostgresIntegrationTests`; `RlsCoberturaMigracoesTests` continua verde | Must |
 | RF-15 | Nenhuma rota, tela ou comportamento de Tarefas, Conta ou Admin muda | Must |
@@ -105,8 +105,9 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
   - **RC-06** rate limit: janela fixa de 60 s, 60 escritas por conta (POST/PUT/PATCH/DELETE em
     `/api/financas/**`), `Retry-After` em segundos (≥ 1), contador em memória por instância (DD-02); a
     configuração `app.financas.limite-escritas-por-minuto` existe para teste/ensaio e não muda o padrão.
-  - **RC-07** com a flag desligada, o 404 do guard e o 404 do resolver de 405/415 têm o mesmo corpo e
-    `Content-Type` do 404 de rota inexistente, sem headers `Allow`/`Accept` (que revelariam método/mídia).
+  - **RC-07** com a flag desligada, o 404 do guard e o 404 do resolver de 405 têm o mesmo corpo e `Content-Type`
+    do 404 de rota inexistente, sem headers `Allow`/`Accept` (que revelariam método). Desde a F1-T03, o **415 de
+    mídia** é da allowlist JSON do `AutorizacaoFilter` (uniforme, antes do guard, sem revelar a rota).
   - **RC-08** expurgo: `DELETE` das chaves do espaço atual com `criado_em` anterior a 24 h, executado na mesma
     transação em que uma chave nova é gravada; chave de outro espaço não é tocada.
   - **RC-09** sem dependência nova, sem job agendado, sem cache; migrations manuais e aditivas.
@@ -351,7 +352,7 @@ sem `Allow`/`Accept`:
 | Excluir → 204 + trilha `EXCLUIR`; segunda exclusão → 404; exclusões concorrentes → 204/409 | API | HTTP H2 | RF-07/09, CA5 |
 | Conta de outro usuário: GET/PUT/DELETE/arquivar → 404 e nada muda | API | HTTP H2 | RF-04, CA6/CA-isolamento |
 | Validações de nome/tipo/cor/ícone/data/moeda/versão e centavos não inteiros → 400/422 sem gravar | API | HTTP H2 | RC-03/RC-04, CA7 |
-| Flag desligada: GET/POST/PUT/DELETE e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-12, CA8/CA-flag |
+| Flag desligada: GET/POST/PUT/DELETE e 405 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; 415 de mídia é uniforme da borda; sem token 401 | API | HTTP H2 | RF-12, CA8/CA-flag |
 | Flag ligada: método/mídia errados seguem 405/415 com `Allow`/`Accept` | API | HTTP H2 | RF-12 |
 | Rate limit: 60 permitidas, 61ª → 429 + `Retry-After`; GET fora; outra conta livre | Serviço e API | JUnit + HTTP H2 | RF-11, CA9 |
 | Expurgo de chaves > 24 h no espaço; recente e de outro espaço permanecem | API | HTTP H2 | RF-13, CA10 |

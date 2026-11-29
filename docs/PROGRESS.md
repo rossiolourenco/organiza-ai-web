@@ -247,22 +247,28 @@ _Última atualização: 2026-11-29_
   `valorCentavos`/`getDescricao`/`logger` e as anotações `@Transactional` inertes foram removidas (A5–A8).
   A **verificação final de segurança** (2026-11-29) fechou um IDOR que a A2 deixou aberto: um `usuarioId` enviado
   no corpo `application/x-www-form-urlencoded` não aparecia no filtro e virava `@RequestParam` em rotas legadas de
-  Tarefas (`POST /api/tarefas/{id}/restaurar`). O `AutorizacaoFilter` agora recusa form em escrita com **415
-  `MIDIA_NAO_SUPORTADO`** depois do 401/RBAC e antes do controller, só pelo cabeçalho (JSON/multipart/leitura
-  normais), com regressão em `PremiumApiTests`. Na mesma rodada, o expurgo teve os métodos internos tornados
-  **package-private** (sem caminho transacional externo), o teste PG passou a exercitar o caminho público
-  `expurgar(corte)` com dois espaços, idempotência e falha simulada isolada, e um novo cenário PG prova a anulação
-  de `ator_usuario_id`/`criado_por`/`atualizado_por` pela FK **sob RLS com o role restrito**, preservando conteúdo
-  e o outro espaço. A autoria amarrada ao usuário do contexto fica registrada como consequência consciente da
-  **F4-T01** (um `EDITOR` não edita lançamento do `DONO` até a política por papel/membro).
-  **388 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
+  Tarefas (`POST /api/tarefas/{id}/restaurar`). O `AutorizacaoFilter` passou a recusar form em escrita com **415
+  `MIDIA_NAO_SUPORTADA`** depois do 401/RBAC e antes do controller, só pelo cabeçalho. A rodada final do
+  `security-auditor` mostrou que a regra ainda deixava dois ALTOS: **multipart/form-data** também popula
+  `@RequestParam` e um `Content-Type` malformado (`application/x-www-form-urlencoded;=x`) escapava do
+  `parseMediaType`. A regra virou uma **allowlist JSON**: toda escrita com corpo (`Content-Length > 0` ou
+  `Transfer-Encoding`) sob `/api/**` exige base `application/json`; form, multipart, `text/plain`, cabeçalho
+  ausente/malformado → 415 `MIDIA_NAO_SUPORTADA` ("Envie o conteúdo como application/json.", `Accept:
+  application/json`), sem ler o corpo; JSON `charset`/`chunked` e escrita sem corpo seguem. A regressão cobre
+  Tarefas (form, multipart e mídia malformada) e o mesmo vetor em Hábitos/Categorias. Na mesma rodada, o expurgo
+  teve os métodos internos tornados **package-private** (sem caminho transacional externo), o teste PG passou a
+  exercitar o caminho público `expurgar(corte)` com dois espaços, idempotência e falha simulada isolada, e um novo
+  cenário PG prova a anulação de `ator_usuario_id`/`criado_por`/`atualizado_por` pela FK **sob RLS com o role
+  restrito**, preservando conteúdo e o outro espaço. A autoria amarrada ao usuário do contexto fica registrada
+  como consequência consciente da **F4-T01** (um `EDITOR` não edita lançamento do `DONO` até a política por
+  papel/membro). **394 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
   1 de concorrência, 1 de exclusão concorrente, 3 de flag, 2 de mapeamento, 7 da guarda da V011, 3 de
   propriedades, 2 de expurgo, 4 de unidade do expurgo, 2 do job, 7 da guarda de log, 7 de payload/limite, 5 do
-  filtro chunked, 1 da cota chunked, 5 do parser/regra do formulário, 8 do filtro de autorização, 8 de Tarefas/
-  Premium, 4 de exclusão de espaço e 9 de `RlsCobertura`); `--postgres` executaria os **36 testes PG** (17 do
-  fluxo + 19 da base RLS) e ficou ignorado no ambiente (Ryuk/Colima) — rodar no CI/Docker (job `web-postgres`);
-  CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D106 em `docs/auto/DECISOES-F1.md`.
-  `-web` e `-mobile` pendentes; a tarefa segue 🟨.
+  filtro chunked, 1 da cota chunked, 7 do parser/allowlist do filtro, 8 do filtro de autorização, 12 de Tarefas/
+  Premium, 4 de exclusão de espaço e 9 de `RlsCobertura`) e **234 testes Karma**; `--postgres` executaria os
+  **36 testes PG** (17 do fluxo + 19 da base RLS) e ficou ignorado no ambiente (Ryuk/Colima) — rodar no CI/Docker
+  (job `web-postgres`); CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D107 em
+  `docs/auto/DECISOES-F1.md`. `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -373,6 +379,8 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-api (revisão 2): **385 testes H2 verdes**, 0 falhas/erros/skips; os testes PG seguem ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
 | 2026-11-29 | F1-T03-api (verificação final): form-urlencoded em escrita → **415** no `AutorizacaoFilter` (fecha o IDOR de `usuarioId` no corpo de Tarefas; 401 primeiro, sem ler o corpo); métodos internos do expurgo **package-private**; teste PG do expurgo pelo caminho público com dois espaços e falha isolada; novo cenário PG A1 **sob RLS com o role restrito**; autoria no espaço compartilhado registrada para a F4-T01 | ADR-0008/0012, DECISOES-F1 (D102–D106), spec F1-T03 (CA-form/CA13/CA14) |
 | 2026-11-29 | F1-T03-api (verificação final): **388 testes H2 verdes**, 0 falhas/erros/skips; **36 testes PG** (17 do fluxo + 19 da base) ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
+| 2026-11-29 | F1-T03-api (rodada final do security-auditor): **allowlist JSON** em escrita com corpo (form, multipart, `text/plain`, ausente/malformado → 415; JSON `charset`/`chunked` e `DELETE` sem corpo normais), fechando o IDOR de `usuarioId` por multipart e pelo `Content-Type` malformado que escapava do `parseMediaType`; carve-out da importação F3-T04 e dívida estrutural (`@RequestParam usuarioId` → usuário da sessão) registrados como R18 com dono F1-T10/tarefa própria | DECISOES-F1 (D107), spec F1-T03 (CA-form/§11), THREAT-MODEL (S2/I5/R7/R18/D1), USER-ACCOUNT-SECURITY |
+| 2026-11-29 | F1-T03-api (rodada final): gate completo verde — **394 testes H2**, **234 testes Karma**, build/tsc verdes; **36 testes PG** seguem ignorados no ambiente (CA14) | spec F1-T03 §12 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -578,8 +586,13 @@ _Última atualização: 2026-11-29_
   `Retry-After` (sem contar duas vezes); dentro do limite, o corpo vai ao MVC por um wrapper em memória. Testes:
   `LancamentosFinanceirosApiTests.corpoChunkedAcimaDoLimiteEh413`, `LimiteCorpoFinancasFiltroTests` (fronteira
   65 536/65 537) e `LimiteCorpoChunkedCotaTests` (413 → 429 → escrita pequena 429). O `FormContentFilter` está
-  desligado, o `usuarioId` legado é lido só da query string e **escrita com form-urlencoded é 415** desde a
-  verificação final (IDOR no corpo de Tarefas; ver `PremiumApiTests`).
+  desligado, o `usuarioId` legado é lido só da query string e **escrita com corpo não JSON é 415** pela allowlist
+  do `AutorizacaoFilter` desde a rodada final (IDOR no corpo de Tarefas por form **e** multipart/mídia malformada;
+  ver `PremiumApiTests`).
+- **F1-T03 — dívida estrutural de `usuarioId` (R18):** Tarefas/Hábitos/Categorias ainda aceitam
+  `@RequestParam Long usuarioId` (legado de compatibilidade). A allowlist JSON fecha o vetor de escrita com corpo,
+  mas o desenho continua dependendo da borda; trocar para `request.getAttribute("usuarioAutenticado")` é da
+  **F1-T10 ou tarefa própria de segurança**, com ajuste do contrato Web/Mobile.
 - **F1-T03 — teto de parcelas:** não há parcelamento nesta tarefa; o teto entra na F2-T04.
 - **F1-T03 — reatribuição automática (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
   reclassifica/exclui manualmente; a ação em lote é F1-T06.

@@ -5,9 +5,10 @@
 > módulo (expurgo de IP/UA da trilha após 6 meses, DD-03). A parte `-api` entrega o contrato; `-web` e `-mobile`
 > ficam para as respectivas sub-tarefas.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29, com a rodada de
-  correções da revisão **e a verificação final de segurança** aplicadas (IDOR de formulário fechado com 415 e
-  prova A1 sob RLS com o role restrito; CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29, com as rodadas de
+  correções da revisão e a verificação final de segurança (IDOR de `usuarioId` no corpo fechado pela **allowlist
+  JSON em escritas** — form, multipart e `Content-Type` malformado → 415 — e prova A1 sob RLS com o role restrito;
+  CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T03 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-030, RF-031, RF-033, RF-022 (categoria em uso), RF-001 (espaço), RNF-16 (isolamento) ·
@@ -70,7 +71,7 @@ histórico não pode ser apagada por acidente.
 | RF-11 | Entrada limitada na borda: descrição até 200 e observação até 2000 (NFC, sem controle/invisíveis na descrição), valor em centavos inteiro e > 0, datas `AAAA-MM-DD` no ano 0001–9999, corpo declarado até 64 KB → 413 `CORPO_MUITO_GRANDE` | Must |
 | RF-12 | IP e user-agent de `auditoria_financeira` com mais de 6 meses são anulados por job agendado do backend (DD-03, ADR-0012), sem alterar nenhuma outra coluna e sem tocar em linha recente | Must |
 | RF-13 | Guarda estática reprova log (no pacote `financas`) de valor, descrição, saldo, e-mail, senha, token, IP ou user-agent; `show-sql`/`format_sql` continuam desligados | Must |
-| RF-14 | Com a flag desligada, qualquer método em rota de lançamentos responde o mesmo 404 do guard — inclusive 405/415 (R7); sem token → 401 | Must |
+| RF-14 | Com a flag desligada, qualquer método em rota de lançamentos responde o mesmo 404 do guard — o 405 continua 404; o **415 de mídia** é uniforme da allowlist do `AutorizacaoFilter` (antes do guard, sem revelar a rota) (R7); sem token → 401 | Must |
 | RF-15 | O lançamento novo entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e no initdb do `PostgresIntegrationTests`; `RlsCoberturaMigracoesTests` continua verde | Must |
 | RF-16 | Nenhuma rota, tela ou comportamento de Tarefas, Conta ou Admin muda; o núcleo continua sem importar `financas` | Must |
 
@@ -162,13 +163,17 @@ histórico não pode ser apagada por acidente.
     identidade; **com a cota esgotada responde 429 `MUITAS_REQUISICOES` + `Retry-After`**, sem contar duas
     vezes); dentro do limite, o corpo é entregue ao MVC por um wrapper em memória. O `FormContentFilter` do
     Spring está desligado (`spring.mvc.formcontent.filter.enabled=false`): a API não usa formulários e um
-    PUT/PATCH de formulário sem token não pode drenar o corpo antes do 401. **Escrita com
-    `application/x-www-form-urlencoded` é recusada pelo `AutorizacaoFilter` com 415 `MIDIA_NAO_SUPORTADA`
-    ("A API usa application/json.")** depois da autenticação/autorização e antes do controller, só pelo cabeçalho
-    e sem ler o corpo: sem essa regra o container parsearia o form e um `usuarioId` no corpo viraria
-    `@RequestParam` (IDOR em rotas legadas como `POST /api/tarefas/{id}/restaurar`). JSON, `multipart` (futuro) e
-    GET/HEAD seguem normais. O rate limit existente (DD-02) conta
-    as escritas de lançamento; leituras não.
+    PUT/PATCH de formulário sem token não pode drenar o corpo antes do 401. **Escritas com corpo sob `/api/**`
+    passam por uma allowlist de `Content-Type`**: a base (antes do `;`, `trim`, minúsculas) precisa ser
+    `application/json`; form, multipart, `text/plain`, cabeçalho ausente e valor malformado recebem 415
+    `MIDIA_NAO_SUPORTADA` ("Envie o conteúdo como application/json.") depois da autenticação/autorização e antes
+    do controller, só pelos cabeçalhos e sem ler o corpo. A allowlist (em vez de listar tipos proibidos) fecha o
+    valor malformado `application/x-www-form-urlencoded;=x`, que o Tomcat normaliza e parseia mas
+    `MediaType.parseMediaType` rejeita; sem a regra, um `usuarioId` no corpo viraria `@RequestParam` (IDOR em
+    rotas legadas como `POST /api/tarefas/{id}/restaurar`). JSON (inclusive `charset` e `chunked`) e escritas sem
+    corpo (`DELETE` sem `Content-Length`/`Transfer-Encoding`) seguem normais; a importação multipart da F3-T04
+    exigirá **carve-out explícito** (rota com `consumes` próprio e sem `@RequestParam` de usuário). O rate limit
+    existente (DD-02) conta as escritas de lançamento; leituras não.
   - **RC-11** autoria técnica: **as duas** políticas (INSERT e UPDATE) de `lancamentos` exigem `criado_por` **e**
     `atualizado_por` nulos ou iguais a `app.usuario_id`; o serviço sempre grava o usuário autenticado e um SQL
     direto com o autor de outro usuário (em qualquer das colunas/operações) é `42501`. A anulação pela FK
@@ -242,14 +247,18 @@ histórico não pode ser apagada por acidente.
   guard.
 - [x] **CA11** — rate limit: escritas de lançamento contam no limite de 60/min (DD-02); a 61ª (aqui a 4ª com
   limite 3) → 429 `MUITAS_REQUISICOES` com `Retry-After`; `GET` não consome.
-- [x] **CA12** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e 405/415 respondem o mesmo 404 de rota inexistente,
-  sem `Allow`/`Accept`; sem token → 401. O 415 de formulário (CA-form) é do `AutorizacaoFilter` e responde antes do
-  guard (regra de método/mídia, uniforme em toda a API e sem revelar a rota).
-- [x] **CA-form (IDOR)** — escrita (`POST`/`PUT`/`PATCH`/`DELETE`) com `application/x-www-form-urlencoded` depois
-  do 401 → **415 `MIDIA_NAO_SUPORTADA`** ("A API usa application/json.") antes do controller, sem ler o corpo, em
-  qualquer rota `/api/**` (inclusive inexistente); JSON e `multipart` passam. B autenticado com form
-  `usuarioId=A` em `POST /api/tarefas/{id}/restaurar` não restaura a tarefa de A (continua na lixeira) e o
-  caminho legítimo com `usuarioId` na query → 200. Sem token continua 401 sem drenar o corpo.
+- [x] **CA12** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e 405 respondem o mesmo 404 de rota inexistente,
+  sem `Allow`/`Accept`; sem token → 401. O 415 de mídia (CA-form) é do `AutorizacaoFilter` e responde **antes** do
+  guard (regra de método/mídia, uniforme em toda a API e sem revelar a rota), portanto com a flag desligada uma
+  escrita com corpo não JSON também é 415 — não é um caminho que vaze a existência da rota.
+- [x] **CA-form (IDOR)** — escrita (`POST`/`PUT`/`PATCH`/`DELETE`) com corpo e `Content-Type` cuja base não é
+  `application/json` (form-urlencoded, multipart, `text/plain`, ausente ou malformado como
+  `application/x-www-form-urlencoded;=x`) depois do 401 → **415 `MIDIA_NAO_SUPORTADA`** ("Envie o conteúdo como
+  application/json.") antes do controller, sem ler o corpo, em qualquer rota `/api/**` (inclusive inexistente);
+  JSON (com `charset` e/ou `chunked`) e escritas sem corpo passam. B autenticado com form **ou multipart**
+  `usuarioId=A` em `POST /api/tarefas/{id}/restaurar` não restaura a tarefa de A (continua na lixeira) e o caminho
+  legítimo com `usuarioId` na query → 200; o mesmo vetor é recusado em Hábitos e Categorias. Sem token continua 401
+  sem drenar o corpo.
 - [x] **CA13** — expurgo de PII: em H2, linha com `ocorrido_em` de 7 meses tem `ip`/`user_agent` anulados e
   `entidade`/`antes`/`depois` intactos; linha recente e de outro espaço recente ficam; a segunda execução não
   altera nada; corte nulo/futuro é recusado e nada é anonimizado; um espaço com falha não aborta o run (unidade).
@@ -311,9 +320,10 @@ histórico não pode ser apagada por acidente.
 | DELETE | `/api/financas/lancamentos/{id}` | — | 204 | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
 
 `Content-Type` de sucesso: `application/json`. Erros: `application/problem+json`. Sem `espacoId`/`usuarioId` em
-query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categoriaId`). Escrita com
-`application/x-www-form-urlencoded` é `415 MIDIA_NAO_SUPORTADA` no `AutorizacaoFilter` (regra de toda a API), sem
-ler o corpo e sem virar `@RequestParam` (CA-form).
+query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categoriaId`). Escritas com corpo exigem
+`application/json` (base antes do `;`): qualquer outra mídia é `415 MIDIA_NAO_SUPORTADA` no `AutorizacaoFilter`
+(regra de toda a API), sem ler o corpo e sem virar `@RequestParam` (CA-form). A importação multipart futura
+(F3-T04) terá carve-out próprio na rota, com `consumes` explícito e sem `@RequestParam` de usuário.
 
 ### 8.2 Corpos
 
@@ -450,9 +460,10 @@ role restrito, dois espaços, linha recente intacta e falha simulada em um espa�
     conta/categoria/natureza/moeda/arquivamento, `@Version` e trilha.
   - `ContaFinanceiraService`/`CategoriaFinanceiraService`: 409 com lançamento (pré-checagem + FK nomeada);
     `ExclusaoContaFinancas`: remove lançamentos antes de categorias/contas.
-  - `config/AutorizacaoFilter` (verificação final): recusa escrita com `application/x-www-form-urlencoded` (415)
-    depois do 401/RBAC e antes do controller, só pelo cabeçalho — fecha o IDOR de `usuarioId` no corpo de form
-    das rotas legadas de Tarefas; JSON/multipart/leitura intactos.
+  - `config/AutorizacaoFilter` (verificação final): **allowlist JSON para escritas com corpo** — base do
+    `Content-Type` diferente de `application/json` (form, multipart, `text/plain`, ausente ou malformado) → 415
+    depois do 401/RBAC e antes do controller, só pelos cabeçalhos — fecha o IDOR de `usuarioId` no corpo das rotas
+    legadas de Tarefas/Hábitos/Categorias; JSON (com `charset`/`chunked`) e escrita sem corpo intactos.
   - `financas/service/ExpurgoPiiAuditoriaService` + `financas/config/ExpurgoPiiAuditoriaJob` +
     `FinancasAgendamentoConfig` (novos): `@Scheduled` condicionado à flag (no agendador **e** no bean do job),
     um espaço por transação, corte validado; métodos internos package-private (fronteira = `TransactionTemplate`);
@@ -503,9 +514,11 @@ role restrito, dois espaços, linha recente intacta e falha simulada em um espa�
 | Teto de R$ 100 bi aceito; `teto+1`/`Long.MAX_VALUE`/0/negativo/decimal/string → 400; datas nos limites | API | HTTP H2 | RC-05, CA-limite |
 | Corpo > 64 KB → 413 e consome cota; chunked > 64 KB → 413; chunked normal → 201; flag desligada → 404 | API | HTTP H2 | RC-08, CA10 |
 | Escritas de lançamento contam no rate limit; 4ª com limite 3 → 429 + `Retry-After`; GET livre | API | HTTP H2 | DD-02, CA11 |
-| Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-14, CA12 |
-| Escrita com form-urlencoded (declarada e chunked) → 415 antes do controller, sem ler o corpo; JSON/multipart normais | API | HTTP H2 + JUnit | RC-08, CA-form |
-| B com form `usuarioId=A` em `POST /tarefas/{id}/restaurar` → 415 e tarefa de A intacta; caminho legítimo 200 | Tarefas (regressão) | HTTP H2 | CA-form, RF-16 |
+| Flag desligada: rotas e 405 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; 415 de mídia é uniforme da borda; sem token 401 | API | HTTP H2 | RF-14, CA12 |
+| Escrita com body não JSON (form/multipart/texto/malformado, declarado e chunked) → 415 antes do controller, sem ler o corpo; JSON com charset e escrita sem corpo normais | API | HTTP H2 + JUnit | RC-08, CA-form |
+| B com form **ou multipart** `usuarioId=A` em `POST /tarefas/{id}/restaurar` → 415 e tarefa de A intacta; caminho legítimo 200 | Tarefas (regressão) | HTTP H2 | CA-form, RF-16 |
+| B com multipart `usuarioId=A` em `/habitos` e `/categorias` → 415; dados de A intactos | Hábitos/Categorias (regressão) | HTTP H2 | CA-form, RF-16 |
+| `Content-Type: application/x-www-form-urlencoded;=x` com corpo → 415 (allowlist não usa `parseMediaType`); JSON `charset` e `DELETE` sem corpo seguem | API | HTTP H2 | CA-form |
 | Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente, corte futuro recusado | Service | H2 + JUnit | RF-12, CA13 |
 | Um espaço com falha não aborta o run (transação por espaço) e o job só existe com a flag ligada | Service/Config | JUnit | ADR-0012, RF-12 |
 | Política de expurgo/grant de coluna, trigger genérico da trilha (ator anulável) e autoria nas duas colunas no INSERT/UPDATE | Banco | Testcontainers | RF-12, RC-11, CA13/CA14 |
@@ -543,6 +556,14 @@ pendências no fim do mesmo arquivo.
   PROGRESS; um `limit` defensivo opcional não foi adicionado para não inventar contrato antes da tarefa dona.
 - **Web/Mobile:** `F1-T03-web`/`F1-T03-mobile` precisam consumir o contrato (lista, formulário, `Idempotency-Key`,
   `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria arquivada e de exclusão em uso).
+- **Dívida estrutural de segurança (dono: F1-T10 ou tarefa própria):** Tarefas/Hábitos/Categorias ainda derivam o
+  usuário de `@RequestParam Long usuarioId` (legado de compatibilidade com os clientes) em vez de
+  `request.getAttribute("usuarioAutenticado")`. A allowlist JSON fecha o vetor de escrita com corpo, mas o desenho
+  continua dependendo da borda; a tarefa dona deve trocar os controllers/serviços para o usuário da sessão e
+  ajustar o contrato com Web/Mobile. Registrado também como **R18** no threat model.
+- **Importação multipart (F3-T04):** a allowlist recusa `multipart/form-data` em escrita; a rota de importação
+  precisará de carve-out explícito no filtro/rota, `consumes = MULTIPART_FORM_DATA`, limite de corpo próprio e sem
+  `@RequestParam` de usuário (o espaço/usuário vem da sessão).
 
 ## 12. Entrega da parte `-api` (F1-T03-api)
 
@@ -566,22 +587,24 @@ pendências no fim do mesmo arquivo.
   de erro do núcleo, reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA (inclusive `valorCentavos`,
   `getDescricao`, `logger` e `getIp`) e confere `show-sql=false`/`format_sql=false`.
 - **Borda/A2:** o `FormContentFilter` do Spring está desligado, o `AutorizacaoFilter` lê o `usuarioId` legado
-  da query string e **recusa escrita com `application/x-www-form-urlencoded` com 415** (só o cabeçalho, sem ler o
-  corpo) — fecha o IDOR de `usuarioId` no corpo de form das rotas de Tarefas (regressão em `PremiumApiTests`);
-  PUT/PATCH de formulário sem token responde 401 sem drenar o corpo e a fronteira 65 536/65 537 bytes do filtro
-  chunked é provada em unidade.
+  da query string e aplica a **allowlist JSON** em escritas com corpo: base diferente de `application/json` (form,
+  multipart, `text/plain`, ausente ou malformado) → 415 (só os cabeçalhos, sem ler o corpo) — fecha o IDOR de
+  `usuarioId` no corpo das rotas de Tarefas (regressão form **e** multipart em `PremiumApiTests`, além de
+  Hábitos/Categorias); PUT/PATCH de formulário sem token responde 401 sem drenar o corpo e a fronteira
+  65 536/65 537 bytes do filtro chunked é provada em unidade. JSON `charset`/`chunked` e `DELETE` sem corpo
+  continuam funcionando. A importação multipart da F3-T04 exigirá carve-out explícito.
 - **Fora de escopo:** telas web/app, filtros/paginação (F1-T06), transferência/ajuste/cartão/parcelamento/
   recorrência/importação, reatribuição automática e retenção completa da trilha (F3-T07/F4-T01).
-- **Decisões:** D72–D106 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 (verificação final) — **388
+- **Decisões:** D72–D107 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** `bash scripts/verify-premium.sh` verde em 2026-11-29 (rodada da allowlist JSON) — **394
   testes H2**, 0 falhas/erros/skips: `LancamentosFinanceirosApiTests` (25), `LancamentosFinanceirosConcorrenciaTests` (1),
   `LancamentosFinanceirosExclusaoConcorrenciaTests` (1), `LancamentosFinanceirosFlagDesligadaTests` (3),
   `LancamentosFinanceirosMapeamentoTests` (2), `LancamentosBaseTests` (7), `LancamentoValorPropriedadesTests` (3),
   `ExpurgoPiiAuditoriaTests` (2), `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2),
   `LogFinanceiroGuardaTests` (7), `LimiteEscritasFinanceirasApiTests` (7), `LimiteCorpoFinancasFiltroTests` (5),
-  `LimiteCorpoChunkedCotaTests` (1), `AutorizacaoFilterParametrosTests` (5),
-  `AutorizacaoFilterSegurancaTests` (8), `PremiumApiTests` (8), `ExclusaoContaEspacoTests` (4) e
-  `RlsCoberturaMigracoesTests` (9).
+  `LimiteCorpoChunkedCotaTests` (1), `AutorizacaoFilterParametrosTests` (7),
+  `AutorizacaoFilterSegurancaTests` (8), `PremiumApiTests` (12), `ExclusaoContaEspacoTests` (4) e
+  `RlsCoberturaMigracoesTests` (9). Angular: **234 testes Karma verdes**, build e tsc verdes.
   PostgreSQL 17 **pendente de CI/Docker** (a suíte PG continua ignorada no ambiente: `PostgresIntegrationTests`
   + base RLS, **36 testes** — 17 do fluxo + 19 da base —, agora com o cenário A1 sob RLS com o role restrito e o
   expurgo pelo caminho público com falha isolada; CA14), condição de merge.

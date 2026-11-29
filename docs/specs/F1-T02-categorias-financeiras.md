@@ -64,7 +64,7 @@ outro usuário não enxerga nada; Tarefas/Admin não regridem.
 | RF-10 | Hierarquia de no máximo dois níveis (RN-070): o pai precisa ser raiz e da mesma natureza; filha de filha → 422 `NIVEL_CATEGORIA_INVALIDO`; pai inexistente/outro espaço → 404 | Must |
 | RF-11 | Nome único por espaço, pai e natureza (raiz: por espaço e natureza) → 409 `CATEGORIA_DUPLICADA`; o nome é normalizado em NFC e usa as mesmas defesas de texto de contas (sem controle/invisíveis/`<`/`>`, ao menos uma letra/número, `VARCHAR(60)`) | Must |
 | RF-12 | O conjunto padrão (RF-021) é criado na criação do espaço pessoal, uma única vez, sem trilha (é inicialização de sistema, não edição do usuário) e é integralmente editável/arquivável/excluível | Must |
-| RF-13 | Com a flag desligada, qualquer método em rota de categorias responde o mesmo 404 do guard — inclusive 405/415 (R7); sem token → 401 | Must |
+| RF-13 | Com a flag desligada, qualquer método em rota de categorias responde o mesmo 404 do guard — o 405 não vaza o caminho; o **415 de mídia** é uniforme da allowlist do `AutorizacaoFilter` desde a F1-T03 (não revela a rota) (R7); sem token → 401 | Must |
 | RF-14 | A categoria nova entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e no initdb do `PostgresIntegrationTests`; `RlsCoberturaMigracoesTests` continua verde | Must |
 | RF-15 | Nenhuma rota, tela ou comportamento de Tarefas, Conta ou Admin muda | Must |
 
@@ -406,7 +406,7 @@ excluíveis; excluir uma padrão não a recria.
 | Excluir → 204 + trilha; segunda → 404; raiz com filha → 409; ordem filha→raiz → 204 | API | HTTP H2 | RF-07, CA7 |
 | Categoria de outro usuário: GET/PUT/DELETE/arquivar → 404 e nada muda | API | HTTP H2 | RF-04, CA8 |
 | Validações de nome/natureza/cor/ícone/pai/versão/duplicidade → 400/409/422 sem gravar | API | HTTP H2 | RC-03/RC-04, CA9 |
-| Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-13, CA10 |
+| Flag desligada: rotas e 405 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; 415 de mídia é uniforme da borda; sem token 401 | API | HTTP H2 | RF-13, CA10 |
 | Concorrência: duas criações do mesmo nome → 201/409; dois PUTs com a mesma versão → 200/409; arquivar/excluir sem 500 | API | H2 transações reais | RN-103/CA5, CA7 |
 | Corrida arquivar raiz × criar filha: a criação espera a trava, recebe 409 e não nasce filha ativa sob raiz arquivada | API | H2 transações reais | RF-08, RN-070, CA6 |
 | Tipos JDBC do mapeamento e DDL da V010 | API | JUnit | RF-01, RC-01 |

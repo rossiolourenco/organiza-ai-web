@@ -1332,8 +1332,8 @@
 - Sem dependência, serviço externo, migration destrutiva ou mudança em CI/gate. A V011 continua aditiva e não foi
   aplicada; `--postgres` segue bloqueado no ambiente (Ryuk/Colima) e é condição de merge no CI (`web-postgres`).
 - Riscos aceitos mantidos: R17 (stack trace do 500 pode conter a linha com valores em `PSQLException`, dono
-  F1-T10/owner — não mexer no log global agora), multipart/importação futura precisa de carve-out do limite de
-  64 KB (F3-T04) e paginação segue na F1-T06.
+  F1-T10/owner — não mexer no log global agora), a importação multipart futura precisa de carve-out **do limite de
+  64 KB e da allowlist JSON** (F3-T04) e paginação segue na F1-T06.
 
 ## Verificação final de segurança da F1-T03-api (2026-11-29)
 
@@ -1347,21 +1347,23 @@
   sessão (muda contrato de Tarefas e o escopo da fase, com risco de regressão no Mobile); (b) `getParameter` no
   filtro (volta a ler/drenar o corpo antes do 401); (c) recusar `form-urlencoded` em escritas **na borda**, pelo
   cabeçalho, com 415.
-- **Escolha:** (c) no `AutorizacaoFilter`, depois do 401/RBAC e antes do controller: `POST`/`PUT`/`PATCH`/`DELETE`
-  sob `/api/**` com `application/x-www-form-urlencoded` (com ou sem parâmetros/caixa) → 415 Problem Details
-  `MIDIA_NAO_SUPORTADA`, mensagem "A API usa application/json.", sem tocar no corpo. JSON, `multipart` (upload
-  futuro) e GET/HEAD seguem normais. `@RequestParam` de escrita existentes são todos de **query** (Tarefas/Hábitos/
-  Categorias/Admin); o web Angular e o app usam JSON/query — nenhum cliente legítimo do repositório usa form.
+- **Escolha (primeira versão, ampliada por D107):** (c) no `AutorizacaoFilter`, depois do 401/RBAC e antes do
+  controller: `POST`/`PUT`/`PATCH`/`DELETE` sob `/api/**` com `application/x-www-form-urlencoded` (com ou sem
+  parâmetros/caixa) → 415 Problem Details `MIDIA_NAO_SUPORTADA`, sem tocar no corpo. JSON e GET/HEAD seguiam
+  normais. **A revisão seguinte (security-auditor) mostrou que listar só form-urlencoded deixava dois ALTOS:**
+  `multipart/form-data` também popula `@RequestParam` quando o container parseia as partes, e um valor malformado
+  como `application/x-www-form-urlencoded;=x` escapava porque `MediaType.parseMediaType` lança
+  `InvalidMediaTypeException` enquanto o Tomcat normaliza e parseia. A regra vigente é a **allowlist JSON de D107**
+  (base do `Content-Type` precisa ser `application/json`; qualquer outra mídia com corpo é 415).
 - **Motivo:** é a menor mudança que fecha o vetor em **toda** a API sem alterar o contrato de Tarefas além do
-  necessário (o form deixa de ser aceito; a query `usuarioId` continua exatamente igual) e sem reabrir o DoS
-  pré-autenticação (a decisão usa só o cabeçalho; 401 continua primeiro).
-- **Testes:** `AutorizacaoFilterParametrosTests.escritaComFormulario` (unidade método×mídia, charset/caixa,
-  JSON/multipart/leitura neutros), `AutorizacaoFilterSegurancaTests.escritaComFormularioEh415` (401 sem token
-  primeiro e 415 uniforme inclusive em rota inexistente) e a regressão de Tarefas
-  `PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia` (B com `usuarioId=A` no form → 415, tarefa de A
-  na lixeira; caminho legítimo com `usuarioId` de A na query → 200). Os dois testes de 413 por form foram
-  reescritos para 415; a prova do limite de 64 KB **chunked JSON** continua em `LimiteCorpoChunkedCotaTests` e
-  `LancamentosFinanceirosApiTests`.
+  necessário (form/multipart deixam de ser aceitos; a query `usuarioId` continua exatamente igual) e sem reabrir o
+  DoS pré-autenticação (a decisão usa só os cabeçalhos; 401 continua primeiro).
+- **Testes (atualizados por D107):** `AutorizacaoFilterParametrosTests` (unidade da allowlist, corpo declarado,
+  base da mídia), `AutorizacaoFilterSegurancaTests.escritaComFormularioEh415` (401 sem token primeiro e 415
+  uniforme inclusive em rota inexistente) e as regressões de Tarefas/Hábitos/Categorias em `PremiumApiTests`
+  (B com `usuarioId=A` no form/multipart → 415, tarefa/dados de A intactos; caminho legítimo com `usuarioId` de A
+  na query → 200). Os testes de 413 por form foram reescritos para 415; a prova do limite de 64 KB **chunked JSON**
+  continua em `LimiteCorpoChunkedCotaTests` e `LancamentosFinanceirosApiTests`.
 - **Efeito no escopo:** `--postgres` não é exigido para o 415 (H2 cobre); o limite de corpo e a cota continuam
   valendo para JSON. O 415 de form não consome cota (não há corpo lido nem controller); a regra é de
   método/mídia, uniforme e sem enumeração de rota. Documentado em `docs/USER-ACCOUNT-SECURITY.md`, threat model
@@ -1410,8 +1412,45 @@
 - **Sem** dependência, migration, mudança de contrato de Tarefas (além de o form deixar de ser aceito) ou de gate.
   Mudanças em Tarefas: apenas a regressão em `PremiumApiTests` (nenhum arquivo de produção de Tarefas/Admin).
 
-### D102–D106 — efeito no escopo
+### D107 — Allowlist JSON para escritas com corpo (multipart e `Content-Type` malformado também são 415)
+- **Contexto (achados ALTOS do security-auditor na rodada final):** a regra de D102 listava apenas
+  `application/x-www-form-urlencoded`. (1) `multipart/form-data` também popula `@RequestParam` quando o
+  `MultipartConfigElement` do Spring/Tomcat parseia as partes: B autenticado podia enviar a parte `usuarioId=A` em
+  `POST /api/tarefas/{id}/restaurar` (sem query) e o controller usava o id de A. (2) Um `Content-Type` malformado
+  como `application/x-www-form-urlencoded;=x` lançava `InvalidMediaTypeException` em `parseMediaType` e o filtro
+  deixava passar; o Tomcat normalizava a base e parseia o corpo — mesmo IDOR.
+- **Opções:** (a) acrescentar `multipart` e `text/plain` à lista de tipos proibidos (continua frágil: qualquer
+  variação malformada ou tipo novo escapa); (b) manter `parseMediaType` com normalização própria (duplica a
+  tolerância do container e arrisca divergência); (c) **allowlist**: escrita com corpo só passa se a base do
+  `Content-Type` for `application/json`.
+- **Escolha:** (c) no `AutorizacaoFilter`, depois do 401/403 e antes do controller. "Com corpo" =
+  `Content-Length > 0` **ou** `Transfer-Encoding` presente (escritas sem corpo, como `DELETE`, seguem permitidas;
+  `Content-Length` ilegível conta como corpo, fail closed). A base é o texto antes do primeiro `;`, com `trim` e
+  minúsculas — **sem `parseMediaType`**. Qualquer outra coisa (form, multipart, `text/plain`, ausente, malformada)
+  → **415 `MIDIA_NAO_SUPORTADA`**, mensagem do contrato MVC "Envie o conteúdo como application/json." e
+  `Accept: application/json`, sem ler o corpo. Cadastro/login públicos usam a mesma checagem (são JSON). Não existe
+  rota multipart no `src/main` (grep: só `consumes = APPLICATION_JSON_VALUE` em Finanças), então nenhum endpoint
+  legítimo depende de multipart hoje.
+- **Motivo:** allowlist falha fechado e não depende de enumerar vetores; a decisão é só de cabeçalhos (não reabre o
+  401 sem drenar o corpo nem o limite de 64 KB) e preserva o caminho legítimo JSON + query exatamente como era
+  (mesmo status/código/mensagem/`Accept` do 415 anterior do MVC, o que mantém o contrato de Tarefas e os testes PG).
+- **Testes:** `PremiumApiTests.multipartComUsuarioIdDeOutroNaoRestauraTarefaAlheia` (parte `usuarioId=A`, sem query
+  → 415, tarefa de A na lixeira; query legítima → 200), `midiaMalformadaNaoRestauraTarefaAlheia`
+  (`application/x-www-form-urlencoded;=x` com corpo → 415 e nada restaurado),
+  `jsonComCharsetEEscritaSemCorpoContinuamFuncionando` (JSON `charset` → 200; `DELETE` sem corpo → 204) e
+  `multipartNaoAlteraHabitosNemCategoriasDeOutroUsuario` (mesmo vetor em `/habitos` e `/categorias` → 415, dados de
+  A intactos). Unidade em `AutorizacaoFilterParametrosTests` (allowlist, `Content-Length`/`Transfer-Encoding` e base
+  do `Content-Type`) e HTTP em `AutorizacaoFilterSegurancaTests`. Na flag desligada, `text/plain` passou de 404 do
+  guard para **415 uniforme da borda** (antes do guard), o que não revela rota; os testes R7 foram ajustados.
+- **Efeito no escopo:** a importação multipart da **F3-T04** precisa de carve-out explícito (rota com `consumes`
+  próprio, limite de corpo próprio e sem `@RequestParam` de usuário). A dívida estrutural de Tarefas/Hábitos/
+  Categorias (derivar o usuário de `request.getAttribute("usuarioAutenticado")` em vez de `@RequestParam`) fica
+  registrada como **R18** com dono **F1-T10 ou tarefa própria**. Gate completo verde: **394 testes H2** e **234
+  Karma**; `--postgres` segue bloqueado no ambiente e é condição de merge no CI (CA14).
+
+### D102–D107 — efeito no escopo
 - `--postgres` segue indisponível no ambiente (Ryuk/Colima) e é condição de merge no CI (`web-postgres`), agora com
   36 testes PG (17 do fluxo + 19 da base RLS).
-- Gate completo (`bash scripts/verify-premium.sh`) verde com **388 testes H2**; nenhuma migration nova; Tarefas/Admin
-  intactos (a única mudança é a borda que recusa form em escrita e a regressão correspondente).
+- Gate completo (`bash scripts/verify-premium.sh`) verde com **394 testes H2** e **234 testes Karma**; nenhuma
+  migration nova; Tarefas/Admin intactos no caminho legítimo (a borda só passou a recusar form/multipart/mídia
+  inválida em escrita — JSON + query continuam idênticos — e a regressão correspondente foi ampliada).
