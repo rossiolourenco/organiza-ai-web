@@ -1,0 +1,142 @@
+:host {
+  display: block;
+}
+
+.flash {
+  margin-bottom: 12px;
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 28%, var(--border));
+}
+
+.flash.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+}
+
+.loading {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  padding: 16px;
+}
+
+.erro-lista {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.erro-lista p {
+  margin: 0;
+}
+
+.lancamento-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lancamento-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  flex-wrap: wrap;
+}
+
+.lancamento-data {
+  flex: 0 0 74px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lancamento-info {
+  flex: 1;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lancamento-titulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lancamento-titulo strong {
+  font-size: 13.5px;
+}
+
+.lancamento-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.lancamento-valor {
+  font-size: 13.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lancamento-valor.receita {
+  color: var(--success);
+}
+
+.lancamento-valor.despesa {
+  color: var(--danger);
+}
+
+.lancamento-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rotulo-campo {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.erro-campo {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* Aviso de RN-014: informativo, não bloqueia o envio. */
+.aviso {
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.acoes {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 980px) {
+  .grid.cols-2 {
+    grid-template-columns: 1fr;
+  }
+}

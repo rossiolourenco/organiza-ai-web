@@ -9,6 +9,7 @@ import { FINANCAS_ROUTES } from "./financas.routes";
 import { ModulosService } from "../services/modulos.service";
 import { CategoriaFinanceiraService } from "./services/categoria-financeira.service";
 import { ContaFinanceiraService } from "./services/conta-financeira.service";
+import { LancamentoFinanceiroService } from "./services/lancamento-financeiro.service";
 
 @Component({
   standalone: true,
@@ -47,6 +48,10 @@ describe("rotas de Finanças", () => {
           provide: CategoriaFinanceiraService,
           useValue: { listar: () => of([]) },
         },
+        {
+          provide: LancamentoFinanceiroService,
+          useValue: { listar: () => of([]) },
+        },
       ],
     });
   }
@@ -71,6 +76,17 @@ describe("rotas de Finanças", () => {
     expect(TestBed.inject(Router).url).toBe("/financas/categorias");
     expect(harness.routeNativeElement?.textContent).toContain("Categorias");
     expect(harness.routeNativeElement?.textContent).toContain("Nenhuma categoria ainda");
+  });
+
+  it("abre a tela de lançamentos em /financas/lancamentos com a flag ligada", async () => {
+    configurar(true);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/lancamentos");
+
+    expect(TestBed.inject(Router).url).toBe("/financas/lancamentos");
+    expect(harness.routeNativeElement?.textContent).toContain("Lançamentos");
+    expect(harness.routeNativeElement?.textContent).toContain("Nenhum lançamento ainda");
   });
 
   it("redireciona /financas para /home com a flag desligada, sem quebrar o app", async () => {
@@ -98,6 +114,16 @@ describe("rotas de Finanças", () => {
     const harness = await RouterTestingHarness.create();
 
     await harness.navigateByUrl("/financas/categorias");
+
+    expect(TestBed.inject(Router).url).toBe("/home");
+    expect(harness.routeNativeElement?.textContent).toContain("Início");
+  });
+
+  it("protege também o link direto para /financas/lancamentos com a flag desligada", async () => {
+    configurar(false);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/lancamentos");
 
     expect(TestBed.inject(Router).url).toBe("/home");
     expect(harness.routeNativeElement?.textContent).toContain("Início");

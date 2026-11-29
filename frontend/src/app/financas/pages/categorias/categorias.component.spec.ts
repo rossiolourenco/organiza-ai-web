@@ -495,6 +495,26 @@ describe("CategoriasFinanceirasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
   });
 
+  it("explica o 409 de categoria com lançamentos do servidor e recarrega (F1-T03, RF-10)", async () => {
+    await montar();
+    excluirSpy.and.returnValue(
+      throwError(() =>
+        problema(409, {
+          code: "CATEGORIA_COM_LANCAMENTOS",
+          message: "Esta categoria tem lançamentos. Arquive-a para manter o histórico.",
+        }),
+      ),
+    );
+
+    clicar(13, "Excluir");
+    clicar(13, "Confirmar");
+
+    expect(texto()).toContain("Esta categoria tem lançamentos. Arquive-a para manter o histórico.");
+    expect(componente.confirmandoExclusao).toBeNull();
+    expect(componente.ocupado).toBeFalse();
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
   it("bloqueia as ações enquanto uma escrita está em voo (D38)", async () => {
     await montar();
     const resposta = new Subject<CategoriaFinanceira>();

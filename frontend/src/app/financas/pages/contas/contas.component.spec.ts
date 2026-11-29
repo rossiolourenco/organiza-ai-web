@@ -716,6 +716,26 @@ describe("ContasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
   });
 
+  it("explica o 409 de conta com lançamentos do servidor e recarrega (F1-T03, RF-10)", async () => {
+    await montar();
+    excluir.and.returnValue(
+      throwError(() =>
+        problema(409, {
+          code: "CONTA_COM_LANCAMENTOS",
+          message: "Esta conta tem lançamentos. Arquive-a para manter o histórico.",
+        }),
+      ),
+    );
+
+    clicar("Excluir");
+    clicar("Confirmar");
+
+    expect(texto()).toContain("Esta conta tem lançamentos. Arquive-a para manter o histórico.");
+    expect(componente.confirmandoExclusao).toBeNull();
+    expect(componente.ocupado).toBeFalse();
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
   it("desabilita editar, excluir, atualizar e envio enquanto uma ação está em voo (D38)", async () => {
     await montar();
     const resposta = new Subject<ContaFinanceira>();

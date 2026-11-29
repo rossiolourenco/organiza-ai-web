@@ -28,18 +28,20 @@ describe("FinancasNavComponent", () => {
   }
 
   it("oferece as telas de negócio do módulo com a rota de cada uma", () => {
-    expect(links().map((link) => (link.textContent ?? "").trim())).toEqual(["Contas", "Categorias"]);
+    expect(links().map((link) => (link.textContent ?? "").trim())).toEqual(["Contas", "Lançamentos", "Categorias"]);
     expect(links()[0].getAttribute("href")).toBe("/financas/contas");
-    expect(links()[1].getAttribute("href")).toBe("/financas/categorias");
+    expect(links()[1].getAttribute("href")).toBe("/financas/lancamentos");
+    expect(links()[2].getAttribute("href")).toBe("/financas/categorias");
   });
 
   it("marca a tela atual com aria-current e a classe de ativo", async () => {
     await TestBed.inject(Router).navigateByUrl("/financas/categorias");
     fixture.detectChanges();
 
-    expect(links()[1].classList.contains("ativo")).toBeTrue();
-    expect(links()[1].getAttribute("aria-current")).toBe("page");
+    expect(links()[2].classList.contains("ativo")).toBeTrue();
+    expect(links()[2].getAttribute("aria-current")).toBe("page");
     expect(links()[0].classList.contains("ativo")).toBeFalse();
     expect(links()[0].getAttribute("aria-current")).toBeNull();
+    expect(links()[1].classList.contains("ativo")).toBeFalse();
   });
 });

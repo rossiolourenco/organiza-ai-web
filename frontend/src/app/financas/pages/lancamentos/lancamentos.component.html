@@ -1,0 +1,322 @@
+<main class="admin-content">
+  <app-financas-nav />
+
+  <div class="page-head">
+    <div>
+      <span class="eyebrow">FINANÇAS · LANÇAMENTOS</span>
+      <h1 class="page-title">Lançamentos</h1>
+      <p class="page-sub">
+        Registre as receitas e despesas do dia a dia. O valor é sempre em centavos e o sinal vem do tipo; esta tela
+        não soma nem calcula saldos.
+      </p>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn ghost" (click)="carregar()" [disabled]="acoesBloqueadas">Atualizar</button>
+    </div>
+  </div>
+
+  @if (feedback) {
+    <div class="card flash" role="status">{{ feedback }}</div>
+  }
+  @if (erro) {
+    <div class="card flash danger" role="alert">{{ erro }}</div>
+  }
+
+  @if (carregando) {
+    <p class="card loading" role="status">Carregando lançamentos…</p>
+  } @else if (erroDeCarga) {
+    <div class="card erro-lista">
+      <p class="small muted">Não foi possível carregar os lançamentos.</p>
+      <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
+    </div>
+  } @else {
+    <section class="grid cols-2">
+      <article class="card" aria-labelledby="titulo-form-lancamento">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">{{ lancamentoEditando ? "EDITAR" : "NOVO" }}</span>
+            <h2 class="card-title" id="titulo-form-lancamento" #tituloFormulario tabindex="-1">
+              {{ lancamentoEditando ? "Editar lançamento" : "Novo lançamento" }}
+            </h2>
+          </div>
+        </div>
+
+        <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate>
+          <div class="field">
+            <label for="lancamento-tipo">Tipo</label>
+            <select
+              id="lancamento-tipo"
+              class="input"
+              formControlName="tipo"
+              [attr.aria-invalid]="erroTipo ? 'true' : null"
+              [attr.aria-describedby]="erroTipo ? 'erro-lancamento-tipo' : null"
+            >
+              @for (tipo of tipos; track tipo) {
+                <option [value]="tipo">{{ rotuloDoTipo(tipo) }}</option>
+              }
+            </select>
+            @if (erroTipo) {
+              <small class="erro-campo" id="erro-lancamento-tipo" role="alert">{{ erroTipo }}</small>
+            }
+          </div>
+
+          <div class="field">
+            <label class="rotulo-campo" for="lancamento-data">Data</label>
+            <app-campo-data
+              idCampo="lancamento-data"
+              #campoData
+              formControlName="data"
+              rotulo="Data"
+              [erro]="erroData"
+              [invalido]="dataInvalida"
+            />
+          </div>
+
+          <div class="field full">
+            <label for="lancamento-descricao">Descrição</label>
+            <input
+              #campoDescricao
+              id="lancamento-descricao"
+              class="input"
+              type="text"
+              formControlName="descricao"
+              maxlength="200"
+              autocomplete="off"
+              placeholder="Ex.: Almoço"
+              [attr.aria-invalid]="erroDescricao ? 'true' : null"
+              [attr.aria-describedby]="erroDescricao ? 'erro-lancamento-descricao' : null"
+            />
+            @if (erroDescricao) {
+              <small class="erro-campo" id="erro-lancamento-descricao" role="alert">{{ erroDescricao }}</small>
+            }
+          </div>
+
+          <div class="field">
+            <label class="rotulo-campo" for="lancamento-valor">Valor</label>
+            <app-campo-dinheiro
+              idCampo="lancamento-valor"
+              formControlName="valorCentavos"
+              rotulo="Valor"
+              [moeda]="moeda"
+              [erro]="erroValor"
+              [invalido]="valorInvalido"
+            />
+            @if (valorPreview) {
+              <small class="hint">Valor informado: <strong>{{ valorPreview }}</strong></small>
+            }
+          </div>
+
+          <div class="field">
+            <span class="rotulo-campo">Situação</span>
+            <label class="checkbox-row">
+              <input type="checkbox" formControlName="pago" />
+              <span>Já foi pago</span>
+            </label>
+            @if (form.controls.pago.value) {
+              <label class="rotulo-campo" for="lancamento-pago-em">Data do pagamento</label>
+              <app-campo-data
+                idCampo="lancamento-pago-em"
+                #campoPagoEm
+                formControlName="pagoEm"
+                rotulo="Data do pagamento"
+                [erro]="erroPagoEm"
+                [invalido]="pagoEmInvalida"
+              />
+            } @else {
+              <small class="hint">Desmarcado, o lançamento fica pendente (sem data de pagamento).</small>
+            }
+          </div>
+
+          <div class="field">
+            <label for="lancamento-conta">Conta</label>
+            <select
+              #campoConta
+              id="lancamento-conta"
+              class="input"
+              formControlName="contaId"
+              [attr.aria-invalid]="erroConta ? 'true' : null"
+              [attr.aria-describedby]="erroConta ? 'erro-lancamento-conta' : null"
+            >
+              <option [ngValue]="null">Selecione a conta</option>
+              @for (conta of contasDisponiveis; track conta.id) {
+                <option [ngValue]="conta.id">{{ rotuloDaConta(conta) }}</option>
+              }
+            </select>
+            @if (erroConta) {
+              <small class="erro-campo" id="erro-lancamento-conta" role="alert">{{ erroConta }}</small>
+            }
+            @if (contasAtivas.length === 0) {
+              <small class="hint">
+                Nenhuma conta ativa. <a routerLink="/financas/contas">Crie ou desarquive uma conta</a> para lançar.
+              </small>
+            }
+            @if (avisoSaldoInicial) {
+              <small class="aviso" role="status">{{ avisoSaldoInicial }}</small>
+            }
+          </div>
+
+          <div class="field">
+            <label for="lancamento-categoria">Categoria</label>
+            <select
+              #campoCategoria
+              id="lancamento-categoria"
+              class="input"
+              formControlName="categoriaId"
+              [attr.aria-invalid]="erroCategoria ? 'true' : null"
+              [attr.aria-describedby]="erroCategoria ? 'erro-lancamento-categoria' : null"
+            >
+              <option [ngValue]="null">Selecione a categoria</option>
+              @for (categoria of categoriasDisponiveis; track categoria.id) {
+                <option [ngValue]="categoria.id">{{ rotuloDaCategoria(categoria) }}</option>
+              }
+            </select>
+            @if (erroCategoria) {
+              <small class="erro-campo" id="erro-lancamento-categoria" role="alert">{{ erroCategoria }}</small>
+            }
+            @if (categoriasDisponiveis.length === 0) {
+              <small class="hint">
+                Nenhuma categoria de {{ rotuloDoTipo(form.controls.tipo.value).toLowerCase() }} ativa.
+                <a routerLink="/financas/categorias">Crie ou desarquive uma categoria</a> para este tipo.
+              </small>
+            }
+          </div>
+
+          <div class="field full">
+            <label for="lancamento-observacao">Observação (opcional)</label>
+            <textarea
+              #campoObservacao
+              id="lancamento-observacao"
+              class="input"
+              rows="3"
+              formControlName="observacao"
+              maxlength="2000"
+              [attr.aria-invalid]="erroObservacao ? 'true' : null"
+              [attr.aria-describedby]="erroObservacao ? 'erro-lancamento-observacao' : null"
+            ></textarea>
+            @if (erroObservacao) {
+              <small class="erro-campo" id="erro-lancamento-observacao" role="alert">{{ erroObservacao }}</small>
+            }
+          </div>
+
+          <div class="field full acoes">
+            <button type="submit" class="btn" [disabled]="acoesBloqueadas">
+              {{ salvando ? "Salvando…" : lancamentoEditando ? "Salvar alterações" : "Adicionar lançamento" }}
+            </button>
+            @if (lancamentoEditando) {
+              <button type="button" class="btn ghost" (click)="cancelarEdicao()" [disabled]="acoesBloqueadas">
+                Cancelar
+              </button>
+            }
+          </div>
+        </form>
+      </article>
+
+      <article class="card" aria-labelledby="titulo-lista-lancamentos">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">SEUS LANÇAMENTOS</span>
+            <h2 class="card-title" id="titulo-lista-lancamentos" #tituloLista tabindex="-1">
+              {{ resumoLancamentos }}
+            </h2>
+          </div>
+        </div>
+
+        @if (lancamentos.length === 0) {
+          <p class="small muted">Nenhum lançamento ainda. Registre o primeiro ao lado.</p>
+        } @else {
+          <ul class="lancamento-list" aria-label="Lançamentos">
+            @for (lancamento of lancamentos; track lancamento.id) {
+              <li class="lancamento-item">
+                <span class="lancamento-data">
+                  <time [attr.datetime]="lancamento.data">{{ formatarData(lancamento) }}</time>
+                </span>
+                <div class="lancamento-info">
+                  <div class="lancamento-titulo">
+                    <strong>{{ lancamento.descricao }}</strong>
+                    <span
+                      class="badge"
+                      [class.success]="lancamento.tipo === 'RECEITA'"
+                      [class.danger]="lancamento.tipo === 'DESPESA'"
+                    >
+                      {{ rotuloDoTipo(lancamento.tipo) }}
+                    </span>
+                    @if (lancamento.pagoEm === null) {
+                      <span class="badge warning">Pendente</span>
+                    } @else {
+                      <span class="badge info">Pago</span>
+                    }
+                    @if (contaArquivada(lancamento)) {
+                      <span class="badge warning">Conta arquivada</span>
+                    }
+                    @if (categoriaArquivada(lancamento)) {
+                      <span class="badge warning">Categoria arquivada</span>
+                    }
+                  </div>
+                  <span class="lancamento-meta">
+                    {{ nomeDaConta(lancamento) }} · {{ nomeDaCategoria(lancamento) }}
+                    @if (lancamento.pagoEm !== null) {
+                      · {{ statusDoLancamento(lancamento) }}
+                    }
+                  </span>
+                </div>
+                <span
+                  class="lancamento-valor"
+                  [class.receita]="lancamento.tipo === 'RECEITA'"
+                  [class.despesa]="lancamento.tipo === 'DESPESA'"
+                >
+                  {{ formatarValor(lancamento) }}
+                </span>
+                <div class="lancamento-actions">
+                  <button
+                    type="button"
+                    class="btn ghost small"
+                    (click)="editar(lancamento)"
+                    [disabled]="acoesBloqueadas"
+                    [attr.aria-label]="'Editar lançamento ' + lancamento.descricao"
+                  >
+                    Editar
+                  </button>
+                  @if (confirmandoExclusao !== lancamento.id) {
+                    <button
+                      #excluirLancamento
+                      type="button"
+                      class="btn ghost small"
+                      [id]="'lancamento-excluir-' + lancamento.id"
+                      (click)="pedirExclusao(lancamento)"
+                      [disabled]="acoesBloqueadas"
+                      [attr.aria-label]="'Excluir lançamento ' + lancamento.descricao"
+                    >
+                      Excluir
+                    </button>
+                  } @else {
+                    <button
+                      #confirmarExclusao
+                      type="button"
+                      class="btn danger small"
+                      (click)="excluir(lancamento)"
+                      (keydown.escape)="cancelarExclusao()"
+                      [disabled]="acoesBloqueadas"
+                      [attr.aria-label]="'Confirmar exclusão de ' + lancamento.descricao"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      class="btn ghost small"
+                      (click)="cancelarExclusao()"
+                      (keydown.escape)="cancelarExclusao()"
+                      [disabled]="acoesBloqueadas"
+                      [attr.aria-label]="'Cancelar exclusão de ' + lancamento.descricao"
+                    >
+                      Cancelar
+                    </button>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </article>
+    </section>
+  }
+</main>
