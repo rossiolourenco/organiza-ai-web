@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.controller;
 
+import br.com.organizaai.backend.config.RecursoNaoEncontradoException;
 import br.com.organizaai.backend.dto.RegistroHabitoRequest;
 import br.com.organizaai.backend.model.Habito;
 import br.com.organizaai.backend.service.HabitoService;
@@ -29,7 +30,7 @@ public class HabitoController {
     public ResponseEntity<Habito> criar(@RequestParam Long usuarioId, @RequestBody Habito dados) {
         return habitos.criar(usuarioId, dados)
             .map(ResponseEntity::ok)
-            .orElse(ResponseEntity.notFound().build());
+            .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @PutMapping("/{id}")
@@ -37,13 +38,15 @@ public class HabitoController {
                                             @RequestBody Habito dados) {
         return habitos.atualizar(id, usuarioId, dados)
             .map(ResponseEntity::ok)
-            .orElse(ResponseEntity.notFound().build());
+            .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> excluir(@PathVariable Long id, @RequestParam Long usuarioId) {
-        return habitos.excluir(id, usuarioId) ? ResponseEntity.noContent().build()
-            : ResponseEntity.notFound().build();
+        if (!habitos.excluir(id, usuarioId)) {
+            throw new RecursoNaoEncontradoException();
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{id}/registros")
@@ -51,7 +54,7 @@ public class HabitoController {
                                             @RequestBody RegistroHabitoRequest dados) {
         return habitos.registrar(id, usuarioId, data(dados.data()))
             .map(ResponseEntity::ok)
-            .orElse(ResponseEntity.notFound().build());
+            .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @DeleteMapping("/{id}/registros")
@@ -59,7 +62,7 @@ public class HabitoController {
                                           @RequestParam String data) {
         return habitos.removerRegistro(id, usuarioId, data(data))
             .map(ResponseEntity::ok)
-            .orElse(ResponseEntity.notFound().build());
+            .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     private LocalDate data(String value) {

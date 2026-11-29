@@ -345,6 +345,88 @@ class PostgresIntegrationTests {
         }
     }
 
+    @Test
+    void errosDeAutenticacaoPermissaoERotaSaoProblemDetailsNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        var b = conta("Senha-teste-2026");
+
+        var semToken = call("GET", "/tarefas", null, null);
+        assertEquals(401, semToken.status);
+        String contentType = semToken.response.headers().firstValue("Content-Type").orElse("");
+        assertTrue(contentType.startsWith("application/problem+json"), contentType);
+        assertEquals("NAO_AUTENTICADO", semToken.body.get("code").asString());
+        assertEquals("Sessão expirada. Entre novamente.", semToken.body.get("message").asString());
+        assertEquals("/api/tarefas", semToken.body.get("instance").asString());
+
+        var outroUsuario = call("GET", "/tarefas?usuarioId=" + a.id, null, b.token);
+        assertEquals(403, outroUsuario.status);
+        assertEquals("SEM_PERMISSAO", outroUsuario.body.get("code").asString());
+        assertEquals("Acesso não permitido.", outroUsuario.body.get("message").asString());
+        assertEquals("/api/tarefas", outroUsuario.body.get("instance").asString());
+
+        var naoExiste = call("GET", "/nao-existe", null, a.token);
+        assertEquals(404, naoExiste.status);
+        assertEquals("NAO_ENCONTRADO", naoExiste.body.get("code").asString());
+        assertEquals("Recurso não encontrado.", naoExiste.body.get("message").asString());
+        assertEquals("/api/nao-existe", naoExiste.body.get("instance").asString());
+    }
+
+    @Test
+    void errosDeValidacaoLoginConflitoEMidiaSaoProblemDetailsNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+
+        var perfil = call("PUT", "/usuarios/perfil", Map.of("nome", ""), a.token);
+        assertEquals(400, perfil.status);
+        assertTrue(perfil.response.headers().firstValue("Content-Type").orElse("")
+            .startsWith("application/problem+json"));
+        assertEquals("DADOS_INVALIDOS", perfil.body.get("code").asString());
+        assertEquals("Dados inválidos", perfil.body.get("title").asString());
+        assertEquals("Confira os campos informados.", perfil.body.get("message").asString());
+        assertEquals("Confira os campos informados.", perfil.body.get("detail").asString());
+        assertEquals("https://organizaai.evox.net.br/erros/dados-invalidos",
+            perfil.body.get("type").asString());
+        assertEquals("/api/usuarios/perfil", perfil.body.get("instance").asString());
+        assertEquals(2, perfil.body.get("errors").size());
+        assertEquals("nome", perfil.body.get("errors").get(0).get("campo").asString());
+
+        var senhaErrada = call("POST", "/usuarios/login",
+            Map.of("email", a.email, "senha", "errada"), null);
+        assertEquals(401, senhaErrada.status);
+        assertEquals("CREDENCIAIS_INVALIDAS", senhaErrada.body.get("code").asString());
+        assertEquals("E-mail ou senha incorretos.", senhaErrada.body.get("message").asString());
+
+        var metodo = call("DELETE", "/usuarios/perfil", null, a.token);
+        assertEquals(405, metodo.status);
+        assertEquals("METODO_NAO_PERMITIDO", metodo.body.get("code").asString());
+        assertEquals("Método não permitido para esta rota.", metodo.body.get("message").asString());
+
+        var midia = callComMidia("POST", "/tarefas?usuarioId=" + a.id, "texto", "text/plain", a.token);
+        assertEquals(415, midia.status);
+        assertEquals("MIDIA_NAO_SUPORTADA", midia.body.get("code").asString());
+        assertEquals("Envie o conteúdo como application/json.", midia.body.get("message").asString());
+
+        var duplicado = call("POST", "/usuarios",
+            Map.of("nome", "DEMO Duplicado", "email", a.email, "senha", "Senha-teste-2026"), null);
+        assertEquals(409, duplicado.status, "e-mail duplicado deve virar 409, não 500");
+        assertEquals("CONFLITO", duplicado.body.get("code").asString());
+        assertEquals("Registro duplicado ou associação inválida.",
+            duplicado.body.get("message").asString());
+        assertFalse(duplicado.body.toString().contains("usuarios_email_key"),
+            "nome de constraint não pode vazar");
+    }
+
+    Resultado callComMidia(String method, String path, String corpo, String contentType, String token)
+        throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", contentType);
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        var response = client.send(builder.method(method, HttpRequest.BodyPublishers.ofString(corpo)).build(),
+            HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response);
+    }
+
     private static MountableFile script(String relative) {
         return MountableFile.forHostPath(DATABASE.resolve(relative).toAbsolutePath());
     }

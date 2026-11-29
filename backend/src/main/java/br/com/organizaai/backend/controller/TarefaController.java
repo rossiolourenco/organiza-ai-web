@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.controller;
 
+import br.com.organizaai.backend.config.RecursoNaoEncontradoException;
 import br.com.organizaai.backend.model.Tarefa;
 import br.com.organizaai.backend.service.TarefaService;
 import org.springframework.http.ResponseEntity;
@@ -34,7 +35,7 @@ public class TarefaController {
 
         return tarefaService.restaurar(id, usuarioId)
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @DeleteMapping("/{id}/definitivo")
@@ -42,9 +43,10 @@ public class TarefaController {
             @PathVariable Long id,
             @RequestParam Long usuarioId) {
 
-        return tarefaService.excluirDefinitivo(id, usuarioId)
-                ? ResponseEntity.noContent().build()
-                : ResponseEntity.notFound().build();
+        if (!tarefaService.excluirDefinitivo(id, usuarioId)) {
+            throw new RecursoNaoEncontradoException();
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/status/{status}")
@@ -70,7 +72,7 @@ public class TarefaController {
 
         return tarefaService.buscarPorId(id, usuarioId)
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @PostMapping
@@ -80,7 +82,7 @@ public class TarefaController {
 
         return tarefaService.criar(usuarioId, tarefa)
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @PutMapping("/{id}")
@@ -91,7 +93,7 @@ public class TarefaController {
 
         return tarefaService.atualizar(id, usuarioId, tarefa)
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @PatchMapping("/{id}/concluir")
@@ -101,7 +103,7 @@ public class TarefaController {
 
         return tarefaService.concluir(id, usuarioId)
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @DeleteMapping("/{id}")
@@ -112,7 +114,7 @@ public class TarefaController {
         boolean excluiu = tarefaService.excluir(id, usuarioId);
 
         if (!excluiu) {
-            return ResponseEntity.notFound().build();
+            throw new RecursoNaoEncontradoException();
         }
 
         return ResponseEntity.noContent().build();

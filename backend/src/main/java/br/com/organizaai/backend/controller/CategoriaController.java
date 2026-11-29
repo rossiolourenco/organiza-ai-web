@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.controller;
 
+import br.com.organizaai.backend.config.RecursoNaoEncontradoException;
 import br.com.organizaai.backend.model.Categoria;
 import br.com.organizaai.backend.model.Usuario;
 import br.com.organizaai.backend.repository.CategoriaRepository;
@@ -44,11 +45,7 @@ public class CategoriaController {
         validar(categoria);
 
         Usuario usuario = usuarioRepository.findById(usuarioId)
-                .orElse(null);
-
-        if (usuario == null) {
-            return ResponseEntity.notFound().build();
-        }
+                .orElseThrow(RecursoNaoEncontradoException::new);
 
         categoria.setId(null);
         categoria.setUsuario(usuario);
@@ -75,7 +72,7 @@ public class CategoriaController {
                             categoriaRepository.save(categoria)
                     );
                 })
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     @DeleteMapping("/{id}")
@@ -90,7 +87,7 @@ public class CategoriaController {
                     categoriaRepository.delete(categoria);
                     return ResponseEntity.noContent().<Void>build();
                 })
-                .orElse(ResponseEntity.notFound().build());
+                .orElseThrow(RecursoNaoEncontradoException::new);
     }
 
     private void validar(Categoria categoria) {

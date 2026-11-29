@@ -5,11 +5,18 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /** Extrai metadados de rede sem confiar em cabeçalhos arbitrários além do proxy local. */
 @Component
 public class RequisicaoInfo {
+
+    private static final String ATRIBUTO_CORRELACAO = "correlacao";
+    private static final Pattern UUID_VALIDO = Pattern.compile(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+
     public String ip() {
         HttpServletRequest request = request();
         if (request == null) return null;
@@ -27,9 +34,19 @@ public class RequisicaoInfo {
 
     public String correlacao() {
         HttpServletRequest request = request();
-        String header = request == null ? null : request.getHeader("X-Correlation-Id");
-        if (header == null || header.isBlank()) return UUID.randomUUID().toString();
-        return recortar(header.replaceAll("[^A-Za-z0-9_.:-]", ""), 64);
+        if (request == null) {
+            return UUID.randomUUID().toString();
+        }
+        Object cache = request.getAttribute(ATRIBUTO_CORRELACAO);
+        if (cache instanceof String valor) {
+            return valor;
+        }
+        String header = request.getHeader("X-Correlation-Id");
+        String id = header != null && UUID_VALIDO.matcher(header.trim()).matches()
+            ? header.trim().toLowerCase(Locale.ROOT)
+            : UUID.randomUUID().toString();
+        request.setAttribute(ATRIBUTO_CORRELACAO, id);
+        return id;
     }
 
     public String metodo() {

@@ -10,23 +10,26 @@ description: Complementa ds-code-java, ds-database e ds-api com a estrutura do m
 ## Onde fica cada coisa (`br.com.organizaai.backend.financas`)
 | Pacote | Conteúdo | Regras |
 |---|---|---|
-| `dominio` | `Dinheiro`, `Moeda`, calculadoras (parcelas, fatura, saldo), `ErroDominio` e subclasses | Java puro: sem Spring/JPA |
+| `dominio` | `Dinheiro`, `Moeda`, calculadoras (parcelas, fatura, saldo), `ErroDominio`/`ErroCampo` e subclasses | Java puro: sem Spring/JPA; status HTTP como `int` |
 | `model` | Entidades JPA com `espacoId`, `@Version` onde houver edição | Nunca retornadas pela API |
 | `repository` | Spring Data; **todo método recebe `espacoId`** | Sem `findAll()` sem filtro |
 | `service` | Casos de uso `@Transactional`, passam pelo `ContextoEspacoRls` | Auditoria e idempotência aqui |
 | `dto` | `record`s de request/response com `jakarta.validation` | `valorCentavos` + `moeda` |
 | `controller` | `/api/financas/**`; valida, resolve `EspacoAtual`, chama service | Sem regra de negócio |
-| `config` | `ContextoEspacoRls`, `EspacoAtual`, `FeatureFlagFinancas`, idempotência | — |
+| `config` | `ContextoEspacoRls`, `EspacoAtual`, `FeatureFlagFinancas`, idempotência, `ErrosFinancasApi` | — |
 
-O núcleo (`controller`, `service`, `model`… da raiz) **nunca** importa `financas`.
+O núcleo (`controller`, `service`, `model`… da raiz) **nunca** importa `financas`. O módulo pode usar
+do núcleo `Usuario`, `UsuarioAtual`, `AuditoriaService`, `RequisicaoInfo` e o helper `ProblemasApi`.
 
 ## Padrões
 ```java
-// Erro de domínio (ADR-0007): exceção tipada, convertida em Problem Details pelo ErrosApi
+// Erro de domínio (ADR-0007): convertido em Problem Details pelo ErrosFinancasApi.
+// codigo em UPPER_SNAKE_CASE; status int; sem HttpStatus/Map.of no domínio.
 public final class TransferenciaMesmaContaException extends ErroDominio {
     public TransferenciaMesmaContaException() {
-        super("TRANSFERENCIA_MESMA_CONTA", HttpStatus.UNPROCESSABLE_ENTITY,
-              "Escolha contas diferentes para a transferência.", Map.of("contaDestinoId", "Escolha contas diferentes"));
+        super("TRANSFERENCIA_MESMA_CONTA", 422, "Contas iguais",
+              "Escolha contas diferentes para a transferência.",
+              List.of(new ErroCampo("contaDestinoId", "Escolha contas diferentes")));
     }
 }
 
@@ -36,12 +39,30 @@ public TransferenciaResponse criar(Usuario usuario, String chaveIdempotencia, Tr
     Long espacoId = espacoAtual.resolver(usuario);          // nunca vem do cliente
     contextoRls.aplicar(espacoId);                           // SET LOCAL app.espaco_id
     return idempotencia.executar(espacoId, chaveIdempotencia, req, () -> {
-        var origem  = contas.buscar(espacoId, req.contaOrigemId()).orElseThrow(RecursoNaoEncontradoException::new);
-        var destino = contas.buscar(espacoId, req.contaDestinoId()).orElseThrow(RecursoNaoEncontradoException::new);
-        // regras puras do dominio → persistência das duas pernas → auditoria.registrar(...)
+        var origem  = contas.buscar(espacoId, req.contaOrigemId())
+            .orElseThrow(RecursoNaoEncontradoException::new);
+        var destino = contas.buscar(espacoId, req.contaDestinoId())
+            .orElseThrow(RecursoNaoEncontradoException::new);
+        // regras puras do domínio → persistência das duas pernas → auditoria.registrar(...)
     });
 }
 ```
+
+## Erros e Problem Details (ADR-0007)
+- **Finanças:** lance `ErroDominio` (subclasse) com `codigo` em `UPPER_SNAKE_CASE`, `status` **4xx**,
+  `titulo` opcional e `List<ErroCampo>`; o `ErrosFinancasApi` (módulo) converte para Problem Details com
+  precedência sobre o advice do núcleo.
+- **Núcleo/404:** use `RecursoNaoEncontradoException` (404 `NAO_ENCONTRADO`). **Não** use
+  `ResponseEntity.notFound()` em controller: ele devolve 404 sem corpo e fora do contrato.
+- **Nunca** devolva `Map.of("message", ...)`; o `ProblemasApi` (núcleo) monta `type`/`title`/`status`/
+  `detail`/`message`/`code`/`instance`/`errors` e o `ErrosApi`/`ErrosFinancasApi` respondem
+  `application/problem+json`.
+- `message` = `detail`; `instance` é só o path (sem query); `X-Correlation-Id` só UUID válido; o 500 é
+  genérico, com `correlationId`, sem stack trace/SQL/mensagem interna.
+- `ErroDominio` com status **5xx** falha fechado em 500 `ERRO_INTERNO`; `codigo`/`campos` inválidos são
+  erro de programação (`IllegalStateException` → 500), não 400. Não use `HttpStatus` no domínio.
+- No núcleo, `ResponseStatusException`/`IllegalArgumentException` continuam tratadas pelo `ErrosApi`;
+  não há `ResponseEntity.notFound()` novo.
 
 ## Migrations (`database/migrations/V0xx__descricao.sql`)
 - Aditivas, `IF NOT EXISTS`, compatíveis com H2 modo PostgreSQL quando possível; o que for só PostgreSQL (RLS, `GRANT`) fica em bloco separado testado com Testcontainers.
@@ -51,7 +72,8 @@ public TransferenciaResponse criar(Usuario usuario, String chaveIdempotencia, Tr
 - **Nunca aplicar migration**; você só escreve o arquivo.
 
 ## Testes
-- Domínio: JUnit puro. Controllers: `MockMvc` no H2 (fluxo + Problem Details).
+- Domínio: JUnit puro. Controllers: `@SpringBootTest` (RANDOM_PORT) + `HttpClient` no H2 (fluxo + Problem
+  Details); o projeto não usa MockMvc.
 - Isolamento, RLS, idempotência, concorrência: Testcontainers/PostgreSQL 17 (como `PostgresIntegrationTests`).
-- Contrato: respostas com `message`, `code`, `valorCentavos`, `moeda`.
+- Contrato: `message`, `code` (e `valorCentavos`/`moeda` quando houver dinheiro).
 - Gate: `bash scripts/verify-premium.sh --backend` e `--postgres`.
