@@ -3,7 +3,7 @@ package br.com.organizaai.backend.financas.config;
 import br.com.organizaai.backend.financas.service.ExpurgoPiiAuditoriaService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -13,14 +13,16 @@ import org.springframework.stereotype.Component;
  * <p>A primeira execução é 1 h após o start — não no boot, para não competir com a janela de deploy e para os
  * testes de contexto (que duram minutos) nunca dispararem o job. O bean só existe com a feature flag ligada
  * (defesa em profundidade além do {@link FinancasAgendamentoConfig}): com o módulo desligado não há trilha para
- * expurgar e nenhum job é criado, então nem um {@code @Scheduled} remanescente tem o que executar.</p>
+ * expurgar e nenhum job é criado, então nem um {@code @Scheduled} remanescente tem o que executar. A condição é
+ * a {@link CondicaoModuloFinancas}, que usa o mesmo parser da {@link FeatureFlagFinancas} — {@code TRUE} e
+ * {@code " true "} também criam o job.</p>
  *
  * <p>O job percorre os espaços no contexto de RLS (usuário → espaços → UPDATE escopado, um espaço por transação);
  * duas instâncias podem rodar juntas — o UPDATE condicional é idempotente e a segunda encontra 0 linhas (a trava
  * distribuída da F2-T05 não é necessária para este job).</p>
  */
 @Component
-@ConditionalOnProperty(name = "app.modulos.financas.habilitado", havingValue = "true")
+@Conditional(CondicaoModuloFinancas.class)
 public class ExpurgoPiiAuditoriaJob {
 
     private static final Logger log = LoggerFactory.getLogger(ExpurgoPiiAuditoriaJob.class);
