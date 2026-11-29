@@ -91,6 +91,7 @@ Vale **somente** quando o agente é o `autonomo` (orquestrador) ou o `executor`,
 produto em 2026-11-28: interagir uma vez por fase. Neste modo, estas regras **substituem** a regra 2, a parte "commit"
 da regra 5 e a seção "Quando o plano precisa da sua aprovação":
 
+- **Decisões do dono:** `docs/financas/DECISOES-DONO.md` vale sempre e vence qualquer escolha do agente; leia antes de planejar.
 - **Decisões:** não há humano para responder. Perguntas da spec e escolhas do plano são decididas pela opção que menos
   muda o que existe e mais segue ADRs, `STACK.md` e as regras de negócio. Cada decisão vai para
   `docs/auto/DECISOES-<fase>.md` (contexto, opções, escolha, motivo). Spec escrita assim fica "Aprovada (modo autônomo)".

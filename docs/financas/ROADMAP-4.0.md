@@ -109,9 +109,9 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
-| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) | ● | ● | ● | ⬜ |
+| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | ⬜ |
 | F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | ⬜ |
-| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) | ● | ● | ● | ⬜ |
+| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | ⬜ |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
