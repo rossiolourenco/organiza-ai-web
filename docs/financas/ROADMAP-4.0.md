@@ -127,11 +127,12 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > replay de headers, 409 de concorrência/arquivada e 404 indistinguível entre inexistente/outro espaço; trilha
 > `auditoria_financeira` (CRIAR/ALTERAR/EXCLUIR com antes/depois, IP/UA), rate limit de 60 escritas/min por conta
 > (429 + `Retry-After`, DD-02), expurgo de chaves após 24 h (R9) e correção do 405/415 da flag (R7). Correções da
-> revisão/auditoria (D18–D22): centavos estritamente inteiros, `nome`/`icone` endurecidos, `PUT` valida `moeda`,
-> `DELETE` concorrente 409 e ordem de deploy (V006/V008/V009 antes do jar; só V007 depois). **255 testes H2
+> revisão/auditoria (D18–D25): centavos estritamente inteiros, `nome`/`icone` endurecidos (invisíveis/NFC),
+> `dataSaldoInicial` no ano 0001–9999, `PUT` valida `moeda`, `DELETE` concorrente 409 e ordem de deploy (role e
+> `GRANT`s antes da V006/V008/V009; só V007 depois). **259 testes H2
 > verdes**; `--postgres` executa 27 testes e ficou ignorado no ambiente (Ryuk/Colima) — **pendente no CI/Docker**
 > (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); CA11/CA12 da spec pendentes de CI.
-> Spec `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D22). `-web` e
+> Spec `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). `-web` e
 > `-mobile` pendentes; a tarefa fica 🟨 até lá.
 
 ## Fase 2 — Planejamento (4.1)

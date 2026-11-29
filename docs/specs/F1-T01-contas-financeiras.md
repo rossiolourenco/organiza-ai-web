@@ -325,7 +325,7 @@ sem `Allow`/`Accept`:
   - `IdempotenciaFinanceira`/`TransacoesIdempotencia`/`JsonFinanceiro`: envelope com `headers` opcional e expurgo
     de 24 h no contexto do espaço.
   - `VerificacaoUsuarioRls`: `contas_financeiras` na lista única; `application.properties`: limite configurável.
-  - `src/test`: `ContasFinanceirasApiTests` (23), `ContasFinanceirasConcorrenciaTests` (4), guardas e testes PG.
+  - `src/test`: `ContasFinanceirasApiTests` (26), `ContasFinanceirasConcorrenciaTests` (4), guardas e testes PG.
 - **Web:** nenhuma mudança nesta parte (F1-T01-web). O contrato já cobre lista, formulário, arquivamento e
   `versao`.
 - **Mobile:** idem (F1-T01-mobile).
@@ -333,7 +333,7 @@ sem `Allow`/`Accept`:
   `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-testing`, `ds-api`.
 - **Threat model:** atualizado (R6/R7/R9/B10 e a linha de tabelas financeiras da Fase 1).
 - **ADR:** nenhuma nova — ADR-0003/0005/0006/0007/0008/0009 decidem o desenho; as escolhas de contrato e de
-  implementação ficam em `docs/auto/DECISOES-F1.md` (D1–D22).
+  implementação ficam em `docs/auto/DECISOES-F1.md` (D1–D25).
 
 ## 10. Testes esperados
 
@@ -357,11 +357,13 @@ sem `Allow`/`Accept`:
 | Suíte existente (Tarefas/Admin/Conta/Módulos/Espaço/Idempotência) verde | API | suíte | RF-15, CA-tarefas |
 | Gate `--backend` e `--postgres` | repo | script | DoD |
 
-Execução em 2026-11-29: `bash scripts/verify-premium.sh --backend` **verde** — **255 testes H2**, 0
-falhas/erros/skips. Destaques: `ContasFinanceirasApiTests` (23 — criação/`Location`/trilha, replay/422,
-centavos inteiros e limites do `long`, nome/ícone, `GET` por id, `versao` ausente, `PUT` com moeda igual/divergente,
-moeda fora do formato, data impossível, versão vencida 409, arquivamento, exclusão/trilha, isolamento, 405/415 com a
-flag ligada, cascata da trilha, lista ordenada e snapshot JSON), `ContasFinanceirasConcorrenciaTests` (4 — PUT,
+Execução em 2026-11-29 (rodada 2): `bash scripts/verify-premium.sh --backend` **verde** — **259 testes H2**, 0
+falhas/erros/skips. Destaques: `ContasFinanceirasApiTests` (26 — criação/`Location`/trilha, replay/422,
+centavos inteiros e limites do `long` (inclui `1e3`, `1E+3`, `{}`, `[]`, `null` e inteiro de 1001 dígitos),
+nome/ícone (U+202E, NBSP puro e NFC), `GET` por id, `versao` ausente, `PUT` com moeda igual/divergente (e o 404 do
+id de outro espaço), moeda fora do formato, data impossível e fora da faixa 0001–9999 (limites aceitos), versão
+vencida 409, arquivamento, exclusão/trilha, isolamento, 405/415 com a flag ligada, cascata da trilha, lista
+ordenada e snapshot JSON), `ContasFinanceirasConcorrenciaTests` (4 — PUT,
 arquivamento e exclusão com duas transações reais, mais o delete do repositório), `ContasFinanceirasFlagDesligadaTests`
 (3 — 404 em todas as rotas, 405/415 sem `Allow`/`Accept`, 401), `ContasFinanceirasMapeamentoTests` (2),
 `ContasBaseTests` (4 — guarda estática da V009), `LimiteEscritasFinancasTests` (6 — unidade do contador),
@@ -380,5 +382,5 @@ V009 e do `ddl-auto=validate` contra PostgreSQL 17 fica **pendente no CI/Docker*
 ## 11. Questões em aberto
 
 Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/auto/DECISOES-F1.md`
-(D1–D22) e pendências da tarefa no fim do mesmo arquivo. Os CA11/CA12 dependem de PostgreSQL e ficam
+(D1–D25) e pendências da tarefa no fim do mesmo arquivo. Os CA11/CA12 dependem de PostgreSQL e ficam
 **pendentes de CI/Docker** (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`).

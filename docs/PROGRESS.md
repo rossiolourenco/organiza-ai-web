@@ -149,14 +149,15 @@ _Última atualização: 2026-11-29_
   `auditoria_financeira` (`AuditoriaFinanceiraService`, CRIAR/ALTERAR/EXCLUIR, antes/depois, IP/UA); rate limit de
   60 escritas/min por conta (429 `MUITAS_REQUISICOES` + `Retry-After`, DD-02); expurgo de `chaves_idempotencia`
   após 24 h no contexto do espaço (R9); `ModuloFinancasErrosResolver` fecha o 405/415 da flag (R7). Correções da
-  revisão/auditoria (D18–D22): centavos estritamente inteiros na borda (decimal/string/fora do `long` → 400),
-  `nome` sem controle/HTML e `icone` slug, `PUT` valida `moeda` (422 se divergente), `DELETE` concorrente vira 409
-  (nunca 500) e ordem de deploy corrigida (V006/V008/V009 antes do jar; só V007 depois). **255 testes H2 verdes**
-  (23 de `ContasFinanceirasApiTests`, 4 de concorrência real em `ContasFinanceirasConcorrenciaTests` com barreira,
+  revisão/auditoria (D18–D25): centavos estritamente inteiros na borda (decimal/string/fora do `long` → 400),
+  `nome` sem controle/invisíveis (NFC, ao menos uma letra/número) e `icone` slug, `dataSaldoInicial` no ano
+  0001–9999, `PUT` valida `moeda` (422 se divergente), `DELETE` concorrente vira 409
+  (nunca 500) e ordem de deploy corrigida (role antes da V006/V008/V009; só V007 depois). **259 testes H2 verdes**
+  (26 de `ContasFinanceirasApiTests`, 4 de concorrência real em `ContasFinanceirasConcorrenciaTests` com barreira,
   3 de flag, 2 de mapeamento, 4 de guarda estática, 6 de limite, 2 de limite HTTP, 1 de expurgo e 7 de
   `JsonFinanceiro`). `--postgres` executa **27 testes** e ficou **ignorado pelo ambiente** (Ryuk/Colima) — rodar
   `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`). Spec
-  `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D22). **Web e Mobile
+  `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). **Web e Mobile
   pendentes** (`F1-T01-web`/`-mobile`); CA11/CA12 pendentes de CI.
 
 ## Em andamento
@@ -514,7 +515,7 @@ _Última atualização: 2026-11-29_
   na entrega original; `--postgres` segue pendente no ambiente. As correções da auditoria (M1–M5/B1–B12) adicionam
   D81–D85, o teste de IP ≤ 45 e `RlsCoberturaMigracoesTests`, elevando o backend a **209 testes H2**.
 - F1-T01-api concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T01-contas-financeiras.md`, decisões em
-  `docs/auto/DECISOES-F1.md` (D1–D22). Arquivos principais: `database/migrations/V009__financas_contas.sql`;
+  `docs/auto/DECISOES-F1.md` (D1–D25). Arquivos principais: `database/migrations/V009__financas_contas.sql`;
   `financas/model/{ContaFinanceira,TipoConta,OperacaoAuditoria,EntidadeAuditada}`;
   `financas/repository/ContaFinanceiraRepository`; `financas/dto/ContaFinanceira*` e
   `financas/dto/{CentavosInteiros,CentavosInteirosValidator}`;
@@ -525,18 +526,24 @@ _Última atualização: 2026-11-29_
   `FinancasWebConfig`, `ModuloFinancasInterceptor`, `IdempotenciaFinanceira`, `TransacoesIdempotencia`,
   `JsonFinanceiro`, `VerificacaoUsuarioRls`, `CorsConfig`, `application.properties`, `v008-h2.sql`
   (antes/depois como texto).
-  Testes novos: `ContasFinanceirasApiTests` (23, inclui centavos inteiros/limites do `long`, nome/ícone, `GET` por
+  Testes novos: `ContasFinanceirasApiTests` (26, inclui centavos inteiros/limites do `long`, nome/ícone, `GET` por
   id, `versao` ausente, `PUT` com moeda e data inválida, snapshot JSON), `ContasFinanceirasConcorrenciaTests` (4,
   PUT/arquivamento/exclusão com duas transações reais e delete do repositório), `ContasFinanceirasFlagDesligadaTests`
   (3), `ContasFinanceirasMapeamentoTests` (2), `ContasBaseTests` (4), `LimiteEscritasFinancasTests` (6),
   `LimiteEscritasFinanceirasApiTests` (2), `ExpurgoChavesIdempotenciaTests` (1) e +1 em `JsonFinanceiroTests`;
   `PostgresIntegrationTests`/`PostgresRlsIsolationTests` ganharam o fluxo de contas e o cenário de RLS da tabela
-  nova. **255 testes H2 verdes** no gate `--backend`.
+  nova. **259 testes H2 verdes** no gate `--backend` (rodada 2).
 - F1-T01 (correções da revisão/auditoria, D18–D22): centavos lidos como `JsonNode` + `@CentavosInteiros` (decimal,
   string e inteiro fora do `long` → 400 antes do hash; `Long.MAX_VALUE`/`MIN_VALUE` preservados); `nome` sem
   controle/`<`/`>` e `icone` slug; `PUT` aceita `moeda` igual e recusa divergente com 422; `DELETE` concorrente
   vira 409 (nunca 500); `CorsConfig` expõe `Location`/`Retry-After`; ordem da janela de deploy corrigida
   (V006/V008/V009 antes do jar; só V007 depois).
+- F1-T01 (correções da rodada 2, D23–D25): `dataSaldoInicial` restrita ao ano 0001–9999 com `@DataCalendarioIso`
+  (400 `DADOS_INVALIDOS` no campo, nunca 409 vindo do PostgreSQL); `nome` recusa invisíveis (`Cf`/`Cs`/`Co`),
+  exige ao menos uma letra/número e é normalizado em NFC antes do `strip()`; defesa em profundidade do serviço
+  usa `ValorInvalidoException` com `ErroCampo`; README de migrations e §2.1 do deploy criam a role `organiza_ai_app`
+  **antes** da V006/V008/V009 (bloco idempotente de `GRANT`s para o caso de a role chegar depois); spec §8.1
+  documenta o 409 `CONFLITO_CONCORRENCIA` do `DELETE` perdedor (D21). Gate `--backend` verde com 259 testes H2.
 - F1-T01: o 405/415 da flag é fechado por `ModuloFinancasErrosResolver`, adicionado por
   `WebMvcConfigurer.extendHandlerExceptionResolvers`; controllers continuam mapeados e o
   `ModuloFinancasInterceptor` segue como defesa. Com a flag ligada o `ErrosApi` responde 405/415 normalmente — os
