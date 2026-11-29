@@ -17,14 +17,11 @@ _Última atualização: 2026-11-28_
   gates `--backend` (98 testes H2) e `--postgres` (8 via Colima) verdes.
 
 ## Em andamento
-- Publicação do **3.3.1 com o hotfix de segurança** (única pendência de entrega da F0-T02) e CA-compat manual.
-  Sem commit/push.
+- Nenhuma tarefa em andamento. Próxima: F0-T03 (modo autônomo, `docs/financas/AUTOMACAO.md`).
 
 ## Próximas tarefas
-1. Aplicar o **hotfix de segurança no 3.3.1 antes da publicação** (só a checagem de path, mantendo o formato
-   antigo `{"message"}`; não cherry-pick cego do arquivo com Problem Details) e publicar o 3.3.1.
-2. F0-T03 — feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura.
-3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+1. F0-T03 — feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura.
+2. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -59,8 +56,6 @@ _Última atualização: 2026-11-28_
 - Publicação do 3.3.1 ainda pendente (sai da `release/3.3.1`; não bloqueia a main, mas bloqueia o primeiro
   deploy da 4.0).
 - Deploy da API com Problem Details (F0-T02) só depois do 3.3.1 publicado.
-- **Hotfix de segurança no 3.3.1 antes da publicação:** aplicar só a checagem de path no `AutorizacaoFilter`
-  antigo (formato `{"message"}`) + os testes de regressão; não fazer cherry-pick cego do arquivo com Problem Details.
 - **Alto (latente):** RLS inócuo se a aplicação for owner das tabelas; `FORCE RLS`/role de migração antes da V006 (F0-T06).
 - **Médios pré-existentes:** enumeração no login, lockout remoto, cadastro sem rate limit/oráculo de e-mail; threat model F0-T09.
 - **Baixos:** IAE refletida, 500 loga stack trace, `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
@@ -72,12 +67,12 @@ _Última atualização: 2026-11-28_
 - Auditoria de segurança (2026-11-28): bypass do `AutorizacaoFilter` **confirmado** (`/ap%69/tarefas` e
   `/api;x/tarefas` retornavam 200 sem token) e corrigido com `UrlPathHelper` + fail closed; 4 testes de
   regressão verdes. Os demais achados são pré-existentes/futuros (F0-T09/F0-T06).
-- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados). Próximo: aplicar o hotfix no 3.3.1 antes da
-  publicação; depois F0-T03. Sem commit/push nesta etapa.
+- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados), PR #18. Próximo: F0-T03.
+- **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
+  trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
+  ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.
 - F0-T02: 98 testes H2 + 8 PostgreSQL verdes; `--postgres` via Colima
   (`DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`, `TESTCONTAINERS_RYUK_DISABLED=true`).
-- Hotfix isolado: `config/AutorizacaoFilter.java` + `AutorizacaoFilterSegurancaTests.java`; no 3.3.1 aplicar
-  só a checagem de path (formato antigo `{"message"}`), não o arquivo inteiro com Problem Details.
 - Revisão aprovada com ressalvas; correções aplicadas: 5xx de `ErroDominio` fail closed, CORS com `X-Correlation-Id`, headers `Allow`/`Accept`, `ErroDominio`/`ErroCampo` com `IllegalStateException`.
 - RISCO-01 e BUG-01 resolvidos.
 - F0-T01 fechada na main (`5c0a6c0`); gate `--backend` verde em 2026-11-28.

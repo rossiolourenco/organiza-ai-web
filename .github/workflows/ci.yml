@@ -2,7 +2,7 @@ name: CI Web
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'fase/**']
   push:
     branches: [main]
   workflow_dispatch:
