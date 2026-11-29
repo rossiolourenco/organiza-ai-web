@@ -684,16 +684,18 @@
   mesma migration; a F0-T06 deixou pendente "sem UPDATE/DELETE em `auditoria_financeira`".
 - **Decisão:** `auditoria_financeira` com `antes`/`depois JSONB`, `ator_usuario_id` FK `ON DELETE SET NULL`,
   `espaco_id` FK `ON DELETE CASCADE`, CHECK da `operacao` e dois índices por `espaco_id`; `chaves_idempotencia`
-  com PK `(espaco_id, chave)`, `hash_requisicao CHAR(64)`, `resposta JSONB` e índice `(espaco_id, criado_em)`.
+  com PK `(espaco_id, chave)`, `hash_requisicao CHAR(64)`, `resposta JSONB NOT NULL` e índice
+  `(espaco_id, criado_em)`.
   `ENABLE`/`FORCE` nas duas e políticas por `app.espaco_id`; a inserção da trilha exige
   `ator_usuario_id = app.usuario_id` (operação de sistema/job da Fase 2 terá política própria). `GRANT` ao role da
   aplicação: trilha `SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE`;
-  chaves `SELECT, INSERT, DELETE` (expurgo; sem UPDATE porque a linha nasce completa). `organiza_ai_backup` recebe
-  `SELECT` explícito se existir.
+  chaves `SELECT, INSERT, DELETE` (expurgo; sem UPDATE porque a linha nasce completa) + `REVOKE TRUNCATE`.
+  `organiza_ai_backup` recebe `SELECT` explícito se existir.
 - **Motivo:** append-only precisa ser garantido pelo banco, não por convenção; `TRUNCATE` **não passa pela RLS** e
-  apagaria a trilha de todos os espaços, por isso o `REVOKE` explícito. As chaves não precisam de UPDATE porque a
-  resposta é gravada no mesmo `INSERT` (D53). O `ON DELETE CASCADE` é coerente com a exclusão de conta (o espaço
-  pessoal sai inteiro) e a FK do ator com `SET NULL` preserva a trilha em espaço compartilhado da Fase 4.
+  apagaria a trilha de todos os espaços (ou as chaves), por isso o `REVOKE` explícito. As chaves não precisam de
+  UPDATE porque a resposta é gravada no mesmo `INSERT` (D53), e `NOT NULL` transforma "linha nasce com resposta"
+  em invariante do schema. O `ON DELETE CASCADE` é coerente com a exclusão de conta (o espaço pessoal sai inteiro)
+  e a FK do ator com `SET NULL` preserva a trilha em espaço compartilhado da Fase 4.
 
 ### D53 — Idempotência como serviço, em duas transações e sem filtro
 - **Contexto:** ARQUITETURA desenha a idempotência dentro do `@Transactional` do service, mas no PostgreSQL uma
@@ -714,17 +716,21 @@
   colateral aceito: duas requisições simultâneas podem executar o efeito em paralelo e uma é desfeita — o rollback
   é o que garante o "uma vez" (testado com 6 threads).
 
-### D54 — Hash canônico e envelope da resposta em `resposta JSONB`
+### D54 — Hash canônico (operação + corpo) e envelope da resposta em `resposta JSONB`
 - **Contexto:** RN-100/101 falam de "mesma chave + conteúdo diferente"; o modelo tem `resposta JSONB` e não tem
-  coluna de status HTTP.
-- **Opções:** (a) hash do corpo cru; (b) hash do JSON canônico; envelope `{status, corpo}` em `resposta`;
-  (c) coluna nova de status.
-- **Escolha:** (b). O corpo é convertido para `Map`/`List`/escalares e serializado com campos de objeto em ordem
-  alfabética, sem espaços, arrays na ordem original e números sem escala supérflua; SHA-256 em hexadecimal
-  (64 caracteres, igual ao `CHAR(64)`). A resposta é gravada como `{"status":<int>,"corpo":<json|null>}`.
+  coluna de status HTTP. Uma chave reutilizada em outra rota com o mesmo corpo não pode devolver a resposta da
+  primeira (correção da revisão, D58).
+- **Opções:** (a) hash do corpo cru; (b) hash de `operação + JSON canônico`; envelope `{status, corpo}` em
+  `resposta`; (c) coluna nova de status.
+- **Escolha:** (b). A operação (ex.: `lancamentos.criar`) vem primeiro, seguida do corpo convertido para
+  `Map`/`List`/escalares e serializado com campos de objeto em ordem alfabética, sem espaços, arrays na ordem
+  original, números sem escala supérflua e decimais em `BigDecimal` (`USE_BIG_DECIMAL_FOR_FLOATS`); SHA-256 em
+  hexadecimal (64 caracteres, igual ao `CHAR(64)`). A resposta é gravada como
+  `{"status":<int>,"corpo":<json|null>}`.
 - **Motivo:** (a) faria o mesmo formulário falhar só porque o cliente mudou a ordem das chaves (o binding do
-  Spring já perde a ordem); (c) altera o modelo documentado sem necessidade. O envelope mantém o replay com o
-  status original (200/201/204) sem coluna extra e não guarda dado pessoal além do corpo já devolvido ao cliente.
+  Spring já perde a ordem) e permitiria replay silencioso entre rotas; (c) altera o modelo documentado sem
+  necessidade. O envelope mantém o replay com o status original (200/201/204) sem coluna extra e não guarda dado
+  pessoal além do corpo já devolvido ao cliente.
 
 ### D55 — H2: espelho de tabela e `DialetoBanco` só para o cast de JSON
 - **Contexto:** o gate `--backend` roda em H2, que não tem `JSONB`, RLS nem `GRANT` de role. A V008 não pode ser
@@ -759,12 +765,45 @@
 - **Motivo:** é a tarefa dona da idempotência e a mudança é uma linha no allowlist; deixar para a F1 aumentaria o
   risco de a primeira escrita falhar no navegador por preflight. Não abre header além do já previsto (RN-100).
 
+### D58 — Correções da revisão da F0-T07 (sem achado bloqueante/alto)
+- **Contexto:** a revisão aprovou com ressalvas; o ponto médio é o escopo do hash (mesma chave/corpo em rotas
+  diferentes). Os demais são ajustes de robustez/schema.
+- **Escolhas:**
+  (a) **Operação no hash:** `IdempotenciaFinanceira.executar` passa a receber a operação (ex.:
+  `"lancamentos.criar"`) e o hash é `SHA-256(operacao + "\n" + canonico(corpo))`; a rota de teste aceita
+  `?operacao=` e `?falha=unique`. A mesma chave em outra operação com o mesmo corpo é **422**
+  `CHAVE_IDEMPOTENCIA_REUTILIZADA` (não replay; a segunda operação não roda). Conclusão das duas exigiria a
+  operação na PK de `chaves_idempotencia`, o que contraria a RN-100 ("chave única por espaço") e a restrição de
+  não mudar o desenho da tabela; operações diferentes usam chaves diferentes e o teste cobre as duas execuções.
+  (b) **Startup:** `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` é a lista única (`espacos`, `espaco_membros`,
+  `auditoria_financeira`, `chaves_idempotencia`), usada no SQL (schema `public`) e pelo teste de isolamento.
+  (c) **Schema:** `resposta JSONB NOT NULL` (V008 e espelho H2), `REVOKE TRUNCATE` também em
+  `chaves_idempotencia`; `INSERT`s de teste passam a informar a resposta.
+  (d) **Corrida:** só o `INSERT` da chave traduz `DuplicateKeyException` em `CorridaIdempotenciaException`;
+  `IdempotenciaFinanceira` captura apenas essa. Unicidade de outra entidade vinda do `Supplier` propaga (409 do
+  `ErrosApi`), coberta por teste com violação de `uk_espacos_dono_usuario` dentro do efeito.
+  (e) **Parcelamento:** capacidade inicial `Math.min(quantidade, 1024)`; o teto de parcelas continua regra de borda
+  (F1) e o javadoc registra isso.
+  (f) **Hash de decimais:** `USE_BIG_DECIMAL_FOR_FLOATS` no `JsonMapper` do `JsonFinanceiro`, com teste
+  `12345678901234567.88 ≠ …89` (um `double` os igualaria).
+  (g) **Propriedades:** a soma do helper usa `Math.addExact`, peso zero é afirmado como zero e há dois casos
+  determinísticos perto de `Long.MAX_VALUE` (parcelamento 3x e rateio `[1,1,1]`/`[1,2]`), válidos pelas regras.
+- **Motivo:** elimina o replay silencioso entre rotas, fecha a invariante "linha nasce com resposta" no schema,
+  impede que uma unicidade de negócio seja confundida com corrida de chave e cobre os limites aritméticos sem
+  criar regra de produto nova.
+
 ## Pendências registradas para a Fase 0/release (F0-T07)
 
 - **`--postgres` não validado no ambiente:** Ryuk/Colima seguem bloqueando o Testcontainers; o gate executa
   **25 testes** de `PostgresIntegrationTests` (11 de fluxo + 13 de RLS herdados + o Spring+JPA como
   `organiza_ai_app`) e todos ficam `Skipped`. É a única evidência de RLS/`FORCE`/`23505`/`42501`/`jsonb` da V008;
   rodar no CI/na máquina com Docker antes do PR da fase.
+- **Corrida da idempotência ponta a ponta em PostgreSQL:** o teste de 6 threads com a mesma chave roda no H2; o
+  bloqueio na PK real e a releitura da vencedora depois do aborto da transação só são observáveis em PostgreSQL.
+  Rodar junto do gate `--postgres` no CI (F1-T01 pode repetir com o primeiro endpoint real).
+- **Escopo da chave por operação:** a chave continua única por espaço (RN-100) e a operação entra no hash; reusar
+  a mesma chave em outra operação é 422. Se o produto quiser a mesma chave em operações diferentes, é preciso
+  mudar a PK (`espaco_id, chave, operacao`) com ADR/RN — fora da F0-T07 (D58).
 - **`auditoria_financeira` sem escritor:** `AuditoriaFinanceiraService.registrar(...)` e o histórico visível ao
   usuário entram na F1-T01, junto do primeiro serviço que cria/altera lançamento (ADR-0008). Retenção na F3-T07.
 - **Expurgo das chaves (RN-100):** a linha de `chaves_idempotencia` é única por espaço e guardada por 24 h no

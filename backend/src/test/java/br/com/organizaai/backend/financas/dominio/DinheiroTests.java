@@ -26,7 +26,12 @@ class DinheiroTests {
     private static final Moeda USD = Moeda.USD;
 
     private static long total(List<Dinheiro> valores) {
-        return valores.stream().mapToLong(Dinheiro::centavos).sum();
+        long soma = 0L;
+        for (Dinheiro valor : valores) {
+            // addExact: estouro reprova o teste em vez de mascarar a soma.
+            soma = Math.addExact(soma, valor.centavos());
+        }
+        return soma;
     }
 
     @Test
@@ -169,6 +174,29 @@ class DinheiroTests {
     }
 
     @Test
+    @DisplayName("ADR-0009 — valores próximos de Long.MAX_VALUE continuam exatos no parcelamento e no rateio")
+    void valoresProximosDoLimite() {
+        Dinheiro maximo = Dinheiro.de(Long.MAX_VALUE, BRL);
+        long base = 3_074_457_345_618_258_602L;
+
+        // Casos válidos pelas regras (total não negativo, quantidade ≥ 1): o resultado cabe em long e a soma
+        // fecha exatamente no máximo, sem estouro intermediário.
+        assertEquals(List.of(base + 1, base, base),
+            maximo.dividirEmParcelas(3).stream().map(Dinheiro::centavos).toList());
+        assertEquals(Long.MAX_VALUE, total(maximo.dividirEmParcelas(3)));
+
+        assertEquals(List.of(base + 1, base, base),
+            maximo.ratear(List.of(1L, 1L, 1L)).stream().map(Dinheiro::centavos).toList());
+        assertEquals(Long.MAX_VALUE, total(maximo.ratear(List.of(1L, 1L, 1L))));
+
+        // 2 * Long.MAX_VALUE estoura long no produto: o BigInteger intermediário mantém o rateio exato.
+        List<Dinheiro> proporcional = maximo.ratear(List.of(1L, 2L));
+        assertEquals(Long.MAX_VALUE, total(proporcional));
+        assertEquals(base, proporcional.get(0).centavos());
+        assertEquals(base * 2 + 1, proporcional.get(1).centavos());
+    }
+
+    @Test
     @DisplayName("ADR-0009 — propriedade: em milhares de casos, a soma das parcelas é o total")
     void propriedadeParcelamentoPreservaOTotal() {
         Random aleatorio = new Random(20261129L);
@@ -228,6 +256,9 @@ class DinheiroTests {
                     contexto + " — item " + item + ": parte " + parte + " não é " + exato
                         + " nem " + (exato + 1));
                 assertTrue(parte >= 0L, contexto + " — parte negativa");
+                if (pesos.get(item) == 0L) {
+                    assertEquals(0L, parte, contexto + " — peso zero não pode receber centavos");
+                }
             }
         }
     }

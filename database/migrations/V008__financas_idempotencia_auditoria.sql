@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS chaves_idempotencia (
     espaco_id BIGINT NOT NULL REFERENCES espacos(id) ON DELETE CASCADE,
     chave VARCHAR(80) NOT NULL,
     hash_requisicao CHAR(64) NOT NULL,
-    resposta JSONB,
+    resposta JSONB NOT NULL,
     criado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     CONSTRAINT pk_chaves_idempotencia PRIMARY KEY (espaco_id, chave)
 );
@@ -105,7 +105,8 @@ CREATE POLICY chaves_idempotencia_exclusao ON chaves_idempotencia
 -- Privilégios do usuário da aplicação (se o role existir; o DBA o cria no runbook).
 -- `auditoria_financeira`: só SELECT/INSERT — e REVOKE defensivo de UPDATE/DELETE/TRUNCATE, porque TRUNCATE
 -- não passa pela RLS e apagaria a trilha de todos os espaços.
--- `chaves_idempotencia`: SELECT/INSERT/DELETE (expurgo); sem UPDATE — a linha nasce com a resposta.
+-- `chaves_idempotencia`: SELECT/INSERT/DELETE (expurgo); sem UPDATE — a linha nasce com a resposta (NOT NULL).
+-- `TRUNCATE` também é revogado: não passa pela RLS.
 -- Backup: SELECT explícito na role dedicada, se ela existir (o runbook também tem ALTER DEFAULT PRIVILEGES).
 -- ---------------------------------------------------------------------------------------------------------
 DO $$
@@ -114,6 +115,7 @@ BEGIN
         EXECUTE 'GRANT SELECT, INSERT ON auditoria_financeira TO organiza_ai_app';
         EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON auditoria_financeira FROM organiza_ai_app';
         EXECUTE 'GRANT SELECT, INSERT, DELETE ON chaves_idempotencia TO organiza_ai_app';
+        EXECUTE 'REVOKE TRUNCATE ON chaves_idempotencia FROM organiza_ai_app';
         EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE auditoria_financeira_id_seq TO organiza_ai_app';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'organiza_ai_backup') THEN

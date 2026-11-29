@@ -1,5 +1,6 @@
 package br.com.organizaai.backend;
 
+import br.com.organizaai.backend.financas.config.VerificacaoUsuarioRls;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -50,8 +51,11 @@ abstract class PostgresRlsIsolationTests {
                 "a aplicação não pode ser superusuária");
             java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
                 "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3);
-            for (java.util.Map.Entry<String, Integer> esperado : politicasPorTabela.entrySet()) {
-                String tabela = esperado.getKey();
+            assertEquals(new java.util.HashSet<>(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS),
+                politicasPorTabela.keySet(),
+                "a lista única da verificação de startup precisa cobrir as mesmas tabelas do teste");
+            for (String tabela : VerificacaoUsuarioRls.TABELAS_FINANCEIRAS) {
+                int politicasEsperadas = politicasPorTabela.get(tabela);
                 assertNotEquals(USUARIO_APP, texto(app,
                     "select pg_get_userbyid(relowner) from pg_class where relname = '" + tabela + "'"),
                     "a aplicação não pode ser dona da tabela (o dono escaparia da política)");
@@ -61,7 +65,7 @@ abstract class PostgresRlsIsolationTests {
                 assertTrue(booleano(app,
                     "select relforcerowsecurity from pg_class where relname = '" + tabela + "'"),
                     "FORCE ROW LEVEL SECURITY em " + tabela);
-                assertEquals(esperado.getValue(), numero(app,
+                assertEquals(politicasEsperadas, numero(app,
                     "select count(*) from pg_policies where schemaname = 'public' and tablename = '"
                         + tabela + "'"), "políticas da " + tabela);
             }
@@ -72,8 +76,7 @@ abstract class PostgresRlsIsolationTests {
     @DisplayName("CA2/RC-01 — sem contexto de sessão o usuário da aplicação não lê nada")
     void semContextoNaoLeNada() throws Exception {
         emTransacao(app -> {
-            for (String tabela : new String[] {"espacos", "espaco_membros", "auditoria_financeira",
-                "chaves_idempotencia"}) {
+            for (String tabela : VerificacaoUsuarioRls.TABELAS_FINANCEIRAS) {
                 assertEquals(0, numero(app, "select count(*) from " + tabela),
                     "sem contexto não há leitura em " + tabela);
             }
@@ -292,13 +295,14 @@ abstract class PostgresRlsIsolationTests {
     void chavesIdempotenciaPorEspaco() throws Exception {
         Fixtures f = fixtures();
         String hash = "a".repeat(64);
+        String resposta = "'{\"status\":201,\"corpo\":null}'";
 
         emTransacao(app -> {
             definir(app, "app.usuario_id", f.usuarioA());
             definir(app, "app.espaco_id", f.espacoA());
             assertEquals(1, executar(app,
-                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
-                    + f.espacoA() + ", 'chave-teste-1', '" + hash + "')"));
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoA() + ", 'chave-teste-1', '" + hash + "', " + resposta + ")"));
             assertEquals(1, numero(app, "select count(*) from chaves_idempotencia"));
             assertEquals(0, numero(app, "select count(*) from chaves_idempotencia where espaco_id = "
                 + f.espacoB()), "chave de outro espaço não é visível");
@@ -311,8 +315,8 @@ abstract class PostgresRlsIsolationTests {
             definir(app, "app.usuario_id", f.usuarioA());
             definir(app, "app.espaco_id", f.espacoA());
             SQLException alheia = assertThrows(SQLException.class, () -> executar(app,
-                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
-                    + f.espacoB() + ", 'chave-teste-2', '" + hash + "')"));
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoB() + ", 'chave-teste-2', '" + hash + "', " + resposta + ")"));
             assertTrue(alheia.getSQLState().startsWith("42501"),
                 "gravar chave em espaço alheio é violação de política: " + alheia.getSQLState());
         });
@@ -320,11 +324,11 @@ abstract class PostgresRlsIsolationTests {
         emTransacao(app -> {
             definir(app, "app.usuario_id", f.usuarioA());
             definir(app, "app.espaco_id", f.espacoA());
-            executar(app, "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
-                + f.espacoA() + ", 'chave-teste-3', '" + hash + "')");
+            executar(app, "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                + f.espacoA() + ", 'chave-teste-3', '" + hash + "', " + resposta + ")");
             SQLException duplicada = assertThrows(SQLException.class, () -> executar(app,
-                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
-                    + f.espacoA() + ", 'chave-teste-3', '" + hash + "')"));
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoA() + ", 'chave-teste-3', '" + hash + "', " + resposta + ")"));
             assertEquals("23505", duplicada.getSQLState(),
                 "a chave primária (espaco_id, chave) decide a corrida");
         });

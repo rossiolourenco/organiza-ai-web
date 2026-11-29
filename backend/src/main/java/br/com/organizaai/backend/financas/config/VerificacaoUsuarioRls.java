@@ -10,6 +10,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Falha a inicialização quando a aplicação está conectada com um usuário que tornaria a RLS decorativa
@@ -26,9 +28,21 @@ import java.sql.SQLException;
 public class VerificacaoUsuarioRls implements ApplicationRunner {
 
     /**
+     * Todas as tabelas financeiras com RLS — lista única, reutilizada pelo teste de isolamento. Ao criar uma
+     * tabela financeira nova, acrescente-a aqui (e na migration dela); a verificação de startup passa a cobrir
+     * se a aplicação é dona dela.
+     */
+    public static final List<String> TABELAS_FINANCEIRAS = List.of(
+        "espacos", "espaco_membros", "auditoria_financeira", "chaves_idempotencia");
+
+    private static final String TABELAS_SQL = TABELAS_FINANCEIRAS.stream()
+        .map(tabela -> "'" + tabela + "'")
+        .collect(Collectors.joining(", "));
+
+    /**
      * Uma linha: usuário atual, se é superusuário, se tem {@code BYPASSRLS} e se é dono de alguma tabela do
-     * espaço financeiro. A contagem considera só o schema `public`; se as tabelas ainda não existirem (V006 não
-     * aplicada), a verificação não as cobre — o `ddl-auto=validate` falha antes por outro motivo.
+     * espaço financeiro. A contagem considera só o schema `public`; se as tabelas ainda não existirem (migration
+     * não aplicada), a verificação não as cobre — o `ddl-auto=validate` falha antes por outro motivo.
      */
     private static final String VERIFICAR_USUARIO = """
         select current_user,
@@ -38,9 +52,9 @@ public class VerificacaoUsuarioRls implements ApplicationRunner {
                   from pg_class c
                  where c.relkind = 'r'
                    and c.relnamespace = 'public'::regnamespace
-                   and c.relname in ('espacos', 'espaco_membros')
+                   and c.relname in (%s)
                    and pg_get_userbyid(c.relowner) = current_user)
-        """;
+        """.formatted(TABELAS_SQL);
 
     private final DataSource dataSource;
     private final ContextoEspacoRls contextoRls;

@@ -60,7 +60,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `V008__financas_idempotencia_auditoria.sql` (`auditoria_financeira` append-only e `chaves_idempotencia`, RLS
 > `FORCE` por `app.espaco_id`, `GRANT` mínimo com `REVOKE UPDATE/DELETE/TRUNCATE` na trilha) e `IdempotenciaFinanceira`
 > (header `Idempotency-Key`, hash canônico, replay e 422 de conteúdo divergente; corrida com 6 threads provada por
-> rota de teste). **197 testes H2 verdes**; `--postgres` executa 25 testes (11 de fluxo + 13 de RLS + Spring+JPA) e
+> rota de teste). **204 testes H2 verdes**; `--postgres` executa 25 testes (11 de fluxo + 13 de RLS + Spring+JPA) e
 > todos ficam **ignorados** no ambiente (Ryuk/Colima) — **pendente no CI/Docker**. `Idempotency-Key` entrou no CORS;
 > `@Version` ficou documentado (sem entidade especulativa). A escrita da trilha entra na F1-T01.
 

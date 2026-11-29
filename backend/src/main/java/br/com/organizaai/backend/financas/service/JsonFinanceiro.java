@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.service;
 
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -17,7 +18,8 @@ import java.util.Map;
  * enviado pelo cliente (o binding do Spring já perde essa ordem). Por isso o objeto é convertido para uma árvore
  * de {@code Map}/{@code List}/escalares e serializado de forma determinística: campos de objeto em ordem
  * alfabética, sem espaços, arrays na ordem original, números sem escala supérflua. O hash é o SHA-256 (64
- * caracteres hexadecimais), o mesmo tamanho de {@code chaves_idempotencia.hash_requisicao CHAR(64)}.</p>
+ * caracteres hexadecimais), o mesmo tamanho de {@code chaves_idempotencia.hash_requisicao CHAR(64)}. A
+ * <b>operação</b> entra antes do corpo: a mesma chave reutilizada em outra operação é conflito, não replay.</p>
  *
  * <p>O envelope gravado em {@code resposta} é {@code {"status":<int>,"corpo":<json|null>}} — a coluna é
  * {@code JSONB} e o modelo não tem coluna de status; guardar o status junto mantém o replay idêntico sem
@@ -25,14 +27,26 @@ import java.util.Map;
  */
 public final class JsonFinanceiro {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder()
+        // Um decimal no corpo não pode virar double na ida e volta: o hash compararia valores arredondados.
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .build();
 
     private JsonFinanceiro() {
     }
 
-    /** SHA-256 hexadecimal do JSON canônico do objeto. */
-    public static String hashCanonico(Object requisicao) {
-        return sha256(canonico(requisicao));
+    /**
+     * SHA-256 hexadecimal da <b>operação + JSON canônico</b> do corpo.
+     *
+     * <p>A operação (ex.: {@code "lancamentos.criar"}) entra no hash porque a chave é única por espaço
+     * (RN-100): reutilizá-la em outra operação é uso indevido e precisa virar
+     * {@code CHAVE_IDEMPOTENCIA_REUTILIZADA} (422), nunca replay da primeira resposta.</p>
+     */
+    public static String hashCanonico(String operacao, Object requisicao) {
+        if (operacao == null || operacao.isBlank()) {
+            throw new IllegalStateException("Operação obrigatória no hash de idempotência.");
+        }
+        return sha256(operacao + "\n" + canonico(requisicao));
     }
 
     /** JSON canônico (campos ordenados, sem espaços) do valor convertido. */

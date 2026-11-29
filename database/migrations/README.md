@@ -190,8 +190,8 @@ coordenados; não há script destrutivo de rollback de V004.
     `ator_usuario_id` (FK `ON DELETE SET NULL`), `ocorrido_em`, `ip`, `user_agent`, `entidade`, `entidade_id`,
     `operacao` (`CRIAR/ALTERAR/EXCLUIR/ESTORNAR`) e `antes`/`depois` em `JSONB`.
   - `chaves_idempotencia` (RN-100/101): PK `(espaco_id, chave)`, `chave VARCHAR(80)`, `hash_requisicao CHAR(64)`
-    (SHA-256 do corpo canônico), `resposta JSONB` (envelope `{"status":..,"corpo":..}`) e `criado_em`; expurgo
-    após 24 h por `DELETE` no contexto do espaço.
+    (SHA-256 de operação + corpo canônico), `resposta JSONB NOT NULL` (envelope `{"status":..,"corpo":..}`) e
+    `criado_em`; expurgo após 24 h por `DELETE` no contexto do espaço.
 - **Só PostgreSQL 17.** O H2 não tem `JSONB`, RLS nem `GRANT` de role: a V008 **não** entra no `MigrationTests`
   (H2) e é exercitada pelo `PostgresIntegrationTests` (initdb do container). O comportamento da idempotência em
   H2 usa o espelho `backend/src/test/resources/financas/v008-h2.sql`, com **as mesmas colunas** (conferidas por
@@ -200,8 +200,9 @@ coordenados; não há script destrutivo de rollback de V004.
   `auditoria_financeira` só `SELECT`/`INSERT` (a inserção exige `ator_usuario_id = app.usuario_id`; operação de
   sistema/job da Fase 2 terá política própria); `chaves_idempotencia` `SELECT`/`INSERT`/`DELETE`.
 - `GRANT` ao role `organiza_ai_app` (se existir): `SELECT, INSERT` na trilha com
-  `REVOKE UPDATE, DELETE, TRUNCATE` (**TRUNCATE não passa pela RLS**), `SELECT, INSERT, DELETE` nas chaves e
-  `USAGE, SELECT` na sequence da trilha. `organiza_ai_backup` recebe `SELECT` explícito, se existir.
+  `REVOKE UPDATE, DELETE, TRUNCATE` (**TRUNCATE não passa pela RLS**), `SELECT, INSERT, DELETE` nas chaves com
+  `REVOKE TRUNCATE` e `USAGE, SELECT` na sequence da trilha. `organiza_ai_backup` recebe `SELECT` explícito, se
+  existir.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Nada no backend atual depende dela até a primeira
   criação financeira (F1-T01); pode ser aplicada junto da V007 na janela da 4.0.
 - Consumida por `IdempotenciaFinanceira`/`TransacoesIdempotencia` (header `Idempotency-Key`) e, a partir da Fase 1,

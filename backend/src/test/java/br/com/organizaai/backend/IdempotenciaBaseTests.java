@@ -1,5 +1,6 @@
 package br.com.organizaai.backend;
 
+import br.com.organizaai.backend.financas.config.VerificacaoUsuarioRls;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -126,7 +127,8 @@ class IdempotenciaBaseTests {
 
         assertTrue(ddl.contains("CHAVE VARCHAR(80) NOT NULL"));
         assertTrue(ddl.contains("HASH_REQUISICAO CHAR(64) NOT NULL"));
-        assertTrue(ddl.contains("RESPOSTA JSONB"));
+        assertTrue(ddl.contains("RESPOSTA JSONB NOT NULL"),
+            "a linha nasce com a resposta: a invariante é do schema, não só do serviço");
         assertTrue(ddl.contains("CRIADO_EM TIMESTAMP WITH TIME ZONE"));
         assertTrue(ddl.contains("PRIMARY KEY (ESPACO_ID, CHAVE)"), "chave única por espaço (RN-100)");
 
@@ -196,6 +198,8 @@ class IdempotenciaBaseTests {
             "TRUNCATE não passa pela RLS: precisa ser revogado");
         assertTrue(ddl.contains("GRANT SELECT, INSERT, DELETE ON CHAVES_IDEMPOTENCIA TO ORGANIZA_AI_APP"),
             "chaves têm DELETE para o expurgo de 24 h e não precisam de UPDATE");
+        assertTrue(ddl.contains("REVOKE TRUNCATE ON CHAVES_IDEMPOTENCIA FROM ORGANIZA_AI_APP"),
+            "TRUNCATE não passa pela RLS: precisa ser revogado nas duas tabelas");
         assertTrue(ddl.contains("GRANT USAGE, SELECT ON SEQUENCE AUDITORIA_FINANCEIRA_ID_SEQ TO ORGANIZA_AI_APP"));
         assertTrue(ddl.contains("GRANT SELECT ON AUDITORIA_FINANCEIRA, CHAVES_IDEMPOTENCIA TO ORGANIZA_AI_BACKUP"),
             "backup lê as tabelas novas (role dedicada, se existir)");
@@ -223,6 +227,17 @@ class IdempotenciaBaseTests {
     }
 
     @Test
+    @DisplayName("RF-12 — a verificação de startup cobre todas as tabelas financeiras (lista única)")
+    void verificacaoStartupCobreTodasAsTabelas() {
+        assertEquals(4, VerificacaoUsuarioRls.TABELAS_FINANCEIRAS.size());
+        for (String tabela : new String[] {"espacos", "espaco_membros", "auditoria_financeira",
+            "chaves_idempotencia"}) {
+            assertTrue(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS.contains(tabela),
+                "verificação de startup não cobre " + tabela);
+        }
+    }
+
+    @Test
     @DisplayName("RF-03 — o espelho H2 tem exatamente as mesmas colunas da V008 (sem divergir em silêncio)")
     void espelhoH2AcompanhaAMigration() throws IOException {
         Map<String, List<String>> postgres = colunas(V008);
@@ -233,7 +248,7 @@ class IdempotenciaBaseTests {
             assertEquals(postgres.get(tabela), h2.get(tabela),
                 "colunas divergentes em " + tabela + " (V008 × espelho H2)");
         }
-        assertTrue(ler(ESPELHO_H2).contains("resposta VARCHAR"),
-            "o H2 não tem JSONB e CAST para JSON trata o texto como string: o espelho usa texto");
+        assertTrue(ler(ESPELHO_H2).contains("resposta VARCHAR NOT NULL"),
+            "o H2 não tem JSONB e CAST para JSON trata o texto como string: o espelho usa texto, NOT NULL como a V008");
     }
 }

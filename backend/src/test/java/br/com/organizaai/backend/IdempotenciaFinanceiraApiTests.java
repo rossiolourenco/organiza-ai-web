@@ -14,9 +14,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +69,21 @@ class IdempotenciaFinanceiraApiTests {
     }
 
     Resultado call(String path, String corpoJson, String token, String chave) throws Exception {
-        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+        return call(path, corpoJson, token, chave, null, null);
+    }
+
+    Resultado call(String path, String corpoJson, String token, String chave, String operacao, String falha)
+        throws Exception {
+        List<String> consulta = new ArrayList<>();
+        if (operacao != null) {
+            consulta.add("operacao=" + URLEncoder.encode(operacao, StandardCharsets.UTF_8));
+        }
+        if (falha != null) {
+            consulta.add("falha=" + URLEncoder.encode(falha, StandardCharsets.UTF_8));
+        }
+        String url = "http://localhost:" + port + "/api" + path
+            + (consulta.isEmpty() ? "" : "?" + String.join("&", consulta));
+        var builder = HttpRequest.newBuilder(URI.create(url))
             .header("Content-Type", "application/json");
         if (token != null) {
             builder.header("Authorization", "Bearer " + token);
@@ -240,6 +256,65 @@ class IdempotenciaFinanceiraApiTests {
             "select count(*) from chaves_idempotencia where chave = ?", Integer.class, chave));
         assertEquals(1, efeitosNoEspaco(espacoDe(a.id)));
         assertEquals(1, efeitosNoEspaco(espacoDe(b.id)));
+    }
+
+    @Test
+    @DisplayName("RN-101 — a mesma chave em outra operação não vira replay (422, nada executado)")
+    void mesmaChaveEmOutraOperacaoFalha() throws Exception {
+        Conta conta = conta();
+        String chave = UUID.randomUUID().toString();
+        String corpo = corpo(Map.of("valorCentavos", 321));
+
+        var primeira = call(ROTA, corpo, conta.token, chave, "lancamentos.criar", null);
+        var outraOperacao = call(ROTA, corpo, conta.token, chave, "transferencias.criar", null);
+
+        assertEquals(201, primeira.status);
+        assertEquals(422, outraOperacao.status);
+        assertEquals("CHAVE_IDEMPOTENCIA_REUTILIZADA", outraOperacao.body.get("code").asString());
+        assertEquals(1, efeitosNoEspaco(espacoDe(conta.id)),
+            "a segunda operação não pode ter efeito nem reaproveitar a resposta da primeira");
+        assertEquals(1, chavesNoEspaco(espacoDe(conta.id)));
+    }
+
+    @Test
+    @DisplayName("RN-100/101 — mesma chave em operações diferentes exige chaves diferentes e executa as duas")
+    void operacoesDiferentesComChavesDiferentesExecutamAsDuas() throws Exception {
+        Conta conta = conta();
+        String corpo = corpo(Map.of("valorCentavos", 654));
+
+        var lancamento = call(ROTA, corpo, conta.token, UUID.randomUUID().toString(),
+            "lancamentos.criar", null);
+        var transferencia = call(ROTA, corpo, conta.token, UUID.randomUUID().toString(),
+            "transferencias.criar", null);
+
+        assertEquals(201, lancamento.status);
+        assertEquals(201, transferencia.status);
+        assertNotEquals(lancamento.body.get("id").asLong(), transferencia.body.get("id").asLong());
+        assertEquals(2, efeitosNoEspaco(espacoDe(conta.id)));
+        assertEquals(2, chavesNoEspaco(espacoDe(conta.id)));
+    }
+
+    @Test
+    @DisplayName("RF-11 — unicidade de outra entidade dentro do efeito não vira replay da chave")
+    void unicidadeDoEfeitoNaoViraReplay() throws Exception {
+        Conta conta = conta();
+        String chave = UUID.randomUUID().toString();
+        String corpo = corpo(Map.of("valorCentavos", 987));
+
+        var conflito = call(ROTA, corpo, conta.token, chave, null, "unique");
+
+        assertEquals(409, conflito.status, "unicidade do efeito propaga como conflito, não como replay");
+        assertEquals("CONFLITO", conflito.body.get("code").asString());
+        long espacoId = espacoDe(conta.id);
+        assertEquals(0, efeitosNoEspaco(espacoId), "o efeito foi desfeito pelo rollback");
+        assertEquals(0, chavesNoEspaco(espacoId), "a chave não foi gravada");
+
+        // Como a chave não existe, o mesmo envio (sem a falha) executa a criação normalmente.
+        var retry = call(ROTA, corpo, conta.token, chave);
+        assertEquals(201, retry.status);
+        assertTrue(retry.body.get("id").asLong() > 0);
+        assertEquals(1, efeitosNoEspaco(espacoId));
+        assertEquals(1, chavesNoEspaco(espacoId));
     }
 
     @Test

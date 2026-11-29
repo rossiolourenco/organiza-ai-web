@@ -73,8 +73,14 @@ _Última atualização: 2026-11-29_
   `Idempotency-Key` (`JsonFinanceiro` com hash canônico, `TransacoesIdempotencia` em `REQUIRES_NEW`,
   `IdempotenciaFinanceira` com replay/422) provada por rota de teste (replay, corpo divergente, ordem de campos,
   header inválido, chave por espaço e corrida de 6 threads); `Idempotency-Key` no CORS; `@Version` documentado.
-  **197 testes H2 verdes**. `--postgres` executa **25 testes** e todos ficam ignorados (Ryuk/Colima) — validação em
+  **204 testes H2 verdes**. `--postgres` executa **25 testes** e todos ficam ignorados (Ryuk/Colima) — validação em
   PostgreSQL 17 **pendente**.
+- Correções da revisão da **F0-T07** (mesma tarefa): a operação entra no hash de idempotência (mesma chave em
+  outra rota é 422, nunca replay silencioso; operações diferentes usam chaves diferentes), captura estreita da
+  corrida (`CorridaIdempotenciaException`; unicidade do efeito não vira replay), `resposta JSONB NOT NULL` e
+  `REVOKE TRUNCATE` também nas chaves, `VerificacaoUsuarioRls` com as quatro tabelas numa lista única, capacidade
+  inicial do parcelamento limitada, decimais grandes em `BigDecimal` no hash e testes no limite de `long`.
+  **204 testes H2 verdes**.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -86,12 +92,9 @@ _Última atualização: 2026-11-29_
 2. F0-T06 — RLS: usuário de banco sem `BYPASSRLS`, `ContextoEspacoRls`, políticas para as tabelas financeiras
    (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado. **Concluída em
    2026-11-29** (ver acima); a validação em PostgreSQL real fica pendente de CI/Docker.
-3. F0-T07 — base financeira: `Dinheiro`, arredondamento, `auditoria_financeira`, `Idempotency-Key` e `@Version`.
-   **Concluída em 2026-11-29** (ver acima); `--postgres` pendente de CI/Docker. A escrita da trilha
-   (`AuditoriaFinanceiraService`) e o expurgo das chaves entram na F1-T01.
-4. F0-T08 — componentes de dinheiro e data nos clientes (Web e Mobile), consumindo `valorCentavos + moeda` e os
+3. F0-T08 — componentes de dinheiro e data nos clientes (Web e Mobile), consumindo `valorCentavos + moeda` e os
    Problem Details.
-5. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -185,6 +188,12 @@ _Última atualização: 2026-11-29_
   **25 testes** (11 de fluxo + 13 de RLS herdados + o Spring+JPA como `organiza_ai_app`) e todos ficam ignorados.
   É a única evidência das políticas/`FORCE` da V008, do `23505` da chave, dos `42501` da trilha e das colunas
   `jsonb`; rodar no CI/na máquina com Docker antes do PR da fase.
+- **F0-T07 — corrida ponta a ponta em PostgreSQL:** o teste de 6 requisições com a mesma chave roda no H2; o
+  bloqueio na PK real e a releitura da vencedora após o aborto da transação só são observáveis no PostgreSQL —
+  rodar junto do `--postgres` no CI (e de novo na F1-T01 com o primeiro endpoint real).
+- **F0-T07 — escopo da chave por operação:** a chave é única por espaço (RN-100) e a operação entra no hash; a
+  mesma chave em outra operação é 422, não replay. Permitir a mesma chave em operações diferentes exigiria a
+  operação na PK (`espaco_id, chave, operacao`) com ADR/RN novo — fora da F0-T07.
 - **F0-T07 — trilha sem escritor:** `auditoria_financeira` nasce na V008, mas `AuditoriaFinanceiraService.registrar`
   e o histórico visível entram na F1-T01, junto do primeiro serviço que cria/altera lançamento (ADR-0008); a
   retenção é da F3-T07.
@@ -319,13 +328,14 @@ _Última atualização: 2026-11-29_
   (M1), `verify` da marca no H2 (B3), backup com `SELECT` default, runbooks com `organiza_ai_app`, V006 antes do
   backend na janela, dono restrito ao schema `public` (B1) e CAs por onde foram provados — **163 testes H2**.
 - F0-T07 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T07-base-financeira.md`, decisões em
-  `docs/auto/DECISOES-F0.md` (D48–D57). Arquivos: `financas/dominio/{Moeda,Dinheiro,ChaveIdempotencia}` e 7
-  exceções; `financas/service/{JsonFinanceiro,TransacoesIdempotencia,IdempotenciaFinanceira}`;
-  `financas/config/DialetoBanco`; `config/CorsConfig`; `database/migrations/V008__financas_idempotencia_auditoria.sql`;
-  `backend/src/test/resources/financas/v008-h2.sql`; testes `DinheiroTests` (14), `ChaveIdempotenciaTests` (2),
-  `ErrosFinancasDominioTests` (1), `JsonFinanceiroTests` (4), `IdempotenciaBaseTests` (6),
-  `IdempotenciaFinanceiraApiTests` (7), `FinancasIdempotenciaTesteController` e 2 cenários novos em
-  `PostgresRlsIsolationTests`. **197 testes H2**.
+  `docs/auto/DECISOES-F0.md` (D48–D58). Arquivos: `financas/dominio/{Moeda,Dinheiro,ChaveIdempotencia}` e 7
+  exceções; `financas/service/{JsonFinanceiro,TransacoesIdempotencia,IdempotenciaFinanceira,CorridaIdempotenciaException}`;
+  `financas/config/{DialetoBanco,VerificacaoUsuarioRls}`; `config/CorsConfig`;
+  `database/migrations/V008__financas_idempotencia_auditoria.sql`;
+  `backend/src/test/resources/financas/v008-h2.sql`; testes `DinheiroTests` (15), `ChaveIdempotenciaTests` (2),
+  `ErrosFinancasDominioTests` (1), `JsonFinanceiroTests` (6), `IdempotenciaBaseTests` (7),
+  `IdempotenciaFinanceiraApiTests` (10), `FinancasIdempotenciaTesteController` e 2 cenários em
+  `PostgresRlsIsolationTests`. **204 testes H2**.
 - F0-T07: a idempotência é um serviço (`IdempotenciaFinanceira.executar`) com duas transações de propósito — leitura
   em `readOnly` e efeito + chave em `REQUIRES_NEW` — porque no PostgreSQL a violação da PK aborta a transação e a
   perdedora da corrida só relê a vencedora em transação nova. Não existe linha "sem resposta" e a requisição

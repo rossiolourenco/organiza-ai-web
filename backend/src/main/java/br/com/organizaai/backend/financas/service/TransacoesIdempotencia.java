@@ -2,6 +2,7 @@ package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.config.DialetoBanco;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -89,8 +90,14 @@ public class TransacoesIdempotencia {
             throw new IllegalStateException("Resposta idempotente precisa ser de sucesso: " + status);
         }
         String resposta = JsonFinanceiro.envelope(status, criacao.get());
-        jdbc.update(dialeto.ehPostgres() ? INSERIR_POSTGRES : INSERIR_H2,
-            espacoId, chave, hashRequisicao, resposta);
+        try {
+            jdbc.update(dialeto.ehPostgres() ? INSERIR_POSTGRES : INSERIR_H2,
+                espacoId, chave, hashRequisicao, resposta);
+        } catch (DuplicateKeyException violacao) {
+            // O único índice único deste INSERT é a PK (espaco_id, chave): isolar a captura aqui impede que
+            // uma unicidade de outra entidade lançada pelo efeito (criacao.get()) seja confundida com corrida.
+            throw new CorridaIdempotenciaException(violacao);
+        }
         return new RegistroChave(hashRequisicao, resposta);
     }
 

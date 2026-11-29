@@ -131,9 +131,16 @@ public final class Dinheiro implements Comparable<Dinheiro> {
         }
     }
 
+    /** Capacidade inicial limitada: o número de parcelas é regra de produto validada na borda (DTO). */
+    private static final int CAPACIDADE_INICIAL_MAXIMA = 1024;
+
     /**
      * Divide o valor em parcelas iguais de centavos, com <b>toda a sobra na 1ª parcela</b> (ADR-0009):
      * R$ 100,00 em 3x = 33,34 + 33,33 + 33,33. A soma das parcelas é sempre igual ao total.
+     *
+     * <p>O domínio não impõe teto de parcelas (não é regra da ADR-0009): o limite é validado no DTO da
+     * criação, na Fase 1. A capacidade inicial da lista é limitada só para uma entrada absurda não alocar
+     * memória antes de qualquer validação de borda (a lista cresce sob demanda).</p>
      *
      * @param quantidade quantidade de parcelas, maior que zero
      * @throws DivisaoPorZeroException  quantidade zero
@@ -151,7 +158,7 @@ public final class Dinheiro implements Comparable<Dinheiro> {
         }
         long base = centavos / quantidade;
         long sobra = centavos % quantidade;
-        List<Dinheiro> parcelas = new ArrayList<>(quantidade);
+        List<Dinheiro> parcelas = new ArrayList<>(Math.min(quantidade, CAPACIDADE_INICIAL_MAXIMA));
         for (int parcela = 0; parcela < quantidade; parcela++) {
             parcelas.add(new Dinheiro(parcela == 0 ? base + sobra : base, moeda));
         }

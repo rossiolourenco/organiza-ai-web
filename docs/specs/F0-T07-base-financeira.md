@@ -25,7 +25,7 @@ parcela, rateio por maior resto, `arredondar` HALF_UP num só lugar e formataç�
 `ErroDominio` para moeda incompatível, valor inválido, estouro, divisão por zero e idempotência; (c)
 `V008__financas_idempotencia_auditoria.sql` com `auditoria_financeira` e `chaves_idempotencia`, RLS `FORCE` por
 `app.espaco_id` e privilégios mínimos (trilha append-only); (d) `IdempotenciaFinanceira`, que valida o header,
-calcula o hash canônico do corpo, grava/reaproveita a chave e devolve a resposta original, provada por uma rota de
+calcula o hash canônico de operação + corpo, grava/reaproveita a chave e devolve a resposta original, provada por uma rota de
 teste; (e) a regra de `@Version` documentada para as entidades editáveis da Fase 1.
 
 Sucesso observável: R$ 100,00 em 3x = 33,34 + 33,33 + 33,33; em milhares de casos aleatórios a soma das parcelas
@@ -57,7 +57,7 @@ não duplica o efeito; o mesmo header com corpo diferente responde 422; no Postg
 | RF-08 | `V008` aditiva e idempotente: `auditoria_financeira` e `chaves_idempotencia` com as colunas do `MODELO-DE-DADOS`, FK para `espacos` (cascade), índices começando por `espaco_id` e `antes`/`depois`/`resposta` em `JSONB` | Must |
 | RF-09 | RLS na mesma migration: `ENABLE` + `FORCE`, políticas por `app.espaco_id`; a trilha só `SELECT`/`INSERT` e a inserção exige o próprio usuário como ator (`app.usuario_id`) | Must |
 | RF-10 | Privilégios mínimos para `organiza_ai_app` (se existir): trilha `SELECT, INSERT` com `REVOKE UPDATE, DELETE, TRUNCATE`; chaves `SELECT, INSERT, DELETE`; sequence da trilha; `organiza_ai_backup` só `SELECT` | Must |
-| RF-11 | `Idempotency-Key` (RN-100/101): valida 8–80 caracteres `[A-Za-z0-9._:-]`; hash SHA-256 do corpo canônico; mesma chave + mesmo conteúdo devolve a **resposta original** sem novo efeito; mesma chave + conteúdo diferente é `CHAVE_IDEMPOTENCIA_REUTILIZADA` (422); chave é única **por espaço** | Must |
+| RF-11 | `Idempotency-Key` (RN-100/101): valida 8–80 caracteres `[A-Za-z0-9._:-]`; hash SHA-256 de **operação + corpo canônico**; mesma chave + mesmo conteúdo/operação devolve a **resposta original** sem novo efeito; mesma chave com conteúdo **ou** operação diferente é `CHAVE_IDEMPOTENCIA_REUTILIZADA` (422); chave é única **por espaço** (RN-100) — a operação entra no hash para não haver replay silencioso entre rotas | Must |
 | RF-12 | A chave é gravada com a resposta na **mesma transação** do efeito, com o `ContextoEspacoRls`; requisições simultâneas com a mesma chave executam uma vez | Must |
 | RF-13 | CORS passa a permitir `Idempotency-Key` no preflight (pendência registrada na F0-T03) | Must |
 | RF-14 | Nenhuma rota de negócio, contrato, status ou corpo existente muda; Tarefas, Conta e Admin não regridem | Must |
@@ -79,8 +79,10 @@ não duplica o efeito; o mesmo header com corpo diferente responde 422; no Postg
 - **RC-01** Centavos `long`; nenhum cálculo em ponto flutuante. `BigDecimal` só em `arredondar`, na formatação e
   no produto intermediário do rateio (via `BigInteger`, exato).
 - **RC-02** A moeda acompanha o valor; operação entre moedas diferentes falha, nunca converte em silêncio.
-- **RC-03** O hash é do **conteúdo canônico**: campos de objeto em ordem alfabética, sem espaços, arrays na ordem
-  original, números sem escala supérflua. Reordenar campos no JSON não é "conteúdo diferente".
+- **RC-03** O hash é do **conteúdo canônico com a operação**: a operação vem primeiro (ex.: `lancamentos.criar`),
+  seguida do JSON com campos de objeto em ordem alfabética, sem espaços, arrays na ordem original, números sem
+  escala supérflua e decimais em `BigDecimal` (nunca `double`). Reordenar campos no JSON não é "conteúdo
+  diferente"; trocar a operação, sim.
 - **RC-04** A chave é reivindicada e a resposta é gravada na mesma transação do efeito. Não existe estado "em
   processamento" persistido: se a transação falha, tudo é desfeito e a chave pode ser reutilizada.
 - **RC-05** No PostgreSQL, a violação da chave primária aborta a transação: a requisição perdedora relê a
@@ -120,10 +122,12 @@ não duplica o efeito; o mesmo header com corpo diferente responde 422; no Postg
 - [x] **CA6** — `ChaveIdempotencia` aceita UUID e 8–80 caracteres válidos e recusa ausente, vazio, curto, longo e
   caractere proibido com `CHAVE_IDEMPOTENCIA_INVALIDA` (400).
 - [x] **CA7** — Hash canônico: mesma ordem de campos → mesmo hash; valor, lista reordenada ou campo a mais → hash
-  diferente; 64 hex; vetor conhecido do SHA-256.
+  diferente; a **operação** muda o hash (mesma chave em outra rota não é replay); decimais grandes
+  (`12345678901234567.88` × `…89`) não colidem; 64 hex; vetor conhecido do SHA-256.
 - [x] **CA8** — `POST` de teste com `Idempotency-Key`: primeira chamada cria (201) e grava 1 linha na trilha e 1
-  na chave; repetir devolve o mesmo corpo sem novo efeito; corpo diferente → 422; header inválido → 400 sem efeito;
-  chaves diferentes criam duas vezes; a mesma string em outro espaço não colide.
+  na chave; repetir devolve o mesmo corpo sem novo efeito; corpo **ou operação** diferente → 422; header inválido
+  → 400 sem efeito; chaves diferentes (mesmo com operações diferentes) criam duas vezes; a mesma string em outro
+  espaço não colide; unicidade de outra entidade dentro do efeito → 409 e a chave não é gravada.
 - [x] **CA9** — Seis requisições simultâneas com a mesma chave devolvem o mesmo recurso, com 1 efeito e 1 chave.
 - [x] **CA10** — A V008 declara as duas tabelas, as colunas do modelo, `JSONB`, PK `(espaco_id, chave)`, índices
   por `espaco_id`, `ENABLE`/`FORCE`, 5 políticas idempotentes por `app.espaco_id`, trilha sem política de
@@ -135,7 +139,7 @@ não duplica o efeito; o mesmo header com corpo diferente responde 422; no Postg
   `UPDATE`/`DELETE`/`TRUNCATE` na trilha negados (`42501`/`has_table_privilege` falso). *(PG/CI)*
 - [ ] **CA14** — A V008 aplica no initdb do `PostgresIntegrationTests` e as colunas `antes`/`depois`/`resposta`
   são `jsonb` (prova de `ddl` no PostgreSQL real). *(PG/CI)*
-- [x] **CA-backend** — Gate `--backend` verde com **197 testes H2** (163 anteriores + 34 desta tarefa), nenhum
+- [x] **CA-backend** — Gate `--backend` verde com **204 testes H2** (163 anteriores + 41 desta tarefa), nenhum
   teste enfraquecido; Tarefas/Admin verdes.
 
 ## 7. Requisitos não-funcionais
@@ -180,16 +184,17 @@ existente).
 - **API/config:** `CorsConfig` passa a permitir `Idempotency-Key`.
 - **Banco:** `database/migrations/V008__financas_idempotencia_auditoria.sql` (novo) e
   `database/migrations/README.md`; `docs/DEPLOY-VM-POSTGRESQL.md` (V008 na ordem/janela e privilégios).
-- **Testes:** `DinheiroTests` (14), `ChaveIdempotenciaTests` (2), `ErrosFinancasDominioTests` (1),
-  `JsonFinanceiroTests` (4), `IdempotenciaBaseTests` (6, guarda estática + espelho H2),
-  `IdempotenciaFinanceiraApiTests` (7) e o `FinancasIdempotenciaTesteController` (rota de teste); 2 cenários
-  novos em `PostgresRlsIsolationTests` (herdados pelo `PostgresIntegrationTests`), V008 no `initdb` e conferência
-  de `jsonb`/tabelas; CORS estendido em `ErrosContratoComplementoTests`.
+- **Testes:** `DinheiroTests` (15), `ChaveIdempotenciaTests` (2), `ErrosFinancasDominioTests` (1),
+  `JsonFinanceiroTests` (6), `IdempotenciaBaseTests` (7, guarda estática + espelho H2 + lista da verificação de
+  startup), `IdempotenciaFinanceiraApiTests` (10) e o `FinancasIdempotenciaTesteController` (rota de teste com
+  `operacao` e `falha=unique`); 2 cenários em `PostgresRlsIsolationTests` (herdados pelo
+  `PostgresIntegrationTests`), V008 no `initdb` e conferência de `jsonb`/tabelas; CORS estendido em
+  `ErrosContratoComplementoTests`.
 - **Web/Mobile:** nenhuma mudança (componentes de dinheiro/data são a F0-T08).
 - **Skills:** `ds-financial` + `organiza-financas-dominio`, `ds-database`, `ds-code-java` +
   `organiza-financas-backend`, `ds-security`, `ds-privacy`, `ds-testing`.
 - **ADR:** nenhuma nova. As ADR-0003/0007/0008/0009 já decidem valor, erro, auditoria e arredondamento; as
-  escolhas de implementação ficam em `DECISOES-F0` (D48–D57).
+  escolhas de implementação ficam em `DECISOES-F0` (D48–D58).
 
 ## 10. Testes esperados
 
@@ -197,8 +202,8 @@ existente).
 |---|---|---|---|
 | Exemplo do ADR, limites, inválidos, estouro, moeda incompatível, arredondamento, formatação e valores grandes | API | JUnit (domínio puro) | RF-01..07, CA1/CA4/CA5 |
 | Parcelamento e rateio em milhares de casos aleatórios (seed fixa) | API | JUnit (laço de propriedades) | RF-03/04, CA2/CA3 |
-| Formato da chave e hash canônico/envelope | API | JUnit | RF-11, CA6/CA7 |
-| Replay, corpo divergente, ordem de campos, header inválido, chaves diferentes, chave por espaço, corrida de 6 | API | integração HTTP (H2) | RF-11/12, CA8/CA9 |
+| Formato da chave e hash canônico (operação + corpo + decimais)/envelope | API | JUnit | RF-11, CA6/CA7 |
+| Replay, corpo/operação divergente, ordem de campos, header inválido, chaves diferentes, chave por espaço, unicidade do efeito e corrida de 6 | API | integração HTTP (H2) | RF-11/12, CA8/CA9 |
 | Conteúdo da V008 e paridade de colunas com o espelho H2 | repo | JUnit (lê os arquivos) | RF-08..10, CA10/CA11 |
 | CORS com `Idempotency-Key` | API | integração HTTP (H2) | RF-13, CA12 |
 | RLS, append-only, unicidade e RLS da trilha no PostgreSQL | PostgreSQL | Testcontainers | RF-08..10, CA13/CA14 |
@@ -207,18 +212,24 @@ existente).
 
 ### Resultado real da execução (2026-11-29)
 
-- `bash scripts/verify-premium.sh --backend`: **verde** — **197 testes H2**, 0 falhas/erros/skips (163 da
-  F0-T06 + 34 desta tarefa: 14 `DinheiroTests`, 2 `ChaveIdempotenciaTests`, 1 `ErrosFinancasDominioTests`,
-  4 `JsonFinanceiroTests`, 6 `IdempotenciaBaseTests`, 7 `IdempotenciaFinanceiraApiTests`).
+- `bash scripts/verify-premium.sh --backend`: **verde** — **204 testes H2**, 0 falhas/erros/skips (163 da
+  F0-T06 + 41 desta tarefa: 15 `DinheiroTests`, 2 `ChaveIdempotenciaTests`, 1 `ErrosFinancasDominioTests`,
+  6 `JsonFinanceiroTests`, 7 `IdempotenciaBaseTests`, 10 `IdempotenciaFinanceiraApiTests`).
 - `bash scripts/verify-premium.sh --postgres`: **não roda neste ambiente** — o `ryuk` falha ao montar o socket
   do Colima (`operation not supported`) e o gate executa **25 testes** de `PostgresIntegrationTests` (11 de fluxo
   + 13 cenários de RLS herdados + o Spring+JPA como `organiza_ai_app`), todos `Skipped`, reprovando exatamente
   por isso.
-- **Provado em H2/estático:** domínio (parcelas, rateio, estouro, moeda, formatação), hash canônico, validação do
-  header, replay/conflito/corrida por HTTP, guarda da V008 (RLS/FORCE/políticas/GRANT/REVOKE/append-only) e
-  paridade de colunas com o espelho; CORS; suíte anterior intacta.
+- **Provado em H2/estático:** domínio (parcelas, rateio, valores no limite de `long`, estouro, moeda, formatação),
+  hash canônico com operação e decimais grandes, validação do header, replay/conflito/corrida por HTTP, unicidade
+  do efeito sem virar replay, guarda da V008 (RLS/FORCE/políticas/GRANT/REVOKE/append-only, `resposta NOT NULL`),
+  paridade de colunas com o espelho, verificação de startup cobrindo as quatro tabelas e CORS; suíte anterior
+  intacta.
 - **Pendente no CI/PostgreSQL real:** políticas e `FORCE` efetivos nas duas tabelas novas, `42501` dos cenários de
-  ataque, `23505` da chave única e as colunas `jsonb`. É a evidência que fecha a tarefa antes do PR da fase.
+  ataque, `23505` da chave única, as colunas `jsonb` e a **corrida ponta a ponta da idempotência em PostgreSQL**
+  (o teste de 6 threads roda em H2; o bloqueio/relançamento com a PK real só é observável no CI). É a evidência
+  que fecha a tarefa antes do PR da fase.
+- **Pendências funcionais (não bloqueiam a F0-T07):** `AuditoriaFinanceiraService.registrar` (escritor da trilha),
+  expurgo das chaves após 24 h e limite de parcelas na borda entram na F1-T01/F2.
 
 ## 11. Questões em aberto
 
@@ -231,12 +242,17 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, 
 - **D50** — parcelamento e rateio com divisão inteira e distribuição determinística; `BigInteger` no produto
   intermediário, resultado validado em `long`.
 - **D51** — códigos e status das subclasses de erro.
-- **D52** — V008 com JSONB/RLS/`FORCE`, trilha append-only por privilégio (com `REVOKE TRUNCATE`) e chaves sem
-  UPDATE.
+- **D52** — V008 com JSONB/RLS/`FORCE`, trilha append-only por privilégio (com `REVOKE TRUNCATE` nas duas
+  tabelas) e chaves sem UPDATE; `resposta` é `NOT NULL` (a linha nasce no fim da transação).
 - **D53** — idempotência como serviço (não filtro), leitura em transação própria e efeito + chave em
-  `REQUIRES_NEW` com a linha no fim, por causa do aborto da transação no PostgreSQL.
-- **D54** — hash canônico e envelope `{"status":..,"corpo":..}` dentro de `resposta JSONB` (o modelo não tem
-  coluna de status).
+  `REQUIRES_NEW` com a linha no fim, por causa do aborto da transação no PostgreSQL; só a violação da PK da
+  chave é tratada como corrida (`CorridaIdempotenciaException`).
+- **D54** — hash canônico de **operação + corpo** e envelope `{"status":..,"corpo":..}` dentro de `resposta
+  JSONB` (o modelo não tem coluna de status).
 - **D55** — H2 com espelho de teste e `DialetoBanco` só para o cast do JSON; guarda de paridade de colunas.
 - **D56** — `@Version` documentado (RN-103) sem entidade especulativa; o mecanismo já existe em `planejamentos`.
 - **D57** — `Idempotency-Key` no CORS (pendência da F0-T03 encerrada).
+- **D58** — correções da revisão: operação no hash, lista única das tabelas na verificação de startup, `resposta
+  NOT NULL`, `REVOKE TRUNCATE` nas chaves, captura estreita da corrida, capacidade inicial do parcelamento,
+  `BigDecimal` no hash e testes no limite de `long`. A mesma chave em outra operação é **422**, não duas
+  execuções (RN-100 fixa a chave única por espaço e o desenho da tabela não muda).

@@ -18,12 +18,13 @@ CREATE TABLE IF NOT EXISTS auditoria_financeira (
 );
 
 -- `resposta` textual de propósito: no H2, `CAST(texto AS JSON)` trata o conteúdo como uma *string* JSON; o
--- round-trip do envelope (`{"status":..,"corpo":..}`) só funciona com o texto cru.
+-- round-trip do envelope (`{"status":..,"corpo":..}`) só funciona com o texto cru. NOT NULL como na V008: a
+-- linha nasce no fim da transação, já com a resposta.
 CREATE TABLE IF NOT EXISTS chaves_idempotencia (
     espaco_id BIGINT NOT NULL REFERENCES espacos(id) ON DELETE CASCADE,
     chave VARCHAR(80) NOT NULL,
     hash_requisicao CHAR(64) NOT NULL,
-    resposta VARCHAR,
+    resposta VARCHAR NOT NULL,
     criado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     CONSTRAINT pk_chaves_idempotencia PRIMARY KEY (espaco_id, chave)
 );
