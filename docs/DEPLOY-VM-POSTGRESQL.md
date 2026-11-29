@@ -84,33 +84,41 @@ Ordem executada em homologação e depois em produção (como `organiza_ai`):
 3. `V003__premium_produtividade.sql`
 4. `V004__admin_rbac_seguranca_firewall.sql`
 5. `V005__planejamento_foco.sql`
-6. `V006__financas_base.sql`
-7. **`V007__financas_rls.sql`** — somente na janela de deploy da 4.0 com o backend novo (ver §3.1)
-8. `V008__financas_idempotencia_auditoria.sql` — auditoria e idempotência (F0-T07); aditiva, pode entrar junto da
-   V007
-9. `V009__financas_contas.sql` — contas financeiras (F1-T01), com RLS `FORCE` e `GRANT` próprio; aditiva, pode
-   entrar junto da V007/V008
+6. `V006__financas_base.sql` — **antes** do jar 4.0 (`ddl-auto=validate` exige `espacos`/`espaco_membros`)
+7. `V008__financas_idempotencia_auditoria.sql` — auditoria e idempotência (F0-T07); aditiva, **antes** do jar 4.0
+   e pode entrar junto da V006
+8. `V009__financas_contas.sql` — contas financeiras (F1-T01); aditiva, **antes do jar 4.0** (o jar com
+   `ContaFinanceira` não sobe sem ela) e pode entrar junto da V006/V008
+9. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
+   `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
 
 Resultado: **19 tabelas** em `public` após a V009.
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
-A V007 liga `FORCE ROW LEVEL SECURITY`. Aplicá-la com o backend antigo (conectando como dono, sem contexto)
-quebraria `GET /api/financas/espaco` e a exclusão de conta. Sequência:
+A V007 liga `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`. Aplicá-la com o backend antigo (conectando
+como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009 são
+aditivas e precisam estar aplicadas **antes** do jar 4.0 (senão o `ddl-auto=validate` não deixa o backend subir).
+Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
 2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
    sem `espacos`/`espaco_membros`.
-3. Publicar o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (a aplicação já
-   define o contexto de RLS; sem a V007 o `set_config` é inofensivo). **`DB_USERNAME` não tem default**: sem a
+3. Aplicar a **V008** e a **V009** (aditivas: `auditoria_financeira`, `chaves_idempotencia` e
+   `contas_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**. Nenhuma delas exige o backend novo
+   nem mudança nas roles; podem entrar junto da V006.
+4. Publicar o backend 4.0 com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
+   V006/V008/V009 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem default**: sem a
    variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
    tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`/`contas_financeiras`; desligue só em teste/diagnóstico.
-4. Aplicar a **V007** como `organiza_ai` e, em seguida, a **V008** e a **V009** (aditivas: `auditoria_financeira`,
-   `chaves_idempotencia` e `contas_financeiras`, todas com RLS e `GRANT` próprio). Nenhuma delas exige mudança nas
-   roles.
-5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; CRUD de conta
-   (`POST` com `Idempotency-Key` → 201 + `Location`, `GET` → 200); exclusão de conta → 204; Tarefas intactas.
+5. Aplicar a **V007** como `organiza_ai`, **depois** do backend novo no ar (a única migration que fica para o fim da
+   janela; liga o `FORCE` em `espacos`/`espaco_membros`).
+6. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio):
+   - **antes da V007** (backend novo + V006/V008/V009): `POST /api/financas/contas` com `Idempotency-Key` → 201 +
+     `Location`; `GET /api/financas/contas` → 200; exclusão de conta → 204;
+   - **depois da V007**: repetir `GET /api/financas/espaco` → 200, o CRUD de conta e a exclusão de conta; Tarefas
+     intactas.
 
 Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
 `organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a

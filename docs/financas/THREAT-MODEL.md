@@ -226,8 +226,8 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 5. **CSP da SPA:** a política citada no guia de Nginx **não está versionada** e não conta como mitigação ativa até
    existir e ser testada; decidir allowlist/nonce e se restringe `localStorage` (R1).
 6. **IA (F4-T02) e Open Finance (F4-T05):** fornecedor, base legal/consentimento, payload permitido e RIPD.
-7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → backend com `organiza_ai_app` →
-   V006 → V007 (e V008/V009), com smoke test e backup validado (`docs/DEPLOY-VM-POSTGRESQL.md`).
+7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → V006 → V008/V009 → backend 4.0 com
+   `organiza_ai_app` → V007 → smoke test, com backup validado (`docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
 8. ✅ **Decidido em `DECISOES-DONO.md` (DD-01): mantida a chave única por espaço.** **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
    mesma chave em operações diferentes (exigiria mudar a PK e a RN).
 

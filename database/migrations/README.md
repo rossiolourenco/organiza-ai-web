@@ -11,21 +11,24 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 5. Executar **uma vez** `V005__planejamento_foco.sql` (3.3.1; se ainda não aplicada).
 6. Executar **uma vez** `V006__financas_base.sql` **antes** de subir a API da 4.0 (a API valida o schema com
    `ddl-auto=validate`; sem a V006 o backend não inicia).
-7. Criar o usuário de banco da aplicação (`organiza_ai_app`, sem dono e sem `BYPASSRLS`) e conceder os
-   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. Subir o backend com `DB_USERNAME=organiza_ai_app`.
-8. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
-   LEVEL SECURITY`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
-9. Executar **uma vez** `V008__financas_idempotencia_auditoria.sql` (aditiva: `auditoria_financeira` e
-   `chaves_idempotencia`, com RLS e `GRANT` próprio). Pode entrar junto da V007; a primeira criação financeira
-   (F1-T01) já a usa.
-10. Executar **uma vez** `V009__financas_contas.sql` (aditiva: `contas_financeiras`, com RLS `FORCE`, políticas
-    por `app.espaco_id` e `GRANT` próprio). Pode entrar junto da V007/V008; a API da 4.0 com o CRUD de contas
-    exige a V009 aplicada antes de subir (`ddl-auto=validate`).
-11. Implantar backend e Web atualizados juntos. O login mantém `id/nome/email` e acrescenta `token`;
+7. Executar **uma vez** `V008__financas_idempotencia_auditoria.sql` (aditiva: `auditoria_financeira` e
+   `chaves_idempotencia`, com RLS e `GRANT` próprio). **Antes do jar 4.0**; pode entrar junto da V006.
+8. Executar **uma vez** `V009__financas_contas.sql` (aditiva: `contas_financeiras`, com RLS `FORCE`, políticas
+   por `app.espaco_id` e `GRANT` próprio). **V009 antes do jar 4.0** — o jar com `ContaFinanceira` não sobe sem a
+   tabela (`ddl-auto=validate`); pode entrar junto da V006/V008.
+9. Criar o usuário de banco da aplicação (`organiza_ai_app`, sem dono e sem `BYPASSRLS`) e conceder os
+   privilégios mínimos — `docs/DEPLOY-VM-POSTGRESQL.md` §2.1. Subir o backend com `DB_USERNAME=organiza_ai_app`
+   (as V006/V008/V009 já aplicadas; a V007 ainda não).
+10. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+    LEVEL SECURITY` em `espacos`/`espaco_membros`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
+    É a única migration que fica para o fim da janela.
+11. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
 12. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
 13. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco` e o CRUD de contas (com a flag ligada no ensaio) e a exclusão de conta.
+    `GET /api/financas/espaco` e o CRUD de contas (com a flag ligada no ensaio) e a exclusão de conta. Faça o
+    smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009) e repita espaço/CRUD/exclusão **depois**
+    dela.
 
 ## V002 — sessões, detalhes e histórico
 
@@ -233,5 +236,7 @@ coordenados; não há script destrutivo de rollback de V004.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
   /api/financas/contas` e por `/arquivar`/`/desarquivar` (F1-T01). A exclusão de conta apaga as contas do espaço
   em cascata.
-- **Efeito no deploy:** a API com as entidades de `financas.model` exige a V009 aplicada antes de iniciar
-  (`ddl-auto=validate`). O `saldo realizado/previsto` (F1-T05) e os lançamentos (F1-T03) ainda não leem a tabela.
+- **Efeito no deploy:** o jar 4.0 com as entidades de `financas.model` exige a V009 aplicada **antes de subir**
+  (`ddl-auto=validate`); como a migration é aditiva, aplique-a antes do jar (junto da V006/V008) e deixe só a V007
+  para depois do backend novo (§3.1 do guia de deploy). O saldo realizado/previsto (F1-T05) e os lançamentos
+  (F1-T03) ainda não leem a tabela.
