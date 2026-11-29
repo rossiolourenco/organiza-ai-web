@@ -859,8 +859,8 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         long lancamentoId = criado.body.get("id").asLong();
 
         String conteudoAntes = jdbc.queryForObject(
-            "select antes::text || '||' || depois::text || '||' || entidade || '||' || operacao || '||'"
-                + " || entidade_id || '||' || espaco_id from auditoria_financeira"
+            "select coalesce(antes::text, '') || '||' || coalesce(depois::text, '') || '||' || entidade"
+                + " || '||' || operacao || '||' || entidade_id || '||' || espaco_id from auditoria_financeira"
                 + " where espaco_id = ? and entidade_id = ? and operacao = 'CRIAR'",
             String.class, espacoTitular, lancamentoId);
         assertEquals(titular.id, jdbc.queryForObject(
@@ -893,8 +893,8 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 + " and operacao = 'CRIAR'", Long.class, espacoTitular, lancamentoId),
             "ator_usuario_id anulado, sem perder a linha de trilha");
         assertEquals(conteudoAntes, jdbc.queryForObject(
-            "select antes::text || '||' || depois::text || '||' || entidade || '||' || operacao || '||'"
-                + " || entidade_id || '||' || espaco_id from auditoria_financeira"
+            "select coalesce(antes::text, '') || '||' || coalesce(depois::text, '') || '||' || entidade"
+                + " || '||' || operacao || '||' || entidade_id || '||' || espaco_id from auditoria_financeira"
                 + " where espaco_id = ? and entidade_id = ? and operacao = 'CRIAR'",
             String.class, espacoTitular, lancamentoId), "conteúdo da trilha intacto");
 
