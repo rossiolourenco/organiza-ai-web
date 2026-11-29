@@ -245,14 +245,24 @@ _Última atualização: 2026-11-29_
   `chunked` consulta a cota e vira 429 quando esgotada (A3); a condição do job usa o parser da flag
   (`TRUE`/`" true "`), o trigger compara `to_jsonb` (cobre coluna futura), a guarda de log cobre
   `valorCentavos`/`getDescricao`/`logger` e as anotações `@Transactional` inertes foram removidas (A5–A8).
-  **385 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
+  A **verificação final de segurança** (2026-11-29) fechou um IDOR que a A2 deixou aberto: um `usuarioId` enviado
+  no corpo `application/x-www-form-urlencoded` não aparecia no filtro e virava `@RequestParam` em rotas legadas de
+  Tarefas (`POST /api/tarefas/{id}/restaurar`). O `AutorizacaoFilter` agora recusa form em escrita com **415
+  `MIDIA_NAO_SUPORTADO`** depois do 401/RBAC e antes do controller, só pelo cabeçalho (JSON/multipart/leitura
+  normais), com regressão em `PremiumApiTests`. Na mesma rodada, o expurgo teve os métodos internos tornados
+  **package-private** (sem caminho transacional externo), o teste PG passou a exercitar o caminho público
+  `expurgar(corte)` com dois espaços, idempotência e falha simulada isolada, e um novo cenário PG prova a anulação
+  de `ator_usuario_id`/`criado_por`/`atualizado_por` pela FK **sob RLS com o role restrito**, preservando conteúdo
+  e o outro espaço. A autoria amarrada ao usuário do contexto fica registrada como consequência consciente da
+  **F4-T01** (um `EDITOR` não edita lançamento do `DONO` até a política por papel/membro).
+  **388 testes H2 verdes** (25 de `LancamentosFinanceirosApiTests`,
   1 de concorrência, 1 de exclusão concorrente, 3 de flag, 2 de mapeamento, 7 da guarda da V011, 3 de
   propriedades, 2 de expurgo, 4 de unidade do expurgo, 2 do job, 7 da guarda de log, 7 de payload/limite, 5 do
-  filtro chunked, 1 da cota chunked, 4 do parser da query, 7 do filtro de autorização, 4 de exclusão de
-  espaço e 9 de `RlsCobertura`); `--postgres` executaria os testes PG e ficou ignorado no ambiente
-  (Ryuk/Colima) — rodar no CI/Docker (job `web-postgres`); CA14 pendente de CI. Spec
-  `docs/specs/F1-T03-lancamentos.md`; decisões D72–D101 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile`
-  pendentes; a tarefa segue 🟨.
+  filtro chunked, 1 da cota chunked, 5 do parser/regra do formulário, 8 do filtro de autorização, 8 de Tarefas/
+  Premium, 4 de exclusão de espaço e 9 de `RlsCobertura`); `--postgres` executaria os **36 testes PG** (17 do
+  fluxo + 19 da base RLS) e ficou ignorado no ambiente (Ryuk/Colima) — rodar no CI/Docker (job `web-postgres`);
+  CA14 pendente de CI. Spec `docs/specs/F1-T03-lancamentos.md`; decisões D72–D106 em `docs/auto/DECISOES-F1.md`.
+  `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -361,6 +371,8 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-api (revisão): **366 testes H2 verdes**, 0 falhas/erros/skips; os testes PG ficam ignorados no ambiente (40 reportados) — `--postgres` no CI/Docker antes do merge | spec F1-T03 §12 |
 | 2026-11-29 | F1-T03-api (revisão 2): trigger da trilha aceita `ator_usuario_id` → `NULL` na exclusão de conta (FK) e as políticas de `lancamentos` exigem as **duas** colunas de autoria no INSERT e no UPDATE; `FormContentFilter` desligado e `usuarioId` lido só da query string; 413 chunked consulta a cota (429 quando esgotada); condição do job pelo parser da flag; trigger com comparação `to_jsonb`; guarda de log ampliada; `@Transactional` inertes removidos | ADR-0008/0012, DECISOES-F1 (D97–D101) |
 | 2026-11-29 | F1-T03-api (revisão 2): **385 testes H2 verdes**, 0 falhas/erros/skips; os testes PG seguem ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
+| 2026-11-29 | F1-T03-api (verificação final): form-urlencoded em escrita → **415** no `AutorizacaoFilter` (fecha o IDOR de `usuarioId` no corpo de Tarefas; 401 primeiro, sem ler o corpo); métodos internos do expurgo **package-private**; teste PG do expurgo pelo caminho público com dois espaços e falha isolada; novo cenário PG A1 **sob RLS com o role restrito**; autoria no espaço compartilhado registrada para a F4-T01 | ADR-0008/0012, DECISOES-F1 (D102–D106), spec F1-T03 (CA-form/CA13/CA14) |
+| 2026-11-29 | F1-T03-api (verificação final): **388 testes H2 verdes**, 0 falhas/erros/skips; **36 testes PG** (17 do fluxo + 19 da base) ignorados no ambiente — `--postgres` no CI/Docker antes do merge (CA14) | spec F1-T03 §12 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -390,9 +402,14 @@ _Última atualização: 2026-11-29_
   (hoje ela seria órfã e sumiria) — a tela atual não pagina. O nome arquivado reservado já é explicado no `-web`.
 - **F1-T03-api — `--postgres` pendente (condição de merge):** a V011, as FKs compostas por espaço, a RLS de
   `lancamentos`, a autoria técnica, o trigger da trilha, o cascade da exclusão de conta e o expurgo de PII (job
-  rodando com o role restrito em dois espaços) só ficam provados no PostgreSQL 17 real
-  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); os testes PG ficam ignorados no ambiente
-  local (Ryuk/Colima; **40 reportados** como ignorados). CA14 da spec segue pendente de CI, não concluído.
+  rodando com o role restrito em dois espaços, pelo caminho público e com falha isolada), além da anulação de
+  autoria/trilha sob RLS com `organiza_ai_app` (A1), só ficam provados no PostgreSQL 17 real
+  (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); os **36 testes PG** (17 do fluxo + 19 da base
+  RLS) ficam ignorados no ambiente local (Ryuk/Colima). CA14 da spec segue pendente de CI, não concluído.
+- **F1-T03 — autoria no espaço compartilhado (débito consciente, gatilho F4-T01):** a política de UPDATE de
+  `lancamentos` exige `criado_por`/`atualizado_por` iguais ao usuário do contexto; num espaço compartilhado um
+  `EDITOR` não editará lançamento do `DONO` (42501). A **F4-T01** revê a política por papel/membro (e/ou um trigger
+  de imutabilidade de `criado_por`) — registrado em ADR-0008, spec (RC-11) e DECISOES-F1 (D104).
 - **F1-T03 — pendências baixas:** teto de parcelas é F2-T04; reatribuição automática de lançamentos ao excluir
   categoria é F1-T06; a lista não pagina (**risco aceito**, dono F1-T06, ver abaixo); a retenção completa da
   trilha/espaço compartilhado e a PII das tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`,
@@ -552,15 +569,17 @@ _Última atualização: 2026-11-29_
   do PR da fase; é a prova de `ddl-auto=validate` da V009, do cascade e das políticas (CA11/CA12 da spec).
 - **F1-T03 — `--postgres` pendente no CI (condição de merge):** o gate executa a suíte de
   `PostgresIntegrationTests` (fluxo de lançamentos com `Location`/replay/409, FKs compostas por espaço, RLS de
-  `lancamentos` com as duas colunas de autoria, expurgo de PII por espaço, o ator anulado sem bloquear a
-  exclusão de conta e o trigger genérico) e a base RLS; tudo fica ignorado neste ambiente (Ryuk/Colima). Rodar
+  `lancamentos` com as duas colunas de autoria, expurgo de PII por espaço pelo caminho público, o ator anulado sem
+  bloquear a exclusão de conta, o trigger genérico e o novo cenário A1 **sob RLS com o role restrito**) e a base
+  RLS; **36 testes** no total, todos ignorados neste ambiente (Ryuk/Colima). Rodar
   `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`); CA14 da spec pendente.
 - **F1-T03 — payload sem `Content-Length` (chunked): resolvido** — o `LimiteCorpoFinancasFiltro` drena 64 KB + 1
   e responde o mesmo 413 (consumindo a cota quando há identidade); com a cota esgotada responde 429 +
   `Retry-After` (sem contar duas vezes); dentro do limite, o corpo vai ao MVC por um wrapper em memória. Testes:
   `LancamentosFinanceirosApiTests.corpoChunkedAcimaDoLimiteEh413`, `LimiteCorpoFinancasFiltroTests` (fronteira
   65 536/65 537) e `LimiteCorpoChunkedCotaTests` (413 → 429 → escrita pequena 429). O `FormContentFilter` está
-  desligado e o `usuarioId` legado é lido só da query string (A2).
+  desligado, o `usuarioId` legado é lido só da query string e **escrita com form-urlencoded é 415** desde a
+  verificação final (IDOR no corpo de Tarefas; ver `PremiumApiTests`).
 - **F1-T03 — teto de parcelas:** não há parcelamento nesta tarefa; o teto entra na F2-T04.
 - **F1-T03 — reatribuição automática (RF-022):** o 409 `CATEGORIA_COM_LANCAMENTOS` bloqueia e o usuário
   reclassifica/exclui manualmente; a ação em lote é F1-T06.

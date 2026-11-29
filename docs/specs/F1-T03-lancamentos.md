@@ -6,7 +6,8 @@
 > ficam para as respectivas sub-tarefas.
 
 - **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-29, com a rodada de
-  correções da revisão aplicada (CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
+  correções da revisão **e a verificação final de segurança** aplicadas (IDOR de formulário fechado com 415 e
+  prova A1 sob RLS com o role restrito; CAs que dependem de PostgreSQL **pendentes de CI**, ver CA13/CA14)
 - **Data:** 2026-11-29 · **Aprovada em:** 2026-11-29 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T03 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-030, RF-031, RF-033, RF-022 (categoria em uso), RF-001 (espaço), RNF-16 (isolamento) ·
@@ -161,19 +162,31 @@ histórico não pode ser apagada por acidente.
     identidade; **com a cota esgotada responde 429 `MUITAS_REQUISICOES` + `Retry-After`**, sem contar duas
     vezes); dentro do limite, o corpo é entregue ao MVC por um wrapper em memória. O `FormContentFilter` do
     Spring está desligado (`spring.mvc.formcontent.filter.enabled=false`): a API não usa formulários e um
-    PUT/PATCH de formulário sem token não pode drenar o corpo antes do 401. O rate limit existente (DD-02) conta
+    PUT/PATCH de formulário sem token não pode drenar o corpo antes do 401. **Escrita com
+    `application/x-www-form-urlencoded` é recusada pelo `AutorizacaoFilter` com 415 `MIDIA_NAO_SUPORTADA`
+    ("A API usa application/json.")** depois da autenticação/autorização e antes do controller, só pelo cabeçalho
+    e sem ler o corpo: sem essa regra o container parsearia o form e um `usuarioId` no corpo viraria
+    `@RequestParam` (IDOR em rotas legadas como `POST /api/tarefas/{id}/restaurar`). JSON, `multipart` (futuro) e
+    GET/HEAD seguem normais. O rate limit existente (DD-02) conta
     as escritas de lançamento; leituras não.
   - **RC-11** autoria técnica: **as duas** políticas (INSERT e UPDATE) de `lancamentos` exigem `criado_por` **e**
     `atualizado_por` nulos ou iguais a `app.usuario_id`; o serviço sempre grava o usuário autenticado e um SQL
     direto com o autor de outro usuário (em qualquer das colunas/operações) é `42501`. A anulação pela FK
     `ON DELETE SET NULL` na exclusão de conta ignora a RLS (comportamento do PostgreSQL) e é coberta no PG.
+    **Consequência consciente para a Fase 4:** num espaço compartilhado, um `EDITOR` não conseguirá editar um
+    lançamento criado pelo `DONO` (`42501` na política de UPDATE, que compara `criado_por` com o usuário do
+    contexto). A **F4-T01** é a dona de rever a autoria por papel/membro (política própria ou trigger de
+    imutabilidade de `criado_por`), como registrado no ADR-0008 e em `DECISOES-F1` (D104).
   - **RC-09** expurgo de PII: job `@Scheduled` (primeira execução após 1 h, depois a cada 24 h) condicionado à
     flag **no `@EnableScheduling` e no bean do job** (`CondicaoModuloFinancas`, o parser da flag — `TRUE` e
     `" true "` também ligam); percorre usuários → espaços e, no
     contexto de cada espaço, executa `UPDATE auditoria_financeira SET ip = NULL, user_agent = NULL WHERE espaco_id
     = ? AND ocorrido_em < corte AND (ip IS NOT NULL OR user_agent IS NOT NULL)` em **transação própria por espaço**
     (`TransactionTemplate` com `REQUIRES_NEW`; sem `@Transactional` nos métodos internos autochamados), com a
-    contagem agregada no log; um espaço com problema não aborta o run. Sem linha de trilha
+    contagem agregada no log; um espaço com problema não aborta o run. Os métodos internos (`expurgarEspaco`,
+    `espacosDoUsuario`) são **package-private**: não existe caminho transacional externo para eles — fora do
+    pacote só se alcança `expurgar()`/`expurgar(corte)`, que abrem o template e o contexto de RLS (ADR-0012 §6);
+    o teste PG usa o caminho público inclusive para a falha isolada. Sem linha de trilha
     para o próprio expurgo (manutenção de sistema). O corte de 6 meses existe no serviço (`RETENCAO_MESES`) e na
     política; mudar a retenção exige migration + teste. O serviço recusa corte nulo ou posterior a agora − 6
     meses (a política do banco é a autoridade em produção).
@@ -230,18 +243,30 @@ histórico não pode ser apagada por acidente.
 - [x] **CA11** — rate limit: escritas de lançamento contam no limite de 60/min (DD-02); a 61ª (aqui a 4ª com
   limite 3) → 429 `MUITAS_REQUISICOES` com `Retry-After`; `GET` não consome.
 - [x] **CA12** — flag desligada: `GET`/`POST`/`PUT`/`DELETE` e 405/415 respondem o mesmo 404 de rota inexistente,
-  sem `Allow`/`Accept`; sem token → 401.
+  sem `Allow`/`Accept`; sem token → 401. O 415 de formulário (CA-form) é do `AutorizacaoFilter` e responde antes do
+  guard (regra de método/mídia, uniforme em toda a API e sem revelar a rota).
+- [x] **CA-form (IDOR)** — escrita (`POST`/`PUT`/`PATCH`/`DELETE`) com `application/x-www-form-urlencoded` depois
+  do 401 → **415 `MIDIA_NAO_SUPORTADA`** ("A API usa application/json.") antes do controller, sem ler o corpo, em
+  qualquer rota `/api/**` (inclusive inexistente); JSON e `multipart` passam. B autenticado com form
+  `usuarioId=A` em `POST /api/tarefas/{id}/restaurar` não restaura a tarefa de A (continua na lixeira) e o
+  caminho legítimo com `usuarioId` na query → 200. Sem token continua 401 sem drenar o corpo.
 - [x] **CA13** — expurgo de PII: em H2, linha com `ocorrido_em` de 7 meses tem `ip`/`user_agent` anulados e
   `entidade`/`antes`/`depois` intactos; linha recente e de outro espaço recente ficam; a segunda execução não
   altera nada; corte nulo/futuro é recusado e nada é anonimizado; um espaço com falha não aborta o run (unidade).
   Em PostgreSQL, a política restringe a atualização a linhas antigas **do espaço em contexto**, o grant é só de
   coluna, o `UPDATE` de outra coluna/DELETE continuam `42501` e o trigger recusa reescrever conteúdo/PII. O job
-  roda **de verdade** com o role restrito (`organiza_ai_app`) na aplicação secundária: linha antiga de **dois
-  espaços**, linha recente intacta, outro espaço não tocado no contexto alheio e anonimizado no run completo.
+  roda **de verdade** com o role restrito (`organiza_ai_app`) na aplicação secundária pelo **caminho público**
+  (`expurgar(corte)`, os métodos internos são package-private): linha antiga de **dois espaços** anonimizada nos
+  dois, linha recente dos dois intacta, idempotência e um espaço com falha simulada que não derruba o outro
+  (transação desfeita, contagem só do concluído); outro espaço não tocado no contexto alheio é provado em
+  `PostgresRlsIsolationTests.expurgoDePiiDaTrilhaPorIdade`.
 - [ ] **CA14** — PostgreSQL 17: `ddl-auto=validate` sobe com a V011, `FORCE`/4 políticas em `lancamentos`, a FK
   composta recusa conta/categoria de outro espaço por SQL direto, a autoria (`criado_por`/`atualizado_por`) de
   outro usuário é `42501`, o cascade da exclusão de conta remove os lançamentos, a exclusão de conta/categoria
-  com lançamento é 409 e a política/trigger de expurgo se comportam como em CA13. **Pendente de CI — não
+  com lançamento é 409 e a política/trigger de expurgo se comportam como em CA13. **A1 sob RLS:** com o role
+  restrito, apagar a conta de um titular cujo espaço sobrevive a outro `DONO` anula `ator_usuario_id`,
+  `criado_por` e `atualizado_por` pela FK, mantém conteúdo/lançamento e não toca no outro espaço
+  (`PostgresRlsIsolationTests.exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito`). **Pendente de CI — não
   concluído** (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`): os testes PG ficam ignorados
   neste ambiente (Ryuk/Colima); é condição de merge.
 - [x] **CA-limite** — o teto de R$ 100 bi em centavos (`10_000_000_000_000`) é aceito e devolvido/gravado sem
@@ -286,7 +311,9 @@ histórico não pode ser apagada por acidente.
 | DELETE | `/api/financas/lancamentos/{id}` | — | 204 | 401; 404; 409 `CONFLITO_CONCORRENCIA`; 429 |
 
 `Content-Type` de sucesso: `application/json`. Erros: `application/problem+json`. Sem `espacoId`/`usuarioId` em
-query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categoriaId`).
+query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categoriaId`). Escrita com
+`application/x-www-form-urlencoded` é `415 MIDIA_NAO_SUPORTADA` no `AutorizacaoFilter` (regra de toda a API), sem
+ler o corpo e sem virar `@RequestParam` (CA-form).
 
 ### 8.2 Corpos
 
@@ -397,7 +424,10 @@ Não há rota. O job roda na aplicação com a flag ligada, em transação próp
 `WITH CHECK` nulo), o `GRANT` de coluna e o trigger `trg_auditoria_financeira_somente_pii` impedem qualquer outra
 alteração; o trigger aceita o `ator_usuario_id` indo a `NULL` na exclusão de conta (UPDATE de integridade
 referencial da FK, que ignora a RLS) e preserva a trilha do espaço que sobrevive. Um espaço com falha não
-aborta o run e a contagem agregada vai para o log.
+aborta o run e a contagem agregada vai para o log. O único caminho é o público (`expurgar()`/`expurgar(corte)`):
+os métodos internos (`expurgarEspaco`, `espacosDoUsuario`) são package-private e só rodam dentro do
+`TransactionTemplate` — não existe chamada transacional externa (ADR-0012 §6). O teste PG usa esse caminho com o
+role restrito, dois espaços, linha recente intacta e falha simulada em um espaço.
 
 ## 9. Impacto por camada
 
@@ -420,9 +450,13 @@ aborta o run e a contagem agregada vai para o log.
     conta/categoria/natureza/moeda/arquivamento, `@Version` e trilha.
   - `ContaFinanceiraService`/`CategoriaFinanceiraService`: 409 com lançamento (pré-checagem + FK nomeada);
     `ExclusaoContaFinancas`: remove lançamentos antes de categorias/contas.
+  - `config/AutorizacaoFilter` (verificação final): recusa escrita com `application/x-www-form-urlencoded` (415)
+    depois do 401/RBAC e antes do controller, só pelo cabeçalho — fecha o IDOR de `usuarioId` no corpo de form
+    das rotas legadas de Tarefas; JSON/multipart/leitura intactos.
   - `financas/service/ExpurgoPiiAuditoriaService` + `financas/config/ExpurgoPiiAuditoriaJob` +
     `FinancasAgendamentoConfig` (novos): `@Scheduled` condicionado à flag (no agendador **e** no bean do job),
-    um espaço por transação, corte validado; sem dependência nova.
+    um espaço por transação, corte validado; métodos internos package-private (fronteira = `TransactionTemplate`);
+    sem dependência nova.
   - `financas/config/LimiteCorpoFinancasInterceptor` + `LimiteCorpoFinancasFiltro` (novos) registrados/ordenados
     no `FinancasWebConfig`/filtros (o rate limit antes do limite declarado; o filtro de chunked depois da
     autorização); `VerificacaoUsuarioRls` ganha `lancamentos`.
@@ -434,10 +468,12 @@ aborta o run e a contagem agregada vai para o log.
     `LancamentosFinanceirosExclusaoConcorrenciaTests` (editar × excluir com barreira no repositório),
     `LancamentosFinanceirosFlagDesligadaTests`, `LancamentosFinanceirosMapeamentoTests`, `LancamentosBaseTests`,
     `LancamentoValorPropriedadesTests`, `ExpurgoPiiAuditoriaTests`, `ExpurgoPiiAuditoriaServiceTests`,
-    `ExpurgoPiiAuditoriaJobTests`, `LogFinanceiroGuardaTests` e os casos de 413/cota/chunked em
-    `LancamentosFinanceirosApiTests`/`LimiteEscritasFinanceirasApiTests`; ajustes em
+    `ExpurgoPiiAuditoriaJobTests`, `LogFinanceiroGuardaTests` e os casos de 413/cota/chunked/form 415 em
+    `LancamentosFinanceirosApiTests`/`LimiteEscritasFinanceirasApiTests`/`AutorizacaoFilterSegurancaTests`/
+    `AutorizacaoFilterParametrosTests`; a regressão de Tarefas
+    (`PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia`); ajustes em
     `IdempotenciaBaseTests`, `ContasBaseTests`, `CategoriasBaseTests`, `RlsCoberturaMigracoesTests`,
-    `PostgresRlsIsolationTests` e `PostgresIntegrationTests`.
+    `PostgresRlsIsolationTests` (A1 sob RLS com o role restrito) e `PostgresIntegrationTests`.
 - **Web:** pendente (`F1-T03-web`) — lista e formulário de lançamento, `Idempotency-Key` por envio, `versao`,
   erros por campo, pago/pendente, aviso de data anterior ao saldo inicial e bloqueio de conta/categoria
   arquivada.
@@ -468,10 +504,13 @@ aborta o run e a contagem agregada vai para o log.
 | Corpo > 64 KB → 413 e consome cota; chunked > 64 KB → 413; chunked normal → 201; flag desligada → 404 | API | HTTP H2 | RC-08, CA10 |
 | Escritas de lançamento contam no rate limit; 4ª com limite 3 → 429 + `Retry-After`; GET livre | API | HTTP H2 | DD-02, CA11 |
 | Flag desligada: rotas e 405/415 → 404 igual ao de rota inexistente, sem `Allow`/`Accept`; sem token 401 | API | HTTP H2 | RF-14, CA12 |
+| Escrita com form-urlencoded (declarada e chunked) → 415 antes do controller, sem ler o corpo; JSON/multipart normais | API | HTTP H2 + JUnit | RC-08, CA-form |
+| B com form `usuarioId=A` em `POST /tarefas/{id}/restaurar` → 415 e tarefa de A intacta; caminho legítimo 200 | Tarefas (regressão) | HTTP H2 | CA-form, RF-16 |
 | Expurgo de IP/UA: antigo anonimizado, recente intacto, outras colunas intactas, idempotente, corte futuro recusado | Service | H2 + JUnit | RF-12, CA13 |
 | Um espaço com falha não aborta o run (transação por espaço) e o job só existe com a flag ligada | Service/Config | JUnit | ADR-0012, RF-12 |
 | Política de expurgo/grant de coluna, trigger genérico da trilha (ator anulável) e autoria nas duas colunas no INSERT/UPDATE | Banco | Testcontainers | RF-12, RC-11, CA13/CA14 |
-| Job rodando com o role restrito (`organiza_ai_app`) em dois espaços | Banco | Testcontainers | RF-12, CA13/CA14 |
+| Job rodando com o role restrito (`organiza_ai_app`) em dois espaços, pelo caminho público, com falha isolada | Banco | Testcontainers | RF-12, CA13/CA14 |
+| Exclusão de conta anula `ator_usuario_id`/`criado_por`/`atualizado_por` sob RLS (role restrito), conteúdo e outro espaço intactos | Banco | Testcontainers | A1, CA14 |
 | Guarda estática de log financeiro (inclui controle positivo, multilinha e o handler do núcleo) | Repo | JUnit | RF-13 |
 | Propriedade de representação monetária: 1.000 `long` aleatórios preservados no JSON/validação | Domínio | JUnit | RN-001, CA-limite |
 | Tipos JDBC do mapeamento e DDL da V011 | API | JUnit | RF-01, RC-01 |
@@ -521,23 +560,28 @@ pendências no fim do mesmo arquivo.
 - **PII/DD-03:** `ExpurgoPiiAuditoriaService` + job `@Scheduled` (1 h/24 h, condicionado à flag no agendador e
   no bean pelo parser da flag) percorre os espaços no contexto de RLS, **um espaço por transação**
   (`TransactionTemplate`), e anonimiza IP/UA com mais de 6 meses; a política de RLS (espaço + idade) e o trigger
-  (comparação genérica; ator pode ir a `NULL` na exclusão de conta) impedem qualquer outra alteração; ADR-0012.
+  (comparação genérica; ator pode ir a `NULL` na exclusão de conta) impedem qualquer outra alteração; os métodos
+  internos são package-private (só o caminho público `expurgar`/`expurgar(corte)` alcança o template); ADR-0012.
 - **Guarda de log:** `LogFinanceiroGuardaTests` une chamadas multilinha, varre o pacote `financas` e o handler
   de erro do núcleo, reprova log de valor/descrição/saldo/e-mail/senha/token/IP/UA (inclusive `valorCentavos`,
   `getDescricao`, `logger` e `getIp`) e confere `show-sql=false`/`format_sql=false`.
-- **Borda/A2:** o `FormContentFilter` do Spring está desligado e o `AutorizacaoFilter` lê o `usuarioId` legado
-  da query string; PUT/PATCH de formulário sem token responde 401 sem drenar o corpo, `POST` de formulário com
-  70 KB autenticado é 413 e a fronteira 65 536/65 537 bytes do filtro chunked é provada em unidade.
+- **Borda/A2:** o `FormContentFilter` do Spring está desligado, o `AutorizacaoFilter` lê o `usuarioId` legado
+  da query string e **recusa escrita com `application/x-www-form-urlencoded` com 415** (só o cabeçalho, sem ler o
+  corpo) — fecha o IDOR de `usuarioId` no corpo de form das rotas de Tarefas (regressão em `PremiumApiTests`);
+  PUT/PATCH de formulário sem token responde 401 sem drenar o corpo e a fronteira 65 536/65 537 bytes do filtro
+  chunked é provada em unidade.
 - **Fora de escopo:** telas web/app, filtros/paginação (F1-T06), transferência/ajuste/cartão/parcelamento/
   recorrência/importação, reatribuição automática e retenção completa da trilha (F3-T07/F4-T01).
-- **Decisões:** D72–D101 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
-- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 — **385 testes H2**, 0 falhas/
-  erros/skips: `LancamentosFinanceirosApiTests` (25), `LancamentosFinanceirosConcorrenciaTests` (1),
+- **Decisões:** D72–D106 em `docs/auto/DECISOES-F1.md`; pendências no fim do mesmo arquivo.
+- **Evidência:** `bash scripts/verify-premium.sh --backend` verde em 2026-11-29 (verificação final) — **388
+  testes H2**, 0 falhas/erros/skips: `LancamentosFinanceirosApiTests` (25), `LancamentosFinanceirosConcorrenciaTests` (1),
   `LancamentosFinanceirosExclusaoConcorrenciaTests` (1), `LancamentosFinanceirosFlagDesligadaTests` (3),
   `LancamentosFinanceirosMapeamentoTests` (2), `LancamentosBaseTests` (7), `LancamentoValorPropriedadesTests` (3),
   `ExpurgoPiiAuditoriaTests` (2), `ExpurgoPiiAuditoriaServiceTests` (4), `ExpurgoPiiAuditoriaJobTests` (2),
   `LogFinanceiroGuardaTests` (7), `LimiteEscritasFinanceirasApiTests` (7), `LimiteCorpoFinancasFiltroTests` (5),
-  `LimiteCorpoChunkedCotaTests` (1), `AutorizacaoFilterParametrosTests` (4),
-  `AutorizacaoFilterSegurancaTests` (7), `ExclusaoContaEspacoTests` (4) e `RlsCoberturaMigracoesTests` (9).
+  `LimiteCorpoChunkedCotaTests` (1), `AutorizacaoFilterParametrosTests` (5),
+  `AutorizacaoFilterSegurancaTests` (8), `PremiumApiTests` (8), `ExclusaoContaEspacoTests` (4) e
+  `RlsCoberturaMigracoesTests` (9).
   PostgreSQL 17 **pendente de CI/Docker** (a suíte PG continua ignorada no ambiente: `PostgresIntegrationTests`
-  + base RLS, agora com o cenário A1 e as asserções A4; CA14), condição de merge.
+  + base RLS, **36 testes** — 17 do fluxo + 19 da base —, agora com o cenário A1 sob RLS com o role restrito e o
+  expurgo pelo caminho público com falha isolada; CA14), condição de merge.

@@ -1290,6 +1290,10 @@
   403). Testes: parser unitário (encoding/`+`/repetição/ausente), impersonação `%75suarioId` → 403, PUT/PATCH
   form sem token → 401 com socket que **não envia** o corpo declarado de 70 KB (se o servidor drenar, o teste
   estoura o timeout), POST form 70 KB autenticado em rota sem `consumes` → 413 e form chunked → 413.
+- **Atualização D102 (verificação final):** o IDOR descoberto depois mostrou que o form em escrita não podia
+  chegar ao controller; o `AutorizacaoFilter` passou a responder **415** pelo cabeçalho e os dois testes de 413 por
+  form foram reescritos para 415 (o limite de 64 KB do **chunked JSON** continua provado em
+  `LimiteCorpoChunkedCotaTests`/`LancamentosFinanceirosApiTests`).
 - **Motivo:** fecha o vetor no ponto certo sem tocar nas rotas de Tarefas/Admin (elas continuam lendo
   `usuarioId` da query), sem parser próprio de formulário e com uma única regra de decodificação.
 
@@ -1330,3 +1334,84 @@
 - Riscos aceitos mantidos: R17 (stack trace do 500 pode conter a linha com valores em `PSQLException`, dono
   F1-T10/owner — não mexer no log global agora), multipart/importação futura precisa de carve-out do limite de
   64 KB (F3-T04) e paginação segue na F1-T06.
+
+## Verificação final de segurança da F1-T03-api (2026-11-29)
+
+### D102 — Escrita com formulário é 415 (fecha o IDOR de `usuarioId` no corpo)
+- **Contexto (achado ALTO da verificação final):** a correção A2 (D98) passou a ler o `usuarioId` só da query
+  string. Mas `POST /api/tarefas/{id}/restaurar` usa `@RequestParam Long usuarioId`: com
+  `application/x-www-form-urlencoded`, o Tomcat parseia o corpo e o `@RequestParam` recebe o valor do form. O
+  filtro não vê o corpo, então um usuário B autenticado enviava `usuarioId=A` no form e restaurava a tarefa de A
+  (IDOR, com dados de A na resposta).
+- **Opções:** (a) mexer no `TarefaController`/`TarefaService` para ignorar o `usuarioId` de form ou derivá-lo da
+  sessão (muda contrato de Tarefas e o escopo da fase, com risco de regressão no Mobile); (b) `getParameter` no
+  filtro (volta a ler/drenar o corpo antes do 401); (c) recusar `form-urlencoded` em escritas **na borda**, pelo
+  cabeçalho, com 415.
+- **Escolha:** (c) no `AutorizacaoFilter`, depois do 401/RBAC e antes do controller: `POST`/`PUT`/`PATCH`/`DELETE`
+  sob `/api/**` com `application/x-www-form-urlencoded` (com ou sem parâmetros/caixa) → 415 Problem Details
+  `MIDIA_NAO_SUPORTADA`, mensagem "A API usa application/json.", sem tocar no corpo. JSON, `multipart` (upload
+  futuro) e GET/HEAD seguem normais. `@RequestParam` de escrita existentes são todos de **query** (Tarefas/Hábitos/
+  Categorias/Admin); o web Angular e o app usam JSON/query — nenhum cliente legítimo do repositório usa form.
+- **Motivo:** é a menor mudança que fecha o vetor em **toda** a API sem alterar o contrato de Tarefas além do
+  necessário (o form deixa de ser aceito; a query `usuarioId` continua exatamente igual) e sem reabrir o DoS
+  pré-autenticação (a decisão usa só o cabeçalho; 401 continua primeiro).
+- **Testes:** `AutorizacaoFilterParametrosTests.escritaComFormulario` (unidade método×mídia, charset/caixa,
+  JSON/multipart/leitura neutros), `AutorizacaoFilterSegurancaTests.escritaComFormularioEh415` (401 sem token
+  primeiro e 415 uniforme inclusive em rota inexistente) e a regressão de Tarefas
+  `PremiumApiTests.formComUsuarioIdDeOutroNaoRestauraTarefaAlheia` (B com `usuarioId=A` no form → 415, tarefa de A
+  na lixeira; caminho legítimo com `usuarioId` de A na query → 200). Os dois testes de 413 por form foram
+  reescritos para 415; a prova do limite de 64 KB **chunked JSON** continua em `LimiteCorpoChunkedCotaTests` e
+  `LancamentosFinanceirosApiTests`.
+- **Efeito no escopo:** `--postgres` não é exigido para o 415 (H2 cobre); o limite de corpo e a cota continuam
+  valendo para JSON. O 415 de form não consome cota (não há corpo lido nem controller); a regra é de
+  método/mídia, uniforme e sem enumeração de rota. Documentado em `docs/USER-ACCOUNT-SECURITY.md`, threat model
+  (S2/D1) e spec (CA-form).
+
+### D103 — Expurgo: métodos internos package-private e teste PG pelo caminho público
+- **Contexto (achado ALTO):** `2f285ff` removeu o `@Transactional` inerte, mas `expurgarEspaco`/`espacosDoUsuario`
+  continuavam **públicos**; o teste PG chamava `expurgarEspaco` de fora, sem transação, e no PostgreSQL cairia no
+  fail-closed do `ContextoEspacoRls` (o H2 não pega).
+- **Escolha:** os dois métodos viram **package-private** (a fronteira é o `TransactionTemplate`; não há caminho
+  transacional externo). O teste PG passa a exercitar só `expurgar(corte)`: linha antiga em dois espaços
+  anonimizada nos dois, recentes intactas, conteúdo intacto, idempotência (2ª execução = 0) e falha simulada em um
+  espaço (wrapper de `JdbcTemplate` que falha no UPDATE daquele espaço) com o outro concluído, o falho intocado e a
+  contagem só do sucesso. O H2 removeu a chamada direta (a validação interna do corte continua na unidade do mesmo
+  pacote).
+- **Motivo:** elimina a possibilidade de um chamador externo (teste/serviço) aplicar `set_config`/UPDATE fora da
+  transação e transforma a garantia em compilação, não em disciplina. ADR-0012 §6 e RC-09 atualizados.
+
+### D104 — Autoria no espaço compartilhado: consequência consciente e gatilho F4-T01
+- **Contexto:** a política de UPDATE de `lancamentos` (RC-11/A4) exige `criado_por` **e** `atualizado_por` nulos ou
+  iguais a `app.usuario_id`. No espaço compartilhado da F4, um `EDITOR` que edite um lançamento do `DONO` recebe
+  `42501`.
+- **Escolha:** registrar como **consequência consciente** (não é bug silencioso) em ADR-0008 e na spec (RC-11), com
+  gatilho explícito na **F4-T01** (política própria por papel/membro e/ou trigger de imutabilidade de
+  `criado_por`, separando "quem criou" de "quem pode editar"). Nada muda agora: o espaço é pessoal e só o `DONO`
+  escreve.
+- **Motivo:** manter a defesa em profundidade da trilha hoje e não antecipar contrato de compartilhamento antes da
+  tarefa dona.
+
+### D105 — Prova A1 sob RLS com o role restrito
+- **Contexto (achado MÉDIO):** o teste A1 (`exclusaoDeContaPreservaTrilhaEAutoriaNoEspacoTransferido`) roda no
+  contexto Spring **superusuário**; ele não provava que o `UPDATE` de integridade referencial (FK `ON DELETE SET
+  NULL`) atravessa a RLS `FORCE` com `organiza_ai_app`.
+- **Escolha:** novo cenário em `PostgresRlsIsolationTests` (`exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito`):
+  com a conexão restrita, transfere a posse do espaço do titular para outro `DONO` (marca
+  `app.transferencia_posse`), remove o vínculo, apaga `usuarios` e assere `ator_usuario_id`, `criado_por` e
+  `atualizado_por` nulos, conteúdo/lançamento intactos e o outro espaço (autoria, trilha e conteúdo) intocado.
+  Fixtures com `antes`/`depois` JSONB para o fingerprint da trilha.
+- **Motivo:** é a evidência que o A1 exige (RI ignora a RLS, mas o trigger e o privilégio continuam valendo); roda
+  no `web-postgres` (CI), como as demais.
+
+### D106 — Higiene da verificação final
+- Import morto `ConditionalOnProperty` removido de `FinancasAgendamentoConfig`; duas instruções coladas separadas
+  em `ExclusaoContaEspacoTests`/`LimiteEscritasFinanceirasApiTests`; `docs/USER-ACCOUNT-SECURITY.md` atualizado
+  (o filtro compara o `usuarioId` só da query e agora recusa form em escrita com 415).
+- **Sem** dependência, migration, mudança de contrato de Tarefas (além de o form deixar de ser aceito) ou de gate.
+  Mudanças em Tarefas: apenas a regressão em `PremiumApiTests` (nenhum arquivo de produção de Tarefas/Admin).
+
+### D102–D106 — efeito no escopo
+- `--postgres` segue indisponível no ambiente (Ryuk/Colima) e é condição de merge no CI (`web-postgres`), agora com
+  36 testes PG (17 do fluxo + 19 da base RLS).
+- Gate completo (`bash scripts/verify-premium.sh`) verde com **388 testes H2**; nenhuma migration nova; Tarefas/Admin
+  intactos (a única mudança é a borda que recusa form em escrita e a regressão correspondente).

@@ -54,7 +54,12 @@ para o isolamento.
    (`TransactionTemplate` com `PROPAGATION_REQUIRES_NEW`) com o contexto de RLS. Um espaço com problema desfaz só
    a própria transação, o run continua e a contagem agregada vai para o log — antes o run inteiro era uma
    transação. Os métodos internos (`expurgarEspaco`, `espacosDoUsuario`) **não** têm `@Transactional`: são
-   autochamados e a anotação seria inerte; a fronteira é o template.
+   autochamados e a anotação seria inerte; a fronteira é o template. **Eles são `package-private` de propósito:**
+   não existe caminho transacional externo para chamá-los — fora do pacote só se alcança `expurgar()` /
+   `expurgar(corte)`, que abrem o `TransactionTemplate` e aplicam o contexto de RLS. Um chamador externo (teste ou
+   outro serviço) que chamasse `expurgarEspaco` sem transação cairia no fail-closed do `ContextoEspacoRls` (ou
+   aplicaria `set_config` fora da conexão transacional), por isso a assinatura não é pública. O teste PG exercita
+   o **caminho público do job** com o role restrito, inclusive a falha isolada de um espaço.
 7. **Duas instâncias:** o UPDATE é condicional e idempotente; a segunda execução encontra 0 linhas. A trava
    distribuída da F2-T05 não é necessária para este job.
 8. **Bean do job condicional:** além do `@EnableScheduling` com a flag, o próprio `ExpurgoPiiAuditoriaJob` usa a
