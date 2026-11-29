@@ -56,6 +56,11 @@ import java.util.regex.Pattern;
  * {@code @Version}; duas transações com a mesma versão fazem uma receber 409 {@code CONFLITO_CONCORRENCIA} em vez
  * de sobrescrever. Arquivar/desarquivar também usam {@code saveAndFlush} para a edição concorrente virar 409.</p>
  *
+ * <p><b>Raiz arquivada sem filha ativa:</b> o arquivamento da raiz trava a linha com {@code PESSIMISTIC_WRITE} e
+ * a criação de filha (e o desarquivamento de filha) trava o pai com {@code PESSIMISTIC_READ}. As duas operações
+ * se serializam: quem chega depois enxerga o estado commitado e recebe 409, então uma filha ativa nunca nasce sob
+ * raiz arquivada por corrida. O {@code RESTRICT} da V010 continua sendo a rede do SQL manual.</p>
+ *
  * <p><b>Auditoria:</b> criação, edição, arquivamento e exclusão gravam na trilha append-only (ADR-0008) na mesma
  * transação; arquivar é {@code ALTERAR}. Nenhuma linha é apagada ou alterada na trilha por este serviço.</p>
  */
@@ -203,7 +208,9 @@ public class CategoriaFinanceiraService {
     @Transactional
     public CategoriaFinanceira definirArquivamento(Long usuarioId, Long espacoId, Long id, boolean arquivada) {
         definirContexto(usuarioId, espacoId);
-        CategoriaFinanceira categoria = carregar(id, espacoId);
+        // A trava de escrita na própria linha impede que a criação de filha veja a raiz como ativa enquanto o
+        // arquivamento está em andamento (a criação trava o pai com PESSIMISTIC_READ).
+        CategoriaFinanceira categoria = carregarParaEscrita(id, espacoId);
         if (categoria.arquivada() == arquivada) {
             return categoria;
         }
@@ -214,7 +221,9 @@ public class CategoriaFinanceiraService {
                     "Arquive as subcategorias antes de arquivar a categoria principal.");
             }
         } else if (!categoria.raiz()) {
-            CategoriaFinanceira pai = carregar(categoria.getCategoriaPaiId(), espacoId);
+            // Desarquivar uma filha sob raiz arquivada: a trava de leitura no pai serializa com o arquivamento
+            // da raiz (que a trava de escrita), fechando a mesma corrida da criação.
+            CategoriaFinanceira pai = carregarParaLeitura(categoria.getCategoriaPaiId(), espacoId);
             if (pai.arquivada()) {
                 throw new CategoriaArquivadaException(
                     "A categoria pai está arquivada. Desarquive-a antes.");
@@ -265,7 +274,9 @@ public class CategoriaFinanceiraService {
         if (paiId == null) {
             return null;
         }
-        CategoriaFinanceira pai = carregar(paiId, espacoId);
+        // Trava de leitura no pai: se um arquivamento concorrente da raiz estiver em andamento (trava de
+        // escrita), espera o commit e enxerga a raiz já arquivada — a filha não nasce sob raiz arquivada.
+        CategoriaFinanceira pai = carregarParaLeitura(paiId, espacoId);
         if (!pai.raiz()) {
             throw new NivelCategoriaInvalidoException();
         }
@@ -285,6 +296,24 @@ public class CategoriaFinanceiraService {
             throw new CategoriaNaoEncontradaException();
         }
         return categorias.findByIdAndEspacoId(id, espacoId).orElseThrow(CategoriaNaoEncontradaException::new);
+    }
+
+    /** Carrega com trava pessimista de escrita (arquivamento da raiz). */
+    private CategoriaFinanceira carregarParaEscrita(Long id, Long espacoId) {
+        if (id == null) {
+            throw new CategoriaNaoEncontradaException();
+        }
+        return categorias.findByIdAndEspacoIdComTravaDeEscrita(id, espacoId)
+            .orElseThrow(CategoriaNaoEncontradaException::new);
+    }
+
+    /** Carrega o pai com trava pessimista de leitura (criação/desarquivamento de filha). */
+    private CategoriaFinanceira carregarParaLeitura(Long id, Long espacoId) {
+        if (id == null) {
+            throw new CategoriaNaoEncontradaException();
+        }
+        return categorias.findByIdAndEspacoIdComTravaDeLeitura(id, espacoId)
+            .orElseThrow(CategoriaNaoEncontradaException::new);
     }
 
     private CategoriaFinanceira gravar(CategoriaFinanceira categoria) {

@@ -2,7 +2,9 @@ package br.com.organizaai.backend.financas.repository;
 
 import br.com.organizaai.backend.financas.model.CategoriaFinanceira;
 import br.com.organizaai.backend.financas.model.NaturezaCategoria;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -24,6 +26,27 @@ public interface CategoriaFinanceiraRepository extends JpaRepository<CategoriaFi
 
     /** Busca por id **dentro** do espaço: categoria de outro espaço é indistinguível de inexistente (404). */
     Optional<CategoriaFinanceira> findByIdAndEspacoId(Long id, Long espacoId);
+
+    /**
+     * Carrega a categoria com trava pessimista de escrita ({@code SELECT ... FOR UPDATE}) dentro do espaço.
+     *
+     * <p>Usada pelo arquivamento da raiz: a trava serializa com a criação de filha (que trava o pai com
+     * {@link #findByIdAndEspacoIdComTravaDeLeitura}) e impede uma filha ativa nascer sob raiz arquivada.</p>
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from CategoriaFinanceira c where c.id = :id and c.espacoId = :espacoId")
+    Optional<CategoriaFinanceira> findByIdAndEspacoIdComTravaDeEscrita(
+        @Param("id") Long id, @Param("espacoId") Long espacoId);
+
+    /**
+     * Carrega a categoria com trava pessimista de leitura ({@code FOR SHARE} no PostgreSQL; no H2 o dialeto usa
+     * {@code FOR UPDATE}). Usada antes de criar uma filha ou desarquivá-la: espera o arquivamento concorrente da
+     * raiz e enxerga o estado já commitado.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select c from CategoriaFinanceira c where c.id = :id and c.espacoId = :espacoId")
+    Optional<CategoriaFinanceira> findByIdAndEspacoIdComTravaDeLeitura(
+        @Param("id") Long id, @Param("espacoId") Long espacoId);
 
     /** Unicidade de filha: mesmo nome, pai e natureza no espaço. */
     boolean existsByEspacoIdAndCategoriaPaiIdAndNomeAndNatureza(
