@@ -11,9 +11,11 @@ describe("AppShellComponent", () => {
   let fixture: ComponentFixture<AppShellComponent>;
   let router: Router;
   let limparChamado: boolean;
+  let limparModulos: boolean;
 
-  async function montar(papel: "USER" | "ADMIN" | "SUPER_ADMIN" = "USER"): Promise<void> {
+  async function montar(papel: "USER" | "ADMIN" | "SUPER_ADMIN" = "USER", financas = false): Promise<void> {
     limparChamado = false;
+    limparModulos = false;
     await TestBed.configureTestingModule({
       imports: [AppShellComponent],
       providers: [
@@ -31,10 +33,13 @@ describe("AppShellComponent", () => {
         {
           provide: ModulosService,
           useValue: {
-            financasHabilitado: () => false,
-            carregar: () => of({ tarefas: true, financas: false }),
+            financasHabilitado: () => financas,
+            carregar: () => of({ tarefas: true, financas }),
             ultimoModulo: () => "tarefas",
             definirUltimoModulo: () => undefined,
+            limpar: () => {
+              limparModulos = true;
+            },
           },
         },
       ],
@@ -72,10 +77,34 @@ describe("AppShellComponent", () => {
   it("mostra a navegação inferior no mobile com cinco itens", async () => {
     await montar();
 
-    const itens = Array.from(elemento().querySelectorAll(".user-bottom-nav a")) as HTMLAnchorElement[];
+    const nav = elemento().querySelector(".user-bottom-nav") as HTMLElement;
+    const itens = Array.from(nav.querySelectorAll("a")) as HTMLAnchorElement[];
     expect(itens.map((a) => a.textContent?.trim())).toEqual([
       "Início", "Tarefas", "Planejar", "Foco", "Perfil",
     ]);
+    expect(nav.classList.contains("com-financas")).toBeFalse();
+  });
+
+  it("acrescenta Finanças à navegação inferior somente com a flag ligada", async () => {
+    await montar("USER", true);
+
+    const nav = elemento().querySelector(".user-bottom-nav") as HTMLElement;
+    const itens = Array.from(nav.querySelectorAll("a")) as HTMLAnchorElement[];
+    expect(itens.map((a) => a.textContent?.trim())).toEqual([
+      "Início", "Tarefas", "Planejar", "Foco", "Finanças", "Perfil",
+    ]);
+    expect(itens.some((a) => a.getAttribute("href") === "/financas")).toBeTrue();
+    expect(nav.classList.contains("com-financas")).toBeTrue();
+  });
+
+  it("limpa o estado de módulos ao sair da área autenticada", async () => {
+    await montar();
+
+    expect(limparModulos).toBeFalse();
+
+    fixture.destroy();
+
+    expect(limparModulos).toBeTrue();
   });
 
   it("recolhe a sidebar e persiste a preferência", async () => {

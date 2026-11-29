@@ -1,4 +1,4 @@
-import { TestBed } from "@angular/core/testing";
+import { TestBed, fakeAsync, tick } from "@angular/core/testing";
 import { provideHttpClient } from "@angular/common/http";
 import { HttpTestingController, provideHttpClientTesting } from "@angular/common/http/testing";
 
@@ -74,6 +74,41 @@ describe("ModulosService", () => {
     expect(valores).toEqual([{ tarefas: true, financas: false }]);
     expect(service.financasHabilitado()).toBeFalse();
     expect(service.carregado()).toBeTrue();
+  });
+
+  it("falha fechada em 5 s quando o servidor não responde", fakeAsync(() => {
+    const valores: Modulos[] = [];
+    service.carregar().subscribe((modulos) => valores.push(modulos));
+
+    http.expectOne(url); // fica pendente de propósito, sem flush
+    expect(valores).toEqual([]);
+
+    tick(5_000);
+
+    expect(valores).toEqual([{ tarefas: true, financas: false }]);
+    expect(service.financasHabilitado()).toBeFalse();
+    expect(service.carregado()).toBeTrue();
+  }));
+
+  it("relê GET /api/modulos depois de limpar o estado da sessão", () => {
+    service.definirUltimoModulo("financas");
+    const primeira = ler();
+    http.expectOne(url).flush({ tarefas: true, financas: true });
+    expect(service.financasHabilitado()).toBeTrue();
+    expect(service.carregado()).toBeTrue();
+
+    service.limpar();
+
+    expect(service.financasHabilitado()).toBeFalse();
+    expect(service.carregado()).toBeFalse();
+    expect(service.ultimoModulo()).toBe("financas");
+
+    const segunda = ler();
+    http.expectOne(url).flush({ tarefas: true, financas: false });
+
+    expect(segunda).toEqual([{ tarefas: true, financas: false }]);
+    expect(segunda).not.toEqual(primeira);
+    expect(service.financasHabilitado()).toBeFalse();
   });
 
   it("lembra o último módulo por aparelho com padrão Tarefas", () => {

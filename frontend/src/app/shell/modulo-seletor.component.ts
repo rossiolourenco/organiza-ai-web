@@ -20,6 +20,7 @@ export class ModuloSeletorComponent implements OnInit, OnDestroy {
   moduloAtivo: ModuloId = "tarefas";
 
   private navegacao?: Subscription;
+  private carga?: Subscription;
 
   constructor(
     public modulos: ModulosService,
@@ -34,11 +35,14 @@ export class ModuloSeletorComponent implements OnInit, OnDestroy {
 
     // Dispara a leitura única (compartilhada com o guard) e retoma a preferência uma vez, logo após a carga.
     // Só age quando a rota de entrada é `/home`; links diretos e cliques posteriores em Início não são desviados.
-    this.modulos.carregar().subscribe(() => this.retomarUltimoModulo(this.router.url));
+    this.carga = this.modulos
+      .carregar()
+      .subscribe(() => this.retomarUltimoModulo(this.router.url));
   }
 
   ngOnDestroy(): void {
     this.navegacao?.unsubscribe();
+    this.carga?.unsubscribe();
   }
 
   selecionarModulo(modulo: ModuloId): void {

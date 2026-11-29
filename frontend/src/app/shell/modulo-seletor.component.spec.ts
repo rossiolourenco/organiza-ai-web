@@ -58,10 +58,15 @@ describe("ModuloSeletorComponent", () => {
     return Array.from(elemento().querySelectorAll(".modulo-seletor button")) as HTMLButtonElement[];
   }
 
-  it("não renderiza o seletor quando Finanças está desligado", async () => {
+  it("não renderiza nem reserva espaço quando Finanças está desligado", async () => {
     await montar(false);
 
-    expect(elemento().querySelector(".modulo-seletor")).toBeNull();
+    const host = elemento();
+    expect(host.querySelector(".modulo-seletor")).toBeNull();
+    expect(host.childElementCount).toBe(0);
+    expect(getComputedStyle(host).display).toBe("none");
+    expect(getComputedStyle(host).marginBottom).toBe("0px");
+    expect(host.getBoundingClientRect().height).toBe(0);
   });
 
   it("renderiza Tarefas e Finanças quando a flag está ligada", async () => {

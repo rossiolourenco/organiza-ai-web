@@ -33,8 +33,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **F0-T04:** `-web` concluída em 2026-11-29 (modo autônomo) — leitura única de `GET /api/modulos`, seletor
 > "Tarefas | Finanças" no topo da sidebar só com a flag ligada, rota lazy `/financas` com casca honesta,
 > redirecionamento para `/home` com a flag desligada e preferência local do último módulo por aparelho;
-> **64 testes frontend verdes** no gate `--frontend`. A `-mobile` (repositório `organiza-ai`) está **pendente**:
-> a tarefa fica 🟨 até lá.
+> **69 testes frontend verdes** no gate `--frontend`. Correções da revisão: timeout de 5 s, limpeza do estado ao
+> sair da sessão, sem deslocamento de layout com a flag desligada, preferência no "Voltar" e item Finanças na
+> navegação inferior com a flag ligada. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa fica
+> 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

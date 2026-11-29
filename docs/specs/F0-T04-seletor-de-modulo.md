@@ -110,6 +110,19 @@ abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nomes dos tes
   Tarefas. A escolha de Tarefas sobrescreve a preferência.
 - [x] **CA7** — Dado a preferência com valor inválido ou `localStorage` indisponível, quando o app abre, então
   não há exceção e o padrão é Tarefas.
+- [x] **CA8** — Dado `financas=false`, quando o shell autenticado abre, então o host do seletor **não ocupa
+  espaço** (a margem de 14 px pertence ao seletor renderizado e `:host(:empty)` fica `display:none`), de modo que
+  o menu de Tarefas não desce.
+- [x] **CA9** — Dado que a pessoa está na casca de Finanças, quando clica em "Voltar para Tarefas", então a
+  preferência local passa a ser `tarefas` e o próximo acesso não reabre Finanças.
+- [x] **CA10** — Dado que a área autenticada é destruída (logout, 401 ou troca de sessão), quando uma nova sessão
+  abre, então o estado em memória é descartado e `GET /api/modulos` é lido de novo; a preferência do aparelho
+  permanece.
+- [x] **CA11** — Dado que `GET /api/modulos` não responde em 5 s, quando o timeout dispara, então o estado fica
+  `financas=false` (falha fechada) e o guard não fica pendurado.
+- [x] **CA12** — Dado `financas=true` em largura ≤980 px (sidebar off-canvas), quando a navegação inferior é
+  exibida, então ela ganha o item "Finanças" para `/financas`; com `financas=false` continua com os cinco itens
+  atuais e sem deslocamento de layout.
 - [ ] **CA-mobile** — Dado o app `organiza-ai` na F0-T04-mobile, quando `financas=true`, então o cabeçalho mostra
   o seletor, as abas de Finanças existem e a preferência local é respeitada; com `financas=false`, o seletor some
   e as rotas de Finanças voltam para Tarefas. **Pendente (outro repositório).**
@@ -124,13 +137,15 @@ abaixo são **regras de contrato (RC)** desta spec, rastreadas nos nomes dos tes
   Falha fechada (RC-02). A preferência não é dado pessoal sensível e fica só no `localStorage` do aparelho; nada
   de token ou segredo é gravado nela. Nenhuma rota nova é pública: `/financas` herda `authGuard` do shell.
 - **Dados pessoais e retenção:** nenhum dado novo no servidor; a preferência local pode ser apagada pelo usuário
-  limpando os dados do navegador. Nada é enviado ao backend.
-- **Performance:** uma única chamada a `GET /api/modulos` por sessão, sem polling; o chunk de Finanças é lazy
-  (`loadChildren`), então quem não usa Finanças não baixa a casca.
+  limpando os dados do navegador. Nada é enviado ao backend. Sair da área autenticada descarta o estado de módulos
+  em memória, mas **não** apaga a preferência do aparelho.
+- **Performance:** uma única chamada a `GET /api/modulos` por sessão, sem polling, com **timeout de 5 s** e falha
+  fechada; o chunk de Finanças é lazy (`loadChildren`), então quem não usa Finanças não baixa a casca.
 - **Acessibilidade:** grupo com rótulo, `aria-pressed`, foco visível, contraste pelos tokens do design system;
-  casca com título semântico. Sidebar colapsada continua utilizável.
+  casca com título semântico. Sidebar colapsada continua utilizável e, abaixo de 980 px (sidebar off-canvas), a
+  navegação inferior ganha o item "Finanças" quando a flag está ligada, sem depender de abrir a sidebar.
 - **Compatibilidade:** nenhum menu/rota/texto de Tarefas ou Admin muda; com a flag desligada o comportamento
-  visível é o atual (Finanças simplesmente não existe).
+  visível é o atual (Finanças simplesmente não existe) e o seletor não reserva espaço (sem deslocamento de 14 px).
 - **Observabilidade:** nenhum log novo; falha de `/api/modulos` é tratada silenciosamente como módulo desligado.
 
 ## 8. Contrato da API (consumo)
@@ -158,19 +173,20 @@ atual.
 
 - **API:** nenhuma mudança. Reaproveita `GET /api/modulos` (F0-T03); sem migration, sem DTO novo.
 - **Web (F0-T04-web, concluída):**
-  - `services/modulos.service.ts` (novo): `GET /api/modulos` uma vez (cache em memória com `shareReplay`), sinal
-    `financasHabilitado`, estado `carregado`, falha fechada e preferência local do último módulo
-    (`organiza-modulo-ativo`).
+  - `services/modulos.service.ts` (novo): `GET /api/modulos` uma vez (cache em memória com `shareReplay`),
+    `timeout(5_000)`, `limpar()` para descartar o estado ao sair da área autenticada, sinal `financasHabilitado`,
+    estado `carregado`, falha fechada e preferência local do último módulo (`organiza-modulo-ativo`).
   - `shell/modulo-seletor.component.ts|html|css` (novo): seletor "Tarefas | Finanças" no topo da barra lateral;
-    oculto quando a flag está desligada; navega e persiste a preferência; retoma o último módulo ao cair em
-    `/home` uma vez por carregamento.
-  - `shell/app-shell.component.ts|html` (alterado): importa o seletor e o posiciona acima do menu; menu, rotas e
-    textos de Tarefas não mudam.
+    oculto quando a flag está desligada, sem reservar espaço; navega e persiste a preferência; retoma o último
+    módulo ao cair em `/home` uma vez por carregamento; cancela as subscrições no `ngOnDestroy`.
+  - `shell/app-shell.component.ts|html|css` (alterado): importa o seletor e o posiciona acima do menu; acrescenta
+    "Finanças" à navegação inferior só com a flag ligada (sem alterar os 5 itens com a flag desligada); chama
+    `modulos.limpar()` no `ngOnDestroy`. Menu, rotas e textos de Tarefas não mudam.
   - `financas/financas.routes.ts` (novo): rota lazy `financas` (`loadChildren`) com a casca.
   - `financas/financas.guard.ts` (novo): `CanActivateFn` que libera com `financas=true` e redireciona para
     `/home` caso contrário (inclui falha fechada).
   - `financas/pages/financas-placeholder/financas-placeholder.component.ts|html|css` (novo): página honesta, sem
-    dados, com retorno para Tarefas.
+    dados, falando em "neste ambiente", com retorno para Tarefas que grava `tarefas` na preferência local.
   - `app.routes.ts` (alterado): filho `financas` do `AppShellComponent` com o guard e o lazy load. Nenhuma rota
     existente muda.
 - **Mobile (F0-T04-mobile, pendente em `organiza-ai`):** replicar o comportamento no Expo/React Native —
@@ -191,7 +207,12 @@ atual.
 | `GET /api/modulos` com `financas=true` → estado habilitado e uma única chamada | Web | Jasmine + `HttpTestingController` | RF-01, CA5, RC-01/RC-03 |
 | `financas=false` → estado desabilitado | Web | Jasmine + `HttpTestingController` | RF-02, RC-02 |
 | Falha (5xx/rede) → `financas=false` (falha fechada) | Web | Jasmine + `HttpTestingController` | RF-06, CA4, RC-02 |
+| Sem resposta em 5 s → `financas=false` (timeout, falha fechada) | Web | Jasmine + `fakeAsync`/`tick` | RF-06, CA11 |
+| Após `limpar()`, nova leitura de `GET /api/modulos` (segunda requisição) e preferência preservada | Web | Jasmine + `HttpTestingController` | RF-01/RF-07, CA10 |
 | Seletor visível com a flag ligada e oculto com a flag desligada | Web | componente | RF-02, CA1/CA2 |
+| Com a flag desligada, o host do seletor não ocupa espaço (display none, margem 0, altura 0) | Web | componente/DOM | RF-02, CA8 |
+| "Voltar para Tarefas" na casca grava `tarefas` na preferência | Web | componente | RF-07, CA9 |
+| Navegação inferior com 5 itens com a flag desligada e com Finanças antes de Perfil com a flag ligada | Web | componente | RF-02, CA12 |
 | Clique em Finanças navega para `/financas` e grava a preferência; Tarefas grava e vai para `/home` | Web | componente | RF-03/RF-07, CA6 |
 | Preferência Finanças retomada uma vez ao cair em `/home`; flag desligada ou preferência Tarefas não retoma | Web | componente | RF-07, CA6 |
 | `/financas` com a flag ligada renderiza a casca honesta (sem dados) | Web | rota + `RouterTestingHarness` | RF-03/RF-04, CA1 |
@@ -201,16 +222,19 @@ atual.
 | Seletor e regra da flag no app | Mobile | Jest / RN Testing Library (na F0-T04-mobile) | RF-09, CA-mobile |
 | Gate `--frontend` (tsc, build, testes) | repo | script | DoD |
 
-Execução final da parte web em 2026-11-29: `bash scripts/verify-premium.sh --frontend` verde — **64 testes**
-Karma/Jasmine, 0 falhas (21 novos entre serviço, seletor, guard, rota e casca; o restante é a suíte existente),
-`tsc --noEmit` e `ng build` sem erro. O build emite **WARNING** de budget do chunk inicial (652,44 kB contra o
-aviso de 650 kB; o erro só em 1 MB) — o gate passa e o aviso ficou registrado no `PROGRESS.md`. A parte
-`-mobile` **não** foi executada neste repositório (ver CA-mobile); a tarefa permanece 🟨 no roadmap até lá.
+Execução final da parte web em 2026-11-29, já com a rodada de correções do `reviewer`:
+`bash scripts/verify-premium.sh --frontend` verde — **69 testes** Karma/Jasmine, 0 falhas (26 novos entre
+serviço, seletor, guard, rota, casca e shell; o restante é a suíte existente), `tsc --noEmit` e `ng build` sem
+erro. A rodada acrescentou timeout de 5 s e `limpar()` no serviço, host sem espaço com a flag desligada, gravação
+da preferência no "Voltar", limpeza do estado no `ngOnDestroy` do shell e o item Finanças na navegação inferior.
+O build emite **WARNING** de budget do chunk inicial (655,53 kB contra o aviso de 650 kB; o erro só em 1 MB) — o
+gate passa e o aviso ficou registrado no `PROGRESS.md`. A parte `-mobile` **não** foi executada neste repositório
+(ver CA-mobile); a tarefa permanece 🟨 no roadmap até lá.
 
 ## 11. Questões em aberto
 
 Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, opções e motivo) em
-`docs/auto/DECISOES-F0.md` (seção F0-T04-web, D10–D16):
+`docs/auto/DECISOES-F0.md` (seção F0-T04-web, D10–D20):
 
 - **D10 — Escopo:** entregar a parte web agora e deixar a mobile explícita para o repositório `organiza-ai`.
 - **D11 — Leitura única:** serviço com cache em memória, falha fechada.
@@ -219,3 +243,10 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões (contexto, 
 - **D14 — Seletor:** topo da sidebar, oculto quando a flag está desligada, menu de Tarefas intacto.
 - **D15 — Preferência:** `localStorage` por aparelho, retomada única ao cair em `/home`.
 - **D16 — Casca:** placeholder honesto, sem mock e sem chamada financeira.
+- **D17 — Sessão:** `ModulosService.limpar()` chamado no `AppShellComponent.ngOnDestroy`; cobre logout, 401 e
+  saída da área autenticada sem acoplar o interceptor.
+- **D18 — Timeout:** `timeout(5_000)` antes do `catchError`; resultado fechado e guard sem pendurar.
+- **D19 — Navegação inferior:** item "Finanças" só com a flag ligada, antes de Perfil e com 6 colunas; com a flag
+  desligada a bottom nav continua com os 5 itens atuais.
+- **D20 — Regressão visual/casca:** margem do seletor no elemento renderizado e `:host(:empty)` sem espaço;
+  "Voltar para Tarefas" grava a preferência; texto da casca fala em "neste ambiente".

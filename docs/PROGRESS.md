@@ -24,9 +24,12 @@ _Última atualização: 2026-11-29_
   inexistente (inclusive `Content-Type`, com controle fora do prefixo guardado), flag ausente/vazia/NBSP = `false`
   e valor inválido falha o boot, ids de módulo normalizados/validados no startup e `Cache-Control: no-store`.
 - Concluída em 2026-11-29 (modo autônomo): **F0-T04-web** — `ModulosService` lê `GET /api/modulos` uma vez por
-  sessão (falha fechada), seletor "Tarefas | Finanças" no topo da sidebar só com a flag ligada, rota lazy
-  `/financas` dentro do `AppShellComponent` com casca honesta, `financasGuard` redirecionando para `/home` com a
-  flag desligada e preferência local do último módulo por aparelho; **64 testes frontend verdes**.
+  sessão (falha fechada e timeout de 5 s), seletor "Tarefas | Finanças" no topo da sidebar só com a flag ligada,
+  rota lazy `/financas` dentro do `AppShellComponent` com casca honesta, `financasGuard` redirecionando para
+  `/home` com a flag desligada e preferência local do último módulo por aparelho; **69 testes frontend verdes**.
+  Rodada de correções da revisão: host do seletor sem espaço/deslocamento com a flag desligada, estado limpo no
+  `ngOnDestroy` do shell, preferência gravada no "Voltar para Tarefas", item Finanças na navegação inferior
+  (≤980 px) e subscrições canceladas no `ngOnDestroy`.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -69,6 +72,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T04-web: leitura única de `GET /api/modulos` em `ModulosService` com falha fechada; seletor no topo da sidebar só com a flag ligada | ADR-0011, spec F0-T04, DECISOES-F0 (D11/D14) |
 | 2026-11-29 | F0-T04-web: `/financas` é rota lazy dentro do `AppShellComponent`; com a flag desligada o `financasGuard` redireciona para `/home` (não cria tela de módulo indisponível) | ADR-0011, spec F0-T04, DECISOES-F0 (D12/D13) |
 | 2026-11-29 | F0-T04-web: último módulo lembrado por aparelho em `localStorage` e retomado no máximo uma vez ao cair em `/home`; casca de Finanças honesta, sem mock | ADR-0011, spec F0-T04, DECISOES-F0 (D15/D16) |
+| 2026-11-29 | F0-T04-web (revisão): estado de módulos limpo no `ngOnDestroy` do shell, timeout de 5 s na leitura, sem margem/deslocamento com a flag desligada e item Finanças na bottom nav só com a flag ligada | spec F0-T04, DECISOES-F0 (D17–D20) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -93,7 +97,7 @@ _Última atualização: 2026-11-29_
 - **F0-T04-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa do seletor, da casca de
   Finanças e da preferência local; a F0-T04 fica 🟨 até lá. Para exercitar o web localmente, ligar
   `MODULOS_FINANCAS_HABILITADO=true` no backend.
-- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 652,44 kB
+- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 655,53 kB
   contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
   quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
 - **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
@@ -129,15 +133,20 @@ _Última atualização: 2026-11-29_
   contra `^[a-z][a-z0-9-]*$` no startup, e `Cache-Control: no-store` coberto. Testes: `ModulosControllerTests` (5)
   e `FeatureFlagFinancasTests` (6, com `ApplicationContextRunner`).
 - F0-T04-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T04-seletor-de-modulo.md`, decisões
-  em `docs/auto/DECISOES-F0.md` (D10–D16). Arquivos: `services/modulos.service.ts`,
+  em `docs/auto/DECISOES-F0.md` (D10–D20). Arquivos: `services/modulos.service.ts`,
   `shell/modulo-seletor.component.{ts,html,css}` (novos), `financas/financas.guard.ts`,
   `financas/financas.routes.ts`, `financas/pages/financas-placeholder/*` (novos), `app.routes.ts` e
-  `shell/app-shell.component.{ts,html}` (alterados). Testes: `modulos.service.spec.ts` (7),
+  `shell/app-shell.component.{ts,html,css}` (alterados). Testes: `modulos.service.spec.ts` (9),
   `modulo-seletor.component.spec.ts` (8), `financas.guard.spec.ts` (3), `financas.routes.spec.ts` (2),
-  `financas-placeholder.component.spec.ts` (1) + shell spec ampliado; gate `--frontend` com **64 testes verdes**.
+  `financas-placeholder.component.spec.ts` (2) + shell spec (8); gate `--frontend` com **69 testes verdes**.
 - F0-T04-web: `GET /api/modulos` é lido uma vez por sessão com `shareReplay` e falha fechada; `financasGuard`
   redireciona `/financas` para `/home` com a flag desligada (mesma leitura do seletor, sem requisição duplicada);
   a preferência `organiza-modulo-ativo` é local por aparelho. A parte `-mobile` continua pendente no `organiza-ai`.
+- F0-T04-web (correções da revisão): `timeout(5_000)` antes do `catchError`; `limpar()` chamado no
+  `AppShellComponent.ngOnDestroy` (logout, 401 e saída do shell) e nova sessão relê o endpoint; margem do seletor
+  movida para o elemento renderizado com `:host(:empty) { display:none }` (sem deslocar Tarefas); "Voltar para
+  Tarefas" grava a preferência; bottom nav ganha "Finanças" antes de Perfil só com a flag ligada; subscrições do
+  seletor canceladas no `ngOnDestroy`. 69 testes no gate `--frontend`.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

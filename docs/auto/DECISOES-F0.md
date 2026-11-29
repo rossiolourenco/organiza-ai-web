@@ -176,3 +176,43 @@
 - **Motivo:** entrega a casca navegável sem mentir sobre funcionalidade e sem criar dívida de UI que seria
   jogada fora na Fase 1. (a) viola "sem placeholder silencioso"/mock em produção; (c) deixaria o seletor apontando
   para uma rota inexistente.
+
+### Correções da revisão da F0-T04-web (2026-11-29)
+
+### D17 — Limpeza do estado de módulos ao sair da área autenticada
+- **Contexto:** o `ModulosService` é `providedIn: "root"` e mantinha o estado em memória depois do logout; uma
+  nova sessão no mesmo carregamento poderia herdar `financas=true` sem reler o servidor.
+- **Opções:** (a) chamar `limpar()` no `AppShellComponent.sair()`; (b) chamar no `ngOnDestroy` do shell; (c)
+  observar a navegação para `/login` no serviço; (d) limpar no `authInterceptor`.
+- **Escolha:** (b), `AppShellComponent.ngOnDestroy()` chama `modulos.limpar()`. A preferência local
+  (`organiza-modulo-ativo`) **não** é apagada, porque é do aparelho, não da sessão.
+- **Motivo:** o `ngOnDestroy` cobre o logout pelo botão, o 401 do `authInterceptor` (que navega para `/login` sem
+  passar pelo `sair()`) e qualquer saída do shell, sem acoplar o interceptor ao estado de UI. (a) deixaria o 401 de
+  fora; (c)/(d) criariam dependência circular entre `HttpInterceptor`, `Router` e serviço de módulos, justamente o
+  risco levantado na revisão.
+
+### D18 — Timeout na leitura de módulos
+- **Contexto:** sem timeout, uma chamada presa deixaria o `financasGuard` pendurado em `/financas`.
+- **Opções:** (a) timeout no guard; (b) timeout no `ModulosService.carregar()` antes do `catchError`.
+- **Escolha:** (b), `timeout(5_000)` antes do `catchError`; o erro cai em `financas=false`.
+- **Motivo:** vale para todos os consumidores (guard e seletor) de uma vez e mantém a falha fechada em um só
+  lugar. O guard não precisa repetir a política. Coberto por `fakeAsync`/`tick`.
+
+### D19 — Finanças na navegação inferior (web ≤980 px)
+- **Contexto:** abaixo de 980 px a sidebar do shell de usuário fica off-canvas e sem botão de abertura; Tarefas
+  tem a bottom nav, Finanças não teria caminho.
+- **Opções:** (a) criar um botão para abrir a sidebar off-canvas; (b) acrescentar "Finanças" à bottom nav quando a
+  flag estiver ligada; (c) deixar só a URL.
+- **Escolha:** (b), item "Finanças" para `/financas` inserido antes de Perfil, com a bottom nav em 6 colunas
+  apenas quando a flag está ligada. Com a flag desligada, os 5 itens e o grid de 5 colunas continuam idênticos.
+- **Motivo:** é a menor mudança que dá acesso ao módulo no mobile web sem tocar no layout off-canvas nem no Admin
+  (fora de escopo). (a) mexe num comportamento existente de Tarefas; (c) deixaria o módulo inalcançável no celular.
+
+### D20 — Regressão visual, retorno e texto da casca
+- **Contexto:** a revisão apontou que a margem do `:host` descia o menu de Tarefas mesmo com a flag desligada, que
+  "Voltar para Tarefas" não gravava a preferência e que o texto dizia "nesta conta" (a flag é de servidor).
+- **Escolha:** margem movida para `.modulo-seletor` (renderizado só com a flag ligada) e `:host(:empty)` com
+  `display:none`; o link de volta grava `tarefas`; o texto passa a dizer "neste ambiente". A verificação de que o
+  host vazio tem `display:none`, margem `0px` e altura `0` está no teste do componente.
+- **Motivo:** elimina o deslocamento de 14 px em Tarefas, mantém a preferência coerente ao voltar e não promete
+  algo por conta quando a flag é global.

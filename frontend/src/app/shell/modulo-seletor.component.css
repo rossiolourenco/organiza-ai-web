@@ -1,12 +1,17 @@
 :host {
   display: block;
-  margin: 0 0 14px;
+}
+
+/* Com a flag desligada o componente não renderiza nada e não pode reservar espaço no menu de Tarefas. */
+:host(:empty) {
+  display: none;
 }
 
 .modulo-seletor {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
+  margin: 0 0 14px;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 12px;

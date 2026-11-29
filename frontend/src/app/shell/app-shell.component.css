@@ -105,6 +105,10 @@
     backdrop-filter: blur(12px);
   }
 
+  .user-bottom-nav.com-financas {
+    grid-template-columns: repeat(6, 1fr);
+  }
+
   .user-bottom-nav a {
     display: flex;
     flex-direction: column;

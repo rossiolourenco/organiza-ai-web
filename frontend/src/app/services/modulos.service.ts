@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from "@angular/core";
 import { HttpClient } from "@angular/common/http";
-import { Observable, catchError, map, of, shareReplay, tap } from "rxjs";
+import { Observable, catchError, map, of, shareReplay, tap, timeout } from "rxjs";
 
 import { API_BASE } from "./api.config";
 
@@ -40,12 +40,14 @@ export class ModulosService {
 
   /**
    * Lê `GET /api/modulos` no máximo uma vez. Reutiliza a requisição já criada (o guard e o seletor compartilham)
-   * e devolve `financas=false` em qualquer erro, para que o app continue em Tarefas.
+   * e devolve `financas=false` em qualquer erro ou se o servidor não responder em 5 s, para que o app continue em
+   * Tarefas e o guard não fique pendurado.
    */
   carregar(): Observable<Modulos> {
     if (!this.requisicao) {
       this.requisicao = this.http.get<Modulos>(this.apiUrl).pipe(
         map((resposta) => ({ tarefas: true, financas: resposta?.financas === true })),
+        timeout(5_000),
         catchError(() => of<Modulos>({ tarefas: true, financas: false })),
         tap((modulos) => {
           this.estado.set(modulos);
@@ -55,6 +57,18 @@ export class ModulosService {
       );
     }
     return this.requisicao;
+  }
+
+  /**
+   * Esquece o estado em memória para a próxima sessão reler `GET /api/modulos`.
+   *
+   * Chamado quando a área autenticada é destruída (logout, 401 ou saída do shell); a preferência local do
+   * aparelho **não** é apagada, porque é uma escolha de dispositivo e não da sessão.
+   */
+  limpar(): void {
+    this.requisicao = undefined;
+    this.estado.set({ tarefas: true, financas: false });
+    this.carregadoInterno.set(false);
   }
 
   /** Último módulo usado neste aparelho (ADR-0011); padrão Tarefas. */
