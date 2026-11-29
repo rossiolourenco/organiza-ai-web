@@ -269,6 +269,17 @@ coordenados; não há script destrutivo de rollback de V004.
   Hibernate para `categorias_financeiras` e o espelho da V008 para a trilha; a paridade de tipos é guardada por
   `CategoriasFinanceirasMapeamentoTests` e `CategoriasBaseTests`, e o comportamento real (políticas, `FORCE`,
   índice parcial, cascade) pelo `PostgresIntegrationTests`.
+- **FK composta e auto-referência:** além da FK simples do pai (`RESTRICT`), a tabela tem
+  `(espaco_id, categoria_pai_id) → categorias_financeiras(espaco_id, id) ON DELETE RESTRICT` (destino
+  `UNIQUE (espaco_id, id)`) e `CHECK (categoria_pai_id IS NULL OR categoria_pai_id <> id)`. O pai precisa ser do
+  mesmo espaço e uma categoria não pode ser pai de si mesma; o índice `(espaco_id, categoria_pai_id)` apoia a
+  busca de filhas e o `RESTRICT`.
+- **Exclusão manual de espaço por SQL:** a partir da V010, `DELETE FROM espacos WHERE id = ...` falha com
+  `23503` enquanto houver categorias (`fk_categorias_financeiras_pai_fkey` ou
+  `fk_categorias_financeiras_pai_espaco_fkey`). Apague primeiro as filhas e depois as raízes do espaço
+  (`DELETE ... WHERE espaco_id = ? AND categoria_pai_id IS NOT NULL` e, em seguida, `WHERE espaco_id = ?`) — a
+  mesma ordem de `ExclusaoContaFinancas` — ou use o fluxo de exclusão de conta da API. Não use `TRUNCATE`: ele
+  não passa pela RLS e a role da aplicação não tem o privilégio.
 - **Aditiva e idempotente**; não altera coluna nem remove dado. Consumida por `GET/POST/PUT/DELETE
   /api/financas/categorias` e por `/arquivar`/`/desarquivar` (F1-T02). O conjunto padrão (36 categorias) é
   semeado pelo backend na criação do espaço pessoal, não pela migration.

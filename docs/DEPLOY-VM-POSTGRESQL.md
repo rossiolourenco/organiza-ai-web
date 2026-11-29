@@ -136,6 +136,13 @@ migrations valerem:
 
 Resultado: **20 tabelas** em `public` após a V010.
 
+> **Exclusão manual de espaço com a V010 aplicada.** A FK autorreferente de `categorias_financeiras` é
+> `RESTRICT` (simples e composta por espaço). Um `DELETE FROM espacos WHERE id = ...` com categorias existentes
+> falha com SQLState **`23503`** (`fk_categorias_financeiras_pai_fkey`/`fk_categorias_financeiras_pai_espaco_fkey`).
+> Remova primeiro as filhas do espaço (`categoria_pai_id IS NOT NULL`) e depois as raízes, ou use o fluxo de
+> exclusão de conta da API (mesma ordem em `ExclusaoContaFinancas`, que também apaga a trilha/chaves). Não use
+> `TRUNCATE` (não passa pela RLS e a role da aplicação não tem o privilégio).
+
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
 A V007 liga `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`. Aplicá-la com o backend antigo (conectando

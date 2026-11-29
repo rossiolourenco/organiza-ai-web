@@ -724,12 +724,66 @@
 - **Motivo:** a feature flag e o módulo já isolam a dependência; nenhum comportamento de Tarefas foi alterado e a
   suíte inteira segue verde.
 
+### D56 — V010 endurecida: FK composta por espaço, `CHECK` de auto-referência e índice de apoio
+- **Contexto:** a revisão mostrou que a FK simples `categoria_pai_id → categorias_financeiras(id)` aceita um pai
+  de **outro espaço** por SQL (a RLS não participa do `INSERT`), aceita auto-referência e não tem índice de apoio
+  para a busca de filhas/`RESTRICT`. A V010 ainda não foi aplicada em nenhum ambiente.
+- **Opções:** (a) validar só no serviço; (b) FK composta + `UNIQUE (espaco_id, id)` + `CHECK` de auto-referência +
+  índice; (c) trigger/`WITH CHECK` com subconsulta.
+- **Escolha:** (b), mantendo a FK simples do pai (a composta não é verificada com `categoria_pai_id` nulo —
+  `MATCH SIMPLE`). Nomes de constraint terminam em `_fkey` para a detecção por SQLState; o `CHECK` também é
+  espelhado no mapeamento (`@Check`) para o H2. O H2 continua sem a FK composta (o Hibernate não mapeia
+  associação só de coluna); o serviço e a guarda estática cobrem o caminho rápido e o PostgreSQL prova a
+  constraint no gate `--postgres`.
+- **Motivo:** o banco vira a autoridade do isolamento também no caminho de SQL manual, sem trigger, sem
+  subconsulta em política e sem mudar o contrato. O índice evita varredura global no `DELETE` de uma raiz.
+
+### D57 — Detecção de violação por SQLState + nome exato da restrição
+- **Contexto:** a tradução anterior aceitava qualquer mensagem contendo `fk_`, `categoria_pai_id` ou
+  `uk_categorias_financeiras`, podendo transformar um erro parecido em 404/409.
+- **Escolha:** `duplicadaPorNome` exige `23505` **e** `uk_categorias_financeiras_nome`/`_raiz`;
+  `chaveEstrangeira` exige `23503` **e** nome terminando em `_fkey` (nomes explícitos na V010). O parser lê o
+  nome do `ConstraintViolationException`/aspas da mensagem e normaliza o sufixo `_INDEX_<n>` do H2.
+- **Motivo:** fecha a falsa classificação sem depender de substring; uma unicidade diferente
+  (`uk_categorias_financeiras_espaco_id`) ou um erro sem nome sobe como erro real. Testes próprios cobrem
+  `23503`/`23505`, H2 e PostgreSQL.
+
+### D58 — Chave validada antes do espaço e `null` explícito no `PUT`
+- **Contexto:** o `POST` sem `Idempotency-Key` resolvia o espaço (criando espaço + 36 categorias) antes de
+  responder 400; e o DTO de atualização não distinguia campo ausente de `null` explícito.
+- **Escolha:** `IdempotenciaFinanceira.validarChave` é chamado no controller **antes** de `EspacoPessoalService`;
+  o DTO de atualização passa a ser classe com `setCategoriaPaiId` marcando presença. `null` explícito numa filha
+  → 400 `VALOR_INVALIDO`; na raiz continua válido; campo ausente não muda nada.
+- **Motivo:** efeito colateral nenhum numa requisição inválida (e o primeiro acesso continua sendo explícito via
+  `GET /financas/espaco`); e a RC-04 passa a ser cumprida também para `null`, sem quebrar o cliente que reenvia o
+  formulário completo.
+
+### D59 — Semeadura em lote e idempotente sob corrida
+- **Contexto:** 13 `saveAndFlush` (um por raiz) faziam 14 flushes na criação do espaço; a guarda por `count` é
+  vencível por um chamador futuro concorrente.
+- **Escolha:** todas as raízes/filhas usam `save` (o `IDENTITY` já devolve o id da raiz) e um único `flush` no
+  fim; a violação de unicidade de nome do catálogo é tratada como "já semeado" (no-op), enquanto FK/`CHECK`/outra
+  unicidade sobem. Teste unitário com repositório mockado cobre os quatro caminhos.
+- **Motivo:** menos idas ao banco, mesma atomicidade; uma semeadura concorrente não vira 500 nem duplica, e um
+  erro de verdade não é mascarado.
+
+### D60 — Evidência PostgreSQL ampliada e pendências de produto
+- **Contexto:** a revisão pediu prova de corrida de raiz em PostgreSQL e o auditor A3 registrou teto/paginação;
+  o `-web` ainda precisa decidir como mostrar nome de categoria arquivada (o nome continua reservado).
+- **Escolha:** `PostgresIntegrationTests` ganha duas criações concorrentes da mesma raiz via API (201/409), FK
+  composta/`CHECK` e o fluxo já existente; CA12/CA13 seguem **pendentes de CI** (Ryuk/Colima neste ambiente) e
+  são condição de merge. Teto/paginação de categorias fica como decisão de produto com gatilho em F1-T06/Fase 4;
+  o nome arquivado reservado visível no `-web` fica para a F1-T02-web.
+- **Motivo:** o gate rápido não substitui a evidência real; e as duas pendências são de produto/UX, não de
+  contrato da API — resolvê-las agora ampliaria o escopo sem critério aprovado.
+
 ## Pendências registradas para a Fase 1/release (F1-T02)
 
-- **`--postgres` pendente no CI:** o gate executa **29 testes** de `PostgresIntegrationTests`
-  (V010, cenário de categorias, índice parcial, FORCE/políticas e cascade) e todos ficam ignorados neste ambiente
-  (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`) antes do PR
-  da fase; é a evidência de `ddl-auto=validate` da V010 e da RLS real.
+- **`--postgres` pendente no CI (condição de merge):** o gate executa **30 testes** de `PostgresIntegrationTests`
+  (V010, cenário de categorias, índice parcial, FK composta/`CHECK`, corrida de raiz via API, FORCE/políticas e
+  cascade) e todos ficam ignorados neste ambiente (Ryuk/Colima). Rodar `bash scripts/verify-premium.sh
+  --postgres` no CI/Docker (job `web-postgres`) antes do PR da fase; é a evidência de `ddl-auto=validate` da V010
+  e da RLS real. CA12/CA13 continuam **pendentes de CI**.
 - **Backfill do conjunto padrão:** espaços criados antes da V010 (somente desenvolvimento — a 4.0 não foi
   publicada) não recebem as 36 categorias. Se houver ambiente com dados, decidir backfill ou “restaurar padrão”.
 - **Exclusão de categoria em uso (F1-T03):** `lancamentos.categoria_id` nasce `RESTRICT` e a exclusão com
@@ -740,3 +794,14 @@
   categorias (hoje o espaço pessoal tem um único dono).
 - **Web/Mobile:** `F1-T02-web`/`F1-T02-mobile` precisam consumir o contrato (lista plana ordenada, `versao` no
   `PUT`, `Idempotency-Key`, 409/422, arquivamento e o conjunto padrão já existente).
+- **Teto/paginação de categorias (auditor A3, baixo — decisão de produto):** a lista devolve todas as categorias
+  do espaço (36 padrão + criação do usuário); não há `LIMIT`/paginação. Decidir teto ou paginação na F1-T06
+  (histórico/relatórios, quando a lista crescer) ou no início da Fase 4; não implementar sem critério de produto.
+- **Nome arquivado reservado no `-web` (reviewer #9, baixo):** a categoria arquivada continua ocupando o nome
+  (a unicidade não libera o nome) e a lista padrão a esconde; a tela `F1-T02-web` deve deixar claro que o nome
+  não está disponível (ex.: mostrar arquivadas na edição) para o usuário não receber 409 sem explicação.
+- **Evidência PostgreSQL (CA12/CA13) é condição de merge:** os critérios dependem de `bash
+  scripts/verify-premium.sh --postgres` no CI/Docker; continuam **pendentes de CI**, não concluídos.
+- **Semeação/robustez (auditor A4):** o no-op de unicidade da semeadura é defensivo para um chamador futuro; se
+  a transação do chamador ficar inutilizável após o `flush` com violação (depende do provedor), o efeito é o
+  rollback do conjunto — o fluxo atual (espaço novo) não é alcançado e o no-op é coberto por teste unitário.

@@ -189,12 +189,17 @@ _Última atualização: 2026-11-29_
   `Location`, `versao` no `PUT`, 409 de duplicidade/conflito/subcategorias, 422 de natureza/nível, 404
   indistinguível entre inexistente/outro espaço e trilha `auditoria_financeira` (`CATEGORIA_FINANCEIRA`); o
   espaço nasce com **36 categorias padrão** (30 de despesa, 6 de receita) sem trilha, editáveis e sem recriação
-  depois de excluídas; a exclusão de conta remove filhas e raízes antes do espaço. **295 testes H2 verdes**
-  (17 de `CategoriasFinanceirasApiTests`, 4 de concorrência, 3 de flag desligada, 2 de mapeamento, 4 de guarda
-  estática, 5 do catálogo e o caso de categoria no teste do rate limit). `--postgres` executa **29 testes** e ficou **ignorado pelo ambiente** (Ryuk/Colima)
-  — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`), onde ficam CA12/CA13.
-  Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D45–D55). `-web` e
-  `-mobile` pendentes; a tarefa segue 🟨.
+  depois de excluídas; a exclusão de conta remove filhas e raízes antes do espaço. A rodada de revisão/auditoria
+  acrescentou a FK composta `(espaco_id, categoria_pai_id)` + `UNIQUE (espaco_id, id)`, o `CHECK` de
+  auto-referência e o índice de apoio; a detecção de constraint passou a exigir SQLState + nome (`23503`/`_fkey`,
+  `23505` de nome); a chave de idempotência é validada antes de criar espaço/categorias; o `PUT` recusa
+  `categoriaPaiId` `null` explícito numa filha; e a semeadura usa lote com um `flush` e no-op em corrida.
+  **305 testes H2 verdes** (17 de `CategoriasFinanceirasApiTests`, 4 de concorrência, 3 de flag desligada, 2 de
+  mapeamento, 4 de guarda estática + 1 da FK composta, 5 do catálogo, 4 de detecção, 5 da semeadura e o caso de
+  categoria no teste do rate limit). `--postgres` executa **30 testes** e ficou **ignorado pelo ambiente**
+  (Ryuk/Colima) — rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`), onde ficam
+  CA12/CA13 (pendentes de CI). Spec `docs/specs/F1-T02-categorias-financeiras.md`; decisões em
+  `docs/auto/DECISOES-F1.md` (D45–D60). `-web` e `-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -302,9 +307,13 @@ _Última atualização: 2026-11-29_
 - F0-T03: `--postgres` não rodou no ambiente do modo Desktop (Colima falha ao montar o socket do Ryuk; a env
   `TESTCONTAINERS_RYUK_DISABLED=true` é bloqueada pelo shell do agente). Rodar no CI/na máquina com
   `.auto/config.sh` antes do PR da fase; não há migration nem SQL nesta tarefa.
-- **F1-T02-api — `--postgres` pendente:** a V010, o índice parcial das raízes, o `FORCE`/4 políticas e o cascade
-  da exclusão de conta só ficam provados no PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job
-  `web-postgres`); **29 testes** PG ficam ignorados no ambiente local (Ryuk/Colima). CA12/CA13 da spec.
+- **F1-T02-api — `--postgres` pendente (condição de merge):** a V010, o índice parcial das raízes, a FK
+  composta/`CHECK` de auto-referência, o `FORCE`/4 políticas, a corrida de raiz via API e a exclusão de conta só
+  ficam provados no PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); **30
+  testes** PG ficam ignorados no ambiente local (Ryuk/Colima). CA12/CA13 seguem pendentes de CI, não concluídos.
+- **F1-T02 — pendências de produto/UX (baixas):** teto/paginação de categorias (auditor A3; decidir na F1-T06 ou
+  no início da Fase 4) e nome de categoria arquivada reservado visível no `-web` (reviewer #9; a tela deve
+  explicar o 409 ao usuário).
 - **F1-T02 — conjunto padrão em espaços antigos (baixo):** espaços de desenvolvimento criados antes da V010 não
   recebem as 36 categorias; a 4.0 não foi publicada, então não há produção. Se houver ambiente com dados, decidir
   backfill/“restaurar padrão”. As telas `-web`/`-mobile` continuam pendentes.
