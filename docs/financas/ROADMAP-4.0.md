@@ -17,7 +17,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ✅ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | 🟨 |
-| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
+| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | 🟨 |
 
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
 >
@@ -73,6 +73,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > normalizada com escala 2, colagem com símbolo da moeda e mesmo teto, data com colagem/Enter e divergência
 > UI × `FormControl` registrada para a F1-T01. A `-mobile` (repositório `organiza-ai`) está **pendente**: a tarefa
 > fica 🟨 até lá.
+>
+> **F0-T09:** `-api` e `-web` concluídas em 2026-11-29 (modo autônomo) — um único `docs/financas/THREAT-MODEL.md`
+> cobre API e Web: fluxo de dados, ativos, tabela STRIDE rastreável ao código da fase (RLS/`V007`, contexto,
+> `organiza_ai_app`/verificação de startup, `Idempotency-Key`, trilha append-only e PII, retenção, token em
+> `localStorage`, flag/404, 405/415, backup com `BYPASSRLS`, erro sem detalhe, exportação/IA/Open Finance), 15 riscos
+> aceitos com "revisar em", 8 itens de decisão do dono e a lista de testes existentes × faltantes com fase.
+> **Sem código, migration ou dependência**; gate completo verde. A seção Mobile está marcada como **pendente de
+> revisão/assinatura** no repositório `organiza-ai` (`F0-T09-mobile`) — a tarefa fica 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

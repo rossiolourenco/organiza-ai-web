@@ -980,3 +980,99 @@
 - **Motivo:** mostrar o erro é honesto e barato; alterar o controle a partir do `writeValue` quebraria o contrato do
   `ControlValueAccessor` e criaria loop com o formulário. O snippet da skill é documentação de terceiro protegido;
   corrigi-lo exigiria mudança em `.opencode/`, fora do permitido no modo autônomo.
+
+## F0-T09-api + F0-T09-web (2026-11-29) — threat model do módulo Finanças
+
+### D73 — Um documento para API e Web; a parte mobile fica pendente
+- **Contexto:** o roadmap marca F0-T09 com API ●, Web ● e Mobile ●, mas a sub-tarefa é feita por repositório. O
+  threat model, porém, descreve um sistema só: o mesmo fluxo API + banco + clientes. Separá-lo por camada
+  produziria dois documentos repetidos e desatualizáveis.
+- **Opções:** (a) um documento por parte (`-api`, `-web`, `-mobile`); (b) um documento único para API e Web agora,
+  com a seção mobile marcada como pendente de revisão/assinatura no `organiza-ai`; (c) adiar tudo até o app ter
+  Finanças.
+- **Escolha:** (b). `F0-T09-api` e `F0-T09-web` entregam `docs/financas/THREAT-MODEL.md`; a seção 8 (Mobile) lista
+  as ameaças do app com status `Planejado`/`Futuro` e diz explicitamente que será revisada e assinada na parte
+  `F0-T09-mobile`. O roadmap fica 🟨 até lá.
+- **Motivo:** o threat model é do módulo, não do arquivo de código; duplicar por camada criaria divergência (a
+  ameaça de token em `localStorage`, por exemplo, atravessa API e Web). Adiar bloquearia a Fase 1 sem ganho, e o
+  app ainda não tem Finanças para revisar controles que não existem.
+
+### D74 — Local do documento: `docs/financas/THREAT-MODEL.md`
+- **Contexto:** o template do `dev-standards` sugere `docs/security/threat-model-<feature>.md`; o projeto não tem
+  `docs/security/` e a `SEGURANCA-LGPD.md` já aponta para `docs/financas/THREAT-MODEL.md` (F0-T09).
+- **Opções:** (a) seguir o template ao pé da letra e criar `docs/security/`; (b) manter o caminho já referenciado
+  em `docs/financas/`; (c) colocar em `docs/adr/`.
+- **Escolha:** (b). O template é um modelo, não um contrato de caminho; a documentação do módulo (PRD, regras,
+  modelo, arquitetura, segurança) vive em `docs/financas/`.
+- **Motivo:** evita um link quebrado já publicado na `SEGURANCA-LGPD.md` e mantém o threat model ao lado dos
+  documentos que ele cita. A escolha é registrada na spec (RC-01) para não parecer omissão.
+
+### D75 — Vocabulário de status e regra "nenhuma ameaça órfã"
+- **Contexto:** um threat model vira ficção quando diz "mitigado" sem prova ou lista ameaça sem dono.
+- **Escolha:** cada linha da tabela STRIDE usa um destes status: `Mitigado` (provado no gate local), `Mitigado
+  (PG/CI)` (implementado; prova depende de PostgreSQL/Testcontainers), `Parcial (fase)`, `Planejado (fase)`,
+  `Futuro (fase)` e `Aceito (R#)`. Toda ameaça precisa de teste existente, fase dona ou risco aceito com
+  "revisar em"; a seção 10 repete a regra.
+- **Motivo:** `--postgres` não roda neste ambiente; chamar de "mitigado" o que só tem guarda estática seria
+  mentira. A distinção também mostra ao revisor exatamente o que falta para o release (seção 9.2).
+
+### D76 — Riscos aceitos e gatilhos de revisão
+- **Contexto:** há decisões de desenho que não se corrigem nesta tarefa sem tocar o núcleo, a arquitetura ou a
+  operação, e recusá-las bloquearia a Fase 1.
+- **Escolha (R1–R15 na seção 5 do documento):** R1 token do web em `localStorage`; R2 retenção da trilha/PII; R3
+  backup com `BYPASSRLS` sem criptografia em repouso definida; R4 sem auditoria de leitura; R5 `X-Forwarded-For`
+  forjável; R6 sem rate limit nas escritas; R7 405/415 revelam a rota; R8 contexto de RLS confiado ao
+  servidor/papel; R9 expurgo de chaves não agendado; R10 flag visível a conta autenticada; R11
+  enumeração/lockout/cadastro; R12 IAE refletida/stack no log; R13 verificação de startup desligável por env; R14
+  app sem pinning; R15 PostgreSQL sem TLS em loopback.
+- **Motivo:** nomear o risco e o gatilho evita que ele desapareça. Cada linha tem motivo e "revisar em", e o
+  release só pode fechar os itens cuja revisão é a própria janela de deploy ou o gate `--postgres`.
+
+### D77 — Itens que dependem de decisão do dono
+- **Contexto:** alguns riscos exigem mudar o núcleo inteiro (autenticação), a política de privacidade, a
+  infraestrutura (TLS/backup) ou aceitar custo operacional; o modo autônomo não decide isso.
+- **Escolha:** a seção 6 do documento lista: (1) token em `localStorage` × cookie `HttpOnly`/BFF; (2) retenção da
+  trilha/PII e o que sobra na exclusão de conta; (3) rate limit das escritas (limites/429); (4) TLS app↔banco e
+  criptografia do backup; (5) CSP da SPA; (6) IA/Open Finance (fornecedor/base legal/RIPD); (7) janela de deploy
+  da 4.0; (8) escopo da `Idempotency-Key` (chave única por espaço × por operação).
+- **Motivo:** manter a decisão explícita e datada, em vez de o agente escolher por conta própria uma mudança que
+  afeta Tarefas/Admin, a LGPD ou a operação da VM.
+
+### D78 — Sem ADR e sem código
+- **Contexto:** o critério de escalonamento proíbe dependência/infra nova no modo autônomo, e a tarefa é
+  documental.
+- **Escolha:** nenhuma ADR nova, nenhuma dependência, nenhuma migration, nenhum código de produção ou teste novo.
+  As ADRs 0002/0003/0005/0006/0007/0008/0009/0011 são citadas; a decisão de entregar um documento único fica aqui
+  (D73) e na spec.
+- **Motivo:** um threat model não muda arquitetura; criar ADR para "escrevi um documento" polui o histórico.
+
+### D79 — Seção Mobile é requisito, não promessa
+- **Contexto:** o app `organiza-ai` ainda não tem Finanças (F0-T04-mobile e F0-T08-mobile pendentes) e não pode ser
+  alterado deste repositório.
+- **Escolha:** a seção 8 descreve as ameaças específicas do cliente (armazenamento local, `SecureStore`, deep
+  links, offline/retry, câmera/anexos, notificações, pinning, aparelho comprometido) com status `Planejado`/
+  `Futuro`/`Aceito (R14)`, e um aviso no topo de que será revisada e assinada na `F0-T09-mobile`.
+- **Motivo:** documentar a ameaça agora evita que a F1-mobile nasça sem requisito de segurança; marcar como
+  pendente evita afirmar controle que não existe.
+
+### D80 — Riscos pré-existentes do núcleo entram como aceitos, com revisão
+- **Contexto:** `PROGRESS.md` já registra enumeração no login, lockout remoto, cadastro sem rate limit, IAE
+  refletida, stack no log, `X-Forwarded-For` forjável, 401/403 sem auditoria e entidades com `Usuario`. Nenhum é
+  do módulo Finanças, mas todos afetam a conta que acessa Finanças.
+- **Escolha:** entram no documento como riscos aceitos (R5, R11, R12) ou como ameaça do núcleo, com "revisar em"
+  apontando para a decisão do dono/tarefa de segurança do núcleo. Nenhuma correção nesta tarefa.
+- **Motivo:** o threat model do módulo não pode fingir que a borda é perfeita; também não pode ampliar o escopo
+  para reescrever autenticação. Registro honesto + gatilho é o meio-termo.
+
+## Pendências registradas para F0-T09 / release
+
+- **`F0-T09-mobile` pendente (outro repositório):** a seção 8 de `docs/financas/THREAT-MODEL.md` precisa ser
+  revisada e assinada no `organiza-ai` (SecureStore, deep links, offline, anexos, notificações, pinning). A tarefa
+  fica 🟨 no roadmap até lá.
+- **Decisões do dono em aberto:** token em `localStorage` × cookie `HttpOnly`, retenção da trilha/PII (F3-T07),
+  rate limit das escritas (F1-T01), TLS app↔banco e criptografia do backup, CSP da SPA, IA/Open Finance, janela de
+  deploy e escopo da `Idempotency-Key` (seção 6 do documento).
+- **`--postgres` continua pendente no ambiente:** os itens "Mitigado (PG/CI)" do documento dependem do gate no
+  CI/Docker; sem ele não há evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA em PostgreSQL 17.
+- **Riscos com gatilho na F1-T01:** 405/415 do guard (R7), rate limit (R6), IP/UA da trilha (R5), expurgo de
+  chaves (R9), guarda estática de log financeiro, teto de parcelas e replay com headers.

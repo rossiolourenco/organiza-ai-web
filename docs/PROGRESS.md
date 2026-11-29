@@ -12,7 +12,7 @@ _Última atualização: 2026-11-29_
   de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta), a
   F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento) e a F0-T07 a
   base financeira (`Dinheiro`, erros, `V008`, `Idempotency-Key`); a F0-T08-web entrega os componentes de dinheiro
-  e data do Angular.
+  e data do Angular e a F0-T09 o threat model do módulo (API/Web; a parte mobile será assinada no `organiza-ai`).
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -91,11 +91,23 @@ _Última atualização: 2026-11-29_
   15 dígitos, `moeda`/`erro`/`invalido`, aria) e `app-campo-data` (CVA em `AAAA-MM-DD`, máscara `dd/mm/aaaa`,
   "Data inválida." no blur). **145 testes frontend verdes** (73 anteriores + 72 novos), build com o WARNING de
   budget já conhecido. Sem API, sem migration, sem dependência e sem alteração em Tarefas/Admin.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T09** (API + Web) — threat model STRIDE do módulo em
+  `docs/financas/THREAT-MODEL.md`, com fluxo de dados, ativos, tabela S/T/R/I/D/E rastreável ao código da fase
+  (isolamento + `V007`/RLS/`FORCE`, bootstrap do espaço, `ContextoEspacoRls`, `organiza_ai_app` sem dono/`BYPASSRLS`
+  e `VerificacaoUsuarioRls`, `Idempotency-Key` com hash por operação/replay/422/corrida, trilha append-only e PII
+  IP/UA, retenção/expurgo, token do web em `localStorage`, flag/404, 405/415 da F1-T01, backup com `BYPASSRLS`,
+  erro sem detalhe, exportação/IA/Open Finance futuras), 15 riscos aceitos com "revisar em", 8 itens de decisão do
+  dono, seções Web e Mobile (mobile marcada como pendente de assinatura no `organiza-ai`) e a lista de testes
+  existentes × faltantes com fase. Spec `docs/specs/F0-T09-threat-model.md` aprovada no modo autônomo. **Sem
+  código, migration, dependência ou contrato novo**; gate completo verde (**204 testes H2 + 145 frontend**;
+  `--postgres` segue pendente no ambiente).
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
 - **F0-T08** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai` (formatação,
   campo de valor/data e leitura de Problem Details equivalentes).
+- **F0-T09** em andamento: partes `-api` e `-web` concluídas no mesmo documento; falta a `-mobile` revisar e assinar
+  a seção 8 do `THREAT-MODEL.md` no repositório `organiza-ai`.
 
 ## Próximas tarefas
 1. F0-T04 — parte **`-mobile`** (repositório `organiza-ai`): seletor e casca de Finanças no app, consumindo o mesmo
@@ -103,7 +115,9 @@ _Última atualização: 2026-11-29_
    Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
 2. F0-T08 — parte **`-mobile`** (repositório `organiza-ai`): funções de dinheiro/data, campos equivalentes e
    leitura de Problem Details; a `-web` está concluída (ver acima) e a tarefa fica 🟨 até lá.
-3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+3. F0-T09 — parte **`-mobile`** (repositório `organiza-ai`): revisar/assinar a seção Mobile do threat model
+   (SecureStore, deep links, offline, anexos, notificações, pinning) e fechar a tarefa.
+4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -156,6 +170,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T08-web: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a esquerda, 15 dígitos, aria) e `app-campo-data` (`AAAA-MM-DD` ↔ `dd/mm/aaaa`, "Data inválida." no blur); erro/tocado dirigidos pelo formulário | spec F0-T08, DECISOES-F0 (D63/D64) |
 | 2026-11-29 | F0-T08-web: `traduzirErroApi(HttpErrorResponse)` usa `message` só em 4xx, traduz `DADOS_INVALIDOS`/`CONFLITO`/`CHAVE_IDEMPOTENCIA_REUTILIZADA`/`NAO_AUTENTICADO`, mapeia `errors[]` para `campos` e devolve texto genérico em 5xx/rede, sem `detail` nem texto interno | ADR-0007, spec F0-T08, DECISOES-F0 (D65) |
 | 2026-11-29 | F0-T08-web (revisão): Problem Details só para `400–499`, `campos` com protótipo nulo/50 itens/300 caracteres e texto sem controles/bidi; moeda normalizada com fallback `BRL` e escala 2 (`JPY` recusada); colagem usa o símbolo da moeda e o mesmo teto da digitação; data aceita colar `AAAA-MM-DD`/`dd/mm/aaaa` e valida no Enter | spec F0-T08, DECISOES-F0 (D67–D72) |
+| 2026-11-29 | F0-T09: um único `docs/financas/THREAT-MODEL.md` cobre API e Web; a seção Mobile fica pendente de revisão/assinatura no `organiza-ai` e a tarefa fica 🟨 até lá | spec F0-T09, DECISOES-F0 (D73/D74/D79) |
+| 2026-11-29 | F0-T09: cada ameaça tem teste existente, fase dona ou risco aceito com "revisar em"; "Mitigado" só para o que roda no gate local e "Mitigado (PG/CI)" para o que depende de PostgreSQL/Testcontainers | spec F0-T09, DECISOES-F0 (D75) |
+| 2026-11-29 | F0-T09: 15 riscos aceitos (token em `localStorage`, retenção/PII, backup com `BYPASSRLS`, sem TLS app↔banco em loopback, XFF, rate limit, 405/415, contexto/papel, expurgo, flag, núcleo, env e pinning) e 8 itens de decisão do dono | spec F0-T09, DECISOES-F0 (D76/D77/D80) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -276,6 +293,16 @@ _Última atualização: 2026-11-29_
   `UPDATE` de papel (e concede o privilégio), junto do `EspacoAtual`.
 - **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
   pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
+- **F0-T09-mobile pendente (outro repositório):** a seção 8 de `docs/financas/THREAT-MODEL.md` precisa ser
+  revisada/assinada no `organiza-ai` (SecureStore, deep links, offline/retry, anexos, notificações, pinning). A
+  F0-T09 fica 🟨 até lá.
+- **F0-T09 — decisões do dono em aberto:** token em `localStorage` × cookie `HttpOnly`/BFF, retenção da trilha/PII
+  (F3-T07), rate limit das escritas (F1-T01), TLS app↔banco e criptografia do backup, CSP da SPA, IA/Open Finance,
+  janela de deploy e escopo da `Idempotency-Key` (seção 6 do threat model).
+- **F0-T09 — `--postgres` continua pendente:** os itens "Mitigado (PG/CI)" do threat model só fecham com o gate no
+  CI/Docker; sem ele não há evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA em PostgreSQL 17.
+- **F0-T09 — riscos com gatilho na F1-T01:** 405/415 do guard, rate limit, IP/UA da trilha, expurgo de chaves,
+  guarda estática de log financeiro, teto de parcelas e replay com headers.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -395,6 +422,13 @@ _Última atualização: 2026-11-29_
   5xx/rede devolvem texto fixo — o teste de 500 inclui SQL/NPE no corpo e garante que nada vaza. Na revisão,
   `campos` passou a ter protótipo nulo, limite de 50 itens/300 caracteres e remoção de controles/bidi; 200/302 com
   `message`/`SyntaxError` também caem no texto genérico.
+- F0-T09 concluída em 2026-11-29 (modo autônomo, API + Web): spec `docs/specs/F0-T09-threat-model.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D73–D80) e documento `docs/financas/THREAT-MODEL.md`. Um único documento cobre API e
+  Web; a seção Mobile (armazenamento local, SecureStore, deep links, offline/retry, anexos, notificações, pinning)
+  está marcada como pendente de assinatura no `organiza-ai` e a tarefa fica 🟨. O threat model usa status honesto
+  (`Mitigado` × `Mitigado (PG/CI)` × `Parcial/Planejado/Futuro (fase)` × `Aceito (R#)`), 15 riscos aceitos com
+  "revisar em", 8 itens de decisão do dono e a lista de testes por classe. Nenhum código, teste, migration ou
+  contrato mudou; gate completo verde (204 H2 + 145 Karma); `--postgres` segue pendente no ambiente.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.
