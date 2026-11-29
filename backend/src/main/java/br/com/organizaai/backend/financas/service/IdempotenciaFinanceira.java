@@ -72,6 +72,20 @@ public class IdempotenciaFinanceira {
      * @throws br.com.organizaai.backend.financas.dominio.ChaveIdempotenciaInvalidaException chave inválida
      * @throws ChaveIdempotenciaReutilizadaException mesma chave com conteúdo (ou operação) diferente
      */
+    /**
+     * Valida o formato do header **antes** de qualquer efeito da requisição.
+     *
+     * <p>O controller usa este método antes de resolver o espaço pessoal: uma criação sem chave (ou com chave
+     * inválida) responde 400 sem criar espaço nem categorias padrão. {@link #executar} valida de novo — barato e
+     * mantém a garantia para qualquer chamador.</p>
+     *
+     * @return a chave exatamente como validada
+     * @throws br.com.organizaai.backend.financas.dominio.ChaveIdempotenciaInvalidaException chave ausente/inválida
+     */
+    public String validarChave(String chaveBruta) {
+        return ChaveIdempotencia.de(chaveBruta).valor();
+    }
+
     public Resposta executar(Long usuarioId, Long espacoId, String operacao, String chaveBruta,
                              Object requisicao, int status, Supplier<?> criacao) {
         return executar(usuarioId, espacoId, operacao, chaveBruta, requisicao, status, criacao,

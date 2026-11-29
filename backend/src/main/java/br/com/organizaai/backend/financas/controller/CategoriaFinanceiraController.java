@@ -84,10 +84,14 @@ public class CategoriaFinanceiraController {
     public ResponseEntity<JsonNode> criar(
         @RequestHeader(name = "Idempotency-Key", required = false) String chave,
         @Valid @RequestBody CategoriaFinanceiraCriacaoRequest dados) {
+        // Valida a chave ANTES de resolver o espaço: sem chave, a resposta é 400 sem criar espaço nem as 36
+        // categorias padrão (o primeiro acesso continua sendo um efeito exclusivo do GET /financas/espaco ou de
+        // uma criação válida).
+        String chaveValida = idempotencia.validarChave(chave);
         long usuarioId = atual.id();
         long espacoId = espacoAtivo(usuarioId);
         IdempotenciaFinanceira.Resposta resposta = idempotencia.executar(
-            usuarioId, espacoId, OPERACAO_CRIAR, chave, dados, 201,
+            usuarioId, espacoId, OPERACAO_CRIAR, chaveValida, dados, 201,
             () -> CategoriaFinanceiraResponse.de(categorias.criar(usuarioId, espacoId, dados)),
             criado -> Map.of("Location",
                 "/api/financas/categorias/" + ((CategoriaFinanceiraResponse) criado).id()));

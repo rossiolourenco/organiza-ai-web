@@ -88,14 +88,19 @@ class CategoriasFinanceirasApiTests {
             response);
     }
 
-    Conta conta() throws Exception {
+    /** Conta sem o primeiro acesso a Finanças: o espaço (e as 36 categorias) ainda não existe. */
+    Conta contaSemEspaco() throws Exception {
         String email = UUID.randomUUID() + "@demo.invalid";
         assertEquals(200, call("POST", "/usuarios",
             Map.of("nome", "DEMO Categorias", "email", email, "senha", "Senha-atual-2026"), null).status);
         var login = call("POST", "/usuarios/login",
             Map.of("email", email, "senha", "Senha-atual-2026"), null);
         assertEquals(200, login.status);
-        Conta conta = new Conta(login.body.get("id").asLong(), login.body.get("token").asString());
+        return new Conta(login.body.get("id").asLong(), login.body.get("token").asString());
+    }
+
+    Conta conta() throws Exception {
+        Conta conta = contaSemEspaco();
         // Primeiro acesso ao módulo: cria o espaço e semeia o conjunto padrão (RF-021).
         assertEquals(200, call("GET", "/financas/espaco", null, conta.token).status);
         return conta;
@@ -249,16 +254,30 @@ class CategoriasFinanceirasApiTests {
     }
 
     @Test
-    @DisplayName("RN-100 — sem Idempotency-Key a criação é 400 e não grava nada")
+    @DisplayName("RN-100 — sem Idempotency-Key a criação é 400 antes de criar espaço/categorias")
     void semChaveDeIdempotenciaFalha() throws Exception {
-        Conta conta = conta();
+        Conta conta = contaSemEspaco();
 
-        var resultado = call("POST", "/financas/categorias",
+        var semChave = call("POST", "/financas/categorias",
             dadosCategoria("Sem chave", "DESPESA"), conta.token, null);
+        var chaveCurta = call("POST", "/financas/categorias",
+            dadosCategoria("Chave curta", "DESPESA"), conta.token, "curta");
 
-        assertEquals(400, resultado.status);
-        assertEquals("CHAVE_IDEMPOTENCIA_INVALIDA", resultado.body.get("code").asString());
-        assertEquals(0, categoriasComNome(espacoDe(conta.id), "Sem chave"));
+        assertEquals(400, semChave.status);
+        assertEquals("CHAVE_IDEMPOTENCIA_INVALIDA", semChave.body.get("code").asString());
+        assertEquals(400, chaveCurta.status);
+        assertEquals("CHAVE_IDEMPOTENCIA_INVALIDA", chaveCurta.body.get("code").asString());
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, conta.id),
+            "a chave é validada antes de resolver o espaço: o 400 não pode criar espaço");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras c join espacos e on e.id = c.espaco_id"
+                + " where e.dono_usuario_id = ?", Integer.class, conta.id),
+            "nem as 36 categorias padrão podem ser semeadas por uma requisição inválida");
+
+        // O primeiro acesso válido continua criando o espaço e o conjunto padrão.
+        assertEquals(200, call("GET", "/financas/espaco", null, conta.token).status);
+        assertEquals(CategoriasPadrao.total(), categoriasNoEspaco(espacoDe(conta.id)));
     }
 
     @Test
@@ -427,6 +446,25 @@ class CategoriasFinanceirasApiTests {
         assertEquals(400, pai.status);
         assertEquals("VALOR_INVALIDO", pai.body.get("code").asString());
         assertTrue(temErro(pai.body, "categoriaPaiId"), pai.body.toString());
+
+        // `null` explícito numa filha é divergência (tornaria a filha raiz): 400 e nada muda.
+        Map<String, Object> paiNulo = new HashMap<>();
+        paiNulo.put("nome", "Filha imutável");
+        paiNulo.put("categoriaPaiId", null);
+        paiNulo.put("versao", 0);
+        var nullNaFilha = call("PUT", "/financas/categorias/" + filhaId, paiNulo, conta.token);
+        assertEquals(400, nullNaFilha.status);
+        assertEquals("VALOR_INVALIDO", nullNaFilha.body.get("code").asString());
+        assertTrue(temErro(nullNaFilha.body, "categoriaPaiId"), nullNaFilha.body.toString());
+        assertEquals(raizId, jdbc.queryForObject(
+            "select categoria_pai_id from categorias_financeiras where id = ?", Long.class, filhaId),
+            "a filha não pode virar raiz");
+
+        // Enviar o mesmo pai continua aceito (cliente que reenvia o formulário inteiro não quebra).
+        var mesmoPai = call("PUT", "/financas/categorias/" + filhaId, Map.of(
+            "nome", "Filha imutável", "categoriaPaiId", raizId, "versao", 0), conta.token);
+        assertEquals(200, mesmoPai.status, mesmoPai.body == null ? "" : mesmoPai.body.toString());
+        assertEquals(raizId, mesmoPai.body.get("categoriaPaiId").asLong());
 
         var semVersao = call("PUT", "/financas/categorias/" + filhaId, Map.of(
             "nome", "Sem versão"), conta.token);
