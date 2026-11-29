@@ -330,7 +330,7 @@ sem `Allow`/`Accept`:
 - **Web:** entregue na `F1-T01-web` (2026-11-29) — detalhes na §12. Tela `pages/contas` em `/financas/contas` (e
   `/financas` redireciona para ela), serviço `financas/services/conta-financeira.service.ts`, tipos em
   `financas/models/conta-financeira.ts`, `dominio/idempotencia.ts`, `dataHojeApi` em `dominio/data.ts`, rotas em
-  `financas.routes.ts` e testes `contas.component.spec.ts` (21), `conta-financeira.service.spec.ts` (5),
+  `financas.routes.ts` e testes `contas.component.spec.ts` (22), `conta-financeira.service.spec.ts` (5),
   `idempotencia.spec.ts` (3), `+2` em `data.spec.ts` e `financas.routes.spec.ts` atualizado. Nenhum arquivo de
   Tarefas/Admin alterado; nenhuma dependência nova.
 - **Mobile:** pendente (`F1-T01-mobile`) no repositório `organiza-ai`; o contrato da §8 é a fonte.
@@ -409,8 +409,8 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
   campo da F0-T08 coleta apenas magnitude (D31).
 - **Criação idempotente:** `Idempotency-Key` gerada por envio e **reusada na retentativa do mesmo payload**; nova
   chave depois de sucesso ou de alteração dos dados (D29). Botão desabilitado durante o envio.
-- **Edição concorrente:** `PUT` envia a `versao` lida; 409 (`CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`) mostra a
-  mensagem do servidor, recarrega a lista e encerra a edição (D32).
+- **Edição concorrente:** `PUT` envia a `versao` lida; 409 (`CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`) e 404 (conta
+  excluída em outra sessão) mostram a mensagem do servidor, recarregam a lista e encerram a edição (D32).
 - **Erros:** `traduzirErroApi` (F0-T08) para mensagem e `errors[]` por campo, ligados a `nome`, `tipo`,
   `saldoInicialCentavos`, `dataSaldoInicial`, `cor` e `icone`; validação local espelha a borda (RC-03/RC-04) e bloqueia
   envio inválido (D33).
@@ -428,7 +428,7 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
   "Conta criada.".
 - [x] **CA-web-4** — duplo clique/envio com requisição em voo não dispara segunda criação e o botão fica desabilitado.
 - [x] **CA-web-5** — editar preenche o formulário (incluindo sinal do saldo) e envia a `versao` da conta; 409
-  encerra a edição, mostra a mensagem e recarrega a lista.
+  (versão vencida/arquivada) e 404 (conta excluída) encerram a edição, mostram a mensagem e recarregam a lista.
 - [x] **CA-web-6** — saldo inicial negativo marcado envia centavos negativos; desmarcado envia positivos; a prévia
   mostra o valor assinado.
 - [x] **CA-web-7** — arquivar/desarquivar/excluir usam as rotas do contrato; exclusão pede confirmação; 429 exibe
@@ -441,8 +441,8 @@ Nenhuma. Spec **aprovada em 2026-11-29 (modo autônomo)**; decisões em `docs/au
 
 ### 12.3 Execução real (2026-11-29)
 
-`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **177 testes
-Karma/Jasmine**, 0 falhas (145 anteriores + 32 desta tarefa: 21 de `ContasComponent`, 5 de
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build do Angular e **178 testes
+Karma/Jasmine**, 0 falhas (145 anteriores + 33 desta tarefa: 22 de `ContasComponent`, 5 de
 `ContaFinanceiraService`, 3 de `chaveIdempotencia`, 2 de `dataHojeApi` e 1 cenário novo de rota; o
 `financas.routes.spec.ts` agora tem 3 cenários: flag on → `contas`, flag off → `/home` em `/financas` e no link
 direto `/financas/contas`). O build mantém o `WARNING` de budget inicial já conhecido (664,43 kB contra 650 kB de aviso;

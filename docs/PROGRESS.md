@@ -170,7 +170,7 @@ _Última atualização: 2026-11-29_
   completa. **`/financas` redireciona para `contas`** (a casca da F0-T04 ficou sem rota). Arquivos:
   `financas/models/conta-financeira.ts`, `financas/services/conta-financeira.service.ts`,
   `financas/dominio/idempotencia.ts`, `financas/pages/contas/*`, `financas.routes.ts` e `dataHojeApi` em
-  `dominio/data.ts`. **177 testes frontend verdes** no gate `--frontend` (145 + 32); sem dependência, backend ou
+  `dominio/data.ts`. **178 testes frontend verdes** no gate `--frontend` (145 + 33); sem dependência, backend ou
   migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua pendente; a tarefa segue 🟨.
 
 ## Em andamento
@@ -249,7 +249,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T01-web: `Idempotency-Key` por payload, reusada em retentativa idêntica e renovada após sucesso/alteração; botão bloqueado no envio | RN-100/101, DECISOES-F1 (D29) |
 | 2026-11-29 | F1-T01-web: saldo inicial negativo por checkbox de sinal + magnitude (campo da F0-T08 intacto) e prévia assinada | RN-010, DECISOES-F1 (D31) |
 | 2026-11-29 | F1-T01-web: `PUT` sem `moeda` e com a `versao` lida; 409 recarrega a lista e encerra a edição | RN-103, DECISOES-F1 (D30/D32) |
-| 2026-11-29 | F1-T01-web: 177 testes frontend verdes no gate `--frontend`; sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
+| 2026-11-29 | F1-T01-web: 178 testes frontend verdes no gate `--frontend`; sem backend, banco, migration ou dependência nova | spec F1-T01 §12.3 |
 | 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
@@ -307,7 +307,7 @@ _Última atualização: 2026-11-29_
 - **F1-T01-web — lista sem paginação e 429 sem contagem regressiva (baixo):** a API devolve todas as contas do espaço
   e a tela não pagina (volume típico pequeno); o 429 exibe a mensagem do servidor e o `Retry-After` não vira timer.
   Ajustes de produto se o volume/uso crescer.
-- **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 177 testes
+- **F1-T01-web — `--postgres` não se aplica:** a parte é só frontend; o gate `--frontend` (tsc, build e 178 testes
   Karma) cobre o diff. Nenhum arquivo de backend/banco/migration foi tocado.
 - **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
   `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
@@ -588,8 +588,8 @@ _Última atualização: 2026-11-29_
   em `docs/auto/DECISOES-F1.md` (D26–D36). Arquivos novos: `financas/models/conta-financeira.ts`,
   `financas/services/conta-financeira.service.ts`, `financas/dominio/idempotencia.ts`,
   `financas/pages/contas/contas.component.{ts,html,css,spec.ts}`; alterados `financas.routes.ts` (+ spec),
-  `dominio/data.ts` (`dataHojeApi`) e a casca `financas-placeholder` (sem rota). **177 testes frontend verdes** no
-  gate `--frontend` (145 + 32: 21 da tela, 5 do serviço, 3 da chave, 2 da data e 1 de rota novo).
+  `dominio/data.ts` (`dataHojeApi`) e a casca `financas-placeholder` (sem rota). **178 testes frontend verdes** no
+  gate `--frontend` (145 + 33: 22 da tela, 5 do serviço, 3 da chave, 2 da data e 1 de rota novo).
 - F1-T01-web: `/financas` redireciona para `/financas/contas`; a lista usa `incluirArquivadas=true` e separa
   ativas/arquivadas; recarregar depois de cada escrita deixa o servidor como fonte da verdade.
 - F1-T01-web: a `Idempotency-Key` nasce na primeira submissão, é reusada só na retentativa do mesmo payload

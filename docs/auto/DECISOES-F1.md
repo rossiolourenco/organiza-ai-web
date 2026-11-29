@@ -418,14 +418,16 @@
   uma edição pelo web converteria o saldo em positivo em silêncio. A prévia deixa o sinal explícito e acessível (não
   depende só de cor).
 
-### D32 — Conflito (409) e conta arquivada: recarregar e sair da edição
-- **Contexto:** versão vencida (`CONFLITO_CONCORRENCIA`) e `PUT` em conta arquivada (`CONTA_ARQUIVADA`) são 409; a
-  `versao` no formulário fica velha e qualquer nova tentativa falharia.
-- **Escolha:** mostrar a mensagem do servidor, recarregar a lista e **encerrar a edição** (formulário volta ao padrão).
-  Em arquivar/desarquivar/excluir, o 409 só recarrega e sai da edição se a conta afetada for a que está no formulário.
+### D32 — Conflito (409), conta arquivada e conta excluída: recarregar e sair da edição
+- **Contexto:** versão vencida (`CONFLITO_CONCORRENCIA`) e `PUT` em conta arquivada (`CONTA_ARQUIVADA`) são 409; uma
+  conta excluída em outra aba/sessão responde 404. Em todos os casos a `versao` (ou o próprio registro) no formulário
+  já não existe no servidor e uma nova tentativa falharia.
+- **Escolha:** mostrar a mensagem do servidor, recarregar a lista e **encerrar a edição** (formulário volta ao padrão)
+  em 409 **e em 404**. Em arquivar/desarquivar/excluir, o mesmo tratamento só ocorre para a conta afetada.
 - **Motivo:** manter o formulário com a versão velha só repetiria o erro; recarregar dá ao usuário o estado atual e
   ele reabre a conta com a versão nova. A mensagem recomendada pelo servidor ("Recarregue e tente novamente") é
-  exatamente o que a tela faz.
+  exatamente o que a tela faz. No 404, o formulário de uma conta que não existe mais não pode continuar oferecendo
+  "Salvar alterações".
 
 ### D33 — Validação de UX espelhando a borda e erros por campo do Problem Details
 - **Contexto:** o contrato valida nome (80, sem controle/invisíveis/`<`/`>`, ao menos uma letra/número), tipo, centavos
