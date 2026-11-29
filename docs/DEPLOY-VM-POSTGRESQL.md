@@ -40,12 +40,14 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 
 ### 2.1 Privilégios do usuário da aplicação (executar como `organiza_ai`, dono)
 
-A V007 já concede o mínimo das tabelas do espaço financeiro (`espacos`: SELECT/INSERT/UPDATE/DELETE;
-`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE), a V008 faz o mesmo para `auditoria_financeira`
-(SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia` (SELECT/INSERT/DELETE) e a V009
-concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com `REVOKE TRUNCATE`). Para o
-resto do schema (Tarefas, Admin, conta), conceda DML por grupo de tabelas — **sem** DDL, `TRUNCATE` ou
-`REFERENCES`:
+**Crie a role antes das migrations financeiras.** A V007 já concede o mínimo das tabelas do espaço financeiro
+(`espacos`: SELECT/INSERT/UPDATE/DELETE; `espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE), a V008 faz o mesmo
+para `auditoria_financeira` (SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia`
+(SELECT/INSERT/DELETE) e a V009 concede SELECT/INSERT/UPDATE/DELETE em `contas_financeiras` (com
+`REVOKE TRUNCATE`). Os `GRANT` dessas migrations só rodam **se a role já existir** (`IF EXISTS (pg_roles)`):
+criar `organiza_ai_app` depois delas deixa as três tabelas sem privilégio (`42501` no smoke test) — repita o
+bloco idempotente abaixo. Para o resto do schema (Tarefas, Admin, conta), conceda DML por grupo de tabelas —
+**sem** DDL, `TRUNCATE` ou `REFERENCES`:
 
 ```sql
 GRANT CONNECT ON DATABASE organiza_ai TO organiza_ai_app;
@@ -68,6 +70,36 @@ ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO organiza_ai_app;
 ```
 
+**Repetição idempotente dos `GRANT`s financeiros** (rode **depois de criar a role** se a V008/V009 já estavam
+aplicadas sem ela; é seguro executar antes das migrations — só age nas tabelas/sequence que existirem):
+
+```sql
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'organiza_ai_app') THEN
+        IF to_regclass('public.auditoria_financeira') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT, INSERT ON auditoria_financeira TO organiza_ai_app';
+            EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON auditoria_financeira FROM organiza_ai_app';
+            EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE auditoria_financeira_id_seq TO organiza_ai_app';
+        END IF;
+        IF to_regclass('public.chaves_idempotencia') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT, INSERT, DELETE ON chaves_idempotencia TO organiza_ai_app';
+            EXECUTE 'REVOKE TRUNCATE ON chaves_idempotencia FROM organiza_ai_app';
+        END IF;
+        IF to_regclass('public.contas_financeiras') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON contas_financeiras TO organiza_ai_app';
+            EXECUTE 'REVOKE TRUNCATE ON contas_financeiras FROM organiza_ai_app';
+            EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE contas_financeiras_id_seq TO organiza_ai_app';
+        END IF;
+    END IF;
+END $$;
+```
+
+- `auditoria_financeira` é append-only: só `SELECT`/`INSERT`, com `REVOKE UPDATE, DELETE, TRUNCATE`. Nunca
+  troque por `GRANT ALL`/`GRANT ... ON ALL TABLES` — reabriria a trilha (ADR-0008).
+- `chaves_idempotencia` não tem sequence (PK `(espaco_id, chave)`) e recebe `DELETE` para o expurgo de 24 h.
+- `contas_financeiras` recebe DML completo e `REVOKE TRUNCATE` (não passa pela RLS).
+
 - Isso vale para `organiza_ai_homolog` também (repita como owner do banco de ensaio).
 - Tabelas *append-only* recebem só `INSERT`/`SELECT`: `auditoria_financeira` (V008) já nasce assim e a migration
   faz `REVOKE UPDATE, DELETE, TRUNCATE` caso o default ou um `GRANT` anterior tenha concedido algo a mais.
@@ -77,7 +109,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
 
 ## 3. Migrações aplicadas
 
-Ordem executada em homologação e depois em produção (como `organiza_ai`):
+Ordem executada em homologação e depois em produção (como `organiza_ai`). A role `organiza_ai_app` e os
+privilégios do §2.1 são criados **antes** da V006/V008/V009 (ver §3.1), para os `GRANT` condicionais das
+migrations valerem:
 
 1. `database/schema.sql`
 2. `V002__mobile_produtividade.sql`
@@ -105,8 +139,9 @@ Sequência:
 2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
    sem `espacos`/`espaco_membros`.
 3. Aplicar a **V008** e a **V009** (aditivas: `auditoria_financeira`, `chaves_idempotencia` e
-   `contas_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**. Nenhuma delas exige o backend novo
-   nem mudança nas roles; podem entrar junto da V006.
+   `contas_financeiras`, todas com RLS e `GRANT` próprio), **antes do jar 4.0**. Nenhuma delas exige o backend novo;
+   os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco idempotente do §2.1). Podem entrar
+   junto da V006.
 4. Publicar o backend 4.0 com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
    V006/V008/V009 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem default**: sem a
    variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
