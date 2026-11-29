@@ -52,10 +52,14 @@ class CategoriasBaseTests {
     }
 
     static String sql() throws IOException {
-        return ler(V010)
-            .replaceAll("(?m)--.*$", " ")
+        return semComentarios(ler(V010))
             .replaceAll("\\s+", " ")
             .toUpperCase(Locale.ROOT);
+    }
+
+    /** Remove comentários de linha: um comentário não pode satisfazer uma asserção sobre o DDL. */
+    static String semComentarios(String ddl) {
+        return ddl.replaceAll("(?m)--.*$", " ");
     }
 
     @Test
@@ -80,7 +84,7 @@ class CategoriasBaseTests {
             "a categoria sai com o espaço na exclusão de conta");
         assertTrue(ddl.contains("CONSTRAINT FK_CATEGORIAS_FINANCEIRAS_PAI_FKEY FOREIGN KEY (CATEGORIA_PAI_ID)"
                 + " REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"),
-            "a FK do pai não apaga filhas em cascata silenciosa");
+            "FK simples é defesa em profundidade redundante à composta, mantida pelo nome explícito do erro");
         assertTrue(ddl.contains("CONSTRAINT FK_CATEGORIAS_FINANCEIRAS_PAI_ESPACO_FKEY FOREIGN KEY (ESPACO_ID,"
                 + " CATEGORIA_PAI_ID) REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID) ON DELETE RESTRICT"),
             "a FK composta recusa pai de outro espaço (a FK simples sozinha não cobriria)");
@@ -91,7 +95,7 @@ class CategoriasBaseTests {
         assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_ESPACO ON CATEGORIAS_FINANCEIRAS"
                 + "(ESPACO_ID, NATUREZA, CATEGORIA_PAI_ID, NOME)"), "índice começa por espaco_id");
         assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_PAI ON CATEGORIAS_FINANCEIRAS"
-                + "(ESPACO_ID, CATEGORIA_PAI_ID)"), "índice de apoio da FK autorreferente");
+                + "(CATEGORIA_PAI_ID)"), "índice de apoio da FK autorreferente (só o id do pai)");
         assertTrue(ddl.contains("UK_CATEGORIAS_FINANCEIRAS_NOME ON CATEGORIAS_FINANCEIRAS"
                 + "(ESPACO_ID, CATEGORIA_PAI_ID, NOME, NATUREZA)"), "unicidade de filha");
         assertTrue(ddl.contains("UK_CATEGORIAS_FINANCEIRAS_RAIZ ON CATEGORIAS_FINANCEIRAS"

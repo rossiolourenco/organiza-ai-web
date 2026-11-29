@@ -12,11 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Types;
-import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -30,9 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>Mapeamento:</b> o metamodelo do Hibernate expõe o tipo JDBC que o {@code ddl-auto=validate} espera —
  *       trocar um tipo reprova aqui (no PostgreSQL seria {@code wrong column type}).</li>
  *   <li><b>DDL:</b> a V010 declara os mesmos tipos, o CHECK e as FKs do modelo (inclusive a FK composta
- *       espaço/pai) — mudar só um dos lados reprova. O índice parcial e a FK composta não são criados pelo
- *       Hibernate no H2 (limitações conhecidas); a guarda é estática e o comportamento real é provado no
- *       PostgreSQL. O CHECK de auto-referência é espelhado no mapeamento.</li>
+ *       espaço/pai) — mudar só um dos lados reprova. O DDL é lido sem comentários (helper de
+ *       {@code CategoriasBaseTests}), para um comentário não satisfazer a asserção. O índice parcial e a FK
+ *       composta não são criados pelo Hibernate no H2 (limitações conhecidas); a guarda é estática e o
+ *       comportamento real é provado no PostgreSQL. O CHECK de auto-referência é espelhado no mapeamento.</li>
  * </ol>
  */
 @SpringBootTest(properties = {
@@ -41,8 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 })
 @ActiveProfiles("local")
 class CategoriasFinanceirasMapeamentoTests {
-
-    private static final Path V010 = Path.of("..", "database", "migrations", "V010__financas_categorias.sql");
 
     @Autowired
     SessionFactory sessionFactory;
@@ -78,9 +73,7 @@ class CategoriasFinanceirasMapeamentoTests {
     @Test
     @DisplayName("RC-01 — a V010 declara os mesmos tipos, o CHECK da natureza e as FKs do modelo")
     void ddlDaV010DeclaraOsTiposDoModelo() throws IOException {
-        assertTrue(Files.isRegularFile(V010), "migration ausente: " + V010.toAbsolutePath());
-        String ddl = Files.readString(V010, StandardCharsets.UTF_8)
-            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        String ddl = CategoriasBaseTests.sql();
 
         assertTrue(ddl.contains("CREATE TABLE IF NOT EXISTS CATEGORIAS_FINANCEIRAS"), "tabela da V010");
         assertTrue(ddl.contains("ESPACO_ID BIGINT NOT NULL"));
@@ -97,7 +90,8 @@ class CategoriasFinanceirasMapeamentoTests {
         assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_ESPACO_FKEY FOREIGN KEY (ESPACO_ID)"
             + " REFERENCES ESPACOS(ID) ON DELETE CASCADE"));
         assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_PAI_FKEY FOREIGN KEY (CATEGORIA_PAI_ID)"
-            + " REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"), "FK do pai sem cascata silenciosa");
+            + " REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"),
+            "FK simples é defesa em profundidade redundante à composta, com nome explícito no erro");
         assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_PAI_ESPACO_FKEY FOREIGN KEY (ESPACO_ID,"
             + " CATEGORIA_PAI_ID) REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID) ON DELETE RESTRICT"),
             "FK composta exige pai do mesmo espaço");
@@ -107,7 +101,7 @@ class CategoriasFinanceirasMapeamentoTests {
             "destino da FK composta");
         assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_ESPACO ON CATEGORIAS_FINANCEIRAS(ESPACO_ID,"
             + " NATUREZA, CATEGORIA_PAI_ID, NOME)"), "índice começa por espaco_id");
-        assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_PAI ON CATEGORIAS_FINANCEIRAS(ESPACO_ID,"
-            + " CATEGORIA_PAI_ID)"), "índice de apoio da FK autorreferente");
+        assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_PAI ON CATEGORIAS_FINANCEIRAS(CATEGORIA_PAI_ID)"),
+            "índice de apoio da FK autorreferente (só o id do pai)");
     }
 }

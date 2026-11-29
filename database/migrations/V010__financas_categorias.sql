@@ -30,8 +30,9 @@ CREATE TABLE IF NOT EXISTS categorias_financeiras (
     atualizado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     versao INTEGER NOT NULL DEFAULT 0,
     -- Nomes explícitos terminando em `_fkey`: o serviço reconhece a violação por SQLState 23503 + sufixo, sem
-    -- depender de substring da mensagem. A FK simples garante que o pai existe; a composta garante que ele é do
-    -- MESMO espaço (a simples sozinha aceitaria o id de outro espaço, que a RLS não alcança no INSERT).
+    -- depender de substring da mensagem. A FK composta é a garantia de que o pai é do MESMO espaço (a simples
+    -- sozinha aceitaria o id de outro espaço, que a RLS não alcança no INSERT). A FK simples é defesa em
+    -- profundidade redundante à composta, mantida pelo nome explícito do erro e pela clareza no SQL manual.
     CONSTRAINT fk_categorias_financeiras_espaco_fkey
         FOREIGN KEY (espaco_id) REFERENCES espacos(id) ON DELETE CASCADE,
     CONSTRAINT fk_categorias_financeiras_pai_fkey
@@ -52,10 +53,11 @@ CREATE TABLE IF NOT EXISTS categorias_financeiras (
 CREATE INDEX IF NOT EXISTS idx_categorias_financeiras_espaco
     ON categorias_financeiras(espaco_id, natureza, categoria_pai_id, nome);
 
--- Apoio à FK autorreferente: busca de filhas e verificação do `RESTRICT` no DELETE de uma raiz não varrem a
--- tabela global (o índice de listagem começa por natureza e não serve para o par espaço/pai).
+-- Apoio à busca de filhas e ao `RESTRICT` da FK simples no DELETE de uma raiz: o trigger da FK simples filtra
+-- só `categoria_pai_id`, e os índices de listagem/unicidade começam por `espaco_id` (o de unicidade não serve
+-- como prefixo invertido). Um índice por `categoria_pai_id` evita varrer a tabela global.
 CREATE INDEX IF NOT EXISTS idx_categorias_financeiras_pai
-    ON categorias_financeiras(espaco_id, categoria_pai_id);
+    ON categorias_financeiras(categoria_pai_id);
 
 -- Unicidade de nome por espaço, pai e natureza (MODELO-DE-DADOS.md). Filhas usam o índice completo; raízes
 -- precisam do índice parcial porque o PostgreSQL trata NULL como distinto num índice único comum — sem ele,

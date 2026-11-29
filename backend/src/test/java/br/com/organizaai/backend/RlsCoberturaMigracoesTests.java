@@ -69,7 +69,8 @@ class RlsCoberturaMigracoesTests {
     @Test
     @DisplayName("M5/F1-T02 — a FK do pai de categoria é composta com espaco_id (pai não cruza espaço)")
     void categoriaTemFkCompostaPorEspaco() throws IOException {
-        String ddl = migracoes().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
 
         assertTrue(ddl.contains("UNIQUE (ESPACO_ID, ID)"),
             "a FK composta precisa do único (espaco_id, id) como destino");
@@ -176,7 +177,7 @@ class RlsCoberturaMigracoesTests {
 
     /** Tabelas criadas nas migrations, com o corpo da definição (sem comentários de linha). */
     static Map<String, String> tabelas(String ddl) {
-        String semComentarios = ddl.replaceAll("(?m)--.*$", " ");
+        String semComentarios = CategoriasBaseTests.semComentarios(ddl);
         Map<String, String> tabelas = new LinkedHashMap<>();
         Matcher tabela = TABELA.matcher(semComentarios);
         while (tabela.find()) {
