@@ -131,6 +131,22 @@ describe("ContasComponent", () => {
     fixture.detectChanges();
   }
 
+  function entradaDinheiro(): HTMLInputElement {
+    return elemento().querySelector("app-campo-dinheiro input") as HTMLInputElement;
+  }
+
+  function entradaData(): HTMLInputElement {
+    return elemento().querySelector("app-campo-data input") as HTMLInputElement;
+  }
+
+  function botaoAtualizar(): HTMLButtonElement {
+    const encontrado = Array.from(elemento().querySelectorAll(".page-actions button")).find(
+      (item) => (item.textContent ?? "").trim() === "Atualizar",
+    );
+    if (!encontrado) throw new Error("Botão Atualizar não encontrado.");
+    return encontrado as HTMLButtonElement;
+  }
+
   function preencherContaNova(): void {
     preencher({
       nome: "Carteira",
@@ -235,7 +251,7 @@ describe("ContasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
   });
 
-  it("envia saldo negativo quando o controle de sinal está marcado (D31)", async () => {
+  it("envia saldo negativo quando o controle de sinal está marcado (RN-010, D31)", async () => {
     await montar();
     preencherContaNova();
     preencher({ saldoInicialCentavos: 5000, saldoNegativo: true });
@@ -247,7 +263,7 @@ describe("ContasComponent", () => {
     expect(criar.calls.mostRecent().args[0].saldoInicialCentavos).toBe(-5000);
   });
 
-  it("reusa a Idempotency-Key na retentativa do mesmo envio e renova após sucesso (RN-100)", async () => {
+  it("reusa a Idempotency-Key na retentativa e renova após sucesso ou payload alterado (RN-100)", async () => {
     await montar();
     preencherContaNova();
     criar.and.returnValue(throwError(() => problema(500)));
@@ -255,19 +271,32 @@ describe("ContasComponent", () => {
     enviar();
     enviar();
 
+    expect(criar.calls.count()).toBe(2);
     const primeira = criar.calls.argsFor(0)[1] as string;
-    const segunda = criar.calls.argsFor(1)[1] as string;
-    expect(segunda).toBe(primeira);
+    expect(criar.calls.argsFor(1)[1]).toBe(primeira);
     expect(texto()).toContain("Não foi possível concluir a ação");
+
+    preencher({ nome: "Carteira alterada" });
+    enviar();
+
+    expect(criar.calls.count()).toBe(3);
+    const alterada = criar.calls.argsFor(2)[1] as string;
+    expect(alterada).not.toBe(primeira);
 
     criar.and.returnValue(of(contaCorrente));
     enviar();
-    expect(criar.calls.argsFor(2)[1]).toBe(primeira);
 
-    preencher({ nome: "Outra conta" });
+    expect(criar.calls.count()).toBe(4);
+    expect(criar.calls.argsFor(3)[1]).toBe(alterada);
+
+    // Sucesso limpa o formulário e descarta a chave: o mesmo payload, enviado de novo, é uma nova criação.
+    preencherContaNova();
+    preencher({ nome: "Carteira alterada" });
     enviar();
-    const quarta = criar.calls.argsFor(3)[1] as string;
-    expect(quarta).not.toBe(primeira);
+
+    expect(criar.calls.count()).toBe(5);
+    const depoisDoSucesso = criar.calls.argsFor(4)[1] as string;
+    expect(depoisDoSucesso).not.toBe(alterada);
   });
 
   it("bloqueia o envio duplicado enquanto a criação está em andamento", async () => {
@@ -282,6 +311,9 @@ describe("ContasComponent", () => {
     const botaoEnvio = elemento().querySelector('form button[type="submit"]') as HTMLButtonElement;
     expect(componente.salvando).toBeTrue();
     expect(botaoEnvio.disabled).toBeTrue();
+    expect(botao("Editar").disabled).toBeTrue();
+    expect(botao("Excluir").disabled).toBeTrue();
+    expect(botaoAtualizar().disabled).toBeTrue();
     expect(criar).toHaveBeenCalledTimes(1);
 
     resposta.next(contaCorrente);
@@ -489,5 +521,209 @@ describe("ContasComponent", () => {
     expect(texto()).toContain("Muitas requisições.");
     expect(texto()).not.toContain("Confirmar");
     expect(listar).toHaveBeenCalledTimes(1);
+  });
+
+  it("foca o primeiro campo inválido ao enviar, na ordem nome → saldo → data (D38)", async () => {
+    await montar();
+    preencher({ nome: "", saldoInicialCentavos: null, dataSaldoInicial: null });
+
+    enviar();
+    expect(document.activeElement).toBe(elemento().querySelector("#conta-nome") as HTMLInputElement);
+
+    preencher({ nome: "Carteira" });
+    enviar();
+    expect(document.activeElement).toBe(entradaDinheiro());
+
+    preencher({ saldoInicialCentavos: 1000 });
+    enviar();
+    expect(document.activeElement).toBe(entradaData());
+
+    expect(criar).not.toHaveBeenCalled();
+  });
+
+  it("associa os rótulos dos campos customizados aos inputs internos (D38)", async () => {
+    await montar();
+
+    expect(elemento().querySelector('label[for="conta-saldo-inicial"]')).not.toBeNull();
+    expect(entradaDinheiro().id).toBe("conta-saldo-inicial");
+    expect(elemento().querySelector('label[for="conta-data-saldo"]')).not.toBeNull();
+    expect(entradaData().id).toBe("conta-data-saldo");
+  });
+
+  it("foca o Confirmar e identifica a conta no aria-label ao pedir exclusão (WCAG 2.4.3, D38)", async () => {
+    await montar();
+
+    clicar("Excluir");
+
+    const confirmar = botao("Confirmar");
+    expect(document.activeElement).toBe(confirmar);
+    expect(confirmar.getAttribute("aria-label")).toBe("Confirmar exclusão de Conta corrente");
+  });
+
+  it("liga os erros de cor e ícone do servidor aos controles (aria-describedby, D38)", async () => {
+    await montar();
+    preencherContaNova();
+    criar.and.returnValue(
+      throwError(() =>
+        problema(400, {
+          code: "DADOS_INVALIDOS",
+          message: "Confira os dados informados e tente novamente.",
+          errors: [
+            { campo: "cor", mensagem: "Cor inválida." },
+            { campo: "icone", mensagem: "Ícone inválido." },
+          ],
+        }),
+      ),
+    );
+
+    enviar();
+
+    const cor = elemento().querySelector("#conta-cor") as HTMLInputElement;
+    const icone = elemento().querySelector("#conta-icone") as HTMLSelectElement;
+    expect((elemento().querySelector("#erro-conta-cor") as HTMLElement).textContent).toContain("Cor inválida.");
+    expect((elemento().querySelector("#erro-conta-icone") as HTMLElement).textContent).toContain("Ícone inválido.");
+    expect(cor.getAttribute("aria-invalid")).toBe("true");
+    expect(cor.getAttribute("aria-describedby")).toBe("erro-conta-cor");
+    expect(icone.getAttribute("aria-invalid")).toBe("true");
+    expect(icone.getAttribute("aria-describedby")).toBe("erro-conta-icone");
+  });
+
+  it("envia icone null quando a opção 'Sem ícone' está selecionada (CA-web-9)", async () => {
+    await montar();
+    preencherContaNova();
+    preencher({ icone: "" });
+
+    enviar();
+
+    expect(criar.calls.mostRecent().args[0].icone).toBeNull();
+  });
+
+  for (const status of [404, 409] as const) {
+    it(`preserva o formulário quando a criação falha com ${status} (só a edição reseta, D38)`, async () => {
+      await montar();
+      preencherContaNova();
+      criar.and.returnValue(
+        throwError(() =>
+          problema(status, {
+            code: status === 404 ? "NAO_ENCONTRADO" : "CONFLITO_CONCORRENCIA",
+            message: "Falha da criação.",
+          }),
+        ),
+      );
+
+      enviar();
+
+      expect(texto()).toContain("Falha da criação.");
+      expect(componente.form.controls.nome.value).toBe("Carteira");
+      expect(componente.form.controls.saldoInicialCentavos.value).toBe(98765);
+      expect(componente.form.controls.dataSaldoInicial.value).toBe("2026-11-15");
+      expect(componente.contaEditando).toBeNull();
+      expect(listar).toHaveBeenCalledTimes(1);
+
+      // A chave pendente continua valendo: a retentativa do mesmo payload reusa a chave.
+      criar.and.returnValue(of(contaCorrente));
+      enviar();
+      expect(criar.calls.count()).toBe(2);
+      expect(criar.calls.argsFor(1)[1]).toBe(criar.calls.argsFor(0)[1]);
+    });
+  }
+
+  it("em 409 ao arquivar mostra a mensagem, encerra a edição da conta e recarrega (tratarErroDeAcao)", async () => {
+    await montar();
+    clicar("Editar");
+    arquivar.and.returnValue(
+      throwError(() =>
+        problema(409, {
+          code: "CONFLITO_CONCORRENCIA",
+          message: "A conta foi alterada por outra sessão. Recarregue e tente novamente.",
+        }),
+      ),
+    );
+
+    clicar("Arquivar");
+
+    expect(texto()).toContain("A conta foi alterada por outra sessão. Recarregue e tente novamente.");
+    expect(componente.contaEditando).toBeNull();
+    expect(componente.form.controls.nome.value).toBe("");
+    expect(componente.ocupado).toBeFalse();
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
+  it("em 404 ao desarquivar mostra a mensagem e recarrega (tratarErroDeAcao)", async () => {
+    await montar([contaArquivada]);
+    desarquivar.and.returnValue(
+      throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Conta não encontrada." })),
+    );
+
+    clicar("Desarquivar", "Contas arquivadas");
+
+    expect(texto()).toContain("Conta não encontrada.");
+    expect(componente.ocupado).toBeFalse();
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
+  it("em 404 ao excluir mostra a mensagem, fecha a confirmação e recarrega (tratarErroDeAcao)", async () => {
+    await montar();
+    excluir.and.returnValue(
+      throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Conta não encontrada." })),
+    );
+
+    clicar("Excluir");
+    clicar("Confirmar");
+
+    expect(texto()).toContain("Conta não encontrada.");
+    expect(componente.confirmandoExclusao).toBeNull();
+    expect(componente.ocupado).toBeFalse();
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
+  it("desabilita editar, excluir, atualizar e envio enquanto uma ação está em voo (D38)", async () => {
+    await montar();
+    const resposta = new Subject<ContaFinanceira>();
+    arquivar.and.returnValue(resposta.asObservable());
+
+    clicar("Arquivar");
+
+    expect(componente.bloqueado).toBeTrue();
+    expect(botao("Editar").disabled).toBeTrue();
+    expect(botao("Excluir").disabled).toBeTrue();
+    expect(botaoAtualizar().disabled).toBeTrue();
+    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
+
+    resposta.next(contaCorrente);
+    resposta.complete();
+    fixture.detectChanges();
+
+    expect(componente.bloqueado).toBeFalse();
+    expect(botao("Editar").disabled).toBeFalse();
+  });
+
+  it("não grava valor financeiro em localStorage/sessionStorage durante a tela (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    await montar();
+    preencherContaNova();
+    criar.and.returnValue(of(contaCorrente));
+
+    enviar();
+    clicar("Excluir");
+    clicar("Cancelar");
+
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
+  it("não persiste o formulário no 401 e descarta o estado no destroy (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    await montar();
+    preencherContaNova();
+    criar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+
+    enviar();
+
+    expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+    expect(gravar).not.toHaveBeenCalled();
+
+    fixture.destroy();
+
+    expect(gravar).not.toHaveBeenCalled();
   });
 });

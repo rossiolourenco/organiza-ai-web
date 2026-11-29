@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from "@angular/common/http";
-import { Component, DestroyRef, OnInit, inject } from "@angular/core";
+import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from "@angular/forms";
 import { Observable } from "rxjs";
@@ -105,6 +105,21 @@ export class ContasComponent implements OnInit {
   contaEditando: ContaFinanceira | null = null;
   confirmandoExclusao: number | null = null;
 
+  @ViewChild("campoNome") private campoNome?: ElementRef<HTMLInputElement>;
+  @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
+  @ViewChild(CampoDataComponent) private campoData?: CampoDataComponent;
+
+  /**
+   * Foco no "Confirmar" assim que ele entra no DOM: o botão "Excluir" sai do lugar e o foco cairia no `body`.
+   * O setter do `ViewChild` roda na atualização da view, depois de o botão existir (WCAG 2.4.3).
+   */
+  @ViewChild("confirmarExclusao")
+  private set confirmarExclusao(ref: ElementRef<HTMLButtonElement> | undefined) {
+    if (!ref || !this.focoPendenteNaConfirmacao) return;
+    this.focoPendenteNaConfirmacao = false;
+    ref.nativeElement.focus();
+  }
+
   readonly form = new FormGroup<FormularioConta>({
     nome: new FormControl("", {
       nonNullable: true,
@@ -125,6 +140,9 @@ export class ContasComponent implements OnInit {
 
   /** Chave pendente do envio: reusa em retentativa do mesmo payload e renova quando os dados mudam (D29). */
   private chavePendente: { chave: string; impressao: string } | null = null;
+
+  /** Pedido de foco pendente no "Confirmar" da exclusão, consumido pelo setter do `ViewChild`. */
+  private focoPendenteNaConfirmacao = false;
 
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
@@ -160,6 +178,11 @@ export class ContasComponent implements OnInit {
     return `${ativas} ${ativas === 1 ? "ativa" : "ativas"} · ${arquivadas} ${
       arquivadas === 1 ? "arquivada" : "arquivadas"
     }`;
+  }
+
+  /** Operação em voo (salvamento ou ação da lista): todas as escritas e o envio ficam bloqueados (D38). */
+  get bloqueado(): boolean {
+    return this.salvando || this.ocupado;
   }
 
   /** Moeda exibida no campo de saldo: a da conta em edição, a do espaço (primeira conta) ou BRL. */
@@ -288,7 +311,7 @@ export class ContasComponent implements OnInit {
   }
 
   salvar(): void {
-    if (this.salvando || this.ocupado) return;
+    if (this.bloqueado) return;
 
     const dados = this.dadosDoFormulario();
     if (!dados) return;
@@ -304,7 +327,7 @@ export class ContasComponent implements OnInit {
         takeUntilDestroyed(this.destroyRef),
       ).subscribe({
         next: () => this.concluirSalvamento("Conta atualizada."),
-        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro),
+        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, true),
       });
       return;
     }
@@ -312,12 +335,12 @@ export class ContasComponent implements OnInit {
     const chave = this.chaveDoEnvio(dados);
     this.contasService.criar(dados, chave).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => this.concluirSalvamento("Conta criada."),
-      error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro),
+      error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, false),
     });
   }
 
   editar(conta: ContaFinanceira): void {
-    if (conta.arquivada) return;
+    if (this.bloqueado || conta.arquivada) return;
 
     this.contaEditando = conta;
     this.confirmandoExclusao = null;
@@ -353,6 +376,8 @@ export class ContasComponent implements OnInit {
   }
 
   pedirExclusao(conta: ContaFinanceira): void {
+    if (this.bloqueado) return;
+    this.focoPendenteNaConfirmacao = true;
     this.confirmandoExclusao = conta.id;
   }
 
@@ -369,7 +394,7 @@ export class ContasComponent implements OnInit {
     mensagem: string,
     acao: (id: number) => Observable<unknown>,
   ): void {
-    if (this.ocupado || this.salvando) return;
+    if (this.bloqueado) return;
 
     this.ocupado = true;
     this.erro = null;
@@ -396,13 +421,15 @@ export class ContasComponent implements OnInit {
     this.carregar();
   }
 
-  private tratarErroDeEscrita(erro: HttpErrorResponse): void {
+  private tratarErroDeEscrita(erro: HttpErrorResponse, ehEdicao: boolean): void {
     this.salvando = false;
     this.erro = null;
     this.errosServidor = {};
 
-    if (erro.status === 409 || erro.status === 404) {
-      // Versão vencida, conta arquivada ou excluída em outra sessão: a edição não continua com estado velho (D32).
+    // Versão vencida, conta arquivada ou excluída em outra sessão: a edição não continua com estado velho (D32).
+    // Na CRIAÇÃO (POST) o formulário é preservado: um 409/404 ali pode ser a flag desligada e o usuário não perde
+    // o preenchimento; a chave pendente continua valendo para a retentativa (D38).
+    if (ehEdicao && (erro.status === 409 || erro.status === 404)) {
       this.contaEditando = null;
       this.resetarFormulario();
       this.carregar();
@@ -435,6 +462,7 @@ export class ContasComponent implements OnInit {
   private dadosDoFormulario(): ContaFinanceiraCriacao | null {
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      this.focarPrimeiroInvalido();
       this.erro = "Confira os campos destacados.";
       return null;
     }
@@ -444,6 +472,7 @@ export class ContasComponent implements OnInit {
     const data = valores.dataSaldoInicial;
     if (magnitude === null || !Number.isSafeInteger(magnitude) || !data || !dataApiValida(data)) {
       this.form.markAllAsTouched();
+      this.focarPrimeiroInvalido();
       this.erro = "Confira os campos destacados.";
       return null;
     }
@@ -467,6 +496,18 @@ export class ContasComponent implements OnInit {
       this.chavePendente = { chave: chaveIdempotencia(), impressao };
     }
     return this.chavePendente.chave;
+  }
+
+  /** Foco no primeiro campo com erro, na ordem visual relevante: nome → saldo → data (D38). */
+  private focarPrimeiroInvalido(): void {
+    const controles = this.form.controls;
+    if (controles.nome.invalid) {
+      this.campoNome?.nativeElement.focus();
+    } else if (controles.saldoInicialCentavos.invalid) {
+      this.campoDinheiro?.focar();
+    } else if (controles.dataSaldoInicial.invalid) {
+      this.campoData?.focar();
+    }
   }
 
   private resetarFormulario(): void {

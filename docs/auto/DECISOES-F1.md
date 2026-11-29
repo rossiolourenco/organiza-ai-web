@@ -465,6 +465,41 @@
 - **Motivo:** o contrato da spec §8 cobre tudo o que a tela precisa (lista, forma, `versao`, idempotência,
   arquivamento, Problem Details e 429).
 
+## Correções da revisão/auditoria da F1-T01-web (rodada 1)
+
+### D37 — Fallback da `Idempotency-Key` com `crypto.getRandomValues`, sem `Math.random`
+- **Contexto:** a auditoria apontou (baixo) que o fallback da chave (quando `crypto.randomUUID` não existe, típico de
+  HTTP em IP de rede local) usava `Math.random()`. A chave não é segredo nem autentica nada — a API a vincula ao
+  usuário/espaço e ao hash do payload — mas a fonte de aleatoriedade fraca era o único ponto do fluxo de escrita
+  com entropia previsível.
+- **Opções:** (a) manter `Math.random`; (b) usar `crypto.getRandomValues(new Uint8Array(16))` em hex e manter a
+  fonte injetável; (c) exigir contexto seguro e recusar a criação fora dele.
+- **Escolha:** (b). A `FonteAleatoria` ganhou `getRandomValues`; sem `randomUUID` a chave é `16 bytes → 32 hex`
+  (D37). Só um ambiente sem Web Crypto nenhuma (inexistente nos navegadores suportados) cai em tempo + contador
+  local, documentado como último recurso. (c) quebraria o uso em rede local, que é justamente o cenário do fallback.
+- **Motivo:** `getRandomValues` existe em contexto não seguro, tem a mesma interface nos testes (fonte injetável
+  determinística) e não introduz dependência. A prova por mutação local (remover `chavePendente = null` do sucesso)
+  fez o novo teste de renovação falhar; com o código restaurado, o teste passa — não é falso verde.
+
+### D38 — Foco/aria, bloqueio de ações e preservação do formulário nas correções da tela
+- **Contexto:** a revisão e a auditoria apontaram lacunas de UX/acessibilidade e um falso verde: erro local da data
+  sobrevivendo ao `reset`, falta de foco no primeiro inválido e no "Confirmar", `cor`/`icone` sem associação de erro,
+  ações habilitadas durante operação em voo, 404/409 do `POST` limpando o formulário e testes de erro de ação.
+- **Escolha:**
+  - `app-campo-data.writeValue` limpa `erroInterno` para valor válido/`null` (reset/cancelar); os dois CVAs ganharam
+    `idCampo` (para `<label for>`) e `focar()`.
+  - `dadosDoFormulario` foca o primeiro inválido em ordem visual: nome → saldo → data. O "Confirmar" da exclusão é
+    focado pelo setter do `ViewChild` quando entra no DOM, com `aria-label` "Confirmar exclusão de <nome>".
+  - `cor`/`icone` têm `id` na mensagem, `aria-invalid`/`aria-describedby` no controle e teste do `errors[]`.
+  - `bloqueado = salvando || ocupado` desabilita Editar/Excluir/Atualizar/submit (e arquivar/desarquivar/confirmar)
+    enquanto há operação em voo.
+  - `tratarErroDeEscrita` só reseta/recarrega no caminho de edição (`PUT`); no `POST` o preenchimento e a chave
+    pendente são preservados para a retentativa, com a mensagem exibida.
+- **Motivo:** segue `dev-standards/01-code-standards/frontend.md` §4 (erro ao lado do campo com `aria-describedby` e
+  foco no primeiro inválido) e WCAG 2.4.3; o reset só deve apagar o que o servidor invalidou — o que o usuário
+  digitou no `POST` é dele. O teste do `POST` comprova a diferença de comportamento em relação ao `PUT` (D32) sem
+  alterar o contrato da API.
+
 ## Pendências registradas na F1-T01-web
 
 - **Casca `financas-placeholder` sem rota (limpeza do dono):** o componente e o spec da F0-T04 continuam no

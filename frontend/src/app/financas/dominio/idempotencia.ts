@@ -8,13 +8,18 @@
 /** Fonte de aleatoriedade injetável para o teste; o padrão é `globalThis.crypto`. */
 export interface FonteAleatoria {
   randomUUID?: () => string;
+  getRandomValues?: (destino: Uint8Array) => Uint8Array;
 }
+
+/** Contador do último recurso: só é usado em ambiente sem Web Crypto (nenhum navegador suportado hoje). */
+let contadorLocal = 0;
 
 /**
  * Gera uma chave para o header `Idempotency-Key`.
  *
- * Usa `crypto.randomUUID()` quando o navegador oferece (contexto seguro); sem ele — HTTP em IP de rede local, por
- * exemplo — cai em um identificador baseado em tempo + aleatório, que continua único o suficiente para a chave.
+ * Usa `crypto.randomUUID()` quando o navegador oferece (contexto seguro). Em contexto não seguro (HTTP em IP de rede
+ * local, por exemplo) a `randomUUID` não existe, mas `crypto.getRandomValues` continua disponível: 16 bytes
+ * aleatórios viram 32 caracteres hex (D37). Só um ambiente sem Web Crypto cai em tempo + contador local.
  */
 export function chaveIdempotencia(
   fonte: FonteAleatoria | undefined = globalThis.crypto as FonteAleatoria | undefined,
@@ -23,7 +28,12 @@ export function chaveIdempotencia(
     return fonte.randomUUID();
   }
 
-  const agora = Date.now().toString(36);
-  const sufixo = Math.random().toString(36).slice(2, 12).padEnd(10, "0");
-  return `idem-${agora}-${sufixo}`;
+  if (fonte && typeof fonte.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    fonte.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  contadorLocal = (contadorLocal + 1) % 0x1000000;
+  return `idem-${Date.now().toString(36)}-${contadorLocal.toString(36).padStart(5, "0")}`;
 }

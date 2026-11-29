@@ -9,7 +9,9 @@
       </p>
     </div>
     <div class="page-actions">
-      <button type="button" class="btn ghost" (click)="carregar()" [disabled]="carregando">Atualizar</button>
+      <button type="button" class="btn ghost" (click)="carregar()" [disabled]="bloqueado || carregando">
+        Atualizar
+      </button>
     </div>
   </div>
 
@@ -33,6 +35,7 @@
         <div class="field full">
           <label for="conta-nome">Nome</label>
           <input
+            #campoNome
             id="conta-nome"
             class="input"
             type="text"
@@ -67,8 +70,9 @@
         </div>
 
         <div class="field">
-          <span class="rotulo-campo">Data do saldo inicial</span>
+          <label class="rotulo-campo" for="conta-data-saldo">Data do saldo inicial</label>
           <app-campo-data
+            idCampo="conta-data-saldo"
             formControlName="dataSaldoInicial"
             rotulo="Data do saldo inicial"
             [erro]="erroData"
@@ -77,8 +81,9 @@
         </div>
 
         <div class="field full">
-          <span class="rotulo-campo">Saldo inicial</span>
+          <label class="rotulo-campo" for="conta-saldo-inicial">Saldo inicial</label>
           <app-campo-dinheiro
+            idCampo="conta-saldo-inicial"
             formControlName="saldoInicialCentavos"
             rotulo="Saldo inicial"
             [moeda]="moeda"
@@ -97,35 +102,50 @@
         <div class="field">
           <label for="conta-cor">Cor</label>
           <div class="linha-cor">
-            <input id="conta-cor" class="input campo-cor" type="color" formControlName="cor" />
+            <input
+              id="conta-cor"
+              class="input campo-cor"
+              type="color"
+              formControlName="cor"
+              [attr.aria-invalid]="erroCor ? 'true' : null"
+              [attr.aria-describedby]="erroCor ? 'erro-conta-cor' : null"
+            />
             <label class="checkbox-row">
               <input type="checkbox" formControlName="usarCor" />
               <span>Destacar com cor</span>
             </label>
           </div>
           @if (erroCor) {
-            <small class="erro-campo" role="alert">{{ erroCor }}</small>
+            <small class="erro-campo" id="erro-conta-cor" role="alert">{{ erroCor }}</small>
           }
         </div>
 
         <div class="field">
           <label for="conta-icone">Ícone</label>
-          <select id="conta-icone" class="input" formControlName="icone">
+          <select
+            id="conta-icone"
+            class="input"
+            formControlName="icone"
+            [attr.aria-invalid]="erroIcone ? 'true' : null"
+            [attr.aria-describedby]="erroIcone ? 'erro-conta-icone' : null"
+          >
             @for (icone of iconesDisponiveis; track icone.valor) {
               <option [value]="icone.valor">{{ icone.rotulo }}</option>
             }
           </select>
           @if (erroIcone) {
-            <small class="erro-campo" role="alert">{{ erroIcone }}</small>
+            <small class="erro-campo" id="erro-conta-icone" role="alert">{{ erroIcone }}</small>
           }
         </div>
 
         <div class="field full acoes">
-          <button type="submit" class="btn" [disabled]="salvando">
+          <button type="submit" class="btn" [disabled]="bloqueado">
             {{ salvando ? "Salvando…" : contaEditando ? "Salvar alterações" : "Criar conta" }}
           </button>
           @if (contaEditando) {
-            <button type="button" class="btn ghost" (click)="cancelarEdicao()">Cancelar</button>
+            <button type="button" class="btn ghost" (click)="cancelarEdicao()" [disabled]="bloqueado">
+              Cancelar
+            </button>
           }
         </div>
       </form>
@@ -165,17 +185,30 @@
                 </span>
               </div>
               <div class="conta-actions">
-                <button type="button" class="btn ghost small" (click)="editar(conta)">Editar</button>
-                <button type="button" class="btn ghost small" (click)="arquivar(conta)" [disabled]="ocupado">
+                <button type="button" class="btn ghost small" (click)="editar(conta)" [disabled]="bloqueado">
+                  Editar
+                </button>
+                <button type="button" class="btn ghost small" (click)="arquivar(conta)" [disabled]="bloqueado">
                   Arquivar
                 </button>
                 @if (confirmandoExclusao !== conta.id) {
-                  <button type="button" class="btn ghost small" (click)="pedirExclusao(conta)">Excluir</button>
+                  <button type="button" class="btn ghost small" (click)="pedirExclusao(conta)" [disabled]="bloqueado">
+                    Excluir
+                  </button>
                 } @else {
-                  <button type="button" class="btn danger small" (click)="excluir(conta)" [disabled]="ocupado">
+                  <button
+                    #confirmarExclusao
+                    type="button"
+                    class="btn danger small"
+                    (click)="excluir(conta)"
+                    [disabled]="bloqueado"
+                    [attr.aria-label]="'Confirmar exclusão de ' + conta.nome"
+                  >
                     Confirmar
                   </button>
-                  <button type="button" class="btn ghost small" (click)="cancelarExclusao()">Cancelar</button>
+                  <button type="button" class="btn ghost small" (click)="cancelarExclusao()" [disabled]="bloqueado">
+                    Cancelar
+                  </button>
                 }
               </div>
             </li>
@@ -202,16 +235,32 @@
                   </span>
                 </div>
                 <div class="conta-actions">
-                  <button type="button" class="btn ghost small" (click)="desarquivar(conta)" [disabled]="ocupado">
+                  <button type="button" class="btn ghost small" (click)="desarquivar(conta)" [disabled]="bloqueado">
                     Desarquivar
                   </button>
                   @if (confirmandoExclusao !== conta.id) {
-                    <button type="button" class="btn ghost small" (click)="pedirExclusao(conta)">Excluir</button>
+                    <button
+                      type="button"
+                      class="btn ghost small"
+                      (click)="pedirExclusao(conta)"
+                      [disabled]="bloqueado"
+                    >
+                      Excluir
+                    </button>
                   } @else {
-                    <button type="button" class="btn danger small" (click)="excluir(conta)" [disabled]="ocupado">
+                    <button
+                      #confirmarExclusao
+                      type="button"
+                      class="btn danger small"
+                      (click)="excluir(conta)"
+                      [disabled]="bloqueado"
+                      [attr.aria-label]="'Confirmar exclusão de ' + conta.nome"
+                    >
                       Confirmar
                     </button>
-                    <button type="button" class="btn ghost small" (click)="cancelarExclusao()">Cancelar</button>
+                    <button type="button" class="btn ghost small" (click)="cancelarExclusao()" [disabled]="bloqueado">
+                      Cancelar
+                    </button>
                   }
                 </div>
               </li>
