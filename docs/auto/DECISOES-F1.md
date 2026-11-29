@@ -239,6 +239,7 @@
 - **Opções:** (a) manter texto livre; (b) `nome` sem caracteres de controle nem `<`/`>` (acentos preservados) e
   `icone` slug `[a-z0-9-]` (1–40); (c) proibir todo caractere não alfanumérico no nome.
 - **Escolha:** (b), no DTO e no serviço (defesa em profundidade); `icone` vazio/nulo continua aceito e vira nulo.
+  **Reforçado em D24** (invisíveis `Cf`/`Cs`/`Co`, ao menos uma letra/número e NFC).
 - **Motivo:** mantém nomes reais em pt-BR (acentos, espaços, `&`, apóstrofo) e remove só o que não tem uso legítimo;
   o slug é o formato que os clientes usarão para escolher o ícone. Contrato registrado na spec (RC-03/§8.2) e
   coberto por `nomeComCaractereInvalidoEh400`/`iconeInvalidoEh400`.
@@ -274,6 +275,49 @@
   (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); D1–D22 unificado em spec/roadmap/PROGRESS.
 - **Motivo:** documentação não pode afirmar evidência que não existe nem inverter a ordem que o `validate` exige;
   a F1-T03 é a dona do lançamento e do seu limite de entrada.
+
+## Correções da revisão/auditoria da F1-T01-api (rodada 2)
+
+### D23 — `dataSaldoInicial` restrita ao ano 0001–9999
+- **Contexto:** o campo é `LocalDate` e o Jackson aceita o formato estendido (`+999999999-12-31` →
+  `LocalDate.MAX`). O PostgreSQL recusa com `22008` e o `ErrosApi` genérico traduz a violação de integridade em
+  409 "duplicado", um erro enganoso para uma entrada inválida; os clientes só produzem `AAAA-MM-DD`.
+- **Opções:** (a) deixar o banco recusar e mapear `22008` para 400; (b) validar a faixa na borda com constraint
+  própria; (c) trocar o campo por `String` e parsear manualmente.
+- **Escolha:** (b). `@DataCalendarioIso` (novo, no pacote `financas.dto`) exige ano entre 1 e 9999 no POST e no
+  PUT; `0001-01-01` e `9999-12-31` são aceitos e `+999999999-12-31` é 400 `DADOS_INVALIDOS` com
+  `errors[].campo = dataSaldoInicial`, antes de qualquer efeito.
+- **Motivo:** o contrato publicado é `AAAA-MM-DD` (DATE civil); validar na borda mantém o erro de entrada como
+  400 com campo, sem depender do código SQL do banco e sem mudar o tipo do DTO. (a) exigiria um handler novo no
+  núcleo para um caso que a validação declarativa já cobre; (c) perderia o parsing ISO do Jackson e duplicaria a
+  regra no serviço. Coberto por `dataSaldoInicialForaDaFaixaEh400`/`dataSaldoInicialNosLimitesIsoEhAceita`.
+
+### D24 — `nome` sem invisíveis, com conteúdo real e normalizado em NFC
+- **Contexto:** a negativa de D19 (`[^\p{Cntrl}<>]*`) deixava passar `\p{Cf}` (zero-width/bidi, como U+202E),
+  `\p{Cs}` (par substituto solto) e `\p{Co}`; um nome só de NBSP (U+00A0) é visualmente vazio e passava por
+  `@NotBlank`/`strip()`. O cliente pode enviar a mesma palavra em NFD e o banco guardaria duas formas.
+- **Opções:** (a) manter e confiar no cliente; (b) acrescentar as categorias invisíveis à negativa, exigir ao
+  menos uma letra/número e normalizar NFC no serviço; (c) restringir o nome a `[A-Za-z0-9 ]`.
+- **Escolha:** (b). Negativa `[^\p{Cntrl}\p{Cf}\p{Cs}\p{Co}<>]`, lookahead `(?=.*[\p{L}\p{N}])` no DTO e a mesma
+  checagem no serviço (defesa em profundidade), com `Normalizer.normalize(nome, NFC)` antes do `strip()`. As
+  mensagens continuam estáticas (não ecoam a entrada). Testes: U+202E e NBSP puro → 400; acento e NFD → 201 com
+  o nome em NFC.
+- **Motivo:** mantém nomes reais em pt-BR (acentos, espaços, `&`, apóstrofo, emoji fora de uso privado) e remove
+  o que permite spoofing visual ou nome vazio. (c) quebraria nomes legítimos; (a) deixa a decisão de segurança no
+  cliente. A normalização no serviço garante uma única forma no banco independentemente do teclado do cliente.
+
+### D25 — Defesa em profundidade do serviço com `ValorInvalidoException`/`ErroCampo`
+- **Contexto:** as validações de `nome`/`tipo`/`icone` (e o guard de centavos) no serviço lançavam
+  `IllegalArgumentException`; o `ErrosApi` do núcleo devolvia 400 `REQUISICAO_INVALIDA` sem `errors[]`, diferente
+  do contrato de borda (400 `DADOS_INVALIDOS` com campo). Chamada interna (F1-T03/importação) veria um formato
+  de erro diferente do HTTP.
+- **Opções:** (a) manter a exceção do núcleo; (b) `ValorInvalidoException` com lista de `ErroCampo`, já
+  serializada pelo `ErrosFinancasApi`; (c) um handler novo só para o serviço.
+- **Escolha:** (b). `ValorInvalidoException` ganhou o construtor `(mensagem, List<ErroCampo>)` (o de uma mensagem
+  continua igual) e o serviço usa um helper `valorInvalido(campo, mensagem)` em `nome`, `tipo`, `icone`, data e
+  centavos; a faixa de `dataSaldoInicial` também é revalidada (defesa em profundidade de D23).
+- **Motivo:** mantém um único contrato de erro do módulo (ADR-0007) sem tocar no núcleo nem nos erros de Tarefas,
+  e o campo aparece no `errors[]` também para chamadas internas. Coberto por `ErrosFinancasDominioTests`.
 
 ## Pendências registradas para a Fase 1/release (F1-T01)
 

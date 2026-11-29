@@ -3,6 +3,8 @@ package br.com.organizaai.backend.financas.dominio;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,5 +35,18 @@ class ErrosFinancasDominioTests {
             "CHAVE_IDEMPOTENCIA_INVALIDA", 400);
         assertErro(new ChaveIdempotenciaReutilizadaException("Chave reutilizada."),
             "CHAVE_IDEMPOTENCIA_REUTILIZADA", 422);
+    }
+
+    @Test
+    @DisplayName("ADR-0007/D25 — ValorInvalidoException com campo preserva o errors[] do Problem Details")
+    void valorInvalidoComCampo() {
+        var erro = new ValorInvalidoException("Nome inválido.",
+            List.of(new ErroCampo("nome", "Nome inválido.")));
+
+        assertErro(erro, "VALOR_INVALIDO", 400);
+        assertEquals(1, erro.campos().size());
+        assertEquals("nome", erro.campos().getFirst().campo());
+        assertEquals("Nome inválido.", erro.campos().getFirst().mensagem());
+        assertTrue(new ValorInvalidoException("Sem campo.").campos().isEmpty());
     }
 }

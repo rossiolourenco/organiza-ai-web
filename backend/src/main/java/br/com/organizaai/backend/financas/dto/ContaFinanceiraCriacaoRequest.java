@@ -19,16 +19,18 @@ import java.time.LocalDate;
  * <p>{@code saldoInicialCentavos} é um {@link JsonNode} validado por {@link CentavosInteiros}: só número inteiro
  * JSON dentro do intervalo de {@code long} (aceita negativo, RN-010); decimal, string e inteiro fora do
  * intervalo são 400, sem a coerção silenciosa do Jackson. {@code moeda} é opcional: ausente assume a do espaço;
- * presente precisa ser igual (D4). {@code dataSaldoInicial} é {@code AAAA-MM-DD} (DATE, sem fuso). O nome não
- * aceita caracteres de controle nem {@code <}/{@code >} (acentos continuam válidos) e o ícone é um slug
- * minúsculo com hífen (D19).</p>
+ * presente precisa ser igual (D4). {@code dataSaldoInicial} é {@code AAAA-MM-DD} (DATE, sem fuso) e precisa caber
+ * no ano 0001–9999 ({@link DataCalendarioIso}). O nome não aceita caracteres de controle, invisíveis (formato,
+ * par substituto solto, uso privado) nem {@code <}/{@code >}, exige ao menos uma letra ou número e é normalizado
+ * em NFC pelo serviço antes do {@code strip()} (acentos continuam válidos). O ícone é um slug minúsculo com
+ * hífen (D19).</p>
  */
 public record ContaFinanceiraCriacaoRequest(
 
     @NotBlank(message = "Nome obrigatório.")
     @Size(max = 80, message = "Nome deve ter até 80 caracteres.")
-    @Pattern(regexp = "^[^\\p{Cntrl}<>]*$",
-        message = "Nome não pode conter caracteres de controle, '<' ou '>'.")
+    @Pattern(regexp = "^(?=.*[\\p{L}\\p{N}])[^\\p{Cntrl}\\p{Cf}\\p{Cs}\\p{Co}<>]*$",
+        message = "Nome deve ter ao menos uma letra ou número e não pode conter caracteres invisíveis, de controle, '<' ou '>'.")
     String nome,
 
     @NotBlank(message = "Tipo obrigatório.")
@@ -41,6 +43,7 @@ public record ContaFinanceiraCriacaoRequest(
     JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")
+    @DataCalendarioIso
     LocalDate dataSaldoInicial,
 
     @Pattern(regexp = "[A-Z]{3}",

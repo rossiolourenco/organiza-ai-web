@@ -89,7 +89,11 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
     seu" e "não existe". Lista padrão só ativas (`arquivado_em IS NULL`).
   - **RC-03** `tipo` é enum (`TipoConta`) — json desconhecido é 400 `DADOS_INVALIDOS`/`REQUISICAO_INVALIDA`;
     `cor` aceita `#RRGGBB` (7 caracteres) ou nulo; `icone` é slug minúsculo `[a-z0-9-]` (1–40) ou vazio/nulo;
-    `nome` não aceita caracteres de controle nem `<`/`>` (acentos válidos); `saldoInicialCentavos` precisa ser
+    `nome` não aceita caracteres de controle nem `<`/`>` (acentos válidos), exige ao menos uma letra ou número e
+    recusa invisíveis (formato/bidi `Cf`, par substituto solto `Cs`, uso privado `Co`) — NBSP puro é 400; o serviço
+    normaliza em NFC antes de `strip()` (D19/D24); `dataSaldoInicial` está no contrato
+    ISO (`AAAA-MM-DD`) com ano entre `0001` e `9999` — `+999999999-12-31` e equivalentes são 400
+    `DADOS_INVALIDOS` no campo (D23); `saldoInicialCentavos` precisa ser
     **número inteiro JSON** dentro de `long` — `1234.56`, `1234.0`, `"1234"` e inteiro fora do intervalo são 400
     (D18/D19), sem a coerção silenciosa do Jackson.
   - **RC-04** `PUT` é substituição completa (nome, tipo, saldo, data, cor, icone) + `versao`; `moeda` é opcional
@@ -210,8 +214,10 @@ query, corpo ou path (exceto o id da própria conta).
 ```
 `moeda`, `cor` e `icone` são opcionais; `moeda` ausente assume a do espaço; `saldoInicialCentavos` aceita
 negativo, mas precisa ser **número inteiro JSON** (`1234.56`, `1234.0`, `"1234"` e inteiro fora do `long` → 400
-`DADOS_INVALIDOS`). `nome` não aceita controle/`<`/`>` (acentos válidos); `icone` é slug `[a-z0-9-]` (1–40) ou
-vazio/nulo (D18/D19).
+`DADOS_INVALIDOS`). `dataSaldoInicial` é `AAAA-MM-DD` com ano `0001`–`9999` (fora disso → 400 no campo, D23).
+`nome` não aceita controle/`<`/`>` nem invisíveis (`Cf`/`Cs`/`Co`), exige ao menos uma letra ou número e é
+normalizado em NFC (acentos válidos; NBSP puro → 400); `icone` é slug `[a-z0-9-]` (1–40) ou vazio/nulo
+(D18/D19/D24).
 
 **Resposta de conta** (201/200):
 ```json

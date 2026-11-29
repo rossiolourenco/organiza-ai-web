@@ -4,6 +4,7 @@ import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
+import br.com.organizaai.backend.financas.dominio.ErroCampo;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.ContaFinanceiraAtualizacaoRequest;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -51,8 +53,13 @@ public class ContaFinanceiraService {
     /** Mesmo limite do DTO/coluna: defesa em profundidade para chamadas internas. */
     private static final int NOME_MAXIMO = 80;
 
-    /** Caracteres que um nome de conta não pode ter: controle (C0/C1) e os delimitadores de HTML. */
-    private static final Pattern NOME_INVALIDO = Pattern.compile("[\\p{Cntrl}<>]");
+    /** Caracteres que um nome de conta não pode ter: controle (C0/C1), invisíveis (formato/bidi, par substituto
+     * solto, uso privado) e os delimitadores de HTML. O NBSP puro cai na regra de "ao menos uma letra ou número". */
+    private static final Pattern NOME_INVALIDO =
+        Pattern.compile("[\\p{Cntrl}\\p{Cf}\\p{Cs}\\p{Co}<>]");
+
+    /** Nome precisa ter conteúdo real: ao menos uma letra ou número (não basta espaço/NBSP/pontuação). */
+    private static final Pattern NOME_UTIL = Pattern.compile("[\\p{L}\\p{N}]");
 
     /** Ícone é um slug: minúsculas, números e hífen, 1–40; vazio/nulo vira nulo em {@link #textoOpcional}. */
     private static final Pattern ICONE_VALIDO = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
@@ -205,27 +212,40 @@ public class ContaFinanceiraService {
 
     private static void aplicar(ContaFinanceira conta, String nome, String tipo, long saldoInicialCentavos,
                                 LocalDate dataSaldoInicial, String cor, String icone) {
-        String nomeLimpo = nome == null ? "" : nome.strip();
+        String nomeLimpo = nome == null ? ""
+            : Normalizer.normalize(nome, Normalizer.Form.NFC).strip();
         if (nomeLimpo.isEmpty() || nomeLimpo.length() > NOME_MAXIMO) {
-            throw new IllegalArgumentException("Nome obrigatório, até 80 caracteres.");
+            throw valorInvalido("nome", "Nome obrigatório, até 80 caracteres.");
         }
         if (NOME_INVALIDO.matcher(nomeLimpo).find()) {
-            throw new IllegalArgumentException("Nome não pode conter caracteres de controle, '<' ou '>'.");
+            throw valorInvalido("nome",
+                "Nome não pode conter caracteres invisíveis, de controle, '<' ou '>'.");
+        }
+        if (!NOME_UTIL.matcher(nomeLimpo).find()) {
+            throw valorInvalido("nome", "Nome deve ter ao menos uma letra ou número.");
         }
         conta.setNome(nomeLimpo);
         conta.setTipo(tipo(tipo));
         conta.setSaldoInicialCentavos(saldoInicialCentavos);
         if (dataSaldoInicial == null) {
-            throw new IllegalArgumentException("Data do saldo inicial obrigatória.");
+            throw valorInvalido("dataSaldoInicial", "Data do saldo inicial obrigatória.");
+        }
+        if (dataSaldoInicial.getYear() < 1 || dataSaldoInicial.getYear() > 9999) {
+            throw valorInvalido("dataSaldoInicial", "Data deve estar entre 0001-01-01 e 9999-12-31.");
         }
         conta.setDataSaldoInicial(dataSaldoInicial);
         conta.setCor(textoOpcional(cor));
         String iconeLimpo = textoOpcional(icone);
         if (iconeLimpo != null && !ICONE_VALIDO.matcher(iconeLimpo).matches()) {
-            throw new IllegalArgumentException(
+            throw valorInvalido("icone",
                 "Ícone deve usar apenas minúsculas, números e hífen, até 40 caracteres.");
         }
         conta.setIcone(iconeLimpo);
+    }
+
+    /** Erro de entrada com campo, para o serviço manter o mesmo {@code errors[]} da borda (ADR-0007). */
+    private static ValorInvalidoException valorInvalido(String campo, String mensagem) {
+        return new ValorInvalidoException(mensagem, List.of(new ErroCampo(campo, mensagem)));
     }
 
     /**
@@ -234,19 +254,20 @@ public class ContaFinanceiraService {
      */
     private static long centavos(JsonNode valor) {
         if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()) {
-            throw new ValorInvalidoException("Informe o valor em centavos inteiros (sem casas decimais).");
+            throw valorInvalido("saldoInicialCentavos",
+                "Informe o valor em centavos inteiros (sem casas decimais).");
         }
         return valor.longValue();
     }
 
     private static TipoConta tipo(String tipo) {
         if (tipo == null) {
-            throw new IllegalArgumentException("Tipo obrigatório.");
+            throw valorInvalido("tipo", "Tipo obrigatório.");
         }
         try {
             return TipoConta.valueOf(tipo.strip());
         } catch (IllegalArgumentException invalido) {
-            throw new IllegalArgumentException("Tipo de conta inválido.");
+            throw valorInvalido("tipo", "Tipo de conta inválido.");
         }
     }
 

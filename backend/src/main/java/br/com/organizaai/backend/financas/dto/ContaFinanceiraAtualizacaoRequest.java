@@ -22,8 +22,8 @@ public record ContaFinanceiraAtualizacaoRequest(
 
     @NotBlank(message = "Nome obrigatório.")
     @Size(max = 80, message = "Nome deve ter até 80 caracteres.")
-    @Pattern(regexp = "^[^\\p{Cntrl}<>]*$",
-        message = "Nome não pode conter caracteres de controle, '<' ou '>'.")
+    @Pattern(regexp = "^(?=.*[\\p{L}\\p{N}])[^\\p{Cntrl}\\p{Cf}\\p{Cs}\\p{Co}<>]*$",
+        message = "Nome deve ter ao menos uma letra ou número e não pode conter caracteres invisíveis, de controle, '<' ou '>'.")
     String nome,
 
     @NotBlank(message = "Tipo obrigatório.")
@@ -36,6 +36,7 @@ public record ContaFinanceiraAtualizacaoRequest(
     JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")
+    @DataCalendarioIso
     LocalDate dataSaldoInicial,
 
     @Pattern(regexp = "[A-Z]{3}",
