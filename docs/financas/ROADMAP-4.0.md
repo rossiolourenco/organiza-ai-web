@@ -12,7 +12,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
 | F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
-| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
+| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | 🟨 |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
 | F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
@@ -29,6 +29,12 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > revisão aplicadas (Content-Type idêntico com controle fora do guard, flag ausente/vazia/NBSP = `false`, ids
 > normalizados, `no-store`); **120 testes H2 verdes**; `--postgres` pendente de ambiente (Colima/Ryuk); sem
 > migration.
+>
+> **F0-T04:** `-web` concluída em 2026-11-29 (modo autônomo) — leitura única de `GET /api/modulos`, seletor
+> "Tarefas | Finanças" no topo da sidebar só com a flag ligada, rota lazy `/financas` com casca honesta,
+> redirecionamento para `/home` com a flag desligada e preferência local do último módulo por aparelho;
+> **64 testes frontend verdes** no gate `--frontend`. A `-mobile` (repositório `organiza-ai`) está **pendente**:
+> a tarefa fica 🟨 até lá.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

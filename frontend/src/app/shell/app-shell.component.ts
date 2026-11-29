@@ -3,6 +3,7 @@ import { Component, HostListener, OnInit } from "@angular/core";
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
 import { SessionService } from "../services/session.service";
 import { ThemeService } from "../services/theme.service";
+import { ModuloSeletorComponent } from "./modulo-seletor.component";
 
 interface MenuItem {
   path: string;
@@ -18,7 +19,7 @@ interface MenuItem {
 @Component({
   selector: "app-shell",
   standalone: true,
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, ModuloSeletorComponent],
   templateUrl: "./app-shell.component.html",
   styleUrl: "./app-shell.component.css",
 })

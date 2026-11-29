@@ -7,8 +7,9 @@ _Última atualização: 2026-11-29_
 
 ## Estado atual
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
-  Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details) e a
-  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura.
+  Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details), a
+  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura e a F0-T04-web o seletor de módulo e a casca
+  de Finanças no Angular.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -22,13 +23,18 @@ _Última atualização: 2026-11-29_
   **120 testes H2 verdes**. Sem migration, sem dependência nova. Correções da revisão: 404 idêntico ao de rota
   inexistente (inclusive `Content-Type`, com controle fora do prefixo guardado), flag ausente/vazia/NBSP = `false`
   e valor inválido falha o boot, ids de módulo normalizados/validados no startup e `Cache-Control: no-store`.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T04-web** — `ModulosService` lê `GET /api/modulos` uma vez por
+  sessão (falha fechada), seletor "Tarefas | Finanças" no topo da sidebar só com a flag ligada, rota lazy
+  `/financas` dentro do `AppShellComponent` com casca honesta, `financasGuard` redirecionando para `/home` com a
+  flag desligada e preferência local do último módulo por aparelho; **64 testes frontend verdes**.
 
 ## Em andamento
-- Nenhuma tarefa em andamento. Próxima: F0-T04 (seletor de módulo no web e no app, consome `GET /api/modulos`).
+- **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
 
 ## Próximas tarefas
-1. F0-T04 — seletor de módulo "Tarefas | Finanças" no web (●) e no app (●), escondido com a flag desligada;
-   ligar `MODULOS_FINANCAS_HABILITADO=true` no ambiente de desenvolvimento para exercitar o seletor.
+1. F0-T04 — parte **`-mobile`** (repositório `organiza-ai`): seletor e casca de Finanças no app, consumindo o mesmo
+   `GET /api/modulos`, com a flag desligada escondendo o módulo. A tarefa só fecha quando essa parte estiver pronta.
+   Para exercitar o web localmente, ligar `MODULOS_FINANCAS_HABILITADO=true` no backend.
 2. F0-T05 — espaço financeiro (`V006`) e criação automática; depende de decisão de RLS (F0-T06).
 3. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
@@ -60,6 +66,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T03 (revisão): 404 do guard idêntico ao de rota inexistente (mesmo `Content-Type` sem charset); flag vazia = `false` e valor inválido falha o boot; ids de módulo duplicado/reservado falham a inicialização | spec F0-T03, DECISOES-F0 D8/D9 |
 | 2026-11-29 | F0-T03 (2ª revisão): prova do 404 usa controle fora de `/api/financas` (`/api/nao-existe`) e `Content-Type` literal; ids normalizados (`strip`+minúsculas, formato `^[a-z][a-z0-9-]*$`, reservado sem caixa); flag com `strip`/`isBlank` e NBSP = `false` | spec F0-T03, DECISOES-F0 D8/D9 |
 | 2026-11-29 | F0-T03 (revisão): 405/415 ainda revelam rota mapeada com a flag desligada — correção adiada para a F1-T01; `CorsConfig` precisa de `Idempotency-Key` na F1-T01/F0-T07 | DECISOES-F0, spec F0-T03 (D10) |
+| 2026-11-29 | F0-T04-web: leitura única de `GET /api/modulos` em `ModulosService` com falha fechada; seletor no topo da sidebar só com a flag ligada | ADR-0011, spec F0-T04, DECISOES-F0 (D11/D14) |
+| 2026-11-29 | F0-T04-web: `/financas` é rota lazy dentro do `AppShellComponent`; com a flag desligada o `financasGuard` redireciona para `/home` (não cria tela de módulo indisponível) | ADR-0011, spec F0-T04, DECISOES-F0 (D12/D13) |
+| 2026-11-29 | F0-T04-web: último módulo lembrado por aparelho em `localStorage` e retomado no máximo uma vez ao cair em `/home`; casca de Finanças honesta, sem mock | ADR-0011, spec F0-T04, DECISOES-F0 (D15/D16) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -81,8 +90,14 @@ _Última atualização: 2026-11-29_
 - F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
   `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
   comportamento atual e não exige variável.
-- F0-T04: ligar a flag no ambiente local (`MODULOS_FINANCAS_HABILITADO=true`) para ver o seletor; o teste da
-  flag no web/app deve cobrir os dois estados.
+- **F0-T04-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa do seletor, da casca de
+  Finanças e da preferência local; a F0-T04 fica 🟨 até lá. Para exercitar o web localmente, ligar
+  `MODULOS_FINANCAS_HABILITADO=true` no backend.
+- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 652,44 kB
+  contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
+  quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
+- **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
+  aparelho; o teste automatizado cobre o comportamento, a confirmação visual fica no `/wrap-up` da fase.
 - **F0-T03 — latente (médio), gatilho explícito:** o guard da flag é `HandlerInterceptor`, então uma rota
   `/api/financas/**` mapeada mas bloqueada ainda responde 405/415 em vez de 404 (revela que o caminho existe).
   **Antes da primeira rota `/api/financas/**` real (F1-T01)**, o guard precisa cobrir 405/415 — opções:
@@ -113,6 +128,16 @@ _Última atualização: 2026-11-29_
   `true`/`false` sem caixa; inválido falha o boot), ids de módulo normalizados (`strip`+minúsculas) e validados
   contra `^[a-z][a-z0-9-]*$` no startup, e `Cache-Control: no-store` coberto. Testes: `ModulosControllerTests` (5)
   e `FeatureFlagFinancasTests` (6, com `ApplicationContextRunner`).
+- F0-T04-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T04-seletor-de-modulo.md`, decisões
+  em `docs/auto/DECISOES-F0.md` (D10–D16). Arquivos: `services/modulos.service.ts`,
+  `shell/modulo-seletor.component.{ts,html,css}` (novos), `financas/financas.guard.ts`,
+  `financas/financas.routes.ts`, `financas/pages/financas-placeholder/*` (novos), `app.routes.ts` e
+  `shell/app-shell.component.{ts,html}` (alterados). Testes: `modulos.service.spec.ts` (7),
+  `modulo-seletor.component.spec.ts` (8), `financas.guard.spec.ts` (3), `financas.routes.spec.ts` (2),
+  `financas-placeholder.component.spec.ts` (1) + shell spec ampliado; gate `--frontend` com **64 testes verdes**.
+- F0-T04-web: `GET /api/modulos` é lido uma vez por sessão com `shareReplay` e falha fechada; `financasGuard`
+  redireciona `/financas` para `/home` com a flag desligada (mesma leitura do seletor, sem requisição duplicada);
+  a preferência `organiza-modulo-ativo` é local por aparelho. A parte `-mobile` continua pendente no `organiza-ai`.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

@@ -11,6 +11,8 @@
         [title]="collapsed ? 'Expandir menu' : 'Recolher menu'">≡</button>
     </div>
 
+    <app-modulo-seletor />
+
     <nav class="admin-nav">
       @for (item of menu; track item.path) {
         @if (item.path !== "/perfil") {

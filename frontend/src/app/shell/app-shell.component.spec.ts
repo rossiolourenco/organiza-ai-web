@@ -1,7 +1,9 @@
 import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { Router, provideRouter } from "@angular/router";
+import { of } from "rxjs";
 
 import { AppShellComponent } from "./app-shell.component";
+import { ModulosService } from "../services/modulos.service";
 import { SessionService } from "../services/session.service";
 import { ThemeService } from "../services/theme.service";
 
@@ -26,6 +28,15 @@ describe("AppShellComponent", () => {
           },
         },
         { provide: ThemeService, useValue: { dark: false, alternar: () => undefined } },
+        {
+          provide: ModulosService,
+          useValue: {
+            financasHabilitado: () => false,
+            carregar: () => of({ tarefas: true, financas: false }),
+            ultimoModulo: () => "tarefas",
+            definirUltimoModulo: () => undefined,
+          },
+        },
       ],
     }).compileComponents();
 
@@ -48,6 +59,14 @@ describe("AppShellComponent", () => {
     expect(links.map((a) => a.textContent?.trim())).toEqual([
       "Início", "Tarefas", "Planejar", "Foco", "Hábitos", "Revisão", "Categorias", "Lixeira",
     ]);
+  });
+
+  it("posiciona o seletor de módulo no topo da barra lateral", async () => {
+    await montar();
+
+    const seletor = elemento().querySelector(".admin-sidebar app-modulo-seletor");
+    expect(seletor).not.toBeNull();
+    expect(seletor?.previousElementSibling?.classList.contains("admin-brand")).toBeTrue();
   });
 
   it("mostra a navegação inferior no mobile com cinco itens", async () => {

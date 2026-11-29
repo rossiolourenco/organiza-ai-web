@@ -18,6 +18,7 @@ import { AppShellComponent } from "./shell/app-shell.component";
 
 import { authGuard } from "./services/auth.guard";
 import { adminGuard } from "./services/admin.guard";
+import { financasGuard } from "./financas/financas.guard";
 
 import { AdminLayoutComponent } from "./admin/admin-layout.component";
 import { AdminDashboardComponent } from "./admin/pages/dashboard.component";
@@ -82,6 +83,11 @@ export const routes: Routes = [
       { path: "habitos", component: HabitosComponent },
       { path: "categorias", component: CategoriasComponent },
       { path: "lixeira", component: LixeiraComponent },
+      {
+        path: "financas",
+        canActivate: [financasGuard],
+        loadChildren: () => import("./financas/financas.routes").then((modulo) => modulo.FINANCAS_ROUTES),
+      },
       { path: "perfil", component: PerfilComponent },
     ],
   },

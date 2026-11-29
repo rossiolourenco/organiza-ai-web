@@ -108,3 +108,71 @@
 - **CORS sem `Idempotency-Key`:** `CorsConfig` permite `Content-Type`, `Authorization` e `X-Correlation-Id`.
   O header de idempotência das criações financeiras (ADR-0008, RN-100) precisa entrar no preflight antes de a
   primeira escrita financeira existir — F1-T01 (primeira rota) ou F0-T07 (base de idempotência).
+
+## F0-T04-web (2026-11-29) — seletor de módulo "Tarefas | Finanças"
+
+### D10 — Escopo: web agora, mobile depois
+- **Contexto:** o roadmap marca `F0-T04` com Web ● e Mobile ●; a spec cobre os dois e a ordem é API → Web → Mobile.
+  A parte `-mobile` vive em outro repositório (`organiza-ai`) e não pode ser implementada aqui.
+- **Opções:** (a) implementar só o web e deixar a spec registrando o que o app deve fazer; (b) tentar antecipar
+  código do app neste repositório; (c) adiar toda a tarefa até o repositório mobile.
+- **Escolha:** (a). A spec `docs/specs/F0-T04-seletor-de-modulo.md` cobre web e mobile; a parte mobile fica
+  explícita como pendente e o roadmap marca a tarefa como 🟨 até a `F0-T04-mobile`.
+- **Motivo:** separação por repositório já adotada nas sub-tarefas; mexer no app daqui seria fora de escopo e não
+  testável. Adiar o web bloquearia a fase sem motivo.
+
+### D11 — Leitura de `GET /api/modulos`: uma vez por sessão, falha fechada
+- **Contexto:** ADR-0011 manda o seletor depender do endpoint; o shell é o único ponto autenticado comum ao web.
+- **Opções:** (a) ler no `AppShellComponent` a cada navegação; (b) serviço com cache em memória e
+  `shareReplay`, lido quando o shell monta; (c) ler em cada componente que precisa.
+- **Escolha:** (b), em `services/modulos.service.ts`: uma requisição por carregamento da aplicação, estado em
+  `signal`, `financas === true` como único critério e `catchError` devolvendo `financas=false`.
+- **Motivo:** cumpre "uma vez após o login", evita requisição repetida no guard e no seletor e centraliza a
+  falha fechada. (a) duplicaria chamadas; (c) espalharia a regra.
+
+### D12 — Flag desligada em `/financas`: redirecionar para `/home`
+- **Contexto:** com a flag desligada a rota não deve ser oferecida, mas digitar a URL não pode quebrar o app.
+- **Opções:** (a) redirecionar para `/home`; (b) renderizar uma tela "módulo não disponível"; (c) `404` do
+  Angular (`**`), que hoje manda para `/login`.
+- **Escolha:** (a), via `financasGuard` (`CanActivateFn`) que devolve `router.createUrlTree(["/home"])` quando
+  `financas` não está habilitado (inclusive em falha da chamada).
+- **Motivo:** `/home` é a rota padrão existente, não cria tela nova e não revela que Finanças existe — coerente
+  com o 404 indistinguível do backend (F0-T03). (b) contradiz "não revela módulo desligado"; (c) mandaria uma
+  pessoa autenticada para o login, regressão de UX.
+
+### D13 — Rota lazy em `financas/financas.routes.ts` dentro do `AppShellComponent`
+- **Contexto:** ADR-0011 e a skill `organiza-financas-web` pedem rota lazy `financas` filha do shell.
+- **Opções:** (a) componente direto em `app.routes.ts`; (b) `loadChildren` para `financas.routes.ts`.
+- **Escolha:** (b), com `financas.routes.ts` exportando `FINANCAS_ROUTES` e a casca como componente da rota
+  filha vazia.
+- **Motivo:** Finanças cresce para várias telas; o `loadChildren` isola o chunk e já cria o ponto de extensão da
+  Fase 1 sem tocar em Tarefas. Nenhuma rota existente muda.
+
+### D14 — Seletor no topo da sidebar, oculto pela flag
+- **Contexto:** ADR-0011 pede o seletor no topo da barra lateral do web.
+- **Opções:** (a) item dentro do menu existente (`.admin-nav`); (b) componente próprio acima do menu; (c) no
+  cabeçalho das páginas.
+- **Escolha:** (b), componente `shell/modulo-seletor.component` acima de `.admin-nav`, renderizado somente com
+  `financas=true`; o menu de Tarefas não ganha, perde ou reordena item.
+- **Motivo:** manter o menu de Tarefas intacto (CA-tarefas) e deixar o seletor visualmente separado, como no
+  conceito de módulos. (a) misturaria itens de módulos diferentes e quebraria a asserção existente do shell;
+  (c) repetiria o seletor em cada tela.
+
+### D15 — Preferência local do último módulo
+- **Contexto:** ADR-0011 diz que "o último módulo usado é lembrado por aparelho".
+- **Opções:** (a) só gravar a escolha e destacar o módulo atual; (b) gravar e retomar o último módulo ao cair em
+  `/home`; (c) sincronizar a preferência no backend.
+- **Escolha:** (b), com `localStorage["organiza-modulo-ativo"]` (`tarefas`/`financas`), padrão `tarefas`,
+  tolerante a valor inválido ou `localStorage` indisponível, retomada no máximo uma vez por carregamento do shell
+  e somente quando a rota de entrada é `/home`. (c) está fora do ADR (preferência por aparelho, não por conta).
+- **Motivo:** a preferência só tem efeito prático se o próximo acesso abrir o módulo; restringir a `/home` evita
+  sequestrar links diretos para telas de Tarefas e o "uma vez" evita loop ao clicar em Início depois.
+
+### D16 — Casca de Finanças honesta
+- **Contexto:** a tarefa pede Finanças "vazio", sem inventar telas.
+- **Opções:** (a) página com cartões/métricas fictícias; (b) placeholder com texto explicando que as telas chegam
+  na 4.0 e link de volta para Tarefas; (c) nenhuma rota (só o seletor).
+- **Escolha:** (b), sem chamada a `/api/financas/**`, sem dado fictício e sem componente de dinheiro (F0-T08).
+- **Motivo:** entrega a casca navegável sem mentir sobre funcionalidade e sem criar dívida de UI que seria
+  jogada fora na Fase 1. (a) viola "sem placeholder silencioso"/mock em produção; (c) deixaria o seletor apontando
+  para uma rota inexistente.
