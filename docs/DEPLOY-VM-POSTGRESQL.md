@@ -41,8 +41,10 @@ CREATE DATABASE organiza_ai_homolog OWNER organiza_ai;  -- usado no ensaio
 ### 2.1 Privilégios do usuário da aplicação (executar como `organiza_ai`, dono)
 
 A V007 já concede o mínimo das tabelas do espaço financeiro (`espacos`: SELECT/INSERT/UPDATE/DELETE;
-`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE). Para o resto do schema (Tarefas, Admin, conta), conceda DML
-por grupo de tabelas — **sem** DDL, `TRUNCATE` ou `REFERENCES`:
+`espaco_membros`: SELECT/INSERT/DELETE, sem UPDATE) e a V008 faz o mesmo para `auditoria_financeira`
+(SELECT/INSERT, com `REVOKE UPDATE, DELETE, TRUNCATE`) e `chaves_idempotencia` (SELECT/INSERT/DELETE). Para o
+resto do schema (Tarefas, Admin, conta), conceda DML por grupo de tabelas — **sem** DDL, `TRUNCATE` ou
+`REFERENCES`:
 
 ```sql
 GRANT CONNECT ON DATABASE organiza_ai TO organiza_ai_app;
@@ -66,8 +68,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE organiza_ai IN SCHEMA public
 ```
 
 - Isso vale para `organiza_ai_homolog` também (repita como owner do banco de ensaio).
-- Tabelas *append-only* (ex.: futura `auditoria_financeira`, F0-T07) recebem só `INSERT`/`SELECT`; a migration
-  delas faz `REVOKE UPDATE, DELETE` se o default ou um `GRANT` anterior tiver concedido algo a mais.
+- Tabelas *append-only* recebem só `INSERT`/`SELECT`: `auditoria_financeira` (V008) já nasce assim e a migration
+  faz `REVOKE UPDATE, DELETE, TRUNCATE` caso o default ou um `GRANT` anterior tenha concedido algo a mais.
 - `espaco_membros` **não** recebe `UPDATE`: troca de papel (Fase 4) terá mecanismo próprio e concederá o
   privilégio junto da regra.
 - Não use `GRANT ... ON ALL TABLES` depois da V007: reabriria `UPDATE` em `espaco_membros`.
@@ -83,8 +85,10 @@ Ordem executada em homologação e depois em produção (como `organiza_ai`):
 5. `V005__planejamento_foco.sql`
 6. `V006__financas_base.sql`
 7. **`V007__financas_rls.sql`** — somente na janela de deploy da 4.0 com o backend novo (ver §3.1)
+8. `V008__financas_idempotencia_auditoria.sql` — auditoria e idempotência (F0-T07); aditiva, pode entrar junto da
+   V007
 
-Resultado: **16 tabelas** em `public` após a V006.
+Resultado: **18 tabelas** em `public` após a V008.
 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
@@ -99,7 +103,8 @@ quebraria `GET /api/financas/espaco` e a exclusão de conta. Sequência:
    variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
    tiver `BYPASSRLS` ou for dono de `espacos`/`espaco_membros`; desligue só em teste/diagnóstico.
-4. Aplicar a **V007** como `organiza_ai`.
+4. Aplicar a **V007** como `organiza_ai` e, em seguida, a **V008** (aditiva: só cria `auditoria_financeira` e
+   `chaves_idempotencia`, ambas com RLS e `GRANT` próprio). Nenhuma das duas exige mudança nas roles.
 5. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio): `GET /api/financas/espaco` → 200; exclusão de
    conta → 204; Tarefas intactas.
 
@@ -205,7 +210,7 @@ depois de autenticar e conferir a associação — nunca a partir de parâmetro 
 
 | Item | Quantidade |
 |---|---:|
-| Tabelas | 14 (16 após a V006) |
+| Tabelas | 14 (16 após a V006; 18 após a V008) |
 | Usuários | 3 (1 SUPER_ADMIN ativo + 2 contas de teste anonimizadas) |
 | Tarefas | 0 |
 | Categorias | 0 |

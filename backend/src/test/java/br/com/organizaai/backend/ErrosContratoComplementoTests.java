@@ -648,20 +648,23 @@ class ErrosContratoComplementoTests {
     }
 
     @Test
-    @DisplayName("CORS — X-Correlation-Id é permitido no preflight")
-    void corsPermiteCorrelationId() throws Exception {
+    @DisplayName("CORS — X-Correlation-Id e Idempotency-Key são permitidos no preflight")
+    void corsPermiteCorrelationIdEIdempotencyKey() throws Exception {
         var response = client.send(HttpRequest.newBuilder(
                 URI.create("http://localhost:" + port + "/api/tarefas"))
             .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
             .header("Origin", "http://localhost:4200")
             .header("Access-Control-Request-Method", "GET")
-            .header("Access-Control-Request-Headers", "x-correlation-id")
+            .header("Access-Control-Request-Headers", "x-correlation-id,idempotency-key")
             .build(), HttpResponse.BodyHandlers.ofString());
 
         assertTrue(response.statusCode() == 200 || response.statusCode() == 204,
             "preflight status " + response.statusCode());
-        String permitidos = response.headers().firstValue("Access-Control-Allow-Headers").orElse("");
-        assertTrue(permitidos.toLowerCase(Locale.ROOT).contains("x-correlation-id"), permitidos);
+        String permitidos = response.headers().firstValue("Access-Control-Allow-Headers").orElse("")
+            .toLowerCase(Locale.ROOT);
+        assertTrue(permitidos.contains("x-correlation-id"), permitidos);
+        assertTrue(permitidos.contains("idempotency-key"),
+            "a escrita financeira envia Idempotency-Key (RN-100): " + permitidos);
     }
 
     @Test

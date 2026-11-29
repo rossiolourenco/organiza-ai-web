@@ -48,17 +48,20 @@ abstract class PostgresRlsIsolationTests {
                 "a aplicação não pode ter BYPASSRLS");
             assertFalse(booleano(app, "select rolsuper from pg_roles where rolname = current_user"),
                 "a aplicação não pode ser superusuária");
-            assertNotEquals(USUARIO_APP, texto(app,
-                "select pg_get_userbyid(relowner) from pg_class where relname = 'espacos'"),
-                "a aplicação não pode ser dona da tabela (o dono escaparia da política)");
-            for (String tabela : new String[] {"espacos", "espaco_membros"}) {
+            java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
+                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3);
+            for (java.util.Map.Entry<String, Integer> esperado : politicasPorTabela.entrySet()) {
+                String tabela = esperado.getKey();
+                assertNotEquals(USUARIO_APP, texto(app,
+                    "select pg_get_userbyid(relowner) from pg_class where relname = '" + tabela + "'"),
+                    "a aplicação não pode ser dona da tabela (o dono escaparia da política)");
                 assertTrue(booleano(app,
                     "select relrowsecurity from pg_class where relname = '" + tabela + "'"),
                     "RLS ligada em " + tabela);
                 assertTrue(booleano(app,
                     "select relforcerowsecurity from pg_class where relname = '" + tabela + "'"),
                     "FORCE ROW LEVEL SECURITY em " + tabela);
-                assertEquals(4, numero(app,
+                assertEquals(esperado.getValue(), numero(app,
                     "select count(*) from pg_policies where schemaname = 'public' and tablename = '"
                         + tabela + "'"), "políticas da " + tabela);
             }
@@ -69,8 +72,11 @@ abstract class PostgresRlsIsolationTests {
     @DisplayName("CA2/RC-01 — sem contexto de sessão o usuário da aplicação não lê nada")
     void semContextoNaoLeNada() throws Exception {
         emTransacao(app -> {
-            assertEquals(0, numero(app, "select count(*) from espacos"));
-            assertEquals(0, numero(app, "select count(*) from espaco_membros"));
+            for (String tabela : new String[] {"espacos", "espaco_membros", "auditoria_financeira",
+                "chaves_idempotencia"}) {
+                assertEquals(0, numero(app, "select count(*) from " + tabela),
+                    "sem contexto não há leitura em " + tabela);
+            }
         });
     }
 
@@ -279,6 +285,117 @@ abstract class PostgresRlsIsolationTests {
                 app.rollback();
             }
         }
+    }
+
+    @Test
+    @DisplayName("F0-T07/RN-100 — a chave de idempotência é única por espaço e só existe no espaço em contexto")
+    void chavesIdempotenciaPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        String hash = "a".repeat(64);
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
+                    + f.espacoA() + ", 'chave-teste-1', '" + hash + "')"));
+            assertEquals(1, numero(app, "select count(*) from chaves_idempotencia"));
+            assertEquals(0, numero(app, "select count(*) from chaves_idempotencia where espaco_id = "
+                + f.espacoB()), "chave de outro espaço não é visível");
+            assertEquals(1, executar(app,
+                "delete from chaves_idempotencia where chave = 'chave-teste-1'"),
+                "o expurgo de 24 h roda no contexto do espaço");
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException alheia = assertThrows(SQLException.class, () -> executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
+                    + f.espacoB() + ", 'chave-teste-2', '" + hash + "')"));
+            assertTrue(alheia.getSQLState().startsWith("42501"),
+                "gravar chave em espaço alheio é violação de política: " + alheia.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            executar(app, "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
+                + f.espacoA() + ", 'chave-teste-3', '" + hash + "')");
+            SQLException duplicada = assertThrows(SQLException.class, () -> executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao) values ("
+                    + f.espacoA() + ", 'chave-teste-3', '" + hash + "')"));
+            assertEquals("23505", duplicada.getSQLState(),
+                "a chave primária (espaco_id, chave) decide a corrida");
+        });
+    }
+
+    @Test
+    @DisplayName("F0-T07/ADR-0008 — auditoria_financeira é append-only e o ator é sempre o usuário do contexto")
+    void trilhaAppendOnlyPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertTrue(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'SELECT')"));
+            assertTrue(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'INSERT')"));
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'UPDATE')"),
+                "a trilha não pode ser alterada pela aplicação");
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'DELETE')"),
+                "a trilha não pode ser apagada pela aplicação");
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'TRUNCATE')"),
+                "TRUNCATE não passa pela RLS e apagaria todos os espaços");
+
+            assertEquals(1, executar(app,
+                "insert into auditoria_financeira(espaco_id, ator_usuario_id, entidade, entidade_id, "
+                    + "operacao) values (" + f.espacoA() + ", " + f.usuarioA()
+                    + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertEquals(1, numero(app, "select count(*) from auditoria_financeira"));
+            assertEquals(0, numero(app,
+                "select count(*) from auditoria_financeira where espaco_id = " + f.espacoB()));
+
+            SQLException alteracao = assertThrows(SQLException.class, () -> executar(app,
+                "update auditoria_financeira set entidade = 'X' where espaco_id = " + f.espacoA()));
+            assertTrue(alteracao.getSQLState().startsWith("42501"),
+                "UPDATE na trilha é negado: " + alteracao.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException exclusao = assertThrows(SQLException.class, () -> executar(app,
+                "delete from auditoria_financeira where espaco_id = " + f.espacoA()));
+            assertTrue(exclusao.getSQLState().startsWith("42501"),
+                "DELETE na trilha é negado: " + exclusao.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException atorAlheio = assertThrows(SQLException.class, () -> executar(app,
+                "insert into auditoria_financeira(espaco_id, ator_usuario_id, entidade, entidade_id, "
+                    + "operacao) values (" + f.espacoA() + ", " + f.usuarioB()
+                    + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertTrue(atorAlheio.getSQLState().startsWith("42501"),
+                "a trilha não aceita ator de outro usuário: " + atorAlheio.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException semAtor = assertThrows(SQLException.class, () -> executar(app,
+                "insert into auditoria_financeira(espaco_id, entidade, entidade_id, operacao) values ("
+                    + f.espacoA() + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertTrue(semAtor.getSQLState().startsWith("42501"),
+                "linha de trilha sem ator é recusada (job da Fase 2 terá política própria): "
+                    + semAtor.getSQLState());
+        });
     }
 
     // ---------------------------------------------------------------- apoio

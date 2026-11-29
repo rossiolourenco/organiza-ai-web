@@ -622,3 +622,160 @@
   (g) **Comentários:** a política de UPDATE de `espaco_membros` será reescrita na Fase 4 (não está pronta), o
   javadoc de `definirEspaco` fala só em dono e migration/DML como dono sob `FORCE` afeta 0 linhas em silêncio.
 - **Motivo:** fechar os pontos de operação/documentação sem ampliar o escopo da tarefa.
+
+## F0-T07-api (2026-11-29) — base financeira: `Dinheiro`, auditoria e idempotência
+
+### D48 — Escopo: domínio + infraestrutura; a trilha nasce sem escritor
+- **Contexto:** o roadmap marca `F0-T07` com API ● e Web/Mobile `—` e cita `Dinheiro`, arredondamento,
+  subclasses de `ErroDominio`, `auditoria_financeira`, `Idempotency-Key` e `@Version`. Não existe rota de
+  criação financeira ainda (F1-T01).
+- **Opções:** (a) entregar também um `AuditoriaFinanceiraService` e uma entidade de lançamento "de exemplo";
+  (b) entregar só domínio, migration e idempotência, provando o comportamento com uma rota de teste.
+- **Escolha:** (b). A `V008` cria `auditoria_financeira` e `chaves_idempotencia`; `IdempotenciaFinanceira` é
+  entregue pronta para a F1-T01 e provada por `FinancasIdempotenciaTesteController` (só `src/test`); a escrita da
+  trilha (`AuditoriaFinanceiraService.registrar`, ADR-0008) entra junto do primeiro serviço de lançamento
+  (F1-T01), porque depende do formato do "antes/depois" de cada entidade.
+- **Motivo:** criar entidade/tabela de lançamento agora seria especulativo (e violaria a instrução de não inventar
+  entidade de negócio); a trilha só é útil junto de quem escreve nela, mas a tabela precisa nascer com RLS e
+  privilégios na própria migration (ADR-0006). A rota de teste é o mesmo padrão já usado em `FinancasTesteController`
+  (F0-T03).
+
+### D49 — `Moeda` como enum e `Dinheiro` em centavos; `BigDecimal` só onde inevitável
+- **Contexto:** ADR-0003 exige `long` de centavos + moeda e proíbe `double`/`float`; ADR-0009 exige um único
+  ponto de arredondamento. Multi-moeda é da Fase 4.
+- **Opções:** (a) `Moeda` como classe aberta validando qualquer código ISO; (b) enum só com `BRL`; (c) enum com
+  `BRL` (padrão) e mais alguns códigos.
+- **Escolha:** (c) `BRL`, `USD` e `EUR`; `Moeda.padrao()` = `BRL`. `Dinheiro` é `final`, imutável, com
+  `somar`/`subtrair`/`multiplicar`/`dividirEmParcelas`/`ratear`/`arredondar`/`formatar`/`compareTo`/`equals`.
+  `BigDecimal` aparece só em `arredondar` (HALF_UP num único ponto) e na formatação; no rateio, o produto
+  intermediário usa `BigInteger` e o resultado é validado em `long`.
+- **Motivo:** (a) aceitaria qualquer string como moeda e permitiria valor numa moeda que o produto não sabe
+  formatar/arredondar; (b) impediria testar moeda incompatível (o erro existe justamente para isso) e trataria
+  `valor sempre com moeda` como decorativo. (c) mantém `BRL` como padrão e deixa multi-moeda (cotação por
+  lançamento) como decisão explícita da Fase 4. A formatação parte de `BigDecimal` (`BigDecimal.valueOf(centavos, 2)`),
+  nunca de `double`, e normaliza o espaço não separável para a saída ser estável entre JDKs.
+
+### D50 — Parcelamento e rateio sem arredondamento
+- **Contexto:** ADR-0009 fixa sobra na 1ª parcela e rateio por maior resto; a ADR-0009 pede teste de propriedades
+  de que a soma das partes == total.
+- **Opções:** (a) calcular a parte com `BigDecimal` e arredondar cada uma; (b) divisão inteira + distribuição da
+  sobra (parcelas) e produto em `BigInteger` com resto ordenado (rateio).
+- **Escolha:** (b). Parcelas: `base = total / n`, `sobra = total % n`, 1ª = `base + sobra`. Rateio: para cada peso,
+  `parte = floor(total * peso / somaPesos)` e o resto; distribui 1 centavo por vez aos maiores restos (empate pela
+  ordem), até a soma fechar. Total negativo, quantidade zero e pesos inválidos falham com erro de domínio.
+- **Motivo:** (a) introduziria um segundo ponto de arredondamento e poderia perder/sobrar centavos; (b) é exato,
+  determinístico e preserva o total por construção. `BigInteger` evita estouro no produto intermediário sem
+  recorrer a ponto flutuante; o resultado continua em `long` (com `longValueExact`). Não existe `dividir(long)`
+  separado: a única divisão monetária legítima hoje é em parcelas/rateio, e uma divisão truncada seria perda
+  silenciosa de centavos.
+
+### D51 — Códigos e status das subclasses de `ErroDominio`
+- **Contexto:** ADR-0007 e `ErroDominio` exigem código UPPER_SNAKE e status 4xx; RN-101 fixa 422 para a chave
+  reutilizada.
+- **Decisão:** `MOEDA_INVALIDA` 400, `MOEDA_INCOMPATIVEL` 422, `VALOR_INVALIDO` 400, `DIVISAO_POR_ZERO` 400,
+  `ESTOURO_ARITMETICO` 422, `CHAVE_IDEMPOTENCIA_INVALIDA` 400, `CHAVE_IDEMPOTENCIA_REUTILIZADA` 422. Nenhuma
+  alteração no `ErroDominio` existente.
+- **Motivo:** 400 para entrada malformada (header, quantidade, moeda desconhecida) e 422 para valor bem formado
+  mas impossível/regra de negócio (moedas diferentes, chave reutilizada, estouro). O handler do módulo já converte
+  para Problem Details com `message`, `code` e `errors`; status 5xx por engano continua falhando fechado em 500.
+
+### D52 — V008: JSONB, RLS `FORCE` e trilha append-only por privilégio
+- **Contexto:** `MODELO-DE-DADOS.md` define as colunas; ADR-0008 exige trilha append-only; ADR-0006 exige RLS na
+  mesma migration; a F0-T06 deixou pendente "sem UPDATE/DELETE em `auditoria_financeira`".
+- **Decisão:** `auditoria_financeira` com `antes`/`depois JSONB`, `ator_usuario_id` FK `ON DELETE SET NULL`,
+  `espaco_id` FK `ON DELETE CASCADE`, CHECK da `operacao` e dois índices por `espaco_id`; `chaves_idempotencia`
+  com PK `(espaco_id, chave)`, `hash_requisicao CHAR(64)`, `resposta JSONB` e índice `(espaco_id, criado_em)`.
+  `ENABLE`/`FORCE` nas duas e políticas por `app.espaco_id`; a inserção da trilha exige
+  `ator_usuario_id = app.usuario_id` (operação de sistema/job da Fase 2 terá política própria). `GRANT` ao role da
+  aplicação: trilha `SELECT, INSERT` + `REVOKE UPDATE, DELETE, TRUNCATE`;
+  chaves `SELECT, INSERT, DELETE` (expurgo; sem UPDATE porque a linha nasce completa). `organiza_ai_backup` recebe
+  `SELECT` explícito se existir.
+- **Motivo:** append-only precisa ser garantido pelo banco, não por convenção; `TRUNCATE` **não passa pela RLS** e
+  apagaria a trilha de todos os espaços, por isso o `REVOKE` explícito. As chaves não precisam de UPDATE porque a
+  resposta é gravada no mesmo `INSERT` (D53). O `ON DELETE CASCADE` é coerente com a exclusão de conta (o espaço
+  pessoal sai inteiro) e a FK do ator com `SET NULL` preserva a trilha em espaço compartilhado da Fase 4.
+
+### D53 — Idempotência como serviço, em duas transações e sem filtro
+- **Contexto:** ARQUITETURA desenha a idempotência dentro do `@Transactional` do service, mas no PostgreSQL uma
+  violação de chave primária **aborta a transação**: a requisição perdedora não consegue reler a vencedora na
+  mesma transação. Um filtro servlet precisaria bufferizar/re-serializar a resposta e não teria o `espaco_id`
+  resolvido antes do controller.
+- **Opções:** (a) filtro/aspecto em volta do controller; (b) serviço chamado pelo controller, `INSERT` primeiro e
+  `SELECT ... FOR UPDATE`; (c) serviço chamado pelo controller: leitura em transação própria, efeito + `INSERT`
+  da chave com a resposta em `REQUIRES_NEW`, e releitura em transação nova se a chave já existir.
+- **Escolha:** (c). `IdempotenciaFinanceira.executar(usuarioId, espacoId, chave, requisicao, status, criacao)`:
+  valida o header → hash canônico → `buscar` (somente leitura) → se existe, replay/conflito → senão
+  `TransacoesIdempotencia.executar` (`REQUIRES_NEW`) roda o efeito e grava a linha com o envelope → se a chave
+  primária colidir, `DuplicateKeyException` desfaz a transação perdedora (inclusive o efeito) e a releitura
+  devolve a vencedora.
+- **Motivo:** (a) mistura infraestrutura de resposta com o modelo e atrasa a resolução do espaço; (b) sem
+  `ON CONFLICT` portátil (H2) e com o problema do aborto na releitura. (c) garante exatamente um efeito, não deixa
+  linha "sem resposta", funciona igual em H2 e PostgreSQL e dá à F1-T01 um único ponto de chamada. Efeito
+  colateral aceito: duas requisições simultâneas podem executar o efeito em paralelo e uma é desfeita — o rollback
+  é o que garante o "uma vez" (testado com 6 threads).
+
+### D54 — Hash canônico e envelope da resposta em `resposta JSONB`
+- **Contexto:** RN-100/101 falam de "mesma chave + conteúdo diferente"; o modelo tem `resposta JSONB` e não tem
+  coluna de status HTTP.
+- **Opções:** (a) hash do corpo cru; (b) hash do JSON canônico; envelope `{status, corpo}` em `resposta`;
+  (c) coluna nova de status.
+- **Escolha:** (b). O corpo é convertido para `Map`/`List`/escalares e serializado com campos de objeto em ordem
+  alfabética, sem espaços, arrays na ordem original e números sem escala supérflua; SHA-256 em hexadecimal
+  (64 caracteres, igual ao `CHAR(64)`). A resposta é gravada como `{"status":<int>,"corpo":<json|null>}`.
+- **Motivo:** (a) faria o mesmo formulário falhar só porque o cliente mudou a ordem das chaves (o binding do
+  Spring já perde a ordem); (c) altera o modelo documentado sem necessidade. O envelope mantém o replay com o
+  status original (200/201/204) sem coluna extra e não guarda dado pessoal além do corpo já devolvido ao cliente.
+
+### D55 — H2: espelho de tabela e `DialetoBanco` só para o cast de JSON
+- **Contexto:** o gate `--backend` roda em H2, que não tem `JSONB`, RLS nem `GRANT` de role. A V008 não pode ser
+  aplicada no H2; o comportamento da idempotência precisa ser testado no gate rápido.
+- **Opções:** (a) mapear as tabelas como entidades e deixar o Hibernate criá-las; (b) aplicar a V008 no H2 com
+  condicionais; (c) espelho `src/test/resources/financas/v008-h2.sql` + guarda de paridade de colunas, com o cast
+  `jsonb`/`json` escolhido por `DialetoBanco`.
+- **Escolha:** (c). O espelho só existe em `src/test` (aplicado por `@Sql`), as colunas são conferidas contra a
+  migration e `resposta` é textual no H2 — `CAST(texto AS JSON)` no H2 trata o conteúdo como *string* JSON e
+  quebraria o envelope (foi o erro real da primeira rodada). `DialetoBanco` cacheia a detecção do banco e é usado
+  só para esse cast.
+- **Motivo:** (a) exigiria mapear `JSONB` sem um tipo/formatador confiável no Hibernate 7 e criaria entidade para
+  tabela que a aplicação só acessa por JDBC; (b) `DO $$`/RLS/JSONB não têm equivalente no H2, e a migration
+  deixaria de ser fiel ao PostgreSQL. O espelho é pequeno e a comparação de colunas impede divergência silenciosa;
+  a migration real roda no `PostgresIntegrationTests`.
+
+### D56 — `@Version` documentado, sem entidade especulativa
+- **Contexto:** RN-103 pede `@Version` nas entidades editáveis; não há entidade financeira ainda, e a instrução da
+  tarefa proíbe inventar tabela/entidade de teste em `src/main`.
+- **Decisão:** registrar a regra em `ARQUITETURA.md` §3 e na spec — toda entidade financeira editável nasce com
+  `versao INTEGER NOT NULL DEFAULT 0` e `@Version`; a segunda gravação concorrente recebe
+  `CONFLITO_CONCORRENCIA` (409) e recarrega. Nenhuma entidade/tabela nova; a prova do mecanismo continua no núcleo
+  (`planejamentos.versao`, V005, com teste de 409) até a primeira entidade financeira (F1-T01).
+- **Motivo:** cumprir a regra sem criar a tabela de lançamento antes da hora; o `@Version` só tem efeito quando
+  existe entidade, e a concorrência real precisa ser testada no serviço que a possui.
+
+### D57 — `Idempotency-Key` no CORS
+- **Contexto:** a F0-T03 registrou a pendência: `CorsConfig` permitia `Content-Type`, `Authorization` e
+  `X-Correlation-Id`, mas não o header da criação financeira.
+- **Opções:** (a) deixar para a F1-T01; (b) incluir agora.
+- **Escolha:** (b) `Idempotency-Key` na lista de headers permitidos, com o teste de preflight estendido.
+- **Motivo:** é a tarefa dona da idempotência e a mudança é uma linha no allowlist; deixar para a F1 aumentaria o
+  risco de a primeira escrita falhar no navegador por preflight. Não abre header além do já previsto (RN-100).
+
+## Pendências registradas para a Fase 0/release (F0-T07)
+
+- **`--postgres` não validado no ambiente:** Ryuk/Colima seguem bloqueando o Testcontainers; o gate executa
+  **25 testes** de `PostgresIntegrationTests` (11 de fluxo + 13 de RLS herdados + o Spring+JPA como
+  `organiza_ai_app`) e todos ficam `Skipped`. É a única evidência de RLS/`FORCE`/`23505`/`42501`/`jsonb` da V008;
+  rodar no CI/na máquina com Docker antes do PR da fase.
+- **`auditoria_financeira` sem escritor:** `AuditoriaFinanceiraService.registrar(...)` e o histórico visível ao
+  usuário entram na F1-T01, junto do primeiro serviço que cria/altera lançamento (ADR-0008). Retenção na F3-T07.
+- **Expurgo das chaves (RN-100):** a linha de `chaves_idempotencia` é única por espaço e guardada por 24 h no
+  mínimo; o `DELETE` por `(espaco_id, criado_em)` não foi agendado (F1/F2, junto da primeira criação real).
+- **Moeda por espaço:** `espacos.moeda_padrao` continua só `BRL`; nenhum código valida ainda que a moeda do
+  lançamento é a do espaço (F1-T01) e multi-moeda com cotação é da Fase 4.
+- **Rateio de valores fracionários:** `ratear` cobre pesos inteiros (rateio por proporção, ADR-0009); juros/descontos
+  proporcionais que precisem de `BigDecimal` devem usar `Dinheiro.arredondar` no resultado final (Fase 1/2).
+- **Replay só de status + corpo:** o envelope guarda `{"status","corpo"}`; quando a primeira criação real
+  devolver headers próprios (ex.: `Location`), eles precisam entrar no envelope para o replay ser idêntico
+  (F1-T01).
+- **Limite de parcelas:** o domínio não impõe teto arbitrário de parcelas (a ADR-0009 não define um); o número
+  máximo é regra de produto validada na borda (DTO) na F1-T01, para não criar `ArrayList` gigante a partir de
+  entrada do cliente.

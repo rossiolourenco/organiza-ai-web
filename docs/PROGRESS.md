@@ -9,8 +9,9 @@ _Última atualização: 2026-11-29_
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
   Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details), a
   F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura, a F0-T04-web o seletor de módulo e a casca
-  de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta) e a
-  F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento).
+  de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta), a
+  F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento) e a F0-T07 a
+  base financeira (`Dinheiro`, erros, `V008`, `Idempotency-Key`).
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -63,6 +64,17 @@ _Última atualização: 2026-11-29_
   passam a usar `organiza_ai_app` (guard estático); ordem da janela corrigida (V006 → backend → V007); verificação
   de dono restrita ao schema `public` (B1); nota de DML como dono sob `FORCE` (0 linhas em silêncio); CAs marcados
   por onde foram provados. **163 testes H2 verdes**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T07** (API) — base financeira. `Moeda`/`Dinheiro` em
+  `financas.dominio` (centavos `long` + moeda, `Math.addExact`/`subtractExact`, **HALF_UP num único ponto**,
+  parcelamento com sobra na 1ª parcela, rateio por maior resto, formatação pt-BR sem `double`); subclasses de
+  `ErroDominio` (moeda, valor, divisão por zero, estouro, idempotência); `V008__financas_idempotencia_auditoria.sql`
+  com `auditoria_financeira` (append-only) e `chaves_idempotencia` (PK `(espaco_id, chave)`), RLS `ENABLE`/`FORCE` e
+  5 políticas por `app.espaco_id`, `GRANT` mínimo com `REVOKE UPDATE/DELETE/TRUNCATE` na trilha; idempotência por
+  `Idempotency-Key` (`JsonFinanceiro` com hash canônico, `TransacoesIdempotencia` em `REQUIRES_NEW`,
+  `IdempotenciaFinanceira` com replay/422) provada por rota de teste (replay, corpo divergente, ordem de campos,
+  header inválido, chave por espaço e corrida de 6 threads); `Idempotency-Key` no CORS; `@Version` documentado.
+  **197 testes H2 verdes**. `--postgres` executa **25 testes** e todos ficam ignorados (Ryuk/Colima) — validação em
+  PostgreSQL 17 **pendente**.
 
 ## Em andamento
 - **F0-T04** em andamento: parte `-web` concluída; falta a `-mobile` no repositório `organiza-ai`.
@@ -75,7 +87,11 @@ _Última atualização: 2026-11-29_
    (inclusive `espacos`/`espaco_membros`) e testes de isolamento; guia de deploy atualizado. **Concluída em
    2026-11-29** (ver acima); a validação em PostgreSQL real fica pendente de CI/Docker.
 3. F0-T07 — base financeira: `Dinheiro`, arredondamento, `auditoria_financeira`, `Idempotency-Key` e `@Version`.
-4. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+   **Concluída em 2026-11-29** (ver acima); `--postgres` pendente de CI/Docker. A escrita da trilha
+   (`AuditoriaFinanceiraService`) e o expurgo das chaves entram na F1-T01.
+4. F0-T08 — componentes de dinheiro e data nos clientes (Web e Mobile), consumindo `valorCentavos + moeda` e os
+   Problem Details.
+5. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -120,6 +136,10 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T06 (auditoria A2/M1–M3): vínculo de `espaco_membros` exige próprio usuário + dono do espaço; `espacos` só o dono apaga/altera e a troca de dono exige `app.transferencia_posse`; `definirEspaco` confirma a associação | ADR-0006, spec F0-T06, DECISOES-F0 (D39/D42) |
 | 2026-11-29 | F0-T06 (auditoria A1/M2/M5): `DB_USERNAME` sem default, verificação de startup do usuário restrito (`app.rls.exigir-usuario-restrito`), `espaco_membros` sem UPDATE e default privileges só SELECT/INSERT | ADR-0006, spec F0-T06, DECISOES-F0 (D40/D41/D43) |
 | 2026-11-29 | F0-T06 (revisão): backup com role `organiza_ai_backup` (`BYPASSRLS`, só leitura), consultas manuais sob `FORCE` documentadas e teste Spring+JPA conectado como `organiza_ai_app` dentro de `PostgresIntegrationTests` | ADR-0006, spec F0-T06, DECISOES-F0 (D44/D45) |
+| 2026-11-29 | F0-T07: `Moeda`/`Dinheiro` em centavos com `Math.addExact`/`subtractExact`, `HALF_UP` num único ponto (`Dinheiro.arredondar`), parcelamento com sobra na 1ª parcela e rateio por maior resto; `BigDecimal` só no arredondamento/formatação e `BigInteger` no produto do rateio | ADR-0003, ADR-0009, spec F0-T07, DECISOES-F0 (D49/D50) |
+| 2026-11-29 | F0-T07: `V008__financas_idempotencia_auditoria.sql` com `auditoria_financeira` (append-only por privilégio, `REVOKE UPDATE/DELETE/TRUNCATE`) e `chaves_idempotencia` (PK `(espaco_id, chave)`), RLS `ENABLE`/`FORCE` por `app.espaco_id` e `GRANT` mínimo | ADR-0006, ADR-0008, spec F0-T07, DECISOES-F0 (D52) |
+| 2026-11-29 | F0-T07: idempotência como serviço (`IdempotenciaFinanceira`), leitura em transação própria e efeito + chave em `REQUIRES_NEW` com a linha no fim; hash SHA-256 do JSON canônico e envelope `{"status","corpo"}` em `resposta JSONB`; `Idempotency-Key` no CORS | RN-100/101, spec F0-T07, DECISOES-F0 (D53/D54/D57) |
+| 2026-11-29 | F0-T07: H2 usa espelho `v008-h2.sql` (mesmas colunas, guardado por teste) e `DialetoBanco` só para o cast `jsonb`; `@Version` documentado (RN-103) sem entidade especulativa — a escrita da trilha entra na F1-T01 | spec F0-T07, DECISOES-F0 (D55/D56/D48) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -159,8 +179,19 @@ _Última atualização: 2026-11-29_
   **F0-T05:** `GET /api/financas/espaco` é a primeira rota real; com a flag desligada o `GET` responde 404
   idêntico ao de rota inexistente (testado), mas outro método (ex.: `POST`) ainda recebe 405 e revela o caminho.
   A correção continua na F1-T01 (ver `DECISOES-F0`).
-- **F0-T03/F0-T07 — CORS:** `CorsConfig` permite `Content-Type`, `Authorization` e `X-Correlation-Id`, mas não
-  `Idempotency-Key`; incluir antes da primeira escrita financeira (F1-T01 ou F0-T07, quando nasce a idempotência).
+- **F0-T03/F0-T07 — CORS (resolvido):** `CorsConfig` passou a permitir `Idempotency-Key` na F0-T07, com teste de
+  preflight; a primeira escrita financeira (F1-T01) já pode enviar o header.
+- **F0-T07 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
+  **25 testes** (11 de fluxo + 13 de RLS herdados + o Spring+JPA como `organiza_ai_app`) e todos ficam ignorados.
+  É a única evidência das políticas/`FORCE` da V008, do `23505` da chave, dos `42501` da trilha e das colunas
+  `jsonb`; rodar no CI/na máquina com Docker antes do PR da fase.
+- **F0-T07 — trilha sem escritor:** `auditoria_financeira` nasce na V008, mas `AuditoriaFinanceiraService.registrar`
+  e o histórico visível entram na F1-T01, junto do primeiro serviço que cria/altera lançamento (ADR-0008); a
+  retenção é da F3-T07.
+- **F0-T07 — expurgo das chaves:** `chaves_idempotencia` guarda por 24 h no mínimo (RN-100); o `DELETE` periódico
+  por `(espaco_id, criado_em)` ainda não foi agendado (F1/F2, quando a primeira criação real existir).
+- **F0-T07 — moeda por espaço:** `espacos.moeda_padrao` continua só `BRL`; a validação de que a moeda do lançamento
+  é a do espaço e a cotação de multi-moeda ficam para a F1-T01/Fase 4.
 - **F0-T05 — deploy:** a API com as entidades de `financas.model` exige a **V006 aplicada antes** de subir
   (`ddl-auto=validate`); a ordem está no `database/migrations/README.md`. A `release/3.3.1` não contém a mudança.
 - **F0-T05 — `--postgres` não validado no ambiente:** o `ryuk` não sobe no Colima (`operation not supported`) e
@@ -287,6 +318,24 @@ _Última atualização: 2026-11-29_
   `ContextoEspacoRlsTests`). Fase 4 amplia leitura de membro e papel. Rodada final: `saveAndFlush` na transferência
   (M1), `verify` da marca no H2 (B3), backup com `SELECT` default, runbooks com `organiza_ai_app`, V006 antes do
   backend na janela, dono restrito ao schema `public` (B1) e CAs por onde foram provados — **163 testes H2**.
+- F0-T07 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T07-base-financeira.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D48–D57). Arquivos: `financas/dominio/{Moeda,Dinheiro,ChaveIdempotencia}` e 7
+  exceções; `financas/service/{JsonFinanceiro,TransacoesIdempotencia,IdempotenciaFinanceira}`;
+  `financas/config/DialetoBanco`; `config/CorsConfig`; `database/migrations/V008__financas_idempotencia_auditoria.sql`;
+  `backend/src/test/resources/financas/v008-h2.sql`; testes `DinheiroTests` (14), `ChaveIdempotenciaTests` (2),
+  `ErrosFinancasDominioTests` (1), `JsonFinanceiroTests` (4), `IdempotenciaBaseTests` (6),
+  `IdempotenciaFinanceiraApiTests` (7), `FinancasIdempotenciaTesteController` e 2 cenários novos em
+  `PostgresRlsIsolationTests`. **197 testes H2**.
+- F0-T07: a idempotência é um serviço (`IdempotenciaFinanceira.executar`) com duas transações de propósito — leitura
+  em `readOnly` e efeito + chave em `REQUIRES_NEW` — porque no PostgreSQL a violação da PK aborta a transação e a
+  perdedora da corrida só relê a vencedora em transação nova. Não existe linha "sem resposta" e a requisição
+  perdedora desfaz o próprio efeito.
+- F0-T07: o arredondamento é único (`Dinheiro.arredondar`, HALF_UP); parcelas e rateio são inteiros com distribuição
+  determinística (sobra na 1ª / maior resto) e têm laço de propriedades com 3 000 casos e seed fixa. `BigDecimal`
+  só no arredondamento/formatação; o produto do rateio usa `BigInteger`.
+- F0-T07: a V008 é PostgreSQL-only; o H2 usa `v008-h2.sql` com as mesmas colunas (conferido por
+  `IdempotenciaBaseTests`) e `resposta` textual — `CAST(texto AS JSON)` no H2 trata o texto como *string* JSON.
+  Na primeira escrita financeira real (F1-T01) entra o `AuditoriaFinanceiraService` e o expurgo das chaves.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

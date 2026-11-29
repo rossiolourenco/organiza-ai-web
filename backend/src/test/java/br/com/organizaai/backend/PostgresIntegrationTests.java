@@ -35,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V007 e o script de papéis de teste
- * (para a V007 conceder os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V008 e o script de papéis de teste
+ * (para a V007/V008 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
  * release.</p>
@@ -73,8 +73,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/06-v006.sql")
         .withCopyFileToContainer(script("migrations/V007__financas_rls.sql"),
             "/docker-entrypoint-initdb.d/07-v007.sql")
+        .withCopyFileToContainer(script("migrations/V008__financas_idempotencia_auditoria.sql"),
+            "/docker-entrypoint-initdb.d/08-v008.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/08-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/09-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -247,10 +249,20 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         for (String tabela : List.of("usuarios", "categorias", "tarefas", "sessoes", "tarefa_conclusoes",
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
-            "planejamentos", "sessoes_foco", "espacos", "espaco_membros")) {
+            "planejamentos", "sessoes_foco", "espacos", "espaco_membros",
+            "auditoria_financeira", "chaves_idempotencia")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
+        }
+        // V008: as colunas JSON da trilha e da resposta idempotente são JSONB no PostgreSQL.
+        for (String[] coluna : new String[][] {
+            {"auditoria_financeira", "antes"}, {"auditoria_financeira", "depois"},
+            {"chaves_idempotencia", "resposta"}}) {
+            assertEquals("jsonb", jdbc.queryForObject(
+                "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' "
+                    + "AND table_name = ? AND column_name = ?", String.class, coluna[0], coluna[1]),
+                coluna[0] + "." + coluna[1] + " deve ser JSONB");
         }
 
         String email = UUID.randomUUID() + "@postgres.invalid";

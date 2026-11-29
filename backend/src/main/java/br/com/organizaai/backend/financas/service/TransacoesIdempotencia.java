@@ -1,0 +1,105 @@
+package br.com.organizaai.backend.financas.service;
+
+import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
+import br.com.organizaai.backend.financas.config.DialetoBanco;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+/**
+ * Acesso a {@code chaves_idempotencia} nas transações do módulo Finanças (RN-100/101).
+ *
+ * <p>Duas operações curtas, cada uma na própria transação e com o contexto de RLS definido:</p>
+ * <ul>
+ *   <li>{@link #buscar}: leitura/reaplicação, em transação somente leitura;</li>
+ *   <li>{@link #executar}: o efeito + a gravação da resposta, em transação própria
+ *       ({@link Propagation#REQUIRES_NEW}).</li>
+ * </ul>
+ *
+ * <p>Por que a transação é própria e a linha nasce no fim: a violação da chave primária
+ * {@code (espaco_id, chave)} aborta a transação no PostgreSQL, então a requisição perdedora de uma corrida só
+ * consegue reler a vencedora <b>depois</b> que a transação dela terminou. Com o efeito e a resposta na mesma
+ * transação, o rollback da perdedora desfaz o efeito e nenhuma linha "sem resposta" fica gravada — não existe
+ * estado "em processamento" persistido.</p>
+ */
+@Service
+public class TransacoesIdempotencia {
+
+    private static final String BUSCAR = """
+        select hash_requisicao, resposta
+          from chaves_idempotencia
+         where espaco_id = ?
+           and chave = ?
+        """;
+
+    /** O cast do JSON é o único ponto específico de banco: {@code jsonb} no PostgreSQL, texto no H2. */
+    private static final String INSERIR_POSTGRES = """
+        insert into chaves_idempotencia (espaco_id, chave, hash_requisicao, resposta, criado_em)
+        values (?, ?, ?, cast(? as jsonb), now())
+        """;
+
+    /** No H2 a coluna do espelho é textual: {@code CAST(... AS JSON)} trataria o texto como string JSON. */
+    private static final String INSERIR_H2 = """
+        insert into chaves_idempotencia (espaco_id, chave, hash_requisicao, resposta, criado_em)
+        values (?, ?, ?, ?, now())
+        """;
+
+    private final JdbcTemplate jdbc;
+    private final ContextoEspacoRls contextoRls;
+    private final DialetoBanco dialeto;
+
+    public TransacoesIdempotencia(JdbcTemplate jdbc, ContextoEspacoRls contextoRls, DialetoBanco dialeto) {
+        this.jdbc = jdbc;
+        this.contextoRls = contextoRls;
+        this.dialeto = dialeto;
+    }
+
+    /** Linha já gravada para a chave: hash da requisição + envelope da resposta original. */
+    public record RegistroChave(String hashRequisicao, String resposta) {
+    }
+
+    /** Lê a chave no espaço em contexto; vazio quando ela ainda não foi usada. */
+    @Transactional(readOnly = true)
+    public Optional<RegistroChave> buscar(Long usuarioId, Long espacoId, String chave) {
+        definirContexto(usuarioId, espacoId);
+        List<RegistroChave> linhas = jdbc.query(BUSCAR,
+            (linhasLidas, numero) -> new RegistroChave(
+                linhasLidas.getString("hash_requisicao"), linhasLidas.getString("resposta")),
+            espacoId, chave);
+        return linhas.stream().findFirst();
+    }
+
+    /**
+     * Executa a criação (efeito) e grava a chave com a resposta original na <b>mesma</b> transação.
+     *
+     * @return o registro gravado, com a resposta que deve ser devolvida ao cliente
+     * @throws org.springframework.dao.DuplicateKeyException quando outra requisição já reivindicou a chave —
+     *         a transação é desfeita e a vencedora é relida por {@link #buscar}
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RegistroChave executar(Long usuarioId, Long espacoId, String chave, String hashRequisicao,
+                                  int status, Supplier<?> criacao) {
+        definirContexto(usuarioId, espacoId);
+        if (status < 200 || status >= 300) {
+            throw new IllegalStateException("Resposta idempotente precisa ser de sucesso: " + status);
+        }
+        String resposta = JsonFinanceiro.envelope(status, criacao.get());
+        jdbc.update(dialeto.ehPostgres() ? INSERIR_POSTGRES : INSERIR_H2,
+            espacoId, chave, hashRequisicao, resposta);
+        return new RegistroChave(hashRequisicao, resposta);
+    }
+
+    private void definirContexto(Long usuarioId, Long espacoId) {
+        if (usuarioId == null || espacoId == null) {
+            throw new IllegalStateException(
+                "Idempotência exige usuário e espaço resolvidos no servidor.");
+        }
+        contextoRls.definirUsuario(usuarioId);
+        contextoRls.definirEspaco(espacoId);
+    }
+}

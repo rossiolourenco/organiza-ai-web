@@ -15,7 +15,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | 🟨 |
 | F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
 | F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
-| F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
+| F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ✅ |
 | F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
 | F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
 
@@ -53,6 +53,16 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `GRANT`s, ordem, validação e reversão. **163 testes H2 verdes**; testes de isolamento e o fluxo Spring+JPA
 > conectado como `organiza_ai_app` em Testcontainers (23 cenários herdados por `PostgresIntegrationTests`)
 > **não executados** aqui (Ryuk/Colima) — **`--postgres` pendente no CI/Docker** antes do PR da fase.
+>
+> **F0-T07:** concluída em 2026-11-29 (modo autônomo) — `Moeda`/`Dinheiro` em `financas.dominio` (centavos + moeda,
+> `Math.addExact`/`subtractExact`, `HALF_UP` num único ponto, parcelamento com sobra na 1ª, rateio por maior resto,
+> formatação pt-BR), subclasses de `ErroDominio` (moeda, valor, divisão por zero, estouro, chave de idempotência),
+> `V008__financas_idempotencia_auditoria.sql` (`auditoria_financeira` append-only e `chaves_idempotencia`, RLS
+> `FORCE` por `app.espaco_id`, `GRANT` mínimo com `REVOKE UPDATE/DELETE/TRUNCATE` na trilha) e `IdempotenciaFinanceira`
+> (header `Idempotency-Key`, hash canônico, replay e 422 de conteúdo divergente; corrida com 6 threads provada por
+> rota de teste). **197 testes H2 verdes**; `--postgres` executa 25 testes (11 de fluxo + 13 de RLS + Spring+JPA) e
+> todos ficam **ignorados** no ambiente (Ryuk/Colima) — **pendente no CI/Docker**. `Idempotency-Key` entrou no CORS;
+> `@Version` ficou documentado (sem entidade especulativa). A escrita da trilha entra na F1-T01.
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |

@@ -103,10 +103,14 @@ Restrições: transferência exige `grupo_transferencia_id`, `direcao_transferen
 
 ### auditoria_financeira (append-only — ADR-0008)
 `id, espaco_id, ator_usuario_id, ocorrido_em TIMESTAMPTZ, ip, user_agent, entidade VARCHAR(30), entidade_id BIGINT, operacao VARCHAR(10) CHECK IN ('CRIAR','ALTERAR','EXCLUIR','ESTORNAR'), antes JSONB, depois JSONB`
-Usuário de banco da aplicação: só `INSERT`/`SELECT`. RLS por `espaco_id`. Retenção definida na F3-T07.
+Usuário de banco da aplicação: só `INSERT`/`SELECT` (com `REVOKE UPDATE, DELETE, TRUNCATE` na V008). RLS por
+`espaco_id`. A tabela nasce na `V008__financas_idempotencia_auditoria.sql` (F0-T07); a escrita
+(`AuditoriaFinanceiraService.registrar`) entra na F1-T01. Retenção definida na F3-T07.
 
 ### chaves_idempotencia
-`espaco_id, chave VARCHAR(80), hash_requisicao CHAR(64), resposta JSONB, criado_em` — PK `(espaco_id, chave)`; expurgo após 24 h (RN-100, RN-101).
+`espaco_id, chave VARCHAR(80), hash_requisicao CHAR(64), resposta JSONB, criado_em` — PK `(espaco_id, chave)`;
+expurgo após 24 h (RN-100, RN-101). `hash_requisicao` é o SHA-256 do corpo canônico e `resposta` é o envelope
+`{"status":<int>,"corpo":<json|null>}` (V008, F0-T07).
 
 ### Fase 3+
 `lotes_importacao`, `tags_financeiras` / `lancamento_tags`, `centros_custo`, `projetos_financeiros`, `anexos_lancamento`, `regras_categorizacao`.

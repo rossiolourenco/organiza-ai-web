@@ -31,12 +31,13 @@ financas/
 ├── dominio/            # regras puras: Dinheiro, Moeda, CalculadoraParcelas, CalculadoraFatura,
 │                       # CalculadoraSaldo, Recorrencia, erros (ErroDominio e subclasses)
 ├── model/              # entidades JPA: Espaco, MembroEspaco, ContaFinanceira, CategoriaFinanceira,
-│                       # Lancamento, CartaoCredito, Fatura, ..., AuditoriaFinanceira, ChaveIdempotencia
+│                       # Lancamento, CartaoCredito, Fatura, ... (auditoria_financeira e chaves_idempotencia
+│                       # usam JDBC na V008: JSONB e append-only por privilégio, sem entidade especulativa)
 ├── repository/         # Spring Data; todo método recebe espacoId
-├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls)
+├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls); IdempotenciaFinanceira
 ├── dto/                # records de request/response (nunca entidades na borda)
 ├── controller/         # /api/financas/** — valida (jakarta.validation), resolve o espaço, chama o service
-└── config/             # ContextoEspacoRls, EspacoAtual, FeatureFlagFinancas, IdempotenciaFilter, ErrosFinancasApi
+└── config/             # ContextoEspacoRls, DialetoBanco, EspacoAtual, FeatureFlagFinancas, ErrosFinancasApi
 ```
 
 ### Regras de dependência
@@ -65,6 +66,15 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 - Migrations SQL numeradas no padrão existente (`database/migrations/V006__...`), aditivas, com `IF NOT EXISTS`, aplicadas manualmente conforme `database/migrations/README.md`, `ddl-auto=validate`. Destrutivas: expand/contract com aprovação.
 - IDs `BIGSERIAL` (padrão do projeto). Dinheiro `BIGINT` em centavos + `CHAR(3)` (ADR-0003). Datas de negócio `DATE`; instantes `TIMESTAMPTZ`.
 - RLS em todas as tabelas financeiras (ADR-0006); políticas criadas na mesma migration da tabela.
+- **Controle otimista:** toda entidade financeira **editável** nasce com `@Version`
+  (`versao INTEGER NOT NULL DEFAULT 0`); a segunda gravação concorrente recebe `CONFLITO_CONCORRENCIA` (409) e
+  recarrega (RN-103). O mecanismo já está no núcleo (`planejamentos.versao`, V005, com teste de 409); as entidades
+  da Fase 1 adotam desde a criação e a concorrência é testada na tarefa que as cria — nenhuma entidade
+  especulativa foi criada na F0-T07.
+- **Idempotência:** `chaves_idempotencia` (V008) guarda uma linha por `(espaco_id, chave)`, com o hash SHA-256 do
+  corpo canônico e o envelope `{"status":..,"corpo":..}` da resposta; `IdempotenciaFinanceira` valida o header,
+  reaproveita a resposta no replay e recusa conteúdo diferente (RN-100/101). `auditoria_financeira` (V008) é
+  append-only por privilégio e ganha escrita na Fase 1 (`AuditoriaFinanceiraService.registrar`).
 - `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (bootstrap por `app.usuario_id`, `espacos`
   lido/alterado **só pelo dono**, `espaco_membros` por usuário/dono do espaço e escrita no próprio usuário,
   `FORCE ROW LEVEL SECURITY`); o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
