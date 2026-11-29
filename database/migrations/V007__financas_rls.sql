@@ -7,7 +7,8 @@
 -- Contexto de sessão (definido por `ContextoEspacoRls` na transação corrente):
 --   app.usuario_id          — usuário autenticado (bootstrap do próprio espaço e "meus espaços")
 --   app.espaco_id           — espaço ativo (dados financeiros)
---   app.transferencia_posse — espaço cuja posse está sendo transferida (somente a exclusão de conta define)
+--   app.transferencia_posse — espaço cuja posse está sendo transferida (somente a exclusão de conta define);
+--                             mantém a linha de `espacos` visível ao titular durante o UPDATE (D86)
 -- `current_setting(nome, true)` devolve NULL quando a variável nunca foi definida e `nullif(..., '')` cobre
 -- também o valor vazio: nos dois casos a comparação é NULL e a linha não casa (fail closed, nunca leitura ampla).
 --
@@ -24,10 +25,12 @@ ALTER TABLE espaco_membros FORCE ROW LEVEL SECURITY;
 
 -- ---------------------------------------------------------------------------------------------------------
 -- espacos: raiz do isolamento, sem `espaco_id`.
---   * leitura: **somente o dono**. Não há leitura por `app.espaco_id` nem por vínculo: um contexto
---     apontando para o espaço de outra pessoa não revela a linha. (Quando a Fase 4 criar espaços
---     compartilhados, a leitura do membro entra numa migration própria — e o `ContextoEspacoRls` passa a
---     aceitar a associação.)
+--   * leitura: **somente o dono**, mais o espaço marcado em `app.transferencia_posse`: no UPDATE, o PostgreSQL
+--     exige que a linha **nova** também passe na política de SELECT e, depois da troca, o dono é outro usuário —
+--     sem essa exceção a transferência da exclusão de conta falharia com 42501 (D86). Não há leitura por
+--     `app.espaco_id` nem por vínculo: um contexto apontando para o espaço de outra pessoa não revela a linha.
+--     (Quando a Fase 4 criar espaços compartilhados, a leitura do membro entra numa migration própria — e o
+--     `ContextoEspacoRls` passa a aceitar a associação.)
 --   * inserção: só em nome do usuário do contexto (bootstrap do espaço pessoal);
 --   * atualização: **somente o dono** (`USING`). O `WITH CHECK` aceita o novo dono apenas quando o espaço está
 --     marcado em `app.transferencia_posse`, variável que só a exclusão de conta define (D39) — assim o titular
@@ -41,6 +44,7 @@ CREATE POLICY espacos_leitura ON espacos
     FOR SELECT
     USING (
         dono_usuario_id = nullif(current_setting('app.usuario_id', true), '')::bigint
+        OR id = nullif(current_setting('app.transferencia_posse', true), '')::bigint
     );
 
 DROP POLICY IF EXISTS espacos_insercao ON espacos;
@@ -78,6 +82,9 @@ CREATE POLICY espacos_exclusao ON espacos
 --     persistente). O convite/papel da Fase 4 terá mecanismo próprio: a política de UPDATE abaixo será reescrita
 --     naquela migration (não está "pronta" e o role não recebe UPDATE — ver GRANT);
 --   * exclusão: os próprios vínculos ou os vínculos de um espaço do qual é dono.
+-- `app.transferencia_posse` não entra nestas políticas: depois da troca o titular deixa de ser dono e só remove os
+-- próprios vínculos (`usuario_id = app.usuario_id`). A marca existe para a linha de `espacos` continuar visível a
+-- ele durante o UPDATE, não para dar leitura/escrita dos vínculos do espaço que passou a ser de outra pessoa.
 -- A consulta a `espacos` aqui é segura porque as políticas de `espacos` não consultam `espaco_membros`.
 -- ---------------------------------------------------------------------------------------------------------
 DROP POLICY IF EXISTS espaco_membros_leitura ON espaco_membros;

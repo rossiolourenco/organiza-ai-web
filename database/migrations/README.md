@@ -159,14 +159,17 @@ coordenados; não há script destrutivo de rollback de V004.
   posse está sendo transferida; só a exclusão de conta define). Sem contexto, as políticas não casam nenhuma
   linha (fail closed).
 - Políticas idempotentes (`DROP POLICY IF EXISTS` antes de `CREATE POLICY`), quatro por tabela:
-  - `espacos`: leitura **só do dono** (`dono_usuario_id = app.usuario_id`), sem `app.espaco_id` e sem consultar
-    `espaco_membros` (é o que evita recursão entre as políticas); inserção com `WITH CHECK` do dono (bootstrap);
-    atualização só do dono (`USING`), com `WITH CHECK` aceitando o novo dono apenas quando o espaço está em
-    `app.transferencia_posse`; exclusão só do dono. Membro não apaga nem assume o espaço de outra pessoa.
+  - `espacos`: leitura **só do dono** (`dono_usuario_id = app.usuario_id`), mais o espaço marcado em
+    `app.transferencia_posse` — o PostgreSQL exige que a linha nova do `UPDATE` passe também na política de
+    `SELECT`, e depois da troca o dono é outro usuário; sem `app.espaco_id` e sem consultar `espaco_membros` (é o
+    que evita recursão entre as políticas); inserção com `WITH CHECK` do dono (bootstrap); atualização só do dono
+    (`USING`), com `WITH CHECK` aceitando o novo dono apenas quando o espaço está em `app.transferencia_posse`;
+    exclusão só do dono. Membro não apaga nem assume o espaço de outra pessoa.
   - `espaco_membros`: leitura dos próprios vínculos **ou** dos vínculos de um espaço do qual o usuário é dono;
     inserção/atualização só no espaço em contexto, no próprio usuário e em espaço do qual ele é dono (bloqueia
     auto-vínculo `DONO` em espaço alheio mesmo com contexto errado); exclusão dos próprios vínculos ou dos
-    vínculos de espaço próprio.
+    vínculos de espaço próprio. A marca de transferência **não** se aplica aqui: o titular remove só os próprios
+    vínculos e não lê/escreve os do espaço que passou a ser de outra pessoa.
 - `GRANT SELECT, INSERT, UPDATE, DELETE` em `espacos` (o UPDATE é da transferência de posse) e
   `SELECT, INSERT, DELETE` em `espaco_membros` (sem UPDATE: troca de papel da Fase 4 terá mecanismo próprio),
   mais `USAGE, SELECT` na `espacos_id_seq`, ao role `organiza_ai_app`, **se ele existir** (o role é criado pelo DBA

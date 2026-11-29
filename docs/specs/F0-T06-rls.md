@@ -48,7 +48,7 @@ bootstrap do próprio espaço (por `usuario_id`) funciona; `INSERT` com `espaco_
 |---|---|---|
 | RF-01 | `V007__financas_rls.sql` é aditiva, idempotente (`DROP POLICY IF EXISTS` antes de `CREATE POLICY`) e não tem DDL destrutivo | Must |
 | RF-02 | `espacos` e `espaco_membros` recebem `ENABLE` **e** `FORCE ROW LEVEL SECURITY` | Must |
-| RF-03 | `espacos`: **leitura só do dono** (`dono_usuario_id = app.usuario_id`, sem consultar `espaco_membros`); **inserção** com `WITH CHECK` do dono (bootstrap); **atualização** só do dono (`USING`), com `WITH CHECK` aceitando o novo dono apenas quando o espaço está em `app.transferencia_posse`; **exclusão** só do dono | Must |
+| RF-03 | `espacos`: **leitura só do dono** (`dono_usuario_id = app.usuario_id`), mais o espaço marcado em `app.transferencia_posse` (o PostgreSQL exige que a linha nova do `UPDATE` passe também na política de `SELECT`), sem consultar `espaco_membros`; **inserção** com `WITH CHECK` do dono (bootstrap); **atualização** só do dono (`USING`), com `WITH CHECK` aceitando o novo dono apenas quando o espaço está em `app.transferencia_posse`; **exclusão** só do dono | Must |
 | RF-04 | `espaco_membros`: **leitura** dos próprios vínculos (`usuario_id = app.usuario_id`) **ou** dos vínculos de um espaço do qual o usuário é dono; **inserção/atualização** com `WITH CHECK` de `espaco_id = app.espaco_id` **e** `usuario_id = app.usuario_id` **e** dono do espaço (bloqueia auto-vínculo `DONO` em espaço alheio com contexto errado); **exclusão** dos próprios vínculos ou de espaço próprio | Must |
 | RF-05 | A migration concede ao usuário da aplicação `SELECT`/`INSERT`/`UPDATE`/`DELETE` em `espacos` (o UPDATE é da transferência de posse), `SELECT`/`INSERT`/`DELETE` em `espaco_membros` (sem UPDATE) e `USAGE`/`SELECT` na sequence de `espacos` — nunca DDL, `TRUNCATE`, `REFERENCES` ou `BYPASSRLS` | Must |
 | RF-06 | `ContextoEspacoRls.definirUsuario(Long)`/`definirEspaco(Long)`/`definirTransferenciaDePosse(Long)` executam `set_config('app.usuario_id'/'app.espaco_id'/'app.transferencia_posse', valor, true)` (equivalente a `SET LOCAL`) na **transação corrente**, com valor parametrizado | Must |
@@ -70,10 +70,12 @@ Nenhuma RN de dinheiro se aplica (não há valor, saldo, parcela nem cálculo). 
 - **RC-02** O `espaco_id` é sempre derivado no servidor (sessão autenticada + associação conferida); o cliente
   nunca o envia. A RLS reforça o filtro do código, não o substitui.
 - **RC-03** `espacos` é a raiz do isolamento e **não tem `espaco_id`**: a leitura é **só do dono**
-  (`dono_usuario_id = app.usuario_id`), sem `app.espaco_id` e sem consultar `espaco_membros` — é o que evita
-  recursão entre as políticas das duas tabelas e impede um contexto alheio de revelar a linha. A criação exige o
-  dono igual ao usuário do contexto. A troca de dono (exclusão de conta) exige a variável
-  `app.transferencia_posse` e continua exigindo que o usuário seja o dono atual (`USING`).
+  (`dono_usuario_id = app.usuario_id`), mais o espaço marcado em `app.transferencia_posse` — o PostgreSQL exige
+  que a linha nova do `UPDATE` passe também na política de `SELECT`, e depois da troca o dono é outro usuário —,
+  sem `app.espaco_id` e sem consultar `espaco_membros` — é o que evita recursão entre as políticas das duas
+  tabelas e impede um contexto alheio de revelar a linha. A criação exige o dono igual ao usuário do contexto. A
+  troca de dono (exclusão de conta) exige a variável `app.transferencia_posse` e continua exigindo que o usuário
+  seja o dono atual (`USING`).
 - **RC-04** `espaco_membros` lê os próprios vínculos ("de quais espaços eu participo") **ou** os vínculos de um
   espaço do qual o usuário é dono (necessário para a exclusão de conta escolher o próximo `DONO`). Um
   `app.espaco_id` de espaço alheio não abre nada.
@@ -182,9 +184,10 @@ mantêm o contrato da F0-T05:
 
 - **API**
   - `database/migrations/V007__financas_rls.sql` (novo): `ENABLE`/`FORCE ROW LEVEL SECURITY`, políticas
-    idempotentes de `espacos`/`espaco_membros` (dono-only na leitura/exclusão de `espacos`, marca de transferência
-    no `UPDATE`, vínculo amarrado ao próprio usuário e ao dono do espaço) e `GRANT` mínimo ao role
-    `organiza_ai_app` (se existir; `espaco_membros` sem UPDATE).
+    idempotentes de `espacos`/`espaco_membros` (dono-only na leitura — com o espaço marcado em
+    `app.transferencia_posse` durante a troca — e na exclusão de `espacos`, marca de transferência no `UPDATE`,
+    vínculo amarrado ao próprio usuário e ao dono do espaço) e `GRANT` mínimo ao role `organiza_ai_app` (se
+    existir; `espaco_membros` sem UPDATE).
   - `database/migrations/README.md` (alterado): V007 na ordem, aviso de ordem de deploy e comportamento no H2.
   - `financas/config/ContextoEspacoRls.java` (novo): `definirUsuario`, `definirEspaco` (com usuário prévio e
     associação confirmada por `SELECT`), `definirTransferenciaDePosse`, `suportaRls`; variáveis no-op no H2;

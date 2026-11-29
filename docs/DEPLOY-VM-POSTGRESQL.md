@@ -176,8 +176,9 @@ SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
 WHERE relname IN ('espacos', 'espaco_membros');
 -- esperado: t | t nas duas.
 
--- Políticas criadas (4 por tabela): espacos por dono, com a marca de transferência no WITH CHECK;
--- espaco_membros por usuário/dono do espaço (sem leitura ampla pelo contexto).
+-- Políticas criadas (4 por tabela): espacos por dono, com a marca de transferência no WITH CHECK e na leitura
+-- (a linha nova do UPDATE também passa pelo SELECT); espaco_membros por usuário/dono do espaço (sem leitura
+-- ampla pelo contexto).
 SELECT tablename, policyname, cmd FROM pg_policies
 WHERE schemaname = 'public' AND tablename IN ('espacos', 'espaco_membros')
 ORDER BY tablename, policyname;

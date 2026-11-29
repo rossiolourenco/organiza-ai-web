@@ -1144,3 +1144,23 @@
   release; log de exclusão/exportação. R9 (expurgo de chaves) antecipado para a F1-T01.
 - **R10–R13:** revisão amarrada a F1-T10, tarefa de segurança do núcleo (até 2026-12-15) ou janela de deploy
   (2026-12), conforme a tabela.
+
+## Correção da F0-T06 (2026-11-29) — `espacos` legível durante a transferência de posse
+
+### D86 — `espacos_leitura` aceita o espaço marcado em `app.transferencia_posse`
+- **Contexto:** o teste PostgreSQL `transferenciaDePosseExigeMarca` falhou na terceira tentativa (com a marca do
+  próprio espaço) com `42501` em `espacos`. No `UPDATE`, o PostgreSQL exige que a linha **nova** também passe na
+  política de `SELECT`; como `espacos_leitura` liberava só o dono e, depois da troca, o dono é o destinatário, a
+  linha sumia para o titular no meio da própria transação.
+- **Opções:** (a) acrescentar à `USING` da leitura a mesma condição já usada no `WITH CHECK` da atualização
+  (`id = app.transferencia_posse`); (b) liberar a leitura por `app.espaco_id`/vínculo; (c) separar a
+  transferência em outra transação/ajustar o fluxo da exclusão de conta.
+- **Escolha:** (a), corrigindo a própria V007 (ainda não aplicada em nenhum ambiente), sem alterar o teste.
+- **Motivo:** a marca só é definida pela `ExclusaoContaFinancas`, para um espaço que acabou de ser listado como do
+  titular, e vale apenas para aquela linha durante a transferência; a exceção não abre leitura ampla nem substitui
+  o `USING` de dono. (b) permitiria ler espaço alheio com contexto forjado e desfaria a correção D39; (c)
+  quebraria a exclusão de conta em uma transação só. `espaco_membros` **não** precisou da mesma exceção: nenhuma
+  linha de vínculo é atualizada na transferência e a remoção do titular usa `usuario_id = app.usuario_id`; a marca
+  não deve dar ao ex-titular leitura/escrita dos vínculos do espaço que passou a ser de outra pessoa. Regressão:
+  `PostgresRlsIsolationTests.transferenciaDePosseExigeMarca` (RLS só existe no PostgreSQL; `RlsMigrationTests`
+  continua guardando a forma das políticas no `--backend`).

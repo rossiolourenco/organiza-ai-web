@@ -9,7 +9,8 @@ Convenções (padrão do Organiza Aí + ADRs do módulo):
 - RLS vigente desde a `V007__financas_rls.sql`: contexto de sessão `app.usuario_id` (usuário autenticado),
   `app.espaco_id` (espaço ativo) e `app.transferencia_posse` (só na exclusão de conta), definidos por
   `ContextoEspacoRls` na transação; `espacos` (raiz, sem `espaco_id`) é lido/alterado/apagado **somente pelo dono**
-  e `espaco_membros` lê os próprios vínculos ou os de um espaço que o usuário possui. `FORCE ROW LEVEL SECURITY`
+  (a leitura abre exceção para o espaço em `app.transferencia_posse` durante a troca de posse) e `espaco_membros` lê
+  os próprios vínculos ou os de um espaço que o usuário possui. `FORCE ROW LEVEL SECURITY`
   nas duas: a aplicação conecta com role não-dono e sem `BYPASSRLS` (`docs/DEPLOY-VM-POSTGRESQL.md`); o backup usa
   role dedicada com `BYPASSRLS`. No H2 as variáveis de sessão são no-op (não há RLS), mas os guards do componente
   continuam valendo.

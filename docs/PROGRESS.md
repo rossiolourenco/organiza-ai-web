@@ -181,6 +181,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F0-T09: um único `docs/financas/THREAT-MODEL.md` cobre API e Web; a seção Mobile fica pendente de revisão/assinatura no `organiza-ai` e a tarefa fica 🟨 até lá | spec F0-T09, DECISOES-F0 (D73/D74/D79) |
 | 2026-11-29 | F0-T09: cada ameaça tem teste existente, fase dona ou risco aceito com "revisar em"; "Mitigado" só para o que roda no gate local e "Mitigado (PG/CI)" para o que depende de PostgreSQL/Testcontainers | spec F0-T09, DECISOES-F0 (D75) |
 | 2026-11-29 | F0-T09: 15 riscos aceitos (token em `localStorage`, retenção/PII, backup com `BYPASSRLS`, sem TLS app↔banco em loopback, XFF, rate limit, 405/415, contexto/papel, expurgo, flag, núcleo, env e pinning) e 8 itens de decisão do dono | spec F0-T09, DECISOES-F0 (D76/D77/D80) |
+| 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
