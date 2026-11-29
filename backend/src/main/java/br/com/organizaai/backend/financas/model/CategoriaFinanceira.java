@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+import org.hibernate.annotations.Check;
 
 import java.time.Instant;
 
@@ -20,9 +21,11 @@ import java.time.Instant;
  * e toda consulta do repositório recebe o espaço resolvido pelo servidor (ADR-0005, ADR-0006).</p>
  *
  * <p><b>Hierarquia:</b> {@link #categoriaPaiId} nulo é raiz; preenchido é filha de uma raiz (máximo dois níveis,
- * RN-070). A filha herda a natureza da raiz (RN-071) e a relação pai/filha não muda depois da criação. O
- * {@code ON DELETE CASCADE} do banco é a rede de segurança da exclusão do espaço (LGPD); o serviço recusa
- * excluir uma raiz com filhas.</p>
+ * RN-070). A filha herda a natureza da raiz (RN-071) e a relação pai/filha não muda depois da criação. A FK do
+ * pai é {@code RESTRICT} (nunca apaga filhas em cascata) e a FK composta da V010 exige que o pai seja do mesmo
+ * espaço; o serviço recusa excluir uma raiz com filhas. A exclusão do espaço apaga as categorias pelo
+ * {@code ON DELETE CASCADE} da FK de {@code espaco_id}, depois de {@code ExclusaoContaFinancas} remover as
+ * filhas e as raízes (LGPD).</p>
  *
  * <p><b>Editável</b> (ADR-0008): toda alteração passa pelo serviço com trilha em {@code auditoria_financeira}.
  * {@link #versao} é o controle otimista (RN-103; ARQUITETURA §3 — toda entidade financeira editável nasce com
@@ -30,9 +33,16 @@ import java.time.Instant;
  * pré-checagem do serviço.</p>
  */
 @Entity
-@Table(name = "categorias_financeiras", uniqueConstraints =
+@Table(name = "categorias_financeiras", uniqueConstraints = {
     @UniqueConstraint(name = "uk_categorias_financeiras_nome",
-        columnNames = {"espaco_id", "categoria_pai_id", "nome", "natureza"}))
+        columnNames = {"espaco_id", "categoria_pai_id", "nome", "natureza"}),
+    // Destino da FK composta do PostgreSQL: o par (espaco_id, id) identifica a categoria dentro do espaço.
+    @UniqueConstraint(name = "uk_categorias_financeiras_espaco_id",
+        columnNames = {"espaco_id", "id"})
+})
+// Espelha o CHECK da V010 no H2 (o Hibernate não mapeia a FK composta): a categoria nunca é pai de si mesma.
+@Check(name = "ck_categorias_financeiras_pai_proprio",
+    constraints = "categoria_pai_id IS NULL OR categoria_pai_id <> id")
 public class CategoriaFinanceira {
 
     @Id

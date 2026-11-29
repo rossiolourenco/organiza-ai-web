@@ -29,9 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ol>
  *   <li><b>Mapeamento:</b> o metamodelo do Hibernate expõe o tipo JDBC que o {@code ddl-auto=validate} espera —
  *       trocar um tipo reprova aqui (no PostgreSQL seria {@code wrong column type}).</li>
- *   <li><b>DDL:</b> a V010 declara os mesmos tipos, o CHECK e as FKs do modelo — mudar só um dos lados reprova.
- *       O índice parcial não é criado pelo Hibernate no H2 (limitação conhecida); sua guarda é estática e o
- *       comportamento real é provado no PostgreSQL.</li>
+ *   <li><b>DDL:</b> a V010 declara os mesmos tipos, o CHECK e as FKs do modelo (inclusive a FK composta
+ *       espaço/pai) — mudar só um dos lados reprova. O índice parcial e a FK composta não são criados pelo
+ *       Hibernate no H2 (limitações conhecidas); a guarda é estática e o comportamento real é provado no
+ *       PostgreSQL. O CHECK de auto-referência é espelhado no mapeamento.</li>
  * </ol>
  */
 @SpringBootTest(properties = {
@@ -75,16 +76,15 @@ class CategoriasFinanceirasMapeamentoTests {
     }
 
     @Test
-    @DisplayName("RC-01 — a V010 declara os mesmos tipos, o CHECK da natureza e as duas FKs")
+    @DisplayName("RC-01 — a V010 declara os mesmos tipos, o CHECK da natureza e as FKs do modelo")
     void ddlDaV010DeclaraOsTiposDoModelo() throws IOException {
         assertTrue(Files.isRegularFile(V010), "migration ausente: " + V010.toAbsolutePath());
         String ddl = Files.readString(V010, StandardCharsets.UTF_8)
             .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
 
         assertTrue(ddl.contains("CREATE TABLE IF NOT EXISTS CATEGORIAS_FINANCEIRAS"), "tabela da V010");
-        assertTrue(ddl.contains("ESPACO_ID BIGINT NOT NULL REFERENCES ESPACOS(ID) ON DELETE CASCADE"));
-        assertTrue(ddl.contains("CATEGORIA_PAI_ID BIGINT REFERENCES CATEGORIAS_FINANCEIRAS(ID)"
-            + " ON DELETE RESTRICT"), "FK do pai sem cascata silenciosa");
+        assertTrue(ddl.contains("ESPACO_ID BIGINT NOT NULL"));
+        assertTrue(ddl.contains("CATEGORIA_PAI_ID BIGINT,"));
         assertTrue(ddl.contains("NOME VARCHAR(60) NOT NULL"));
         assertTrue(ddl.contains("NATUREZA VARCHAR(10) NOT NULL CHECK (NATUREZA IN "
             + "('RECEITA', 'DESPESA'))"), "CHECK da natureza");
@@ -94,7 +94,20 @@ class CategoriasFinanceirasMapeamentoTests {
         assertTrue(ddl.contains("CRIADO_EM TIMESTAMP WITH TIME ZONE NOT NULL"));
         assertTrue(ddl.contains("ATUALIZADO_EM TIMESTAMP WITH TIME ZONE NOT NULL"));
         assertTrue(ddl.contains("VERSAO INTEGER NOT NULL DEFAULT 0"));
+        assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_ESPACO_FKEY FOREIGN KEY (ESPACO_ID)"
+            + " REFERENCES ESPACOS(ID) ON DELETE CASCADE"));
+        assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_PAI_FKEY FOREIGN KEY (CATEGORIA_PAI_ID)"
+            + " REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"), "FK do pai sem cascata silenciosa");
+        assertTrue(ddl.contains("FK_CATEGORIAS_FINANCEIRAS_PAI_ESPACO_FKEY FOREIGN KEY (ESPACO_ID,"
+            + " CATEGORIA_PAI_ID) REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID) ON DELETE RESTRICT"),
+            "FK composta exige pai do mesmo espaço");
+        assertTrue(ddl.contains("CK_CATEGORIAS_FINANCEIRAS_PAI_PROPRIO CHECK (CATEGORIA_PAI_ID IS NULL OR"
+            + " CATEGORIA_PAI_ID <> ID)"), "CHECK de auto-referência");
+        assertTrue(ddl.contains("UK_CATEGORIAS_FINANCEIRAS_ESPACO_ID UNIQUE (ESPACO_ID, ID)"),
+            "destino da FK composta");
         assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_ESPACO ON CATEGORIAS_FINANCEIRAS(ESPACO_ID,"
             + " NATUREZA, CATEGORIA_PAI_ID, NOME)"), "índice começa por espaco_id");
+        assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_PAI ON CATEGORIAS_FINANCEIRAS(ESPACO_ID,"
+            + " CATEGORIA_PAI_ID)"), "índice de apoio da FK autorreferente");
     }
 }

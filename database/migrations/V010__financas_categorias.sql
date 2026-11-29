@@ -16,11 +16,11 @@ BEGIN;
 
 CREATE TABLE IF NOT EXISTS categorias_financeiras (
     id BIGSERIAL PRIMARY KEY,
-    espaco_id BIGINT NOT NULL REFERENCES espacos(id) ON DELETE CASCADE,
+    espaco_id BIGINT NOT NULL,
     -- Relação pai/filha com no máximo dois níveis validada no serviço (RN-070). RESTRICT impede apagar uma
     -- raiz com filhas por engano (inclusive em SQL manual); a exclusão do espaço/conta remove as filhas e as
     -- raízes explicitamente em `ExclusaoContaFinancas` antes de apagar o espaço (LGPD).
-    categoria_pai_id BIGINT REFERENCES categorias_financeiras(id) ON DELETE RESTRICT,
+    categoria_pai_id BIGINT,
     nome VARCHAR(60) NOT NULL,
     natureza VARCHAR(10) NOT NULL CHECK (natureza IN ('RECEITA', 'DESPESA')),
     cor VARCHAR(7),
@@ -28,12 +28,34 @@ CREATE TABLE IF NOT EXISTS categorias_financeiras (
     arquivado_em TIMESTAMP WITH TIME ZONE,
     criado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     atualizado_em TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    versao INTEGER NOT NULL DEFAULT 0
+    versao INTEGER NOT NULL DEFAULT 0,
+    -- Nomes explícitos terminando em `_fkey`: o serviço reconhece a violação por SQLState 23503 + sufixo, sem
+    -- depender de substring da mensagem. A FK simples garante que o pai existe; a composta garante que ele é do
+    -- MESMO espaço (a simples sozinha aceitaria o id de outro espaço, que a RLS não alcança no INSERT).
+    CONSTRAINT fk_categorias_financeiras_espaco_fkey
+        FOREIGN KEY (espaco_id) REFERENCES espacos(id) ON DELETE CASCADE,
+    CONSTRAINT fk_categorias_financeiras_pai_fkey
+        FOREIGN KEY (categoria_pai_id) REFERENCES categorias_financeiras(id) ON DELETE RESTRICT,
+    -- `MATCH SIMPLE` (padrão): com `categoria_pai_id` nulo a composta não é verificada, por isso a simples acima
+    -- continua necessária. O destino exige o único `(espaco_id, id)` abaixo.
+    CONSTRAINT fk_categorias_financeiras_pai_espaco_fkey
+        FOREIGN KEY (espaco_id, categoria_pai_id)
+        REFERENCES categorias_financeiras(espaco_id, id) ON DELETE RESTRICT,
+    -- Uma categoria não pode ser pai de si mesma.
+    CONSTRAINT ck_categorias_financeiras_pai_proprio
+        CHECK (categoria_pai_id IS NULL OR categoria_pai_id <> id),
+    -- Destino da FK composta; `id` já é único na PK e o par começa pelo `espaco_id`.
+    CONSTRAINT uk_categorias_financeiras_espaco_id UNIQUE (espaco_id, id)
 );
 
 -- Listagem do espaço: natureza, raiz e nome cobrem a ordenação e o agrupamento feitos pelo serviço.
 CREATE INDEX IF NOT EXISTS idx_categorias_financeiras_espaco
     ON categorias_financeiras(espaco_id, natureza, categoria_pai_id, nome);
+
+-- Apoio à FK autorreferente: busca de filhas e verificação do `RESTRICT` no DELETE de uma raiz não varrem a
+-- tabela global (o índice de listagem começa por natureza e não serve para o par espaço/pai).
+CREATE INDEX IF NOT EXISTS idx_categorias_financeiras_pai
+    ON categorias_financeiras(espaco_id, categoria_pai_id);
 
 -- Unicidade de nome por espaço, pai e natureza (MODELO-DE-DADOS.md). Filhas usam o índice completo; raízes
 -- precisam do índice parcial porque o PostgreSQL trata NULL como distinto num índice único comum — sem ele,

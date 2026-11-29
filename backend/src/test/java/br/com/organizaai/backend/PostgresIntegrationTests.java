@@ -25,9 +25,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -110,6 +117,28 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
     Resultado call(String method, String path, Object body, String token) throws Exception {
         return callEm(port, method, path, body, token);
+    }
+
+    /** POST autenticado com `Idempotency-Key`, necessário nas criações financeiras. */
+    Resultado criarComChave(String path, Object body, String token, String chave) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response);
+    }
+
+    /** Mensagem da causa mais profunda, para provar qual constraint o PostgreSQL violou. */
+    static String causaProfunda(Throwable falha) {
+        Throwable causa = falha;
+        while (causa.getCause() != null && causa.getCause() != causa) {
+            causa = causa.getCause();
+        }
+        return causa.getMessage() == null ? "" : causa.getMessage();
     }
 
     /** Mesma chamada HTTP, contra uma porta explícita (aplicação secundária do teste de RLS). */
@@ -255,7 +284,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
             "planejamentos", "sessoes_foco", "espacos", "espaco_membros",
-            "auditoria_financeira", "chaves_idempotencia", "contas_financeiras")) {
+            "auditoria_financeira", "chaves_idempotencia", "contas_financeiras", "categorias_financeiras")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
@@ -480,6 +509,30 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "insert into categorias_financeiras(espaco_id, nome, natureza) values (?, ?, 'DESPESA')",
             espacoId, "Categoria PostgreSQL"));
 
+        // A FK composta (espaco_id, categoria_pai_id) recusa um pai de outro espaço: a FK simples sozinha
+        // aceitaria o id e deixaria a categoria órfã do próprio espaço (a RLS não participa deste INSERT).
+        var outro = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, outro.token).status);
+        long espacoOutro = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, outro.id);
+        long raizDoOutro = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and categoria_pai_id is null"
+                + " order by id limit 1", Long.class, espacoOutro);
+        var paiDeOutroEspaco = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into categorias_financeiras(espaco_id, categoria_pai_id, nome, natureza)"
+                + " values (?, ?, 'Filha alheia', 'DESPESA')", espacoId, raizDoOutro));
+        assertTrue(causaProfunda(paiDeOutroEspaco).contains("fk_categorias_financeiras_pai_espaco_fkey"),
+            causaProfunda(paiDeOutroEspaco));
+
+        // O CHECK da V010 recusa a categoria como pai de si mesma.
+        long idExplicito = 987_654_321L;
+        var autoReferencia = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into categorias_financeiras(id, espaco_id, categoria_pai_id, nome,"
+                    + " natureza) values (?, ?, ?, 'Auto pai', 'DESPESA')",
+                idExplicito, espacoId, idExplicito));
+        assertTrue(causaProfunda(autoReferencia).contains("ck_categorias_financeiras_pai_proprio"),
+            causaProfunda(autoReferencia));
+
         // Filha, duplicidade e controle otimista no PostgreSQL real.
         var filha = call("POST", "/financas/categorias", Map.of(
             "nome", "Filha PostgreSQL", "natureza", "DESPESA", "categoriaPaiId", categoriaId), a.token);
@@ -524,6 +577,47 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from categorias_financeiras where espaco_id = ?", Integer.class, espacoId),
             "a exclusão de conta remove o conjunto padrão e as categorias do espaço");
+    }
+
+    @Test
+    @DisplayName("D53/CA5 — duas criações concorrentes da mesma raiz no PostgreSQL: uma 201, a outra 409")
+    void duasCriacoesConcorrentesDeRaizIgualNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoId = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        Map<String, Object> corpo = Map.of("nome", "Raiz concorrente PG", "natureza", "DESPESA");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch inicio = new CountDownLatch(1);
+        try {
+            List<Future<Resultado>> futuros = new ArrayList<>();
+            for (int pedido = 0; pedido < 2; pedido++) {
+                futuros.add(executor.submit(() -> {
+                    inicio.await(5, TimeUnit.SECONDS);
+                    return criarComChave("/financas/categorias", corpo, a.token,
+                        UUID.randomUUID().toString());
+                }));
+            }
+            inicio.countDown();
+            List<Resultado> resultados = new ArrayList<>();
+            for (Future<Resultado> futuro : futuros) {
+                resultados.add(futuro.get(30, TimeUnit.SECONDS));
+            }
+            List<Integer> status = new ArrayList<>();
+            resultados.forEach(resultado -> status.add(resultado.status));
+            Collections.sort(status);
+            assertEquals(List.of(201, 409), status, "uma criação vence e a outra conflita");
+            assertTrue(resultados.stream().anyMatch(resultado -> resultado.status == 409
+                    && "CATEGORIA_DUPLICADA".equals(resultado.body.get("code").asString())),
+                "código do conflito");
+            assertEquals(1, jdbc.queryForObject(
+                "select count(*) from categorias_financeiras where espaco_id = ? and nome = ?",
+                Integer.class, espacoId, "Raiz concorrente PG"),
+                "o índice parcial garante uma única raiz no PostgreSQL");
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test

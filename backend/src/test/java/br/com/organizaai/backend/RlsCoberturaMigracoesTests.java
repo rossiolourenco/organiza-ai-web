@@ -30,8 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Regra: toda tabela financeira precisa de `espaco_id` (exceto `espacos`, raiz do isolamento), `ENABLE` e
  * `FORCE ROW LEVEL SECURITY`, ao menos uma `CREATE POLICY` em alguma migration e presença em
  * {@link VerificacaoUsuarioRls#TABELAS_FINANCEIRAS} (a lista que a verificação de startup usa para recusar
- * aplicação dona/BYPASSRLS). Hoje cobre `espacos`/`espaco_membros` (V006 + V007) e
- * `auditoria_financeira`/`chaves_idempotencia` (V008).</p>
+ * aplicação dona/BYPASSRLS). Hoje cobre `espacos`/`espaco_membros` (V006 + V007),
+ * `auditoria_financeira`/`chaves_idempotencia` (V008), `contas_financeiras` (V009) e `categorias_financeiras`
+ * (V010).</p>
  *
  * <p>É a rede de segurança da Fase 1: uma tabela nova com `espaco_id` que esqueça política, `FORCE` ou a lista
  * de startup reprova a suíte nomeando a tabela. O teste roda no gate `--backend` (sem PostgreSQL), como as
@@ -63,6 +64,18 @@ class RlsCoberturaMigracoesTests {
             "toda tabela da lista de startup precisa nascer em uma migration: " + tabelas.keySet());
         assertFalse(ESPACO_ID.matcher(tabelas.get("espacos")).find(),
             "espacos é a raiz do isolamento e não tem espaco_id; a cobertura dele é pela lista de startup/política");
+    }
+
+    @Test
+    @DisplayName("M5/F1-T02 — a FK do pai de categoria é composta com espaco_id (pai não cruza espaço)")
+    void categoriaTemFkCompostaPorEspaco() throws IOException {
+        String ddl = migracoes().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("UNIQUE (ESPACO_ID, ID)"),
+            "a FK composta precisa do único (espaco_id, id) como destino");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CATEGORIA_PAI_ID)"
+                + " REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede pai de outro espaço");
     }
 
     @Test

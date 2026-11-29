@@ -22,10 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * F1-T02 — guarda estática da {@code V010__financas_categorias.sql}, sem Docker.
  *
  * <p>A segunda tabela de negócio nasce com as garantias que não podem regredir em silêncio: colunas do modelo,
- * CHECK de natureza, FKs (espaço em cascata e pai RESTRICT), índices únicos (inclusive o parcial das raízes),
- * RLS {@code ENABLE}/{@code FORCE}, políticas por {@code app.espaco_id}, privilégios mínimos, nada destrutivo e
- * presença na lista única de startup, no initdb do {@code PostgresIntegrationTests} e no runbook. O
- * comportamento em PostgreSQL é provado no gate {@code --postgres}; aqui ficam as guardas do gate rápido.</p>
+ * CHECK de natureza, FKs (espaço em cascata, pai RESTRICT, composta espaço/pai e CHECK de auto-referência),
+ * índices únicos (inclusive o parcial das raízes e o destino da FK composta), índice de apoio da FK
+ * autorreferente, RLS {@code ENABLE}/{@code FORCE}, políticas por {@code app.espaco_id}, privilégios mínimos,
+ * nada destrutivo e presença na lista única de startup, no initdb do {@code PostgresIntegrationTests} e no
+ * runbook. O comportamento em PostgreSQL é provado no gate {@code --postgres}; aqui ficam as guardas do gate
+ * rápido.</p>
  */
 class CategoriasBaseTests {
 
@@ -73,12 +75,23 @@ class CategoriasBaseTests {
             assertTrue(ddl.contains(coluna), "categorias_financeiras: falta " + coluna);
         }
         assertTrue(ddl.contains("CHECK (NATUREZA IN ('RECEITA', 'DESPESA'))"), "CHECK da natureza");
-        assertTrue(ddl.contains("REFERENCES ESPACOS(ID) ON DELETE CASCADE"),
+        assertTrue(ddl.contains("CONSTRAINT FK_CATEGORIAS_FINANCEIRAS_ESPACO_FKEY FOREIGN KEY (ESPACO_ID)"
+                + " REFERENCES ESPACOS(ID) ON DELETE CASCADE"),
             "a categoria sai com o espaço na exclusão de conta");
-        assertTrue(ddl.contains("REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"),
+        assertTrue(ddl.contains("CONSTRAINT FK_CATEGORIAS_FINANCEIRAS_PAI_FKEY FOREIGN KEY (CATEGORIA_PAI_ID)"
+                + " REFERENCES CATEGORIAS_FINANCEIRAS(ID) ON DELETE RESTRICT"),
             "a FK do pai não apaga filhas em cascata silenciosa");
+        assertTrue(ddl.contains("CONSTRAINT FK_CATEGORIAS_FINANCEIRAS_PAI_ESPACO_FKEY FOREIGN KEY (ESPACO_ID,"
+                + " CATEGORIA_PAI_ID) REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID) ON DELETE RESTRICT"),
+            "a FK composta recusa pai de outro espaço (a FK simples sozinha não cobriria)");
+        assertTrue(ddl.contains("CONSTRAINT UK_CATEGORIAS_FINANCEIRAS_ESPACO_ID UNIQUE (ESPACO_ID, ID)"),
+            "destino da FK composta (espaco_id, id)");
+        assertTrue(ddl.contains("CONSTRAINT CK_CATEGORIAS_FINANCEIRAS_PAI_PROPRIO CHECK (CATEGORIA_PAI_ID IS NULL"
+                + " OR CATEGORIA_PAI_ID <> ID)"), "a categoria não é pai de si mesma");
         assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_ESPACO ON CATEGORIAS_FINANCEIRAS"
                 + "(ESPACO_ID, NATUREZA, CATEGORIA_PAI_ID, NOME)"), "índice começa por espaco_id");
+        assertTrue(ddl.contains("IDX_CATEGORIAS_FINANCEIRAS_PAI ON CATEGORIAS_FINANCEIRAS"
+                + "(ESPACO_ID, CATEGORIA_PAI_ID)"), "índice de apoio da FK autorreferente");
         assertTrue(ddl.contains("UK_CATEGORIAS_FINANCEIRAS_NOME ON CATEGORIAS_FINANCEIRAS"
                 + "(ESPACO_ID, CATEGORIA_PAI_ID, NOME, NATUREZA)"), "unicidade de filha");
         assertTrue(ddl.contains("UK_CATEGORIAS_FINANCEIRAS_RAIZ ON CATEGORIAS_FINANCEIRAS"
