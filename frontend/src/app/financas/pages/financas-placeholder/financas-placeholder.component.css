@@ -1,0 +1,68 @@
+:host {
+  display: block;
+}
+
+.financas-vazio {
+  max-width: 620px;
+  margin: 48px auto;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.modulo-badge {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.financas-vazio h1 {
+  margin: 0 0 12px;
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.financas-vazio p {
+  margin: 0 0 22px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.voltar {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.voltar:hover {
+  background: var(--primary-hover);
+}
+
+@media (max-width: 640px) {
+  .financas-vazio {
+    margin: 24px 16px;
+    padding: 22px;
+  }
+
+  .financas-vazio h1 {
+    font-size: 21px;
+  }
+}

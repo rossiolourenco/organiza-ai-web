@@ -68,7 +68,8 @@ Crie `/etc/organiza-ai/backend.env` com permissão `600`:
 sudo mkdir -p /etc/organiza-ai
 sudo tee /etc/organiza-ai/backend.env >/dev/null <<'EOF'
 SUPABASE_DB_URL=jdbc:postgresql://localhost:5432/organiza_ai
-DB_USERNAME=organiza
+# Usuário restrito da aplicação (não dono, sem BYPASSRLS) — ver docs/DEPLOY-VM-POSTGRESQL.md §2–§3.1.
+DB_USERNAME=organiza_ai_app
 DB_PASSWORD=troque-esta-senha
 PORT=8080
 APP_CORS_ORIGINS=https://admin.seudominio.com

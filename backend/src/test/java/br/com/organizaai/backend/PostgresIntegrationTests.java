@@ -1,9 +1,14 @@
 package br.com.organizaai.backend;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -27,17 +32,22 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção).
+ * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
+ * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql` e as migrations V002–V004, exatamente
- * como o runbook de produção. O Hibernate sobe com `ddl-auto=validate`, portanto qualquer
- * divergência entre entidade e schema real quebra o teste. H2 continua sendo usado nos testes
- * rápidos; este teste é a validação de paridade exigida para o release.</p>
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V008 e o script de papéis de teste
+ * (para a V007/V008 concederem os privilégios ao usuário da aplicação), exatamente como o runbook de produção. O
+ * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
+ * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
+ * release.</p>
+ *
+ * <p>A conexão do Spring é o superusuário do container (a RLS não filtra), então os fluxos de API seguem
+ * exercitados; o isolamento de verdade é provado pelos testes herdados, que conectam como `organiza_ai_app`.</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("postgres-it")
 @Testcontainers(disabledWithoutDocker = true)
-class PostgresIntegrationTests {
+class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
     private static final Path DATABASE = scriptDir();
 
@@ -48,6 +58,8 @@ class PostgresIntegrationTests {
         .withDatabaseName("organizaai")
         .withUsername("organizaai")
         .withPassword("organizaai")
+        // A ordem dos nomes define a ordem de execução no initdb: papéis antes das migrations.
+        .withCopyFileToContainer(papeis(), "/docker-entrypoint-initdb.d/00-papeis.sql")
         .withCopyFileToContainer(script("schema.sql"), "/docker-entrypoint-initdb.d/01-schema.sql")
         .withCopyFileToContainer(script("migrations/V002__mobile_produtividade.sql"),
             "/docker-entrypoint-initdb.d/02-v002.sql")
@@ -56,16 +68,32 @@ class PostgresIntegrationTests {
         .withCopyFileToContainer(script("migrations/V004__admin_rbac_seguranca_firewall.sql"),
             "/docker-entrypoint-initdb.d/04-v004.sql")
         .withCopyFileToContainer(script("migrations/V005__planejamento_foco.sql"),
-            "/docker-entrypoint-initdb.d/05-v005.sql");
+            "/docker-entrypoint-initdb.d/05-v005.sql")
+        .withCopyFileToContainer(script("migrations/V006__financas_base.sql"),
+            "/docker-entrypoint-initdb.d/06-v006.sql")
+        .withCopyFileToContainer(script("migrations/V007__financas_rls.sql"),
+            "/docker-entrypoint-initdb.d/07-v007.sql")
+        .withCopyFileToContainer(script("migrations/V008__financas_idempotencia_auditoria.sql"),
+            "/docker-entrypoint-initdb.d/08-v008.sql")
+        // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/09-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
+
+    @Override
+    String urlJdbc() {
+        return POSTGRES.getJdbcUrl();
+    }
 
     final HttpClient client = HttpClient.newHttpClient();
     final JsonMapper json = JsonMapper.builder().build();
 
     @org.springframework.beans.factory.annotation.Autowired
     JdbcTemplate jdbc;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    br.com.organizaai.backend.financas.service.EspacoPessoalService espacoPessoal;
 
     record Resultado(int status, JsonNode body, HttpResponse<String> response) {
         boolean temCampo(String campo) {
@@ -76,7 +104,12 @@ class PostgresIntegrationTests {
     record Conta(long id, String email, String token) {}
 
     Resultado call(String method, String path, Object body, String token) throws Exception {
-        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
+        return callEm(port, method, path, body, token);
+    }
+
+    /** Mesma chamada HTTP, contra uma porta explícita (aplicação secundária do teste de RLS). */
+    Resultado callEm(int porta, String method, String path, Object body, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + porta + "/api" + path))
             .header("Content-Type", "application/json");
         if (token != null) builder.header("Authorization", "Bearer " + token);
         var response = client.send(builder.method(method, body == null
@@ -216,10 +249,20 @@ class PostgresIntegrationTests {
         for (String tabela : List.of("usuarios", "categorias", "tarefas", "sessoes", "tarefa_conclusoes",
             "habitos", "habito_registros", "tentativas_login", "auditoria_admin", "firewall_regras",
             "firewall_historico", "firewall_snapshots", "firewall_estado", "politicas_seguranca",
-            "planejamentos", "sessoes_foco")) {
+            "planejamentos", "sessoes_foco", "espacos", "espaco_membros",
+            "auditoria_financeira", "chaves_idempotencia")) {
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
                 Integer.class, tabela), "tabela ausente após migrations: " + tabela);
+        }
+        // V008: as colunas JSON da trilha e da resposta idempotente são JSONB no PostgreSQL.
+        for (String[] coluna : new String[][] {
+            {"auditoria_financeira", "antes"}, {"auditoria_financeira", "depois"},
+            {"chaves_idempotencia", "resposta"}}) {
+            assertEquals("jsonb", jdbc.queryForObject(
+                "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' "
+                    + "AND table_name = ? AND column_name = ?", String.class, coluna[0], coluna[1]),
+                coluna[0] + "." + coluna[1] + " deve ser JSONB");
         }
 
         String email = UUID.randomUUID() + "@postgres.invalid";
@@ -346,6 +389,78 @@ class PostgresIntegrationTests {
     }
 
     @Test
+    void espacoPessoalNasceIdempotenteComAsConstraintsDaV006() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, a.id));
+
+        var primeiro = espacoPessoal.garantirPessoal(a.id);
+        var segundo = espacoPessoal.garantirPessoal(a.id);
+
+        assertEquals(primeiro.getId(), segundo.getId(), "criação idempotente no PostgreSQL real");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, a.id));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from espaco_membros where espaco_id = ? and usuario_id = ?",
+            Integer.class, primeiro.getId(), a.id));
+        assertEquals("DONO", jdbc.queryForObject(
+            "select papel from espaco_membros where espaco_id = ? and usuario_id = ?",
+            String.class, primeiro.getId(), a.id));
+        assertEquals("BRL", jdbc.queryForObject(
+            "select moeda_padrao from espacos where id = ?", String.class, primeiro.getId()).trim());
+        assertEquals(1, jdbc.queryForObject(
+            "select dia_inicio_mes from espacos where id = ?", Integer.class, primeiro.getId()));
+
+        // uk_espacos_dono_usuario: um segundo espaço do mesmo dono é recusado pelo banco.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+            "insert into espacos(nome,dono_usuario_id) values ('Duplicado', ?)", a.id));
+        // CHECK de papel do MODELO-DE-DADOS.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+            "insert into espaco_membros(espaco_id,usuario_id,papel) values (?,?,'ADMIN')",
+            primeiro.getId(), a.id));
+
+        // ON DELETE CASCADE: apagar o espaço remove os vínculos.
+        jdbc.update("delete from espacos where id = ?", primeiro.getId());
+        assertEquals(0, jdbc.queryForObject("select count(*) from espaco_membros where espaco_id = ?",
+            Integer.class, primeiro.getId()));
+    }
+
+    @Test
+    void exclusaoDeContaRemoveEspacoPessoalNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        long espacoId = espacoPessoal.garantirPessoal(a.id).getId();
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+
+        assertEquals(0, jdbc.queryForObject("select count(*) from espacos where id = ?",
+            Integer.class, espacoId), "espaço pessoal removido com os dados financeiros");
+        assertEquals(0, jdbc.queryForObject("select count(*) from espaco_membros where usuario_id = ?",
+            Integer.class, a.id), "vínculos removidos");
+        assertEquals(0, jdbc.queryForObject("select count(*) from usuarios where id = ?",
+            Integer.class, a.id));
+    }
+
+    @Test
+    void exclusaoDeContaPreservaEspacoComOutroDonoNoPostgreSQL() throws Exception {
+        var titular = conta("Senha-teste-2026");
+        var outroDono = conta("Senha-teste-2026");
+        long espacoId = espacoPessoal.garantirPessoal(titular.id).getId();
+        jdbc.update("insert into espaco_membros(espaco_id, usuario_id, papel, criado_em) values (?,?,?, now())",
+            espacoId, outroDono.id, "DONO");
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), titular.token).status);
+
+        assertEquals(1, jdbc.queryForObject("select count(*) from espacos where id = ?",
+            Integer.class, espacoId), "espaço de outro dono não pode ser apagado");
+        assertEquals(outroDono.id, jdbc.queryForObject(
+            "select dono_usuario_id from espacos where id = ?", Long.class, espacoId));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espaco_membros where usuario_id = ?", Integer.class, titular.id));
+    }
+
+    @Test
     void errosDeAutenticacaoPermissaoERotaSaoProblemDetailsNoPostgreSQL() throws Exception {
         var a = conta("Senha-teste-2026");
         var b = conta("Senha-teste-2026");
@@ -415,6 +530,51 @@ class PostgresIntegrationTests {
             "nome de constraint não pode vazar");
     }
 
+    @Test
+    @DisplayName("A1 — a aplicação conectada como organiza_ai_app executa o fluxo financeiro com RLS")
+    void aplicacaoConectadaComoUsuarioRestritoExecutaFluxoFinanceiro() throws Exception {
+        SpringApplicationBuilder construtor = new SpringApplicationBuilder(OrganizaAiBackendApplication.class)
+            .profiles("postgres-it")
+            .web(WebApplicationType.SERVLET);
+        try (ConfigurableApplicationContext app = construtor.run(
+                "--server.port=0",
+                "--spring.main.banner-mode=off",
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + USUARIO_APP,
+                "--spring.datasource.password=" + SENHA_APP,
+                "--spring.datasource.hikari.maximum-pool-size=4",
+                "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.jpa.show-sql=false",
+                "--app.modulos.financas.habilitado=true",
+                "--app.rls.exigir-usuario-restrito=true")) {
+
+            int portaApp = ((WebServerApplicationContext) app).getWebServer().getPort();
+            JdbcTemplate jdbcApp = app.getBean(JdbcTemplate.class);
+            assertEquals(USUARIO_APP, jdbcApp.queryForObject("select current_user", String.class),
+                "a aplicação precisa conectar com o usuário restrito (a verificação de startup passou)");
+
+            String email = UUID.randomUUID() + "@rls-app.invalid";
+            assertEquals(200, callEm(portaApp, "POST", "/usuarios",
+                Map.of("nome", "DEMO RLS App", "email", email, "senha", "Senha-rls-2026"), null).status,
+                "cadastro com o usuário restrito");
+            var login = callEm(portaApp, "POST", "/usuarios/login",
+                Map.of("email", email, "senha", "Senha-rls-2026"), null);
+            assertEquals(200, login.status);
+            String token = login.body.get("token").asString();
+
+            var espaco = callEm(portaApp, "GET", "/financas/espaco", null, token);
+            assertEquals(200, espaco.status, "GET /api/financas/espaco com RLS e usuário restrito");
+            long espacoId = espaco.body.get("id").asLong();
+
+            assertEquals(204, callEm(portaApp, "DELETE", "/usuarios/conta",
+                Map.of("senha", "Senha-rls-2026"), token).status,
+                "exclusão de conta com RLS e usuário restrito");
+
+            assertEquals(0, jdbc.queryForObject("select count(*) from espacos where id = ?",
+                Integer.class, espacoId), "espaço removido na exclusão de conta");
+        }
+    }
+
     Resultado callComMidia(String method, String path, String corpo, String contentType, String token)
         throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
@@ -429,6 +589,24 @@ class PostgresIntegrationTests {
 
     private static MountableFile script(String relative) {
         return MountableFile.forHostPath(DATABASE.resolve(relative).toAbsolutePath());
+    }
+
+    /** Script de papéis de teste (cria `organiza_ai_app` antes da V007). Só existe no container do teste. */
+    private static MountableFile papeis() {
+        return recurso("00-papeis-teste.sql");
+    }
+
+    /** Privilégios do usuário da aplicação nas tabelas de Tarefas/conta/Admin (espelha o runbook). */
+    private static MountableFile privilegios() {
+        return recurso("08-privilegios-teste.sql");
+    }
+
+    private static MountableFile recurso(String nome) {
+        Path relativo = Path.of("src", "test", "resources", "rls", nome);
+        if (Files.isRegularFile(relativo)) {
+            return MountableFile.forHostPath(relativo.toAbsolutePath());
+        }
+        return MountableFile.forHostPath(Path.of("backend").resolve(relativo).toAbsolutePath());
     }
 
     /** Resolve ../database tanto rodando de `backend/` quanto da raiz do repositório. */

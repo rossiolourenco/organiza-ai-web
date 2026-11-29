@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.service;
 
+import br.com.organizaai.backend.config.ExclusaoContaModulo;
 import br.com.organizaai.backend.model.Papel;
 import br.com.organizaai.backend.model.StatusConta;
 import br.com.organizaai.backend.model.Usuario;
@@ -13,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
+
 @Service
 public class ContaService {
     private final UsuarioRepository usuarios;
@@ -21,22 +24,25 @@ public class ContaService {
     private final AuditoriaService auditoria;
     private final AuditoriaRepository auditoriaRepository;
     private final TentativaLoginRepository tentativas;
+    private final List<ExclusaoContaModulo> exclusoesModulos;
 
     public ContaService(UsuarioRepository usuarios, PasswordEncoder encoder, SessaoService sessoes,
                         AuditoriaService auditoria, AuditoriaRepository auditoriaRepository,
-                        TentativaLoginRepository tentativas) {
+                        TentativaLoginRepository tentativas, List<ExclusaoContaModulo> exclusoesModulos) {
         this.usuarios = usuarios;
         this.encoder = encoder;
         this.sessoes = sessoes;
         this.auditoria = auditoria;
         this.auditoriaRepository = auditoriaRepository;
         this.tentativas = tentativas;
+        this.exclusoesModulos = exclusoesModulos;
     }
 
     /**
      * Exclui a própria conta: apaga o usuário e, por cascata, tarefas, categorias, hábitos,
      * planejamentos, sessões de foco e sessões. Anonimiza referências de auditoria e remove
-     * tentativas de login do e-mail. Exige a senha atual.
+     * tentativas de login do e-mail. Antes de apagar o usuário, cada módulo remove os próprios
+     * dados (ex.: espaço financeiro, ADR-0005) na mesma transação. Exige a senha atual.
      */
     @Transactional
     public void excluir(Long usuarioId, String senha) {
@@ -60,6 +66,10 @@ public class ContaService {
         sessoes.revogarDoUsuario(usuarioId);
         tentativas.deleteByEmailIgnoreCase(email);
         auditoriaRepository.anonimizarAtor(usuarioId);
+        // Dados dos módulos antes da linha de usuarios: o espaço é dono de dados financeiros (ADR-0005).
+        for (ExclusaoContaModulo modulo : exclusoesModulos) {
+            modulo.excluirDadosDoUsuario(usuarioId);
+        }
         usuarios.delete(usuario);
     }
 }

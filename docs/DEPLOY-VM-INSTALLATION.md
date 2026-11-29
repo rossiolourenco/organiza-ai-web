@@ -61,8 +61,9 @@ Arquivo `/etc/organiza-ai/backend.env`, permissão `0600`, contendo:
 
 ```text
 SUPABASE_DB_URL=jdbc:postgresql://127.0.0.1:5432/organiza_ai
-DB_USERNAME=organiza_ai
-DB_PASSWORD=<segredo>
+# Usuário restrito da aplicação (não dono, sem BYPASSRLS) — ver docs/DEPLOY-VM-POSTGRESQL.md §2–§3.1.
+DB_USERNAME=organiza_ai_app
+DB_PASSWORD=<segredo-da-aplicacao>
 PORT=8080
 SERVER_ADDRESS=127.0.0.1
 APP_CORS_ORIGINS=https://organizaai.evox.net.br

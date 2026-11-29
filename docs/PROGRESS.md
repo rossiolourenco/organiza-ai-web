@@ -1,13 +1,18 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-11-28_
+_Última atualização: 2026-11-29_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
 
 ## Estado atual
 - Fase/marco: Fase 0 do módulo Finanças; versão 3.3.1-rc.2 (publicação pendente na branch `release/3.3.1`).
-  Sem código financeiro de negócio ainda; a F0-T02 entrega só a fundação de erros (`ErroDominio`/Problem Details).
+  Sem código financeiro de negócio ainda; a F0-T02 entrega a fundação de erros (`ErroDominio`/Problem Details), a
+  F0-T03 a feature flag + `GET /api/modulos` + testes de arquitetura, a F0-T04-web o seletor de módulo e a casca
+  de Finanças no Angular, a F0-T05 o espaço financeiro (V006 + criação automática + exclusão de conta), a
+  F0-T06 a RLS (`V007`, `ContextoEspacoRls`, usuário de banco da aplicação e testes de isolamento) e a F0-T07 a
+  base financeira (`Dinheiro`, erros, `V008`, `Idempotency-Key`); a F0-T08-web entrega os componentes de dinheiro
+  e data do Angular e a F0-T09 o threat model do módulo (API/Web; a parte mobile será assinada no `organiza-ai`).
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -15,13 +20,139 @@ _Última atualização: 2026-11-28_
 - Concluída em 2026-11-28: **F0-T02** (API) — Problem Details em toda a API, `ErroDominio` no módulo,
   filtro/login/404 de recurso, BUG-01, ressalvas da revisão e hotfix de segurança do `AutorizacaoFilter`;
   gates `--backend` (98 testes H2) e `--postgres` (8 via Colima) verdes.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T03** (API) — flag `app.modulos.financas.habilitado` (padrão
+  `false`, `MODULOS_FINANCAS_HABILITADO`), `GET /api/modulos` autenticado, 404 Problem Details em
+  `/api/financas/**` com a flag desligada e testes de arquitetura (núcleo não importa `financas`, domínio puro);
+  **120 testes H2 verdes**. Sem migration, sem dependência nova. Correções da revisão: 404 idêntico ao de rota
+  inexistente (inclusive `Content-Type`, com controle fora do prefixo guardado), flag ausente/vazia/NBSP = `false`
+  e valor inválido falha o boot, ids de módulo normalizados/validados no startup e `Cache-Control: no-store`.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T04-web** — `ModulosService` lê `GET /api/modulos` uma vez por
+  sessão (falha fechada e timeout de 5 s), seletor "Tarefas | Finanças" no topo da sidebar só com a flag ligada,
+  rota lazy `/financas` dentro do `AppShellComponent` com casca honesta, `financasGuard` redirecionando para
+  `/home` com a flag desligada e preferência local do último módulo por aparelho; **73 testes frontend verdes**.
+  Rodada de correções da revisão: host do seletor sem espaço/deslocamento com a flag desligada, estado limpo no
+  `ngOnDestroy` do shell, preferência gravada no "Voltar para Tarefas", item Finanças na navegação inferior
+  (≤980 px) e subscrições canceladas no `ngOnDestroy`.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T04-mobile** (repositório `organiza-ai`) — `ModuloProvider` lê
+  `GET /api/modulos` **uma vez por sessão** (valores estáveis de `server`/`token`/`id`, sem reler em
+  `updateProfile`), falha fechada em erro/5xx/timeout/corpo inválido e encerramento da sessão no 401; seletor
+  "Tarefas | Finanças" no cabeçalho do Início só com `financas=true` (rótulo acessível de grupo e alvo de 48 px);
+  `app/(main)/financas/` com abas próprias **Resumo | Lançamentos | + | Planejar | Perfil** (Perfil reaproveita
+  `ProfileScreen`) e casca honesta sem dado fictício nem chamada a `/api/financas/**`; guard devolve para Tarefas
+  com a flag desligada, carregamento neutro (não revela o módulo) e preferência `organiza-modulo-ativo`
+  (`tarefas`/`financas`) por aparelho, sem sobrescrever escolha do usuário. **85 testes Jest (16 suítes)** e
+  `npm run verify` full verdes (typecheck, lint, export Web/iOS/Android). Sem dependência nova, sem migration,
+  sem cálculo financeiro; 5 abas e fluxos de Tarefas intactos. Upgrade do Expo SDK (P0 do 3.4) segue **pendente
+  para o dono** — fora do escopo da spec F0-T04.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T05** (API) — `V006__financas_base.sql` com `espacos`
+  (`dono_usuario_id` único, FK sem cascade) e `espaco_membros` (PK composta, `papel` com CHECK, FKs cascade),
+  **sem RLS** (F0-T06 é a dona); tipos fixados por `@JdbcTypeCode` (`CHAR(3)`/`SMALLINT`) para o
+  `ddl-auto=validate`; entidades/repositórios em `financas`; criação automática e idempotente do espaço pessoal
+  em `GET /api/financas/espaco` (restrição única + transação própria + releitura com retry, testada com 6
+  threads e com conflito real determinístico) e exclusão de conta cobrindo o espaço via interface
+  `ExclusaoContaModulo` no núcleo, inclusive com a flag desligada; **144 testes H2 verdes** no gate `--backend`.
+  `--postgres` não rodou no ambiente (Ryuk/Colima; 11 testes ignorados) — validação em PostgreSQL 17 **pendente**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T06** (API) — RLS (ADR-0006): `V007__financas_rls.sql` com
+  `ENABLE`/`FORCE ROW LEVEL SECURITY`, 4 políticas idempotentes por tabela (`espacos` por dono/associação —
+  bootstrap por `app.usuario_id`; `espaco_membros` por `espaco_id`/`usuario_id`) e `GRANT` mínimo ao role
+  `organiza_ai_app`; `ContextoEspacoRls` com `set_config(..., true)` na transação (no-op no H2, fail closed sem
+  transação); criação do espaço e exclusão de conta usam o contexto; testes de isolamento com Testcontainers
+  conectando **como o usuário da aplicação** (7 cenários herdados por `PostgresIntegrationTests`) e guarda
+  estática da V007; guia de deploy com os dois usuários de banco e validação. **154 testes H2 verdes**;
+  `--postgres` segue bloqueado pelo ambiente (18 testes ignorados: 11 + 7 de RLS) e é **pré-requisito do
+  release**.
+- Correções da auditoria/revisão da **F0-T06** (2026-11-29, mesma tarefa): vínculo de `espaco_membros` amarrado
+  ao próprio usuário e ao dono do espaço (`UNIQUE`+`WITH CHECK`), `definirEspaco` confirma a associação e exige
+  `definirUsuario` antes (A2); `DB_USERNAME` sem default e verificação de startup que falha com usuário
+  superusuário/`BYPASSRLS`/dono (A1); `espacos` só o dono apaga/altera, com `app.transferencia_posse` para a
+  exclusão de conta (M1/M3); `espaco_membros` sem `UPDATE` e default privileges só `SELECT, INSERT` (M2/M5);
+  backup com role dedicada `BYPASSRLS` e consultas manuais sob `FORCE` documentadas; novo teste Spring+JPA
+  conectado como `organiza_ai_app`. **161 testes H2 verdes**; `--postgres` agora executa 23 testes (11 + 11 de
+  RLS + o Spring+JPA) e todos ficam ignorados no ambiente (Ryuk/Colima).
+- Ajustes finais da re-revisão/re-auditoria (sem achado bloqueante/alto): transferência de posse com
+  `saveAndFlush` (a marca da RLS vale para um espaço só — M1) e prova no H2 + cenário de marca errada no PG;
+  `verify` de `definirTransferenciaDePosse` no teste de espaço compartilhado (B3); `ALTER DEFAULT PRIVILEGES` de
+  `SELECT` para a role de backup e smoke test do dump com tabela financeira; runbooks de instalação/produção/Admin
+  passam a usar `organiza_ai_app` (guard estático); ordem da janela corrigida (V006 → backend → V007); verificação
+  de dono restrita ao schema `public` (B1); nota de DML como dono sob `FORCE` (0 linhas em silêncio); CAs marcados
+  por onde foram provados. **163 testes H2 verdes**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T07** (API) — base financeira. `Moeda`/`Dinheiro` em
+  `financas.dominio` (centavos `long` + moeda, `Math.addExact`/`subtractExact`, **HALF_UP num único ponto**,
+  parcelamento com sobra na 1ª parcela, rateio por maior resto, formatação pt-BR sem `double`); subclasses de
+  `ErroDominio` (moeda, valor, divisão por zero, estouro, idempotência); `V008__financas_idempotencia_auditoria.sql`
+  com `auditoria_financeira` (append-only) e `chaves_idempotencia` (PK `(espaco_id, chave)`), RLS `ENABLE`/`FORCE` e
+  5 políticas por `app.espaco_id`, `GRANT` mínimo com `REVOKE UPDATE/DELETE/TRUNCATE` na trilha; idempotência por
+  `Idempotency-Key` (`JsonFinanceiro` com hash canônico, `TransacoesIdempotencia` em `REQUIRES_NEW`,
+  `IdempotenciaFinanceira` com replay/422) provada por rota de teste (replay, corpo divergente, ordem de campos,
+  header inválido, chave por espaço e corrida de 6 threads); `Idempotency-Key` no CORS; `@Version` documentado.
+  **204 testes H2 verdes**. `--postgres` executa **25 testes** e todos ficam ignorados (Ryuk/Colima) — validação em
+  PostgreSQL 17 **pendente**.
+- Correções da revisão da **F0-T07** (mesma tarefa): a operação entra no hash de idempotência (mesma chave em
+  outra rota é 422, nunca replay silencioso; operações diferentes usam chaves diferentes), captura estreita da
+  corrida (`CorridaIdempotenciaException`; unicidade do efeito não vira replay), `resposta JSONB NOT NULL` e
+  `REVOKE TRUNCATE` também nas chaves, `VerificacaoUsuarioRls` com as quatro tabelas numa lista única, capacidade
+  inicial do parcelamento limitada, decimais grandes em `BigDecimal` no hash e testes no limite de `long`.
+  **204 testes H2 verdes**.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T08-web** — base dos clientes de dinheiro e data. Em
+  `financas/dominio`: `formatarCentavos`/`lerCentavos` (centavos inteiros, `Intl` só para símbolo/agrupamento,
+  leitura pt-BR + ponto decimal da RN-002, sem `parseFloat`/`toFixed`/arredondamento), `dataApiValida`/
+  `formatarDataApi`/`lerDataApi`/`mascararData` (parse manual, sem `Date`/fuso) e `ProblemaApi`/`traduzirErroApi`
+  (`message` só em 4xx, códigos conhecidos em pt-BR, `errors[]` → `campos` e 5xx/rede genéricos). Componentes
+  standalone `app-campo-dinheiro` (CVA em centavos, máscara da direita para a esquerda, cola/backspace/enter,
+  15 dígitos, `moeda`/`erro`/`invalido`, aria) e `app-campo-data` (CVA em `AAAA-MM-DD`, máscara `dd/mm/aaaa`,
+  "Data inválida." no blur). **145 testes frontend verdes** (73 anteriores + 72 novos), build com o WARNING de
+  budget já conhecido. Sem API, sem migration, sem dependência e sem alteração em Tarefas/Admin.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T08-mobile** (repositório `organiza-ai`) — `src/domain/financas/`
+  com `formatarCentavos`/`lerCentavos` (centavos inteiros, sem `parseFloat`/`toFixed`/arredondamento, moeda
+  normalizada com escala 2, teto de 15 dígitos), `formatarDataApi`/`lerDataApi`/`mascararData` (sem `Date`/fuso,
+  bissexto manual) e `ProblemaApi`/`traduzirErroApi` (`message` só em 4xx, códigos conhecidos, `errors[]` →
+  `campos` com protótipo nulo/limites/sanitização, 5xx genérico, `detail` nunca lido); parser genérico em
+  `src/services/problem-details.ts`, consumido também pelo `request()` do núcleo (4xx apenas) sem acoplar
+  `api.ts` ao módulo Finanças; campos `CampoDinheiro` (centavos, máscara, cola/backspace, seleção, negativo
+  rejeitado na coleta) e `CampoData` (máscara, colagem, "Data inválida.", parcial preservada ao editar). **172
+  testes Jest (21 suítes)** e `npm run verify` full verdes. Duas rodadas de correção: selecionar tudo + digitar
+  no dinheiro entra em centavos (não 100×), data preenchida não é apagada no Backspace, colagem inválida/símbolo
+  de outra moeda mantém o valor e `message` de 5xx não chega à UI. **Residuais não bloqueantes para a F1/F0-T09:**
+  corpo de 5xx ainda lido por completo em `request()`, teto de itens inválidos em `errors[]`, `code`/`campos` em
+  401/403/404 e `normalizeServer` morto (remover na 3.4).
+- Concluída em 2026-11-29 (modo autônomo): **F0-T09** (API + Web) — threat model STRIDE do módulo em
+  `docs/financas/THREAT-MODEL.md`, com fluxo de dados, ativos, tabela S/T/R/I/D/E rastreável ao código da fase
+  (isolamento + `V007`/RLS/`FORCE`, bootstrap do espaço, `ContextoEspacoRls`, `organiza_ai_app` sem dono/`BYPASSRLS`
+  e `VerificacaoUsuarioRls`, `Idempotency-Key` com hash por operação/replay/422/corrida, trilha append-only e PII
+  IP/UA, retenção/expurgo, token do web em `localStorage`, flag/404, 405/415 da F1-T01, backup com `BYPASSRLS`,
+  erro sem detalhe, exportação/IA/Open Finance futuras), 15 riscos aceitos com "revisar em", 8 itens de decisão do
+  dono, seções Web e Mobile (mobile marcada como pendente de assinatura no `organiza-ai`) e a lista de testes
+  existentes × faltantes com fase. Spec `docs/specs/F0-T09-threat-model.md` aprovada no modo autônomo. **Sem
+  migration ou dependência nova**; gate completo verde (**204 testes H2 + 145 frontend**;
+  `--postgres` segue pendente no ambiente).
+- Correções da auditoria de segurança da **F0-T09** (2026-11-29, mesma tarefa): T1 rebaixada para `Parcial (R2)`
+  porque a exclusão de conta apaga a trilha por `ON DELETE CASCADE` (decisão `SET NULL`/pseudonimização ×
+  `RESTRICT` + expurgo e teste da cascata na F1/F4); IP da trilha limitado a **45** em `RequisicaoInfo` (era 64,
+  `auditoria_financeira.ip` é `VARCHAR(45)`) com teste; riscos aceitos ganham **severidade** e **“aberto no
+  lançamento 4.0?”** (R2/R3/R4 abertos com mínimo na F1-T01/F1-T10; R9 antecipado; R10–R13 com tarefa/data); novo
+  `RlsCoberturaMigracoesTests` exige `ENABLE`/`FORCE`/política e presença na lista de startup para toda tabela com
+  `espaco_id`; texto corrigido (401×404, `instance`, 13 `@Test`, CSP pendente, supply chain, lost update, autor
+  `NULL` em espaço compartilhado). **209 testes H2 verdes**; sem migration/dependência e Tarefas/Admin intactos.
+- Concluída em 2026-11-29 (modo autônomo): **F0-T09-mobile** (repositório `organiza-ai`) — revisão e assinatura da
+  seção 8 (Mobile) em `docs/financas/THREAT-MODEL-MOBILE.md`: M1–M10 reclassificados contra o código e os testes
+  reais (**nenhum promovido a `Mitigado`**; M1 e M10 ficaram `Parcial`), SM1–SM14 e riscos aceitos RA1–RA7, lacunas
+  de teste com fase dona, itens do dono (linkar a assinatura no §8, ratificar R14, revisão humana antes do 4.0,
+  upgrade do Expo SDK) e regra de manutenção. Achados altos da auditoria resolvidos corrigindo a **assinatura**
+  (não o código, por ser tarefa documental): 401 nas chamadas diretas (SM10), backup do token no iOS (SM11/RA5),
+  caches locais de plano/foco após logout/exclusão (SM12/RA6), guarda de build da origem (M10) e falha ao limpar
+  sessão (SM14/RA7) ficam com a F1-T01-mobile/3.4/LGPD. **172 testes Jest (21 suítes)** e `npm run verify` full
+  verdes; nenhum arquivo do web editado por esta parte (o §8 continua pendente até o link do dono).
 
 ## Em andamento
-- Nenhuma tarefa em andamento. Próxima: F0-T03 (modo autônomo, `docs/financas/AUTOMACAO.md`).
+- Nenhum. As partes `-api`, `-web` e `-mobile` da Fase 0 estão concluídas; falta o dono fechar a fase (linkar a
+  assinatura mobile no §8, ratificar R14, commit do web e PRs).
 
 ## Próximas tarefas
-1. F0-T03 — feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura.
+1. Fechar a Fase 0 no web (commitar `ROADMAP-4.0.md`/`PROGRESS.md`, linkar `THREAT-MODEL-MOBILE.md` na seção 8 e
+   ratificar a linha R14) — comandos em `docs/financas/AUTOMACAO.md` ("Fechar a fase").
 2. Deploy da API com Problem Details após o 3.3.1 publicado (o deploy é seu; o CI do PR cobre o resto).
+3. Antes da F1-T01-mobile: tratar os gaps registrados na assinatura (401 em chamadas diretas, backup do token,
+   caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
 
 ## Decisões recentes
 | Data | Decisão | Registro |
@@ -45,6 +176,39 @@ _Última atualização: 2026-11-28_
 | 2026-11-28 | BUG-01: 404 de recurso de Tarefas/Categorias/Hábitos convertido para `RecursoNaoEncontradoException` (mensagem "Registro não encontrado. Atualize a lista.") | ADR-0007 |
 | 2026-11-28 | **F0-T02 concluída:** Problem Details, `ErroDominio`, BUG-01, revisão e hotfix de segurança; 98 H2 + 8 PostgreSQL verdes; deploy após o 3.3.1 | ADR-0007, spec F0-T02 |
 | 2026-11-28 | 3.3.1 sai da `release/3.3.1`; a main segue para a 4.0 e o deploy da API com Problem Details só acontece depois do 3.3.1 | ROADMAP-4.0 |
+| 2026-11-29 | F0-T03: `/api/modulos` no núcleo com a interface `ModuloHabilitado` implementada por `FeatureFlagFinancas`; corpo plano `{"tarefas":true,"financas":<flag>}`; Bearer obrigatório sem RBAC extra | ADR-0002, ADR-0011, spec F0-T03 |
+| 2026-11-29 | F0-T03: flag padrão `false` em todos os perfis (`MODULOS_FINANCAS_HABILITADO`); módulo desligado responde 404 Problem Details via `HandlerInterceptor` depois da autenticação | ADR-0002, ADR-0007, spec F0-T03 |
+| 2026-11-29 | F0-T03: teste de arquitetura sem ArchUnit (scan com `java.nio.file`), cobrindo núcleo × `financas` e pureza de `financas.dominio` | ADR-0002, spec F0-T03 |
+| 2026-11-29 | F0-T03 (revisão): 404 do guard idêntico ao de rota inexistente (mesmo `Content-Type` sem charset); flag vazia = `false` e valor inválido falha o boot; ids de módulo duplicado/reservado falham a inicialização | spec F0-T03, DECISOES-F0 D8/D9 |
+| 2026-11-29 | F0-T03 (2ª revisão): prova do 404 usa controle fora de `/api/financas` (`/api/nao-existe`) e `Content-Type` literal; ids normalizados (`strip`+minúsculas, formato `^[a-z][a-z0-9-]*$`, reservado sem caixa); flag com `strip`/`isBlank` e NBSP = `false` | spec F0-T03, DECISOES-F0 D8/D9 |
+| 2026-11-29 | F0-T03 (revisão): 405/415 ainda revelam rota mapeada com a flag desligada — correção adiada para a F1-T01; `CorsConfig` precisa de `Idempotency-Key` na F1-T01/F0-T07 | DECISOES-F0, spec F0-T03 (D10) |
+| 2026-11-29 | F0-T04-web: leitura única de `GET /api/modulos` em `ModulosService` com falha fechada; seletor no topo da sidebar só com a flag ligada | ADR-0011, spec F0-T04, DECISOES-F0 (D11/D14) |
+| 2026-11-29 | F0-T04-web: `/financas` é rota lazy dentro do `AppShellComponent`; com a flag desligada o `financasGuard` redireciona para `/home` (não cria tela de módulo indisponível) | ADR-0011, spec F0-T04, DECISOES-F0 (D12/D13) |
+| 2026-11-29 | F0-T04-web: último módulo lembrado por aparelho em `localStorage` e retomado no máximo uma vez ao cair em `/home`; casca de Finanças honesta, sem mock | ADR-0011, spec F0-T04, DECISOES-F0 (D15/D16) |
+| 2026-11-29 | F0-T04-web (revisão): estado de módulos limpo no `ngOnDestroy` do shell, timeout de 5 s na leitura, sem margem/deslocamento com a flag desligada e item Finanças na bottom nav só com a flag ligada | spec F0-T04, DECISOES-F0 (D17–D20) |
+| 2026-11-29 | F0-T05: `espacos.dono_usuario_id` único identifica o espaço pessoal; criação idempotente por restrição única + transação `REQUIRES_NEW` + releitura, exposta em `GET /api/financas/espaco` (gatilho do "primeiro acesso ao módulo") | ADR-0005, spec F0-T05, DECISOES-F0 (D22–D24) |
+| 2026-11-29 | F0-T05: V006 sem RLS — `espacos`/`espaco_membros` (e as futuras tabelas financeiras) recebem política na F0-T06, dona de RLS, `ContextoEspacoRls` e usuário de banco | ADR-0006, spec F0-T05, DECISOES-F0 (D21) |
+| 2026-11-29 | F0-T05: exclusão de conta remove espaços em que o titular é o único `DONO` e o retira dos demais; núcleo chama a interface `ExclusaoContaModulo` implementada por `financas` (núcleo não importa o módulo); FK de `dono_usuario_id` sem cascade | ADR-0005, spec F0-T05, DECISOES-F0 (D25) |
+| 2026-11-29 | F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) + `EspacoMapeamentoTests`, porque `columnDefinition` não protege o `ddl-auto=validate` contra `bpchar`/`int2` | spec F0-T05, DECISOES-F0 (D28) |
+| 2026-11-29 | F0-T05 (revisão): só `uk_espacos_dono_usuario` com evidência positiva (nome/texto da unicidade + 23505) é corrida — constraint desconhecida/FK/CHECK/PK relançam; releitura com 3 tentativas e 10 ms de pausa; teste determinístico do conflito; README registra PostgreSQL 17 como pendente e a V005 entra na ordem | spec F0-T05, DECISOES-F0 (D29/D30) |
+| 2026-11-29 | F0-T06: `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL SECURITY` e 4 políticas idempotentes por tabela; `espacos` lê por dono/associação (bootstrap por `app.usuario_id`, nunca só pelo contexto) e `espaco_membros` lê por `espaco_id`/`usuario_id` com escrita restrita ao espaço em contexto | ADR-0006, spec F0-T06, DECISOES-F0 (D31–D33) |
+| 2026-11-29 | F0-T06: `ContextoEspacoRls` usa `set_config(..., true)` na transação corrente (equivalente a `SET LOCAL`), é no-op no H2 e falha fechado sem transação/conexão transacional; criação do espaço e exclusão de conta definem usuário e espaço | ADR-0006, spec F0-T06, DECISOES-F0 (D34) |
+| 2026-11-29 | F0-T06: dois usuários de banco — `organiza_ai` (dono/migração) e `organiza_ai_app` (runtime, `NOSUPERUSER NOBYPASSRLS`, só DML + sequences); V007 só depois do backend novo com `DB_USERNAME=organiza_ai_app`, com validação por `pg_roles`/`pg_class`/`pg_policies` no guia de deploy | ADR-0006, spec F0-T06, DECISOES-F0 (D36) |
+| 2026-11-29 | F0-T06 (auditoria A2/M1–M3): vínculo de `espaco_membros` exige próprio usuário + dono do espaço; `espacos` só o dono apaga/altera e a troca de dono exige `app.transferencia_posse`; `definirEspaco` confirma a associação | ADR-0006, spec F0-T06, DECISOES-F0 (D39/D42) |
+| 2026-11-29 | F0-T06 (auditoria A1/M2/M5): `DB_USERNAME` sem default, verificação de startup do usuário restrito (`app.rls.exigir-usuario-restrito`), `espaco_membros` sem UPDATE e default privileges só SELECT/INSERT | ADR-0006, spec F0-T06, DECISOES-F0 (D40/D41/D43) |
+| 2026-11-29 | F0-T06 (revisão): backup com role `organiza_ai_backup` (`BYPASSRLS`, só leitura), consultas manuais sob `FORCE` documentadas e teste Spring+JPA conectado como `organiza_ai_app` dentro de `PostgresIntegrationTests` | ADR-0006, spec F0-T06, DECISOES-F0 (D44/D45) |
+| 2026-11-29 | F0-T07: `Moeda`/`Dinheiro` em centavos com `Math.addExact`/`subtractExact`, `HALF_UP` num único ponto (`Dinheiro.arredondar`), parcelamento com sobra na 1ª parcela e rateio por maior resto; `BigDecimal` só no arredondamento/formatação e `BigInteger` no produto do rateio | ADR-0003, ADR-0009, spec F0-T07, DECISOES-F0 (D49/D50) |
+| 2026-11-29 | F0-T07: `V008__financas_idempotencia_auditoria.sql` com `auditoria_financeira` (append-only por privilégio, `REVOKE UPDATE/DELETE/TRUNCATE`) e `chaves_idempotencia` (PK `(espaco_id, chave)`), RLS `ENABLE`/`FORCE` por `app.espaco_id` e `GRANT` mínimo | ADR-0006, ADR-0008, spec F0-T07, DECISOES-F0 (D52) |
+| 2026-11-29 | F0-T07: idempotência como serviço (`IdempotenciaFinanceira`), leitura em transação própria e efeito + chave em `REQUIRES_NEW` com a linha no fim; hash SHA-256 do JSON canônico e envelope `{"status","corpo"}` em `resposta JSONB`; `Idempotency-Key` no CORS | RN-100/101, spec F0-T07, DECISOES-F0 (D53/D54/D57) |
+| 2026-11-29 | F0-T07: H2 usa espelho `v008-h2.sql` (mesmas colunas, guardado por teste) e `DialetoBanco` só para o cast `jsonb`; `@Version` documentado (RN-103) sem entidade especulativa — a escrita da trilha entra na F1-T01 | spec F0-T07, DECISOES-F0 (D55/D56/D48) |
+| 2026-11-29 | F0-T08-web: funções puras em `financas/dominio` — formatação por `Math.trunc`/`% 100` com `Intl` só no símbolo/agrupamento (nunca `centavos / 100`); leitura pt-BR + ponto decimal da RN-002, sem `parseFloat` e sem negativos no campo; data por parse manual, sem `Date`/fuso | ADR-0003, ADR-0009, spec F0-T08, DECISOES-F0 (D60–D64) |
+| 2026-11-29 | F0-T08-web: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a esquerda, 15 dígitos, aria) e `app-campo-data` (`AAAA-MM-DD` ↔ `dd/mm/aaaa`, "Data inválida." no blur); erro/tocado dirigidos pelo formulário | spec F0-T08, DECISOES-F0 (D63/D64) |
+| 2026-11-29 | F0-T08-web: `traduzirErroApi(HttpErrorResponse)` usa `message` só em 4xx, traduz `DADOS_INVALIDOS`/`CONFLITO`/`CHAVE_IDEMPOTENCIA_REUTILIZADA`/`NAO_AUTENTICADO`, mapeia `errors[]` para `campos` e devolve texto genérico em 5xx/rede, sem `detail` nem texto interno | ADR-0007, spec F0-T08, DECISOES-F0 (D65) |
+| 2026-11-29 | F0-T08-web (revisão): Problem Details só para `400–499`, `campos` com protótipo nulo/50 itens/300 caracteres e texto sem controles/bidi; moeda normalizada com fallback `BRL` e escala 2 (`JPY` recusada); colagem usa o símbolo da moeda e o mesmo teto da digitação; data aceita colar `AAAA-MM-DD`/`dd/mm/aaaa` e valida no Enter | spec F0-T08, DECISOES-F0 (D67–D72) |
+| 2026-11-29 | F0-T09: um único `docs/financas/THREAT-MODEL.md` cobre API e Web; a seção Mobile fica pendente de revisão/assinatura no `organiza-ai` e a tarefa fica 🟨 até lá | spec F0-T09, DECISOES-F0 (D73/D74/D79) |
+| 2026-11-29 | F0-T09: cada ameaça tem teste existente, fase dona ou risco aceito com "revisar em"; "Mitigado" só para o que roda no gate local e "Mitigado (PG/CI)" para o que depende de PostgreSQL/Testcontainers | spec F0-T09, DECISOES-F0 (D75) |
+| 2026-11-29 | F0-T09: 15 riscos aceitos (token em `localStorage`, retenção/PII, backup com `BYPASSRLS`, sem TLS app↔banco em loopback, XFF, rate limit, 405/415, contexto/papel, expurgo, flag, núcleo, env e pinning) e 8 itens de decisão do dono | spec F0-T09, DECISOES-F0 (D76/D77/D80) |
+| 2026-11-29 | F0-T06 (correção pós-verificação PG): `espacos_leitura` também aceita `id = app.transferencia_posse`, porque o PostgreSQL exige que a linha nova do `UPDATE` passe no `SELECT` e o novo dono é outro usuário; `espaco_membros` não muda (a remoção do titular usa `usuario_id`) | ADR-0006, spec F0-T06, DECISOES-F0 (D86) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -57,9 +221,130 @@ _Última atualização: 2026-11-28_
   deploy da 4.0).
 - Deploy da API com Problem Details (F0-T02) só depois do 3.3.1 publicado.
 - **Alto (latente):** RLS inócuo se a aplicação for owner das tabelas; `FORCE RLS`/role de migração antes da V006 (F0-T06).
+  **Resolvido na F0-T06** (`V007` + `FORCE` + `organiza_ai_app` sem `BYPASSRLS`); resta validar em PostgreSQL real
+  (CI/Docker) e executar a janela de deploy na ordem do guia.
 - **Médios pré-existentes:** enumeração no login, lockout remoto, cadastro sem rate limit/oráculo de e-mail; threat model F0-T09.
 - **Baixos:** IAE refletida, 500 loga stack trace, `X-Forwarded-For` forjável, 401/403 sem auditoria, entidades com `Usuario`, token em `localStorage`; registrar no F0-T09/F0-T04.
 - F0-T02: validar o CA-compat no navegador/app (login + Tarefas); o dono confirma no `/wrap-up`.
+- F0-T03: `--postgres` não rodou no ambiente do modo Desktop (Colima falha ao montar o socket do Ryuk; a env
+  `TESTCONTAINERS_RYUK_DISABLED=true` é bloqueada pelo shell do agente). Rodar no CI/na máquina com
+  `.auto/config.sh` antes do PR da fase; não há migration nem SQL nesta tarefa.
+- F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
+  `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
+  comportamento atual e não exige variável.
+- **F0-T04-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa do seletor, da casca de
+  Finanças e da preferência local; a F0-T04 fica 🟨 até lá. Para exercitar o web localmente, ligar
+  `MODULOS_FINANCAS_HABILITADO=true` no backend.
+- **F0-T04-web — aviso de budget (baixo):** o build de produção emite `WARNING` de chunk inicial de 656,43 kB
+  contra o limite de aviso de 650 kB (erro em 1 MB). O gate passa; acompanhar para não estourar o limite de erro
+  quando a Fase 1 trouxer telas financeiras (considerar ajuste de orçamento em tarefa própria).
+- **F0-T08-mobile pendente (outro repositório):** o app `organiza-ai` ainda precisa das funções de dinheiro/data,
+  dos campos e da leitura de Problem Details equivalentes; a F0-T08 fica 🟨 até lá. A spec
+  `docs/specs/F0-T08-dinheiro-e-data.md` é a fonte das regras (centavos, sem arredondar, sem fuso, 5xx genérico).
+- **F0-T08-web — validação manual (dono):** conferir no navegador a digitação/cola do valor, a máscara de data e o
+  anúncio do erro com leitor de tela. Não há tela financeira consumindo os campos ainda; a validação visual real
+  acontece na F1-T01.
+- **F0-T08-web — comportamento do campo de dinheiro (baixo):** com o valor em `R$ 0,00`, o `Backspace` não esvazia
+  o campo (a máscara reaplica os zeros); para limpar, selecionar tudo e apagar. A digitação em centavos e a
+  redução de qualquer valor maior que zero funcionam como descrito na spec.
+- **F0-T08-web — `Intl` e moedas (baixo):** o símbolo/agrupamento vêm do `Intl` do navegador; moedas além de
+  `BRL`/`USD`/`EUR` são formatadas com o código quando o runtime não tem símbolo próprio. A escala é sempre 2
+  casas (modelo de centavos da ADR-0003); moedas sem centavos (JPY) ficam para a Fase 4.
+- **F0-T08-web — divergência UI × `FormControl` (F1-T01):** `writeValue` com valor fora do contrato (ex.: `1.5`,
+  data fora de `AAAA-MM-DD`) mostra erro e exibe vazio, mas o `FormControl` mantém o valor original — o componente
+  não pode alterar o modelo. A F1-T01 precisa de validador/consumidor que limpe o valor (ou trate
+  `controle.invalid`) antes de enviar; registrado na spec §5.
+- **F0-T08-web — skill protegida desatualizada (dono):** o snippet em
+  `.opencode/skills/organiza-financas-dominio/SKILL.md` (linha do exemplo `valorCentavos / 100`) ainda mostra a
+  conversão fracionária que esta tarefa removeu. `.opencode/` é protegido no modo autônomo: **o dono** precisa
+  atualizar o exemplo para a formatação por centavos.
+- **F0-T08-web — `--postgres` não se aplica:** a tarefa é só frontend, sem chamada de API, migration ou SQL; o
+  gate `--frontend` cobre o diff.
+- **F0-T04-web — validação manual (dono):** conferir no navegador os dois estados da flag e a preferência por
+  aparelho; o teste automatizado cobre o comportamento, a confirmação visual fica no `/wrap-up` da fase.
+- **F0-T03 — latente (médio), gatilho explícito:** o guard da flag é `HandlerInterceptor`, então uma rota
+  `/api/financas/**` mapeada mas bloqueada ainda responde 405/415 em vez de 404 (revela que o caminho existe).
+  **Antes da primeira rota `/api/financas/**` real (F1-T01)**, o guard precisa cobrir 405/415 — opções:
+  `@ConditionalOnProperty` nos controllers financeiros (rota não é mapeada com a flag desligada) ou filtro depois
+  do `AutorizacaoFilter` normalizando 404 — decisão do orquestrador.
+  **F0-T05:** `GET /api/financas/espaco` é a primeira rota real; com a flag desligada o `GET` responde 404
+  idêntico ao de rota inexistente (testado), mas outro método (ex.: `POST`) ainda recebe 405 e revela o caminho.
+  A correção continua na F1-T01 (ver `DECISOES-F0`).
+- **F0-T03/F0-T07 — CORS (resolvido):** `CorsConfig` passou a permitir `Idempotency-Key` na F0-T07, com teste de
+  preflight; a primeira escrita financeira (F1-T01) já pode enviar o header.
+- **F0-T07 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
+  **25 testes** (11 de fluxo + 13 de RLS herdados + o Spring+JPA como `organiza_ai_app`) e todos ficam ignorados.
+  É a única evidência das políticas/`FORCE` da V008, do `23505` da chave, dos `42501` da trilha e das colunas
+  `jsonb`; rodar no CI/na máquina com Docker antes do PR da fase.
+- **F0-T07 — corrida ponta a ponta em PostgreSQL:** o teste de 6 requisições com a mesma chave roda no H2; o
+  bloqueio na PK real e a releitura da vencedora após o aborto da transação só são observáveis no PostgreSQL —
+  rodar junto do `--postgres` no CI (e de novo na F1-T01 com o primeiro endpoint real).
+- **F0-T07 — escopo da chave por operação:** a chave é única por espaço (RN-100) e a operação entra no hash; a
+  mesma chave em outra operação é 422, não replay. Permitir a mesma chave em operações diferentes exigiria a
+  operação na PK (`espaco_id, chave, operacao`) com ADR/RN novo — fora da F0-T07.
+- **F0-T07 — trilha sem escritor:** `auditoria_financeira` nasce na V008, mas `AuditoriaFinanceiraService.registrar`
+  e o histórico visível entram na F1-T01, junto do primeiro serviço que cria/altera lançamento (ADR-0008); a
+  retenção é da F3-T07.
+- **F0-T07 — expurgo das chaves:** `chaves_idempotencia` guarda por 24 h no mínimo (RN-100); o `DELETE` periódico
+  por `(espaco_id, criado_em)` ainda não foi agendado (F1/F2, quando a primeira criação real existir).
+- **F0-T07 — moeda por espaço:** `espacos.moeda_padrao` continua só `BRL`; a validação de que a moeda do lançamento
+  é a do espaço e a cotação de multi-moeda ficam para a F1-T01/Fase 4.
+- **F0-T05 — deploy:** a API com as entidades de `financas.model` exige a **V006 aplicada antes** de subir
+  (`ddl-auto=validate`); a ordem está no `database/migrations/README.md`. A `release/3.3.1` não contém a mudança.
+- **F0-T05 — `--postgres` não validado no ambiente:** o `ryuk` não sobe no Colima (`operation not supported`) e
+  os **11 testes de `PostgresIntegrationTests`** (3 novos: constraints/idempotência, exclusão de conta e espaço
+  compartilhado) foram ignorados; o gate `--postgres` reprova por isso. Rodar no CI/na máquina com Docker antes
+  do PR da fase — é a única evidência de `ddl-auto=validate` contra a V006 (a paridade de tipo está coberta por
+  `EspacoMapeamentoTests` no H2, mas não substitui o PostgreSQL real).
+- **Fase 4 — posse transferida × `uk_espacos_dono_usuario` (LGPD):** quando o titular é `DONO` e há outro
+  `DONO`, `ExclusaoContaFinancas` transfere a posse; se o destinatário já tiver espaço pessoal, o `UPDATE`
+  viola a unicidade e a exclusão de conta falha (`500`), **bloqueando o direito de eliminação**. A Fase 4 troca
+  a unicidade por índice parcial (`WHERE pessoal`) **antes** de permitir `DONO` adicional, com teste com
+  destinatário sem espaço e com espaço próprio. **Gatilho:** primeira entrega de espaço compartilhado.
+  *(F0-T06 corrigiu só a ordem do flush da transferência — D46; a colisão de unicidade segue.)*
+- **Fase 4 — dono inativo na transferência:** filtrar candidatos por `status = ATIVO` (hoje só existe o
+  espaço pessoal e o caso é inalcançável).
+- **F0-T06 — RLS de `espacos`/`espaco_membros`:** `espacos` não tem `espaco_id`; além da política das tabelas
+  financeiras, a F0-T06 precisa de política de **bootstrap** em `espacos` por
+  `current_setting('app.usuario_id', true)::bigint`, leitura de `espaco_membros` por `usuario_id`,
+  `FORCE ROW LEVEL SECURITY`, usuário de banco **não-dono** (sem `BYPASSRLS`) e teste conectando **como o
+  usuário da aplicação** — hoje o `SET LOCAL` sozinho é inócuo se a aplicação for dona das tabelas.
+  **Implementado na F0-T06** (`V007`, `ContextoEspacoRls`, `organiza_ai_app`, `PostgresRlsIsolationTests`).
+- **F0-T06 — `--postgres` não validado no ambiente:** Ryuk/Colima segue bloqueando; o gate `--postgres` executa
+  **23 testes** (11 de `PostgresIntegrationTests` + 11 de RLS herdados + o Spring+JPA como `organiza_ai_app`) e
+  todos ficam ignorados. É a única evidência de que as políticas, o `FORCE`, a verificação de startup e o fluxo
+  com usuário restrito funcionam em PostgreSQL 17; rodar no CI/na máquina com Docker antes do PR da fase.
+  `ddl-auto=validate` com a V007 também só é provado ali.
+- **F0-T06 — janela de deploy:** a V007 exige o backend com `ContextoEspacoRls` no ar e `DB_USERNAME=organiza_ai_app`;
+  aplicá-la antes quebra `GET /api/financas/espaco` e a exclusão de conta (ordem no
+  `docs/DEPLOY-VM-POSTGRESQL.md` §3.1). Smoke test obrigatório na janela.
+- **F0-T06 — contexto é do servidor:** a RLS é a segunda camada de *tenant*; a associação do usuário ao espaço
+  (`EspacoAtual`) entra na F1-T01 e é o que impede um `app.espaco_id` forjado. `definirEspaco` já confirma a
+  associação no banco; `espaco_membros` exige dono do espaço na escrita.
+- **F0-T06 — backup (resolvido no runbook):** com `FORCE`, o usuário da aplicação não serve para `pg_dump`; a role
+  `organiza_ai_backup` (`BYPASSRLS`, só `SELECT`) ou `postgres` via `runuser` faz o dump
+  (`docs/DEPLOY-VM-BACKUP.md`). Consultas manuais como dono também são filtradas (§5.2 do guia de deploy).
+- **F0-T06 — Fase 4 (compartilhamento):** a leitura de `espacos` é só do dono e a escrita de `espaco_membros`
+  exige dono do espaço; quando houver espaço compartilhado, a migration da Fase 4 amplia a leitura do membro e o
+  `UPDATE` de papel (e concede o privilégio), junto do `EspacoAtual`.
+- **F0-T05 — dívida de modelo (Fase 4):** a unicidade `UNIQUE (dono_usuario_id)` é o que identifica o espaço
+  pessoal; ao existir espaço compartilhado, trocar por índice parcial (`pessoal`) numa migration própria.
+- **F0-T09-mobile pendente (outro repositório):** a seção 8 de `docs/financas/THREAT-MODEL.md` precisa ser
+  revisada/assinada no `organiza-ai` (SecureStore, deep links, offline/retry, anexos, notificações, pinning). A
+  F0-T09 fica 🟨 até lá.
+- **F0-T09 — decisões do dono em aberto:** token em `localStorage` × cookie `HttpOnly`/BFF, retenção da trilha/PII
+  (F3-T07), rate limit das escritas (F1-T01), TLS app↔banco e criptografia do backup, CSP da SPA, IA/Open Finance,
+  janela de deploy e escopo da `Idempotency-Key` (seção 6 do threat model).
+- **F0-T09 — `--postgres` continua pendente:** os itens "Mitigado (PG/CI)" do threat model só fecham com o gate no
+  CI/Docker; sem ele não há evidência de RLS/`FORCE`/`42501`/`23505`/Spring+JPA em PostgreSQL 17.
+- **F0-T09 — riscos com gatilho na F1-T01:** 405/415 do guard, rate limit, IP/UA da trilha, expurgo de chaves,
+  guarda estática de log financeiro, teto de parcelas e replay com headers.
+- **F0-T09 (correções) — F1-T01:** a tabela financeira nova entra em `VerificacaoUsuarioRls.TABELAS_FINANCEIRAS` e
+  no teste de isolamento; `RlsCoberturaMigracoesTests` já reprova se faltar `ENABLE`/`FORCE`/política/lista.
+- **F0-T09 (correções) — cascata da auditoria (F1/F4):** decidir `SET NULL`/pseudonimização × `RESTRICT` + expurgo
+  e testar a exclusão de conta no espaço pessoal e no compartilhado (R2); hoje a trilha sai em cascata.
+- **F0-T09 (correções) — mínimos de R2/R3/R4:** retenção/expurgo e teste da cascata na F1-T01; criptografia do dump
+  no checklist de release (F1-T10); log de exclusão/exportação. R9 (expurgo de chaves) antecipado para a F1-T01.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -67,7 +352,126 @@ _Última atualização: 2026-11-28_
 - Auditoria de segurança (2026-11-28): bypass do `AutorizacaoFilter` **confirmado** (`/ap%69/tarefas` e
   `/api;x/tarefas` retornavam 200 sem token) e corrigido com `UrlPathHelper` + fail closed; 4 testes de
   regressão verdes. Os demais achados são pré-existentes/futuros (F0-T09/F0-T06).
-- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados), PR #18. Próximo: F0-T03.
+- F0-T02 concluída (spec `Concluída`, CAs técnicos marcados), PR #18.
+- F0-T03 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T03-feature-flag-e-modulos.md`, decisões
+  em `docs/auto/DECISOES-F0.md`. Arquivos: `config/ModuloHabilitado`, `controller/ModulosController` (núcleo);
+  `financas/config/FeatureFlagFinancas`, `ModuloFinancasInterceptor`, `FinancasWebConfig`; propriedade em
+  `application.properties`; testes `ModulosApiTests` (5), `ModulosComFlagLigadaTests` (2),
+  `ArquiteturaModulosTests` (3) + `FinancasTesteController` (rota de teste em `src/test`).
+- F0-T03: o guard da flag é um `HandlerInterceptor` em `/api/financas/**` (roda depois do `AutorizacaoFilter`:
+  401 antes de 404); com a flag desligada o corpo é o mesmo 404 de rota inexistente do `ErrosApi`. O teste de
+  arquitetura foi validado por mutação (import temporário reprovado) e tem contagem mínima para não passar vazio.
+- F0-T03: 120 testes H2 verdes no gate `--backend` (as duas rodadas de correções da revisão incluídas); gate
+  `--postgres` bloqueado pelo ambiente (ver pendências). Correções: 404 do guard com `Content-Type` idêntico ao
+  `ErrosApi` (bytes UTF-8, sem charset; controle `/api/nao-existe` fora do prefixo guardado e literal
+  `application/problem+json`), flag lida como texto com `strip`/`isBlank` (ausente/vazio/NBSP = `false`; válido =
+  `true`/`false` sem caixa; inválido falha o boot), ids de módulo normalizados (`strip`+minúsculas) e validados
+  contra `^[a-z][a-z0-9-]*$` no startup, e `Cache-Control: no-store` coberto. Testes: `ModulosControllerTests` (5)
+  e `FeatureFlagFinancasTests` (6, com `ApplicationContextRunner`).
+- F0-T04-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T04-seletor-de-modulo.md`, decisões
+  em `docs/auto/DECISOES-F0.md` (D10–D20). Arquivos: `services/modulos.service.ts`,
+  `shell/modulo-seletor.component.{ts,html,css}` (novos), `financas/financas.guard.ts`,
+  `financas/financas.routes.ts`, `financas/pages/financas-placeholder/*` (novos), `app.routes.ts` e
+  `shell/app-shell.component.{ts,html,css}` (alterados). Testes: **30 novos nesta tarefa**; totais por arquivo:
+  `modulos.service.spec.ts` (10), `modulo-seletor.component.spec.ts` (10), `financas.guard.spec.ts` (3),
+  `financas.routes.spec.ts` (2), `financas-placeholder.component.spec.ts` (2) + shell spec (9); gate
+  `--frontend` com **73 testes verdes**.
+- F0-T04-web: `GET /api/modulos` é lido uma vez por sessão com `shareReplay` e falha fechada; `financasGuard`
+  redireciona `/financas` para `/home` com a flag desligada (mesma leitura do seletor, sem requisição duplicada);
+  a preferência `organiza-modulo-ativo` é local por aparelho. A parte `-mobile` continua pendente no `organiza-ai`.
+- F0-T04-web (correções da revisão): `timeout(5_000)` antes do `catchError`; `limpar()` chamado no
+  `AppShellComponent.ngOnDestroy` (logout, 401 e saída do shell) e nova sessão relê o endpoint; margem do seletor
+  movida para o elemento renderizado com `:host(:empty) { display:none }` (sem deslocar Tarefas); "Voltar para
+  Tarefas" grava a preferência; bottom nav ganha "Finanças" antes de Perfil só com a flag ligada; subscrições do
+  seletor canceladas no `ngOnDestroy`. 2ª rodada: token de geração impede resposta em voo de repovoar o estado
+  depois de `limpar()`; stubs de teste passam a usar `signal` e cobrem a chegada tardia da flag; na sidebar
+  colapsada os rótulos completos são ocultados e os botões mantêm `aria-label`/`title`. 73 testes no gate
+  `--frontend`.
+- F0-T05 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T05-espaco-financeiro.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D21–D30). Arquivos: `database/migrations/V006__financas_base.sql`;
+  `financas/model/{Espaco,MembroEspaco,MembroEspacoId,PapelEspaco}`;
+  `financas/repository/{EspacoRepository,MembroEspacoRepository}`;
+  `financas/service/{EspacoPessoalService,CriacaoEspacoPessoal,ExclusaoContaFinancas}`;
+  `financas/controller/EspacoFinanceiroController` + `financas/dto/EspacoResponse`;
+  `config/ExclusaoContaModulo` (núcleo) e `ContaService` (hooks de exclusão); testes
+  `EspacoFinanceiroApiTests` (6), `EspacoFinanceiroFlagDesligadaTests` (3), `EspacoPessoalServiceTests` (6),
+  `EspacoPessoalClassificacaoTests` (5), `EspacoMapeamentoTests` (2), `ExclusaoContaEspacoTests` (2),
+  `MigrationTests` (V006) e 3 novos em `PostgresIntegrationTests`.
+- F0-T05 (revisão): tipos de `espacos` fixados por `@JdbcTypeCode` (`CHAR`/`SMALLINT`) e guardados por
+  `EspacoMapeamentoTests`, que confere o metamodelo **e** o DDL da V006 (sem Docker); o `catch` da criação só
+  absorve `uk_espacos_dono_usuario` com evidência positiva (nome/texto da unicidade) e SQLState 23505 —
+  constraint desconhecida, FK, CHECK, PK são relançadas; releitura com 3 tentativas e 10 ms entre elas;
+  conflito real coberto por `@MockitoSpyBean` com transação própria; exclusão de conta testada com a flag
+  desligada; `README` das migrations registra PostgreSQL 17 como pendente e inclui a V005 na ordem.
+- F0-T05: o espaço pessoal é resolvido por `dono_usuario_id` (único); `GET /api/financas/espaco` cria no primeiro
+  acesso e devolve o mesmo espaço depois, com Bearer e o guard da flag (404 desligado, 401 sem sessão). A
+  concorrência é resolvida pela restrição única + `REQUIRES_NEW` + releitura com 3 tentativas, sem `ON CONFLICT`
+  específico; só a violação de `uk_espacos_dono_usuario` é tratada como corrida.
+- F0-T05: `DELETE /api/usuarios/conta` continua 204 e sem corpo; o núcleo chama `ExclusaoContaModulo`, que apaga o
+  espaço de dono único, transfere a posse quando há outro `DONO` e remove o vínculo do titular dos demais.
+- F0-T05: `--postgres` segue bloqueado pelo Ryuk/Colima (11 testes ignorados). Antes da F0-T06, rodar o gate
+  `--postgres` no CI para validar `ddl-auto=validate` contra a V006.
+- F0-T06 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T06-rls.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D31–D38). Arquivos: `database/migrations/V007__financas_rls.sql`;
+  `financas/config/ContextoEspacoRls`; `financas/service/{EspacoPessoalService,CriacaoEspacoPessoal,
+  ExclusaoContaFinancas}`; `docs/DEPLOY-VM-POSTGRESQL.md` (roles, grants, ordem, validação); comentário do
+  `DB_USERNAME` em `application.properties`; testes `ContextoEspacoRlsTests` (4), `RlsMigrationTests` (5),
+  `PostgresRlsIsolationTests` (base abstrata com 7 cenários herdados por `PostgresIntegrationTests`), verificação
+  de chamada do contexto em `EspacoPessoalServiceTests`/`ExclusaoContaEspacoTests` e `00-papeis-teste.sql` no
+  `initdb`. **154 testes H2 verdes**.
+- F0-T06: `set_config(nome, valor, true)` é o equivalente parametrizável de `SET LOCAL`; o componente só age em
+  PostgreSQL (H2 é no-op), exige transação e conexão transacional (fail closed) e a associação ao espaço é
+  responsabilidade do servidor (`EspacoAtual`, F1-T01) — a RLS é a segunda camada.
+- F0-T06: `--postgres` executou 23 testes e todos foram ignorados (Ryuk/Colima). Rodar no CI/na máquina com Docker
+  antes do PR da fase; é a única evidência das políticas e do `FORCE` em PostgreSQL 17.
+- F0-T06 (correções da auditoria/revisão, commit desta rodada): `ContextoEspacoRls.definirEspaco` exige
+  `definirUsuario` antes e confirma a associação (dono ou membro) com `SELECT` na transação; `espacos` passou a ser
+  **dono-only** na leitura/exclusão para permitir a checagem de dono em `espaco_membros` sem recursão; a exclusão de
+  conta marca `app.transferencia_posse` antes do `UPDATE`. **161 testes H2** (novos `ConfiguracaoRlsTests` e 3 de
+  `ContextoEspacoRlsTests`). Fase 4 amplia leitura de membro e papel. Rodada final: `saveAndFlush` na transferência
+  (M1), `verify` da marca no H2 (B3), backup com `SELECT` default, runbooks com `organiza_ai_app`, V006 antes do
+  backend na janela, dono restrito ao schema `public` (B1) e CAs por onde foram provados — **163 testes H2**.
+- F0-T07 concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T07-base-financeira.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D48–D58). Arquivos: `financas/dominio/{Moeda,Dinheiro,ChaveIdempotencia}` e 7
+  exceções; `financas/service/{JsonFinanceiro,TransacoesIdempotencia,IdempotenciaFinanceira,CorridaIdempotenciaException}`;
+  `financas/config/{DialetoBanco,VerificacaoUsuarioRls}`; `config/CorsConfig`;
+  `database/migrations/V008__financas_idempotencia_auditoria.sql`;
+  `backend/src/test/resources/financas/v008-h2.sql`; testes `DinheiroTests` (15), `ChaveIdempotenciaTests` (2),
+  `ErrosFinancasDominioTests` (1), `JsonFinanceiroTests` (6), `IdempotenciaBaseTests` (7),
+  `IdempotenciaFinanceiraApiTests` (10), `FinancasIdempotenciaTesteController` e 2 cenários em
+  `PostgresRlsIsolationTests`. **204 testes H2**.
+- F0-T07: a idempotência é um serviço (`IdempotenciaFinanceira.executar`) com duas transações de propósito — leitura
+  em `readOnly` e efeito + chave em `REQUIRES_NEW` — porque no PostgreSQL a violação da PK aborta a transação e a
+  perdedora da corrida só relê a vencedora em transação nova. Não existe linha "sem resposta" e a requisição
+  perdedora desfaz o próprio efeito.
+- F0-T07: o arredondamento é único (`Dinheiro.arredondar`, HALF_UP); parcelas e rateio são inteiros com distribuição
+  determinística (sobra na 1ª / maior resto) e têm laço de propriedades com 3 000 casos e seed fixa. `BigDecimal`
+  só no arredondamento/formatação; o produto do rateio usa `BigInteger`.
+- F0-T07: a V008 é PostgreSQL-only; o H2 usa `v008-h2.sql` com as mesmas colunas (conferido por
+  `IdempotenciaBaseTests`) e `resposta` textual — `CAST(texto AS JSON)` no H2 trata o texto como *string* JSON.
+  Na primeira escrita financeira real (F1-T01) entra o `AuditoriaFinanceiraService` e o expurgo das chaves.
+- F0-T08-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F0-T08-dinheiro-e-data.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D59–D66). Arquivos novos em `frontend/src/app/financas/`: `dominio/{dinheiro,data,
+  problema-api}.ts` com specs; `components/campo-dinheiro/` e `components/campo-data/` (standalone + CVA + CSS +
+  specs). **145 testes frontend verdes** (72 novos), `tsc` e build ok; `WARNING` de budget inicial inalterado
+  (656,43 kB contra 650 kB de aviso).
+- F0-T08-web: a formatação monta `R$ 1.234,56` a partir de `Math.trunc(centavos / 100)` + resto e usa `Intl` só
+  para símbolo e agrupamento; o `Intl` de `style: "currency"` **não** recebe `centavos / 100`. A leitura aceita a
+  RN-002 (`1234.56`) além do pt-BR e não usa `parseFloat`; a data usa parsing manual (nunca `new Date("AAAA-MM-DD")`)
+  e o campo mantém `AAAA-MM-DD` como valor.
+- F0-T08-web: o leitor de Problem Details fica como função pura (`traduzirErroApi`) para ser usada em qualquer
+  formulário sem serviço global; `message` só é exibido em 4xx de verdade (`400–499`), `detail` nunca é lido e
+  5xx/rede devolvem texto fixo — o teste de 500 inclui SQL/NPE no corpo e garante que nada vaza. Na revisão,
+  `campos` passou a ter protótipo nulo, limite de 50 itens/300 caracteres e remoção de controles/bidi; 200/302 com
+  `message`/`SyntaxError` também caem no texto genérico.
+- F0-T09 concluída em 2026-11-29 (modo autônomo, API + Web): spec `docs/specs/F0-T09-threat-model.md`, decisões em
+  `docs/auto/DECISOES-F0.md` (D73–D80) e documento `docs/financas/THREAT-MODEL.md`. Um único documento cobre API e
+  Web; a seção Mobile (armazenamento local, SecureStore, deep links, offline/retry, anexos, notificações, pinning)
+  está marcada como pendente de assinatura no `organiza-ai` e a tarefa fica 🟨. O threat model usa status honesto
+  (`Mitigado` × `Mitigado (PG/CI)` × `Parcial/Planejado/Futuro (fase)` × `Aceito (R#)`), 15 riscos aceitos com
+  "revisar em", 8 itens de decisão do dono e a lista de testes por classe. Gate completo verde (204 H2 + 145 Karma)
+  na entrega original; `--postgres` segue pendente no ambiente. As correções da auditoria (M1–M5/B1–B12) adicionam
+  D81–D85, o teste de IP ≤ 45 e `RlsCoberturaMigracoesTests`, elevando o backend a **209 testes H2**.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

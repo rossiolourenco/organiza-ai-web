@@ -1,8 +1,10 @@
 import { CommonModule } from "@angular/common";
-import { Component, HostListener, OnInit } from "@angular/core";
+import { Component, HostListener, OnDestroy, OnInit, computed } from "@angular/core";
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
+import { ModulosService } from "../services/modulos.service";
 import { SessionService } from "../services/session.service";
 import { ThemeService } from "../services/theme.service";
+import { ModuloSeletorComponent } from "./modulo-seletor.component";
 
 interface MenuItem {
   path: string;
@@ -18,11 +20,11 @@ interface MenuItem {
 @Component({
   selector: "app-shell",
   standalone: true,
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, ModuloSeletorComponent],
   templateUrl: "./app-shell.component.html",
   styleUrl: "./app-shell.component.css",
 })
-export class AppShellComponent implements OnInit {
+export class AppShellComponent implements OnInit, OnDestroy {
   readonly menu: MenuItem[] = [
     { path: "/home", label: "Início", icon: "M3 10.5 12 3l9 7.5V21H3z", mobile: true },
     { path: "/tarefas", label: "Tarefas", icon: "M4 6h16M4 12h16M4 18h10", mobile: true },
@@ -35,7 +37,18 @@ export class AppShellComponent implements OnInit {
     { path: "/perfil", label: "Perfil", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0", mobile: true },
   ];
 
-  readonly mobileMenu = this.menu.filter((item) => item.mobile);
+  /** Navegação inferior; Finanças entra antes de Perfil somente quando o servidor anuncia o módulo. */
+  readonly mobileMenu = computed<MenuItem[]>(() => {
+    const itens = this.menu.filter((item) => item.mobile);
+    if (!this.modulos.financasHabilitado()) return itens;
+    const perfil = itens.filter((item) => item.path === "/perfil");
+    const tarefas = itens.filter((item) => item.path !== "/perfil");
+    return [
+      ...tarefas,
+      { path: "/financas", label: "Finanças", icon: "M3 7h18v12H3zM3 11h18M7 15h4", mobile: true },
+      ...perfil,
+    ];
+  });
 
   collapsed = false;
   nome = "você";
@@ -45,6 +58,7 @@ export class AppShellComponent implements OnInit {
   constructor(
     public session: SessionService,
     public theme: ThemeService,
+    public modulos: ModulosService,
     private router: Router,
   ) {}
 
@@ -55,6 +69,11 @@ export class AppShellComponent implements OnInit {
       usuario?.papel === "SUPER_ADMIN" ? "Super admin" : usuario?.papel === "ADMIN" ? "Admin" : "Usuário";
     this.admin = usuario?.papel === "ADMIN" || usuario?.papel === "SUPER_ADMIN";
     this.collapsed = localStorage.getItem("organiza-sidebar-collapsed") === "1";
+  }
+
+  /** Sair da área autenticada (logout, 401 ou troca de rota) descarta o estado de módulos da sessão. */
+  ngOnDestroy(): void {
+    this.modulos.limpar();
   }
 
   alternarSidebar(): void {

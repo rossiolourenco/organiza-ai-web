@@ -1,0 +1,518 @@
+package br.com.organizaai.backend;
+
+import br.com.organizaai.backend.financas.config.VerificacaoUsuarioRls;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * F0-T06 — isolamento por Row-Level Security com PostgreSQL 17 real (RF-09, CA1–CA6, RC-01..RC-06).
+ *
+ * <p>Classe-base abstrata: o container e o contexto Spring ficam em {@link PostgresIntegrationTests}, que a
+ * estende, para os testes rodarem no gate {@code --postgres} (que filtra por essa classe) e não só na suíte
+ * completa. Cada método aqui é herdado e executado com o container já no ar.</p>
+ *
+ * <p>O ponto central é conectar <b>como o usuário da aplicação</b> (`organiza_ai_app`: `NOSUPERUSER`,
+ * `NOBYPASSRLS`, não dono das tabelas) — se o teste usasse o dono do container (superusuário), a RLS seria
+ * ignorada e o teste não provaria nada. As fixtures são gravadas com a conexão administrativa do container
+ * (superusuário, que ignora as políticas); as asserções rodam sempre com o usuário da aplicação, em transação
+ * desfeita no fim de cada cenário.</p>
+ */
+abstract class PostgresRlsIsolationTests {
+
+    static final String USUARIO_APP = "organiza_ai_app";
+    static final String SENHA_APP = "senha-de-teste-rls";
+    static final String USUARIO_ADMIN = "organizaai";
+    static final String SENHA_ADMIN = "organizaai";
+
+    /** URL JDBC do container; implementada pela classe concreta que o possui. */
+    abstract String urlJdbc();
+
+    @Test
+    @DisplayName("CA1/RC-06 — o usuário da aplicação não é dono nem tem BYPASSRLS, e o FORCE está ligado")
+    void usuarioDaAplicacaoNaoBypassaRls() throws Exception {
+        emTransacao(app -> {
+            assertEquals(USUARIO_APP, texto(app, "select current_user"));
+            assertFalse(booleano(app, "select rolbypassrls from pg_roles where rolname = current_user"),
+                "a aplicação não pode ter BYPASSRLS");
+            assertFalse(booleano(app, "select rolsuper from pg_roles where rolname = current_user"),
+                "a aplicação não pode ser superusuária");
+            java.util.Map<String, Integer> politicasPorTabela = java.util.Map.of(
+                "espacos", 4, "espaco_membros", 4, "auditoria_financeira", 2, "chaves_idempotencia", 3);
+            assertEquals(new java.util.HashSet<>(VerificacaoUsuarioRls.TABELAS_FINANCEIRAS),
+                politicasPorTabela.keySet(),
+                "a lista única da verificação de startup precisa cobrir as mesmas tabelas do teste");
+            for (String tabela : VerificacaoUsuarioRls.TABELAS_FINANCEIRAS) {
+                int politicasEsperadas = politicasPorTabela.get(tabela);
+                assertNotEquals(USUARIO_APP, texto(app,
+                    "select pg_get_userbyid(relowner) from pg_class where relname = '" + tabela + "'"),
+                    "a aplicação não pode ser dona da tabela (o dono escaparia da política)");
+                assertTrue(booleano(app,
+                    "select relrowsecurity from pg_class where relname = '" + tabela + "'"),
+                    "RLS ligada em " + tabela);
+                assertTrue(booleano(app,
+                    "select relforcerowsecurity from pg_class where relname = '" + tabela + "'"),
+                    "FORCE ROW LEVEL SECURITY em " + tabela);
+                assertEquals(politicasEsperadas, numero(app,
+                    "select count(*) from pg_policies where schemaname = 'public' and tablename = '"
+                        + tabela + "'"), "políticas da " + tabela);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("CA2/RC-01 — sem contexto de sessão o usuário da aplicação não lê nada")
+    void semContextoNaoLeNada() throws Exception {
+        emTransacao(app -> {
+            for (String tabela : VerificacaoUsuarioRls.TABELAS_FINANCEIRAS) {
+                assertEquals(0, numero(app, "select count(*) from " + tabela),
+                    "sem contexto não há leitura em " + tabela);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("CA3 — com o próprio espaço no contexto, lê o próprio, não o alheio, e atualiza o próprio")
+    void contextoDoProprioEspacoLeSoOProprio() throws Exception {
+        Fixtures f = fixtures();
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+
+            assertEquals(1, numero(app, "select count(*) from espacos"));
+            assertEquals(f.espacoA(), numero(app, "select id from espacos"));
+            assertEquals(0, numero(app, "select count(*) from espacos where id = " + f.espacoB()),
+                "espaço de outro usuário não é visível mesmo com o id explícito");
+            assertEquals(1, numero(app, "select count(*) from espaco_membros"),
+                "só os vínculos do espaço em contexto");
+            assertEquals(1, executar(app,
+                "update espacos set nome = 'Renomeado no teste' where id = " + f.espacoA()),
+                "escrita no próprio espaço é permitida");
+            assertEquals(0, executar(app,
+                "update espacos set nome = 'Invasão' where id = " + f.espacoB()),
+                "escrita em espaço alheio não afeta nenhuma linha");
+        });
+    }
+
+    @Test
+    @DisplayName("CA4/RC-01 — com o contexto de outro espaço, o espaço alheio não é lido nem escrito")
+    void contextoDeOutroEspacoNaoLeNemEscreveOAlheio() throws Exception {
+        Fixtures f = fixtures();
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoB());
+
+            assertEquals(0, numero(app, "select count(*) from espacos where id = " + f.espacoB()),
+                "o espaço de outra pessoa não é visível pelo app.espaco_id — nem a configuração");
+            assertEquals(0, executar(app,
+                "update espacos set nome = 'Invasão' where id = " + f.espacoB()));
+            // O próprio espaço continua visível pelo bootstrap (dono), independente do app.espaco_id.
+            assertEquals(1, numero(app, "select count(*) from espacos where id = " + f.espacoA()));
+            assertEquals(0, numero(app,
+                "select count(*) from espaco_membros where espaco_id = " + f.espacoB()
+                    + " and usuario_id = " + f.usuarioA()),
+                "nenhum vínculo do usuário no espaço alheio");
+            assertEquals(0, numero(app,
+                "select count(*) from espacos where dono_usuario_id = " + f.usuarioB()));
+        });
+    }
+
+    @Test
+    @DisplayName("CA5/RC-03 — bootstrap: com o usuário no contexto, criar e ler o próprio espaço funciona")
+    void bootstrapDoProprioEspacoFunciona() throws Exception {
+        Fixtures f = fixtures();
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioC());
+            assertEquals(0, numero(app, "select count(*) from espacos"),
+                "usuário ainda sem espaço não vê nenhum");
+
+            long novo = inserirEspaco(app, "Espaço do bootstrap", f.usuarioC());
+            assertEquals(1, numero(app, "select count(*) from espacos where dono_usuario_id = " + f.usuarioC()));
+            assertEquals(novo, numero(app, "select id from espacos"));
+
+            definir(app, "app.espaco_id", novo);
+            executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                + novo + ", " + f.usuarioC() + ", 'DONO')");
+            assertEquals(1, numero(app, "select count(*) from espaco_membros where espaco_id = " + novo));
+        });
+    }
+
+    @Test
+    @DisplayName("CA6/RC-03 — criar espaço em nome de outro usuário é recusado pela política")
+    void insercaoDeEspacoEmNomeDeOutroFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> inserirEspaco(app, "Em nome de outro", f.usuarioB()));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("CA6/RC-05 — inserir vínculo em espaço alheio é recusado pela política")
+    void insercaoDeVinculoEmEspacoAlheioFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                        + f.espacoB() + ", " + f.usuarioA() + ", 'DONO')"));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("A2 — auto-vínculo DONO em espaço alheio é recusado mesmo com o contexto errado")
+    void autoVinculoEmEspacoAlheioFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                // O WITH CHECK exige que o espaço em contexto seja do próprio usuário: contexto errado não
+                // transforma o atacante em DONO de espaço alheio.
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                        + f.espacoB() + ", " + f.usuarioA() + ", 'DONO')"));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("A2 — vínculo em nome de outro usuário é recusado pela política")
+    void vinculoEmNomeDeOutroUsuarioFalha() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                SQLException falha = assertThrows(SQLException.class,
+                    () -> executar(app, "insert into espaco_membros(espaco_id, usuario_id, papel) values ("
+                        + f.espacoB() + ", " + f.usuarioB() + ", 'DONO')"));
+                assertTrue(falha.getSQLState().startsWith("42501"),
+                    "violação de política RLS, não outro erro: " + falha.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("M1/M3 — membro não apaga nem toma a posse do espaço")
+    void membroNaoApagaNemAssumeEspacoAlheio() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            vinculo(admin, f.espacoB(), f.usuarioA(), "LEITOR");
+        }
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoB());
+                assertEquals(0, executar(app, "delete from espacos where id = " + f.espacoB()),
+                    "somente o dono apaga o espaço");
+                assertEquals(0, executar(app, "update espacos set dono_usuario_id = " + f.usuarioA()
+                    + " where id = " + f.espacoB()), "somente o dono altera o espaço");
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("M1/M3/RC — troca de dono exige a marca do próprio espaço em app.transferencia_posse")
+    void transferenciaDePosseExigeMarca() throws Exception {
+        Fixtures f = fixtures();
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException semMarca = assertThrows(SQLException.class,
+                    () -> executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                        + " where id = " + f.espacoA()));
+                assertTrue(semMarca.getSQLState().startsWith("42501"),
+                    "sem a marca de transferência o novo dono é recusado: " + semMarca.getSQLState());
+
+                // A transação ficou abortada pela violação: recomeça antes da próxima tentativa.
+                app.rollback();
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                // Marca de OUTRO espaço (o bug do M1 quando o UPDATE é adiado): também recusada.
+                definir(app, "app.transferencia_posse", f.espacoB());
+                SQLException marcaErrada = assertThrows(SQLException.class,
+                    () -> executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                        + " where id = " + f.espacoA()));
+                assertTrue(marcaErrada.getSQLState().startsWith("42501"),
+                    "marca de outro espaço não autoriza a troca: " + marcaErrada.getSQLState());
+
+                app.rollback();
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                definir(app, "app.transferencia_posse", f.espacoA());
+                assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
+                    + " where id = " + f.espacoA()), "com a marca do próprio espaço a posse é transferida");
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("F0-T07/RN-100 — a chave de idempotência é única por espaço e só existe no espaço em contexto")
+    void chavesIdempotenciaPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        String hash = "a".repeat(64);
+        String resposta = "'{\"status\":201,\"corpo\":null}'";
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoA() + ", 'chave-teste-1', '" + hash + "', " + resposta + ")"));
+            assertEquals(1, numero(app, "select count(*) from chaves_idempotencia"));
+            assertEquals(0, numero(app, "select count(*) from chaves_idempotencia where espaco_id = "
+                + f.espacoB()), "chave de outro espaço não é visível");
+            assertEquals(1, executar(app,
+                "delete from chaves_idempotencia where chave = 'chave-teste-1'"),
+                "o expurgo de 24 h roda no contexto do espaço");
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException alheia = assertThrows(SQLException.class, () -> executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoB() + ", 'chave-teste-2', '" + hash + "', " + resposta + ")"));
+            assertTrue(alheia.getSQLState().startsWith("42501"),
+                "gravar chave em espaço alheio é violação de política: " + alheia.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            executar(app, "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                + f.espacoA() + ", 'chave-teste-3', '" + hash + "', " + resposta + ")");
+            SQLException duplicada = assertThrows(SQLException.class, () -> executar(app,
+                "insert into chaves_idempotencia(espaco_id, chave, hash_requisicao, resposta) values ("
+                    + f.espacoA() + ", 'chave-teste-3', '" + hash + "', " + resposta + ")"));
+            assertEquals("23505", duplicada.getSQLState(),
+                "a chave primária (espaco_id, chave) decide a corrida");
+        });
+    }
+
+    @Test
+    @DisplayName("F0-T07/ADR-0008 — auditoria_financeira é append-only e o ator é sempre o usuário do contexto")
+    void trilhaAppendOnlyPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertTrue(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'SELECT')"));
+            assertTrue(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'INSERT')"));
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'UPDATE')"),
+                "a trilha não pode ser alterada pela aplicação");
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'DELETE')"),
+                "a trilha não pode ser apagada pela aplicação");
+            assertFalse(booleano(app,
+                "select has_table_privilege(current_user, 'auditoria_financeira', 'TRUNCATE')"),
+                "TRUNCATE não passa pela RLS e apagaria todos os espaços");
+
+            assertEquals(1, executar(app,
+                "insert into auditoria_financeira(espaco_id, ator_usuario_id, entidade, entidade_id, "
+                    + "operacao) values (" + f.espacoA() + ", " + f.usuarioA()
+                    + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertEquals(1, numero(app, "select count(*) from auditoria_financeira"));
+            assertEquals(0, numero(app,
+                "select count(*) from auditoria_financeira where espaco_id = " + f.espacoB()));
+
+            SQLException alteracao = assertThrows(SQLException.class, () -> executar(app,
+                "update auditoria_financeira set entidade = 'X' where espaco_id = " + f.espacoA()));
+            assertTrue(alteracao.getSQLState().startsWith("42501"),
+                "UPDATE na trilha é negado: " + alteracao.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException exclusao = assertThrows(SQLException.class, () -> executar(app,
+                "delete from auditoria_financeira where espaco_id = " + f.espacoA()));
+            assertTrue(exclusao.getSQLState().startsWith("42501"),
+                "DELETE na trilha é negado: " + exclusao.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException atorAlheio = assertThrows(SQLException.class, () -> executar(app,
+                "insert into auditoria_financeira(espaco_id, ator_usuario_id, entidade, entidade_id, "
+                    + "operacao) values (" + f.espacoA() + ", " + f.usuarioB()
+                    + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertTrue(atorAlheio.getSQLState().startsWith("42501"),
+                "a trilha não aceita ator de outro usuário: " + atorAlheio.getSQLState());
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            SQLException semAtor = assertThrows(SQLException.class, () -> executar(app,
+                "insert into auditoria_financeira(espaco_id, entidade, entidade_id, operacao) values ("
+                    + f.espacoA() + ", 'LANCAMENTO', 1, 'CRIAR')"));
+            assertTrue(semAtor.getSQLState().startsWith("42501"),
+                "linha de trilha sem ator é recusada (job da Fase 2 terá política própria): "
+                    + semAtor.getSQLState());
+        });
+    }
+
+    // ---------------------------------------------------------------- apoio
+
+    record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
+    }
+
+    @FunctionalInterface
+    interface Acao {
+        void executar(Connection conexao) throws Exception;
+    }
+
+    /** Cria três usuários e dois espaços (com vínculo `DONO`) pela conexão administrativa do container. */
+    Fixtures fixtures() throws SQLException {
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            admin.setAutoCommit(true);
+            long usuarioA = usuario(admin, "rls-a");
+            long usuarioB = usuario(admin, "rls-b");
+            long usuarioC = usuario(admin, "rls-c");
+            long espacoA = inserirEspaco(admin, "Espaço de teste", usuarioA);
+            long espacoB = inserirEspaco(admin, "Espaço de teste", usuarioB);
+            vinculo(admin, espacoA, usuarioA, "DONO");
+            vinculo(admin, espacoB, usuarioB, "DONO");
+            return new Fixtures(usuarioA, usuarioB, usuarioC, espacoA, espacoB);
+        }
+    }
+
+    /** Executa o cenário com o usuário da aplicação e desfaz tudo no fim (container compartilhado). */
+    void emTransacao(Acao acao) throws Exception {
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                acao.executar(app);
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    Connection conectarApp() throws SQLException {
+        return DriverManager.getConnection(urlJdbc(), USUARIO_APP, SENHA_APP);
+    }
+
+    static void definir(Connection conexao, String variavel, long valor) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement("select set_config(?, ?, true)")) {
+            comando.setString(1, variavel);
+            comando.setString(2, Long.toString(valor));
+            comando.execute();
+        }
+    }
+
+    static int numero(Connection conexao, String sql) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(sql);
+             ResultSet linhas = comando.executeQuery()) {
+            assertTrue(linhas.next(), "consulta sem resultado: " + sql);
+            return linhas.getInt(1);
+        }
+    }
+
+    static String texto(Connection conexao, String sql) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(sql);
+             ResultSet linhas = comando.executeQuery()) {
+            assertTrue(linhas.next(), "consulta sem resultado: " + sql);
+            return linhas.getString(1);
+        }
+    }
+
+    static boolean booleano(Connection conexao, String sql) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(sql);
+             ResultSet linhas = comando.executeQuery()) {
+            assertTrue(linhas.next(), "consulta sem resultado: " + sql);
+            return linhas.getBoolean(1);
+        }
+    }
+
+    static int executar(Connection conexao, String sql) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(sql)) {
+            return comando.executeUpdate();
+        }
+    }
+
+    static long usuario(Connection conexao, String prefixo) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into usuarios(nome, email, senha) values (?, ?, ?) returning id")) {
+            comando.setString(1, "DEMO RLS");
+            comando.setString(2, prefixo + "-" + UUID.randomUUID() + "@rls.invalid");
+            comando.setString(3, "hash-sem-uso-no-teste");
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static long inserirEspaco(Connection conexao, String nome, long dono) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into espacos(nome, dono_usuario_id) values (?, ?) returning id")) {
+            comando.setString(1, nome);
+            comando.setLong(2, dono);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    static void vinculo(Connection conexao, long espacoId, long usuarioId, String papel) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into espaco_membros(espaco_id, usuario_id, papel) values (?, ?, ?)")) {
+            comando.setLong(1, espacoId);
+            comando.setLong(2, usuarioId);
+            comando.setString(3, papel);
+            comando.executeUpdate();
+        }
+    }
+}

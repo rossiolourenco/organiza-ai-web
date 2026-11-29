@@ -31,12 +31,13 @@ financas/
 ├── dominio/            # regras puras: Dinheiro, Moeda, CalculadoraParcelas, CalculadoraFatura,
 │                       # CalculadoraSaldo, Recorrencia, erros (ErroDominio e subclasses)
 ├── model/              # entidades JPA: Espaco, MembroEspaco, ContaFinanceira, CategoriaFinanceira,
-│                       # Lancamento, CartaoCredito, Fatura, ..., AuditoriaFinanceira, ChaveIdempotencia
+│                       # Lancamento, CartaoCredito, Fatura, ... (auditoria_financeira e chaves_idempotencia
+│                       # usam JDBC na V008: JSONB e append-only por privilégio, sem entidade especulativa)
 ├── repository/         # Spring Data; todo método recebe espacoId
-├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls)
+├── service/            # casos de uso @Transactional (passam pelo ContextoEspacoRls); IdempotenciaFinanceira
 ├── dto/                # records de request/response (nunca entidades na borda)
 ├── controller/         # /api/financas/** — valida (jakarta.validation), resolve o espaço, chama o service
-└── config/             # ContextoEspacoRls, EspacoAtual, FeatureFlagFinancas, IdempotenciaFilter, ErrosFinancasApi
+└── config/             # ContextoEspacoRls, DialetoBanco, EspacoAtual, FeatureFlagFinancas, ErrosFinancasApi
 ```
 
 ### Regras de dependência
@@ -65,6 +66,21 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 - Migrations SQL numeradas no padrão existente (`database/migrations/V006__...`), aditivas, com `IF NOT EXISTS`, aplicadas manualmente conforme `database/migrations/README.md`, `ddl-auto=validate`. Destrutivas: expand/contract com aprovação.
 - IDs `BIGSERIAL` (padrão do projeto). Dinheiro `BIGINT` em centavos + `CHAR(3)` (ADR-0003). Datas de negócio `DATE`; instantes `TIMESTAMPTZ`.
 - RLS em todas as tabelas financeiras (ADR-0006); políticas criadas na mesma migration da tabela.
+- **Controle otimista:** toda entidade financeira **editável** nasce com `@Version`
+  (`versao INTEGER NOT NULL DEFAULT 0`); a segunda gravação concorrente recebe `CONFLITO_CONCORRENCIA` (409) e
+  recarrega (RN-103). O mecanismo já está no núcleo (`planejamentos.versao`, V005, com teste de 409); as entidades
+  da Fase 1 adotam desde a criação e a concorrência é testada na tarefa que as cria — nenhuma entidade
+  especulativa foi criada na F0-T07.
+- **Idempotência:** `chaves_idempotencia` (V008) guarda uma linha por `(espaco_id, chave)`, com o hash SHA-256 do
+  corpo canônico e o envelope `{"status":..,"corpo":..}` da resposta; `IdempotenciaFinanceira` valida o header,
+  reaproveita a resposta no replay e recusa conteúdo diferente (RN-100/101). `auditoria_financeira` (V008) é
+  append-only por privilégio e ganha escrita na Fase 1 (`AuditoriaFinanceiraService.registrar`).
+- `espacos`/`espaco_membros` têm RLS desde a `V007__financas_rls.sql` (bootstrap por `app.usuario_id`, `espacos`
+  lido/alterado **só pelo dono**, `espaco_membros` por usuário/dono do espaço e escrita no próprio usuário,
+  `FORCE ROW LEVEL SECURITY`); o contexto é aplicado por `ContextoEspacoRls` na transação corrente e as variáveis
+  são no-op no H2. A aplicação usa role não-dono e sem `BYPASSRLS`; o backup, role dedicada com `BYPASSRLS`
+  (`docs/DEPLOY-VM-POSTGRESQL.md`). A inicialização falha se o usuário ignorar a RLS
+  (`app.rls.exigir-usuario-restrito`).
 - Detalhes em `MODELO-DE-DADOS.md`.
 
 ## 4. Web — `frontend/src/app/financas/`
@@ -73,13 +89,21 @@ Recorrências, fechamento de faturas e lembretes. Spring `@Scheduled` na própri
 financas/
 ├── financas.routes.ts      # rotas lazy sob /financas (dentro do AppShellComponent, com authGuard)
 ├── pages/                  # resumo, lancamentos, lancamento-form, contas, cartoes, fatura, orcamentos, metas, relatorios, categorias
-├── components/             # campo-dinheiro, lista-lancamentos, seletor-conta, gráfico...
+├── components/             # campo-dinheiro, campo-data, lista-lancamentos, seletor-conta, gráfico...
+├── dominio/                # funções puras: dinheiro (centavos), data (sem fuso) e leitura de Problem Details
 ├── services/               # financas-*.service.ts (HttpClient), modulos.service.ts
 └── models/                 # tipos TS espelhando os DTOs (valorCentavos + moeda)
 ```
 - Seletor de módulo no topo do `AppShellComponent`; o menu muda conforme o módulo (ADR-0011).
-- Formatação de dinheiro e datas centralizada (`Intl.NumberFormat('pt-BR', { style: 'currency', currency })`).
-- Erros: ler `code`/`errors` do Problem Details para marcar campos.
+- Formatação de dinheiro e datas centralizada em `dominio/` (F0-T08): `formatarCentavos`/`lerCentavos` montam o
+  texto a partir do inteiro de centavos (divisão inteira, sem `parseFloat`/`toFixed`, sem arredondar) e as datas
+  `AAAA-MM-DD` ↔ `dd/mm/aaaa` são convertidas por parsing manual, sem `Date`/fuso. A moeda é ISO 4217 com escala de
+  2 casas, normalizada na borda com fallback `BRL`; moedas de outra escala (JPY) ficam para a Fase 4.
+- Campos de formulário: `app-campo-dinheiro` (valor inteiro de centavos ou `null`, máscara da direita para a
+  esquerda, colagem com o símbolo da moeda e o mesmo teto da digitação) e `app-campo-data` (valor `AAAA-MM-DD`,
+  colagem `AAAA-MM-DD`/`dd/mm/aaaa` e validação no `blur`/`Enter`), ambos `ControlValueAccessor` e acessíveis.
+- Erros: `traduzirErroApi(HttpErrorResponse)` em `dominio/problema-api.ts` lê `code`/`errors[]` do Problem Details
+  e devolve `{ mensagem, campos }`; `message` só em 4xx e nada de 5xx/`detail` na tela.
 
 ## 5. Mobile — `organiza-ai`
 

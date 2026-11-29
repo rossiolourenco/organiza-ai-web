@@ -11,17 +11,100 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 |---|---|---|---|---|---|
 | F0-T01 | Migrar o dev-standards v1 → v2.0.0 como submódulo nos dois repositórios; `opencode.jsonc`, skills, agentes, comandos, `PROGRESS.md`; ajustar `verify-premium.sh` e CI (ADR-0010) | ● | ● | ● | ✅ |
 | F0-T02 | `ErrosApi` em Problem Details compatível (`message` mantido, `code` por status) + testes de contrato dos clientes atuais no backend (ADR-0007) | ● | — | — | ✅ |
-| F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ⬜ |
-| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ⬜ |
-| F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ⬜ |
-| F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ⬜ |
-| F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ⬜ |
-| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ⬜ |
-| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ⬜ |
+| F0-T03 | Feature flag `app.modulos.financas.habilitado` + `GET /api/modulos` + teste de arquitetura (núcleo não importa `financas`) | ● | — | — | ✅ |
+| F0-T04 | Seletor de módulo "Tarefas \| Finanças" com Finanças vazio, escondido quando a flag está desligada (ADR-0011) | — | ● | ● | ✅ |
+| F0-T05 | Espaço financeiro: V006 (`espacos`, `espaco_membros`), criação automática idempotente, exclusão de conta cobre o espaço (ADR-0005) | ● | — | — | ✅ |
+| F0-T06 | RLS: usuário de banco sem bypass, `ContextoEspacoRls`, políticas, testes com Testcontainers; guia de deploy atualizado (ADR-0006) | ● | — | — | ✅ |
+| F0-T07 | Base financeira: `Dinheiro`, arredondamento, subclasses de `ErroDominio`, `auditoria_financeira`, idempotência (`Idempotency-Key`), `@Version` (ADR-0003, 0008, 0009; RN-100 a 103) | ● | — | — | ✅ |
+| F0-T08 | Componentes de dinheiro e data nos clientes (campo de valor em centavos, formatação pt-BR, leitura de Problem Details) | — | ● | ● | ✅ |
+| F0-T09 | Threat model do módulo Finanças (`dev-standards/04-security/threat-model-template.md`) | ● | ● | ● | ✅ |
 
 > **F0-T01:** concluída em 2026-11-28 — PR #15 (web/API) e PR #10 (mobile, `organiza-ai`).
 >
 > **F0-T02:** concluída em 2026-11-28 — 98 testes H2 + 8 PostgreSQL; BUG-01, ressalvas da revisão e bypass do `AutorizacaoFilter` resolvidos. **Pendências de entrega:** hotfix de segurança no 3.3.1 antes da publicação; CA-compat manual; deploy da API após o 3.3.1.
+>
+> **F0-T03:** concluída em 2026-11-29 (modo autônomo) — flag `app.modulos.financas.habilitado` (padrão `false`),
+> `GET /api/modulos` autenticado, 404 de `/api/financas` indistinguível do de rota inexistente com a flag
+> desligada e testes de arquitetura (núcleo × `financas`, domínio puro); **118 testes H2 verdes**. Correções da
+> revisão aplicadas (Content-Type idêntico com controle fora do guard, flag ausente/vazia/NBSP = `false`, ids
+> normalizados, `no-store`); **120 testes H2 verdes**; `--postgres` pendente de ambiente (Colima/Ryuk); sem
+> migration.
+>
+> **F0-T04:** `-web` concluída em 2026-11-29 (modo autônomo) — leitura única de `GET /api/modulos`, seletor
+> "Tarefas | Finanças" no topo da sidebar só com a flag ligada, rota lazy `/financas` com casca honesta,
+> redirecionamento para `/home` com a flag desligada e preferência local do último módulo por aparelho;
+> **73 testes frontend verdes** no gate `--frontend`. Correções da revisão: timeout de 5 s, limpeza do estado ao
+> sair da sessão com token de geração, sem deslocamento de layout com a flag desligada, preferência no "Voltar",
+> item Finanças na navegação inferior com a flag ligada e stubs reativos/colapso acessível nos testes.
+> `-mobile` concluída em 2026-11-29 (modo autônomo, `organiza-ai`) — `ModuloProvider` lê `GET /api/modulos` uma vez
+> por sessão com falha fechada (e encerra a sessão no 401), seletor "Tarefas | Finanças" no cabeçalho do Início só
+> com a flag ligada, `app/(main)/financas/` com abas próprias (Resumo, Lançamentos, +, Planejar, Perfil
+> reaproveitando a tela existente) e casca honesta sem dados, guard voltando para Tarefas com a flag desligada e
+> preferência local `organiza-modulo-ativo` por aparelho; **85 testes Jest verdes** e gate `npm run verify` full
+> (typecheck, lint, export Web/iOS/Android). Correções da revisão/auditoria: leitura única por sessão também após
+> `updateProfile`, corrida da preferência × escolha do usuário, estado selecionado derivado da rota, rótulo
+> acessível do seletor (alvo 48 px), tela de carga neutra (não revela o módulo) e 401 encerrando a sessão.
+>
+> **F0-T05:** concluída em 2026-11-29 (modo autônomo) — `V006__financas_base.sql` (`espacos` com
+> `dono_usuario_id` único e `espaco_membros` com PK composta, **sem RLS** — a F0-T06 é a dona), criação
+> automática do espaço pessoal em `GET /api/financas/espaco` (idempotente, restrição única + releitura, testada
+> com 6 threads) e exclusão de conta cobrindo o espaço via `ExclusaoContaModulo` no núcleo. **134 testes H2
+> verdes**; `--postgres` **não rodou** no ambiente (Ryuk/Colima), com 11 testes PostgreSQL ignorados.
+>
+> **F0-T06:** concluída em 2026-11-29 (modo autônomo) — `V007__financas_rls.sql` com `ENABLE`/`FORCE ROW LEVEL
+> SECURITY`, políticas por tabela (leitura/exclusão de `espacos` **só pelo dono**, troca de dono apenas com
+> `app.transferencia_posse`; `espaco_membros` por vínculo/usuário com escrita no próprio usuário e dono do espaço)
+> e `GRANT` mínimo para `organiza_ai_app` (sem UPDATE em `espaco_membros`); `ContextoEspacoRls` (`set_config(...,
+> true)` na transação, guards de transação/usuário/associação, fail closed); `DB_USERNAME` obrigatório e
+> verificação de startup do usuário restrito; backup com role dedicada `BYPASSRLS`; guia de deploy com os usuários,
+> `GRANT`s, ordem, validação e reversão. **163 testes H2 verdes**; testes de isolamento e o fluxo Spring+JPA
+> conectado como `organiza_ai_app` em Testcontainers (23 cenários herdados por `PostgresIntegrationTests`)
+> **não executados** aqui (Ryuk/Colima) — **`--postgres` pendente no CI/Docker** antes do PR da fase.
+>
+> **F0-T07:** concluída em 2026-11-29 (modo autônomo) — `Moeda`/`Dinheiro` em `financas.dominio` (centavos + moeda,
+> `Math.addExact`/`subtractExact`, `HALF_UP` num único ponto, parcelamento com sobra na 1ª, rateio por maior resto,
+> formatação pt-BR), subclasses de `ErroDominio` (moeda, valor, divisão por zero, estouro, chave de idempotência),
+> `V008__financas_idempotencia_auditoria.sql` (`auditoria_financeira` append-only e `chaves_idempotencia`, RLS
+> `FORCE` por `app.espaco_id`, `GRANT` mínimo com `REVOKE UPDATE/DELETE/TRUNCATE` na trilha) e `IdempotenciaFinanceira`
+> (header `Idempotency-Key`, hash canônico, replay e 422 de conteúdo divergente; corrida com 6 threads provada por
+> rota de teste). **204 testes H2 verdes**; `--postgres` executa 25 testes (11 de fluxo + 13 de RLS + Spring+JPA) e
+> todos ficam **ignorados** no ambiente (Ryuk/Colima) — **pendente no CI/Docker**. `Idempotency-Key` entrou no CORS;
+> `@Version` ficou documentado (sem entidade especulativa). A escrita da trilha entra na F1-T01.
+>
+> **F0-T08:** `-web` concluída em 2026-11-29 (modo autônomo) — em `financas/dominio`, formatação/leitura de
+> centavos (sem ponto flutuante, sem `parseFloat`/`toFixed`, sem arredondar), datas `AAAA-MM-DD` ↔ `dd/mm/aaaa`
+> sem `Date`/fuso e leitura de Problem Details (`message` só em 4xx, `code` conhecido, `errors[]` → campos, 5xx
+> genérico); componentes standalone `app-campo-dinheiro` (CVA em centavos, máscara, cola/backspace, aria) e
+> `app-campo-data` (máscara e "Data inválida."). **145 testes frontend verdes** no gate `--frontend`; sem API,
+> migration ou dependência. Correções da revisão: Problem Details só para 4xx com sanitização/limites, moeda
+> normalizada com escala 2, colagem com símbolo da moeda e mesmo teto, data com colagem/Enter e divergência
+> UI × `FormControl` registrada para a F1-T01.
+> `-mobile` concluída em 2026-11-29 (modo autônomo, `organiza-ai`) — `src/domain/financas/` com formatação/leitura
+> de centavos (sem `parseFloat`/`toFixed`/arredondamento), data sem fuso, `ProblemaApi`/`traduzirErroApi` e parser
+> compartilhado `src/services/problem-details.ts` (o `request()` do núcleo lê `message`/`code`/`errors[]` **só em
+> 4xx**, com sanitização/limites, e 5xx/3xx/rede ficam genéricos); campos `CampoDinheiro` (centavos, máscara,
+> cola/backspace, teto de 15 dígitos, negativo rejeitado na coleta) e `CampoData` (máscara, colagem, "Data
+> inválida.", > 8 dígitos rejeitado) em `src/features/financas/`. **172 testes Jest verdes** (21 suítes) e gate
+> `npm run verify` full (typecheck, lint, export Web/iOS/Android). Duas rodadas de correção da revisão/auditoria:
+> selecionar tudo + digitar no campo de dinheiro entra em centavos (não 100×), data preenchida preserva o texto
+> parcial no Backspace, colagem inválida/símbolo de outra moeda não altera o valor, `message` de 5xx não chega à
+> UI e `api.ts` não depende do módulo Finanças. Residuais não bloqueantes registrados para a F1/threat model.
+>
+> **F0-T09:** `-api` e `-web` concluídas em 2026-11-29 (modo autônomo) — um único `docs/financas/THREAT-MODEL.md`
+> cobre API e Web: fluxo de dados, ativos, tabela STRIDE rastreável ao código da fase (RLS/`V007`, contexto,
+> `organiza_ai_app`/verificação de startup, `Idempotency-Key`, trilha append-only e PII, retenção, token em
+> `localStorage`, flag/404, 405/415, backup com `BYPASSRLS`, erro sem detalhe, exportação/IA/Open Finance), 15 riscos
+> aceitos com "revisar em", 8 itens de decisão do dono e a lista de testes existentes × faltantes com fase.
+> **Sem contrato, migration ou dependência**; gate completo verde (204 H2 + 145 Karma). Correções da auditoria:
+> IP da trilha limitado a 45 em `RequisicaoInfo` (com teste), `RlsCoberturaMigracoesTests` para toda tabela com
+> `espaco_id`, T1 rebaixada (cascata da trilha) e riscos com severidade/"aberto no 4.0" — **209 testes H2**.
+> A seção Mobile foi revisada e assinada na `F0-T09-mobile` no repositório `organiza-ai`, em
+> `docs/financas/THREAT-MODEL-MOBILE.md` (2026-11-29, modo autônomo): M1–M10 reclassificados contra o código/testes
+> reais (**nenhum promovido a `Mitigado`** sem prova), ameaças SM1–SM14 e riscos RA1–RA7, lacunas de teste com fase
+> dona e ação do dono de linkar a assinatura no §8 e ratificar a linha R14. O §8 deste documento **continua marcado
+> como pendente** até esse link; os achados altos da auditoria foram resolvidos corrigindo a assinatura (não o
+> código), e os gaps de código ficaram com a F1-T01-mobile/3.4/LGPD (401 em chamadas diretas, backup do token,
+> caches locais de plano/foco, guarda de build da origem).
 
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
@@ -35,7 +118,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
-| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 | ● | ● | ● | ⬜ |
+| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
