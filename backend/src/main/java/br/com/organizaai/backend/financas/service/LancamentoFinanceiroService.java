@@ -6,13 +6,10 @@ import br.com.organizaai.backend.financas.dominio.CategoriaNaoEncontradaExceptio
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
-import br.com.organizaai.backend.financas.dominio.ErroCampo;
 import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoException;
-import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.NaturezaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.TransferenciaEmParException;
-import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.LancamentoFinanceiroAtualizacaoRequest;
 import br.com.organizaai.backend.financas.dto.LancamentoFinanceiroCriacaoRequest;
 import br.com.organizaai.backend.financas.model.CategoriaFinanceira;
@@ -28,7 +25,6 @@ import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroReposit
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 
 import java.text.Normalizer;
 import java.time.Instant;
@@ -67,18 +63,8 @@ import java.util.regex.Pattern;
 @Service
 public class LancamentoFinanceiroService {
 
-    /** Mesmo limite do DTO/coluna: defesa em profundidade para chamadas internas. */
-    private static final int DESCRICAO_MAXIMA = 200;
-
     /** Mesmo limite do DTO: a coluna é TEXT, o limite é de contrato/abuso. */
     private static final int OBSERVACAO_MAXIMA = 2000;
-
-    /** Caracteres que a descrição não pode ter (mesma defesa das contas/categorias, D19/D24). */
-    private static final Pattern DESCRICAO_INVALIDA =
-        Pattern.compile("[\\p{Cntrl}\\p{Cf}\\p{Cs}\\p{Co}<>]");
-
-    /** Descrição precisa ter conteúdo real: ao menos uma letra ou número. */
-    private static final Pattern TEXTO_UTIL = Pattern.compile("[\\p{L}\\p{N}]");
 
     /**
      * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
@@ -238,11 +224,11 @@ public class LancamentoFinanceiroService {
     private void aplicar(LancamentoFinanceiro lancamento, LancamentoFinanceiroCriacaoRequest dados,
                          TipoLancamento tipo, ContaFinanceira conta) {
         lancamento.setTipo(tipo);
-        lancamento.setDescricao(descricao(dados.descricao()));
-        lancamento.setValorCentavos(centavos(dados.valorCentavos()));
+        lancamento.setDescricao(CamposLancamento.descricao(dados.descricao()));
+        lancamento.setValorCentavos(CamposLancamento.centavos(dados.valorCentavos()));
         lancamento.setMoeda(conta.getMoeda());
-        lancamento.setData(data(dados.data(), "data"));
-        lancamento.setPagoEm(dataOpcional(dados.pagoEm(), "pagoEm"));
+        lancamento.setData(CamposLancamento.data(dados.data(), "data"));
+        lancamento.setPagoEm(CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm"));
         lancamento.setContaId(conta.getId());
         lancamento.setCategoriaId(dados.categoriaId());
         lancamento.setObservacao(observacao(dados.observacao()));
@@ -251,11 +237,11 @@ public class LancamentoFinanceiroService {
     private void aplicar(LancamentoFinanceiro lancamento, LancamentoFinanceiroAtualizacaoRequest dados,
                          TipoLancamento tipo, ContaFinanceira conta) {
         lancamento.setTipo(tipo);
-        lancamento.setDescricao(descricao(dados.descricao()));
-        lancamento.setValorCentavos(centavos(dados.valorCentavos()));
+        lancamento.setDescricao(CamposLancamento.descricao(dados.descricao()));
+        lancamento.setValorCentavos(CamposLancamento.centavos(dados.valorCentavos()));
         lancamento.setMoeda(conta.getMoeda());
-        lancamento.setData(data(dados.data(), "data"));
-        lancamento.setPagoEm(dataOpcional(dados.pagoEm(), "pagoEm"));
+        lancamento.setData(CamposLancamento.data(dados.data(), "data"));
+        lancamento.setPagoEm(CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm"));
         lancamento.setContaId(conta.getId());
         lancamento.setCategoriaId(dados.categoriaId());
         lancamento.setObservacao(observacao(dados.observacao()));
@@ -296,22 +282,6 @@ public class LancamentoFinanceiroService {
         contextoRls.definirEspaco(espacoId);
     }
 
-    private static String descricao(String descricao) {
-        String limpo = descricao == null ? ""
-            : Normalizer.normalize(descricao, Normalizer.Form.NFC).strip();
-        if (limpo.isEmpty() || limpo.length() > DESCRICAO_MAXIMA) {
-            throw valorInvalido("descricao", "Descrição obrigatória, até 200 caracteres.");
-        }
-        if (DESCRICAO_INVALIDA.matcher(limpo).find()) {
-            throw valorInvalido("descricao",
-                "Descrição não pode conter caracteres invisíveis, de controle, '<' ou '>'.");
-        }
-        if (!TEXTO_UTIL.matcher(limpo).find()) {
-            throw valorInvalido("descricao", "Descrição deve ter ao menos uma letra ou número.");
-        }
-        return limpo;
-    }
-
     private static String observacao(String observacao) {
         if (observacao == null) {
             return null;
@@ -321,53 +291,29 @@ public class LancamentoFinanceiroService {
             return null;
         }
         if (limpo.length() > OBSERVACAO_MAXIMA) {
-            throw valorInvalido("observacao", "Observação deve ter até 2000 caracteres.");
+            throw CamposLancamento.valorInvalido("observacao", "Observação deve ter até 2000 caracteres.");
         }
         if (OBSERVACAO_INVALIDA.matcher(limpo).find()) {
-            throw valorInvalido("observacao",
+            throw CamposLancamento.valorInvalido("observacao",
                 "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.");
         }
         return limpo;
     }
 
-    /** Centavos estritamente inteiros, positivos e dentro do teto de negócio (ADR-0003, RN-012). */
-    private static long centavos(JsonNode valor) {
-        if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()
-            || valor.longValue() <= 0 || valor.longValue() > LimiteValorLancamento.TETO_CENTAVOS) {
-            throw valorInvalido("valorCentavos", "Informe o valor em centavos inteiros, maior que zero e até"
-                + " R$ 100.000.000.000,00.");
-        }
-        return valor.longValue();
-    }
-
-    private static LocalDate data(LocalDate data, String campo) {
-        if (data == null) {
-            throw valorInvalido(campo, "Data obrigatória.");
-        }
-        if (data.getYear() < 1 || data.getYear() > 9999) {
-            throw valorInvalido(campo, "Data deve estar entre 0001-01-01 e 9999-12-31.");
-        }
-        return data;
-    }
-
-    private static LocalDate dataOpcional(LocalDate data, String campo) {
-        return data == null ? null : data(data, campo);
-    }
-
     private static TipoLancamento tipo(String tipo) {
         if (tipo == null) {
-            throw valorInvalido("tipo", "Tipo obrigatório.");
+            throw CamposLancamento.valorInvalido("tipo", "Tipo obrigatório.");
         }
         TipoLancamento lancamento;
         try {
             lancamento = TipoLancamento.valueOf(tipo.strip());
         } catch (IllegalArgumentException invalido) {
-            throw valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
+            throw CamposLancamento.valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
         }
         // TRANSFERENCIA existe no domínio, mas nasce só pelo TransferenciaService (duas pernas): a rota
         // individual nunca a cria/edita.
         if (lancamento != TipoLancamento.RECEITA && lancamento != TipoLancamento.DESPESA) {
-            throw valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
+            throw CamposLancamento.valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
         }
         return lancamento;
     }
@@ -377,11 +323,6 @@ public class LancamentoFinanceiroService {
         if (lancamento.getTipo() == TipoLancamento.TRANSFERENCIA) {
             throw new TransferenciaEmParException();
         }
-    }
-
-    /** Erro de entrada com campo, para o serviço manter o mesmo {@code errors[]} da borda (ADR-0007). */
-    private static ValorInvalidoException valorInvalido(String campo, String mensagem) {
-        return new ValorInvalidoException(mensagem, List.of(new ErroCampo(campo, mensagem)));
     }
 
     /**

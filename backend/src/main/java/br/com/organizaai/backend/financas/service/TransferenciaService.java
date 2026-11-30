@@ -4,13 +4,10 @@ import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
-import br.com.organizaai.backend.financas.dominio.ErroCampo;
-import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.MoedasDiferentesException;
 import br.com.organizaai.backend.financas.dominio.TransferenciaMesmaContaException;
 import br.com.organizaai.backend.financas.dominio.TransferenciaNaoEncontradaException;
-import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.TransferenciaAtualizacaoRequest;
 import br.com.organizaai.backend.financas.dto.TransferenciaCriacaoRequest;
 import br.com.organizaai.backend.financas.model.ContaFinanceira;
@@ -24,16 +21,13 @@ import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroReposit
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 
-import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Casos de uso das transferências entre contas financeiras (RN-020..022/100/103/110/112, F1-T04).
@@ -50,16 +44,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class TransferenciaService {
-
-    /** Mesmo limite do DTO/coluna: defesa em profundidade para chamadas internas. */
-    private static final int DESCRICAO_MAXIMA = 200;
-
-    /** Caracteres que a descrição não pode ter (mesma defesa das contas/categorias/lançamentos). */
-    private static final Pattern DESCRICAO_INVALIDA =
-        Pattern.compile("[\\p{Cntrl}\\p{Cf}\\p{Cs}\\p{Co}<>]");
-
-    /** Descrição precisa ter conteúdo real: ao menos uma letra ou número. */
-    private static final Pattern TEXTO_UTIL = Pattern.compile("[\\p{L}\\p{N}]");
 
     private final LancamentoFinanceiroRepository lancamentos;
     private final ContaFinanceiraRepository contas;
@@ -85,10 +69,10 @@ public class TransferenciaService {
         ContaFinanceira destino = contaDoEspaco(espacoId, dados.contaDestinoId());
         validarContas(origem, destino, dados.moeda());
         exigirContasAtivas(origem, destino);
-        long valor = centavos(dados.valorCentavos());
-        LocalDate data = data(dados.data(), "data");
-        LocalDate pagoEm = dataOpcional(dados.pagoEm(), "pagoEm");
-        String descricao = descricao(dados.descricao());
+        long valor = CamposLancamento.centavos(dados.valorCentavos());
+        LocalDate data = CamposLancamento.data(dados.data(), "data");
+        LocalDate pagoEm = CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm");
+        String descricao = CamposLancamento.descricao(dados.descricao());
 
         UUID grupo = UUID.randomUUID();
         LancamentoFinanceiro saida = perna(espacoId, usuarioId, grupo, DirecaoTransferencia.SAIDA, origem,
@@ -125,10 +109,10 @@ public class TransferenciaService {
         if (destino.arquivada() && !Objects.equals(destino.getId(), entrada.getContaId())) {
             throw new ContaArquivadaException("A conta de destino está arquivada. Desarquive-a para usar.");
         }
-        long valor = centavos(dados.valorCentavos());
-        LocalDate data = data(dados.data(), "data");
-        LocalDate pagoEm = dataOpcional(dados.pagoEm(), "pagoEm");
-        String descricao = descricao(dados.descricao());
+        long valor = CamposLancamento.centavos(dados.valorCentavos());
+        LocalDate data = CamposLancamento.data(dados.data(), "data");
+        LocalDate pagoEm = CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm");
+        String descricao = CamposLancamento.descricao(dados.descricao());
         if (!Objects.equals(dados.versao(), saida.getVersao())
             || !Objects.equals(dados.versao(), entrada.getVersao())) {
             throw conflito();
@@ -287,53 +271,8 @@ public class TransferenciaService {
         }
     }
 
-    private static String descricao(String descricao) {
-        String limpo = descricao == null ? ""
-            : Normalizer.normalize(descricao, Normalizer.Form.NFC).strip();
-        if (limpo.isEmpty() || limpo.length() > DESCRICAO_MAXIMA) {
-            throw valorInvalido("descricao", "Descrição obrigatória, até 200 caracteres.");
-        }
-        if (DESCRICAO_INVALIDA.matcher(limpo).find()) {
-            throw valorInvalido("descricao",
-                "Descrição não pode conter caracteres invisíveis, de controle, '<' ou '>'.");
-        }
-        if (!TEXTO_UTIL.matcher(limpo).find()) {
-            throw valorInvalido("descricao", "Descrição deve ter ao menos uma letra ou número.");
-        }
-        return limpo;
-    }
-
-    /** Centavos estritamente inteiros, positivos e dentro do teto de negócio (ADR-0003, RN-012). */
-    private static long centavos(JsonNode valor) {
-        if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()
-            || valor.longValue() <= 0 || valor.longValue() > LimiteValorLancamento.TETO_CENTAVOS) {
-            throw valorInvalido("valorCentavos", "Informe o valor em centavos inteiros, maior que zero e até"
-                + " R$ 100.000.000.000,00.");
-        }
-        return valor.longValue();
-    }
-
-    private static LocalDate data(LocalDate data, String campo) {
-        if (data == null) {
-            throw valorInvalido(campo, "Data obrigatória.");
-        }
-        if (data.getYear() < 1 || data.getYear() > 9999) {
-            throw valorInvalido(campo, "Data deve estar entre 0001-01-01 e 9999-12-31.");
-        }
-        return data;
-    }
-
-    private static LocalDate dataOpcional(LocalDate data, String campo) {
-        return data == null ? null : data(data, campo);
-    }
-
     private static ConflitoConcorrenciaException conflito() {
         return new ConflitoConcorrenciaException(
             "A transferência foi alterada por outra sessão. Recarregue e tente novamente.");
-    }
-
-    /** Erro de entrada com campo, para o serviço manter o mesmo {@code errors[]} da borda (ADR-0007). */
-    private static ValorInvalidoException valorInvalido(String campo, String mensagem) {
-        return new ValorInvalidoException(mensagem, List.of(new ErroCampo(campo, mensagem)));
     }
 }
