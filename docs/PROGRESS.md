@@ -15,7 +15,9 @@ _Última atualização: 2026-11-29_
   `/financas/categorias`** no web; `F1-T02-mobile` fica pendente. A **F1-T03** entregou `lancamentos` (V011), o
   CRUD de receita/despesa com auditoria, a proteção de exclusão de conta/categoria em uso e o primeiro job agendado
   (expurgo de IP/UA após 6 meses); a **tela `/financas/lancamentos`** foi entregue na `F1-T03-web` e a parte
-  `-mobile` fica pendente.
+  `-mobile` fica pendente. A **F1-T04** entregou transferências entre contas (`V012`) na API — par de pernas
+  `TRANSFERENCIA`, edição/exclusão em unidade, idempotência, auditoria por perna e 422 na rota individual de
+  lançamento; `F1-T04-web`/`-mobile` pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -288,12 +290,30 @@ _Última atualização: 2026-11-29_
   com `Subject`), o aviso de categoria foi corrigido/testado, o aviso de conta só aparece sem conta selecionável e o
   `<form>` ganhou `autocomplete="off"`; A1/A2/A5/A6/A7 foram registrados. Spec §13; decisões D108–D116. A parte
   `-mobile` continua pendente; a tarefa segue 🟨.
+- Concluída em 2026-11-29 (modo autônomo): **F1-T04-api** — transferências entre contas com o par na mesma
+  transação. `V012__financas_transferencias.sql` acrescenta a `lancamentos` `grupo_transferencia_id UUID` e
+  `direcao_transferencia`, amplia o CHECK do tipo para `TRANSFERENCIA` e cria as constraints do par (exige grupo/
+  direção/conta, sem categoria; grupo/direção nulos fora do tipo; `SAIDA`/`ENTRADA`) e o índice único parcial
+  `(espaco_id, grupo, direção)` — sem tabela, política ou `GRANT` novo. `POST/PUT/DELETE
+  /api/financas/transferencias` com `Idempotency-Key`/replay, `versao` das duas pernas (409 de concorrência),
+  mesma conta → 422 `TRANSFERENCIA_MESMA_CONTA` no `contaDestinoId`, moedas diferentes → 422 `MOEDAS_DIFERENTES`,
+  conta de outro espaço → 404, conta arquivada → 409 (manter a histórica na edição é permitido) e trilha
+  `LANCAMENTO_FINANCEIRO` CRIAR/ALTERAR/EXCLUIR **por perna** com `grupoTransferenciaId`/`direcaoTransferencia`.
+  A lista de lançamentos expõe os campos do grupo (aditivo) e a rota individual recusa perna de transferência com
+  422 `TRANSFERENCIA_EM_PAR` (nunca perna órfã). Provas: duas pernas consistentes com soma assinada zero para 200
+  valores aleatórios (**propriedades**), rollback da 2ª inserção com spy no repositório, dois `PUT` concorrentes
+  200/409, idempotência/replay, isolamento por espaço, flag desligada e guardas estáticas da V012. **420 testes H2
+  verdes** no gate full (backend + **283 Karma** + Admin + `package`); `--postgres` pendente no ambiente
+  (Ryuk/Colima) com os cenários de RLS/constraints escritos — condição de merge no CI (`web-postgres`). Spec
+  `docs/specs/F1-T04-transferencias.md`; decisões D117–D126 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile`
+  pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
   última parte. A Fase 0 está concluída nas três partes.
 - **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
 - **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
+- **F1-T04** — parte `-api` concluída em 2026-11-29; `F1-T04-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -305,7 +325,8 @@ _Última atualização: 2026-11-29_
 4. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
    (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso), usando a tela web da
    §13 como referência de comportamento.
-5. **F1-T04** (API → Web → Mobile): transferências entre contas.
+5. **F1-T04-web** (e depois `F1-T04-mobile`): aba de transferência e linha própria na lista sobre o contrato da
+   API (`grupoId`, `versao`, edição/exclusão em par). A parte `-api` foi concluída em 2026-11-29.
 
 ## Decisões recentes
 
@@ -409,6 +430,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-web (revisão): formulário e títulos sempre montados (o "Carregando…" é do corpo da lista), com foco provado por `Subject`/`whenStable` após salvar, excluir e na recarga que falha; asserção do aviso de categoria corrigida e cenário positivo/negativo; aviso de conta só sem conta selecionável; `<form autocomplete="off">` (A4) | reviewer (médio + baixo + cosmético), spec F1-T03 §13, DECISOES-F1 (D114/D116) |
 | 2026-11-29 | F1-T03-web (revisão): aceitos registrados — A1 (fallback da chave sem Web Crypto, D37/W11), A2 (`message` de 4xx sanitizada, W1/W6), A5 (paginação F1-T06, D94), A6 (rate limit por instância, R6/D4) e A7 (logout entre abas, W10); nenhum teste enfraquecido | `security-auditor` A1–A7, THREAT-MODEL §7 |
 | 2026-11-29 | F1-T03-web (revisão): **283 testes Karma verdes** no gate completo (backend 394 H2 + package + tsc/build + 283 Karma); sem backend/migration/dependência | spec F1-T03 §13 |
+| 2026-11-29 | F1-T04-api: `V012` aditiva sobre `lancamentos` (grupo/direção, CHECK do tipo ampliado, CHECKs do par, índice único parcial) sem tabela/política/`GRANT` novo; par `SAIDA`/`ENTRADA` na mesma transação com `Idempotency-Key`, `versao` das duas pernas, 422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e edição/exclusão por `grupoId`; auditoria por perna e 422 `TRANSFERENCIA_EM_PAR` na rota individual; `pagoEm` (D75) e lista com os campos do grupo (aditivo) | spec F1-T04 §8, DECISOES-F1 (D117–D126) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

@@ -1578,3 +1578,116 @@
 - **`--postgres`/CA14:** segue condição de merge no CI; esta parte não toca banco/backend.
 - **Validação humana:** conferir no navegador a máscara de valor/data, o checkbox de pago, o aviso de RN-014 e o
   anúncio de erro com leitor de tela.
+
+## F1-T04-api — transferências entre contas
+
+### D117 — Escopo só `-api`, com V012 própria
+- **Contexto:** a spec `F1-T04` cobre API, Web e Mobile; a sub-tarefa pedida é `F1-T04-api`. O rascunho dizia
+  "constraint de transferência na migration da F1-T03 (ou V0xx próprio)".
+- **Opções:** (a) alterar a V011 (já aplicada em ambientes de ensaio/CI); (b) criar `V012__financas_transferencias.sql`;
+  (c) deixar só no Hibernate e adiar a migration.
+- **Escolha:** (b). A V011 fica imutável; a V012 é aditiva e entra depois dela, antes do jar 4.0. O H2 continua
+  gerando o schema pelas anotações, e a V012 é provada por guarda estática + PostgreSQL no CI.
+- **Motivo:** migration publicada não é reescrita (regra do projeto); (c) faria o `ddl-auto=validate` de produção
+  falhar nas colunas novas e não teria CHECK de par no banco.
+
+### D118 — Contrato: `pagoEm`, 404 `NAO_ENCONTRADO`, sem `GET` por grupo e sem `Location`
+- **Contexto:** o rascunho da spec usava `pago` booleano no request, 404 `RECURSO_NAO_ENCONTRADO`, expunha só
+  POST/PUT/DELETE e um `versao:null` no exemplo de criação.
+- **Opções:** seguir o rascunho ao pé da letra; ou alinhar ao contrato já entregue de lançamentos/contas.
+- **Escolha:** request com `pagoEm` (DATE, nulo = pendente) + `data`; 404 com o código existente
+  `NAO_ENCONTRADO` (mensagem "Transferência não encontrada."); POST sem `Location`; sem `GET
+  /transferencias/{grupoId}` (a lista de lançamentos entrega as pernas).
+- **Motivo:** D75 já fixou `pagoEm` como o status pago/pendente da F1 (o app/web da F1-T03 o usam); um `pago`
+  booleano criaria dois campos para a mesma informação e o `pago_em` do modelo ficaria ambíguo. Trocar o código do
+  404 quebraria o contrato das contas/categorias/lançamentos (D14) e daria dois códigos para "não existe". `Location`
+  apontaria para uma rota que não existe. O exemplo de criação com `versao` foi corrigido na spec; o DTO não aceita
+  `versao` na criação (campo extra é ignorado pelo Spring Boot; o contrato documentado é o mínimo).
+
+### D119 — V012: colunas, CHECKs e índices do par
+- **Contexto:** o modelo declara `grupo_transferencia_id UUID` e `direcao_transferencia VARCHAR(7)` (SAIDA/ENTRADA),
+  e a integridade exige exatamente duas pernas por grupo.
+- **Escolha:** `ALTER TABLE lancamentos ADD COLUMN IF NOT EXISTS` das duas colunas; `DROP`+`ADD` do
+  `ck_lancamentos_tipo` incluindo `TRANSFERENCIA`; `ck_lancamentos_transferencia_obrigatoria` (tipo
+  TRANSFERENCIA ⇒ grupo, direção e conta não nulos, categoria nula), `ck_lancamentos_transferencia_exclusiva`
+  (grupo/direção nulos fora de TRANSFERENCIA) e `ck_lancamentos_direcao_transferencia` (SAIDA/ENTRADA); índice
+  `(espaco_id, grupo_transferencia_id)` e índice único parcial `(espaco_id, grupo, direção)`.
+- **Motivo:** o tipo não pode existir sem direção (a RN-012 depende dela) nem carregar categoria (RN-022); o único
+  parcial impede duas pernas `SAIDA` no mesmo grupo (defesa contra duplicação/retry fora da idempotência). Nenhuma
+  política nova: as 4 da V011 filtram a linha inteira por `app.espaco_id`, e o GRANT de tabela cobre as colunas
+  novas; um espaço não vê/edita o grupo do outro (a FK composta garante que cada perna use conta do próprio espaço).
+
+### D120 — Criação: par na mesma transação, ordem de validação e `SAIDA`/`ENTRADA`
+- **Contexto:** RN-020 exige as duas pernas na mesma transação; CA3/CA-limite/RN-005 definem as recusas.
+- **Escolha:** `TransferenciaService.criar` (1) resolve a origem e o destino dentro do espaço (404 NAO_ENCONTRADO,
+  inclusive id de outro espaço), (2) recusa a mesma conta (422 `TRANSFERENCIA_MESMA_CONTA`, campo `contaDestinoId`),
+  (3) recusa moedas diferentes entre as contas (422 `MOEDAS_DIFERENTES`, campo `contaDestinoId`) e `moeda` do
+  request divergente (422 `MOEDA_INCOMPATIVEL`), (4) exige as duas contas ativas (409 `CONTA_ARQUIVADA`), (5) valida
+  centavos > 0 até o teto, datas 0001–9999 e descrição com a mesma defesa do lançamento, (6) gera o UUID no servidor,
+  grava `SAIDA` (conta de origem) e `ENTRADA` (conta de destino) com `saveAllAndFlush` e (7) registra a trilha.
+- **Motivo:** carregar antes de comparar mantém o 404 indistinguível para id inexistente/de outro espaço (não
+  confirma existência só porque os ids são iguais). O `saveAllAndFlush` em um único flush prova o rollback se a
+  segunda perna falhar. O teto e os textos reutilizam a regra já revisada da F1-T03 (D78/D89).
+
+### D121 — Edição/exclusão pela unidade (`grupoId`), com versão das duas pernas
+- **Contexto:** RN-021 e CA4/CA5 pedem editar/excluir as duas pernas juntas; RN-103 pede controle otimista.
+- **Escolha:** `PUT`/`DELETE /api/financas/transferencias/{grupoId}`. O serviço carrega o par do espaço (UUID
+  inválido ou grupo inexistente/de outro espaço → 404), exige exatamente duas pernas (uma de cada direção; par
+  corrompido é `IllegalStateException` → 500 explícito, nunca edição parcial silenciosa), compara a `versao` enviada
+  com as duas e grava as duas com `saveAllAndFlush`; `OptimisticLockingFailureException` vira 409
+  `CONFLITO_CONCORRENCIA` (inclusive DELETE × PUT). A edição mantém a conta já usada se ela estiver arquivada (D77)
+  e recusa trocar para uma arquivada; excluir não pede versão (como no lançamento).
+- **Motivo:** a unidade pública é o grupo; operar por id de perna exigiria o cliente saber qual perna editar e
+  abriria o caminho de perna órfã. A versão nas duas pernas evita que duas abas editem valores diferentes e uma
+  sobrescreva a outra.
+
+### D122 — Auditoria por perna e retrato único
+- **Contexto:** `auditoria_financeira.entidade_id` é BIGINT e o grupo é UUID; a trilha é lida por lançamento.
+- **Escolha:** uma linha de trilha por perna (entidade `LANCAMENTO_FINANCEIRO`, operação `CRIAR`/`ALTERAR`/`EXCLUIR`)
+  com o retrato contendo `grupoTransferenciaId`, `direcaoTransferencia`, valor, moeda, data, `pagoEm`, conta,
+  categoria (nula), descrição e versão. O retrato foi extraído para `RetratoLancamento` e é compartilhado pelo
+  serviço de lançamentos (mesmos campos; comportamento preservado).
+- **Motivo:** manter `entidade_id` BIGINT correto e o histórico por lançamento (RN-112) sem criar uma entidade
+  `TRANSFERENCIA` cujo id não caberia na coluna. Um registro só por grupo ficaria órfão de vínculo e não seria
+  encontrável na consulta de histórico por perna.
+
+### D123 — A rota de lançamento recusa perna de transferência (422 `TRANSFERENCIA_EM_PAR`)
+- **Contexto:** `PUT`/`DELETE /api/financas/lancamentos/{id}` continuam existindo e aceitariam uma perna
+  `TRANSFERENCIA`; o DTO do `PUT` só expressa RECEITA/DESPESA e a exclusão deixaria perna órfã.
+- **Escolha:** o serviço de lançamentos carrega a entidade e, antes de qualquer validação, se `tipo =
+  TRANSFERENCIA` lança `TransferenciaEmParException` (422 `TRANSFERENCIA_EM_PAR`, mensagem apontando a rota do grupo).
+  Vale para `PUT` e `DELETE`; `GET` continua lendo. O `tipo` aceito na criação/edição de lançamento passa a ser
+  explicitamente RECEITA/DESPESA.
+- **Motivo:** 422 é regra de negócio (a operação não é permitida para esse recurso), não 404 (o recurso existe) nem
+  409 (não há estado transitório). Impede a única forma de quebrar o par fora do serviço de transferências.
+
+### D124 — Lista expõe `grupoTransferenciaId`/`direcaoTransferencia`
+- **Contexto:** RF-03 pede uma linha por transferência na lista e a perna da conta ao filtrar; a F1-T03 já devolve
+  lançamentos sem noção de grupo.
+- **Escolha:** `LancamentoFinanceiroResponse` ganha os dois campos (nulos para RECEITA/DESPESA). O `tipo` da perna é
+  `TRANSFERENCIA` e a categoria é nula; o web/app agrupa por `grupoTransferenciaId` e escolhe a perna exibida pelo
+  filtro de conta.
+- **Motivo:** aditivo no contrato (clientes existentes ignoram campos novos), sem rota/consulta extra e sem quebrar
+  a lista ordenada por data/id. Uma lista separada de transferências duplicaria contrato e teste.
+
+### D125 — Evidência: propriedades, rollback, concorrência e PG/CI
+- **Contexto:** a tarefa é de risco e a spec pede teste de propriedades para o saldo total; o CA-limite pede provar
+  que a falha da 2ª inserção não deixa perna órfã.
+- **Escolha:** teste de propriedades com 200 valores aleatórios (semente fixa, incluindo R$ 0,01 e o teto) criando
+  transferências reais no H2 e conferindo que a soma assinada das pernas é zero, que cada ponta tem o efeito oposto
+  e que os campos são idênticos. Rollback provado com `@MockitoSpyBean` no repositório: o spy persiste a primeira
+  perna pelo caminho real e falha a segunda, com `count(*) = 0` depois. Dois PUT concorrentes → 200/409. Isolamento
+  por RLS e `ddl-auto=validate` no PostgreSQL ficam em
+  `PostgresRlsIsolationTests`/`PostgresIntegrationTests`; **não rodam neste Desktop**
+  (Ryuk/Colima) e são condição de merge no CI (`web-postgres`), como nas tarefas anteriores.
+- **Motivo:** a soma assinada é exatamente o efeito da transferência (RN-012) e um laço de valores aleatórios pega
+  erros de cópia entre as pernas; o spy é a única forma determinística de falhar a segunda inserção sem mexer na
+  produção. Nenhum teste existente foi enfraquecido.
+
+### D126 — Documentação e ordem de deploy (V012 antes do jar; initdb 12/13)
+- **Escolha:** `database/migrations/README.md` e `docs/DEPLOY-VM-POSTGRESQL.md` listam a V012 como pré-requisito do
+  jar 4.0 (depois da V011); o initdb do `PostgresIntegrationTests` monta `12-v012.sql` e passa os privilégios para
+  `13-privilegios.sql` (as três guardas estáticas que citavam `12-privilegios.sql` foram atualizadas para o novo
+  nome); `MODELO-DE-DADOS.md`/`ROADMAP-4.0.md`/`THREAT-MODEL.md`/`PROGRESS.md` ganham a seção da tarefa.
+- **Motivo:** o jar com as colunas novas não sobe sem a V012 (`ddl-auto=validate`); a numeração do initdb precisa
+  manter privilégios depois de todas as migrations financeiras, inclusive a nova.

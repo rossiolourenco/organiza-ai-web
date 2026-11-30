@@ -157,8 +157,8 @@ END $$;
 ## 3. Migrações aplicadas
 
 Ordem executada em homologação e depois em produção (como `organiza_ai`). A role `organiza_ai_app` e os
-privilégios do §2.1 são criados **antes** da V006/V008/V009/V010/V011 (ver §3.1), para os `GRANT` condicionais das
-migrations valerem:
+privilégios do §2.1 são criados **antes** da V006/V008/V009/V010/V011/V012 (ver §3.1), para os `GRANT` condicionais
+das migrations valerem:
 
 1. `database/schema.sql`
 2. `V002__mobile_produtividade.sql`
@@ -175,10 +175,14 @@ migrations valerem:
 10. `V011__financas_lancamentos.sql` — lançamentos e expurgo de PII (F1-T03); aditiva, **antes do jar 4.0** (o jar
     com `LancamentoFinanceiro` não sobe sem ela), **depois da V009/V010** (FK composta usa o `UNIQUE (espaco_id,
     id)` de contas e as categorias) e pode entrar junto da V006/V008/V009/V010
-11. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
+11. `V012__financas_transferencias.sql` — transferências (F1-T04); aditiva (colunas `grupo_transferencia_id`/
+    `direcao_transferencia`, CHECKs e índice único parcial em `lancamentos`), **antes do jar 4.0** (o
+    `ddl-auto=validate` do `LancamentoFinanceiro` exige as colunas) e **depois da V011**; não cria tabela nem
+    concede privilégio novo (o `GRANT` de tabela da V011 cobre as colunas)
+12. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
     `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
 
-Resultado: **21 tabelas** em `public` após a V011.
+Resultado: **21 tabelas** em `public` após a V012 (nenhuma tabela nova desde a V011).
 
 > **Exclusão manual de espaço com a V010/V011 aplicada.** A FK autorreferente de `categorias_financeiras` é
 > `RESTRICT` (simples e composta por espaço) e as FKs compostas de `lancamentos` para conta/categoria também são

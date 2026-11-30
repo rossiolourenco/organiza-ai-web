@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Lançamentos do espaço (F1-T03). Toda consulta recebe o {@code espacoId} resolvido pelo servidor — nunca há
@@ -20,6 +21,13 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
 
     /** Busca por id **dentro** do espaço: lançamento de outro espaço é indistinguível de inexistente (404). */
     Optional<LancamentoFinanceiro> findByIdAndEspacoId(Long id, Long espacoId);
+
+    /**
+     * Pernas de uma transferência do espaço, em ordem de id (determinística para editar/excluir em par). O grupo de
+     * outro espaço não retorna linha: a consulta filtra o espaço e a RLS é a segunda camada (F1-T04).
+     */
+    List<LancamentoFinanceiro> findByEspacoIdAndGrupoTransferenciaIdOrderByIdAsc(
+        Long espacoId, UUID grupoTransferenciaId);
 
     /** Existe lançamento nesta conta? Bloqueia a exclusão da conta com histórico (RC-07). */
     boolean existsByEspacoIdAndContaId(Long espacoId, Long contaId);

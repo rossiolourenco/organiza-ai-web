@@ -11,6 +11,7 @@ import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoExcepti
 import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.NaturezaIncompativelException;
+import br.com.organizaai.backend.financas.dominio.TransferenciaEmParException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.LancamentoFinanceiroAtualizacaoRequest;
 import br.com.organizaai.backend.financas.dto.LancamentoFinanceiroCriacaoRequest;
@@ -32,7 +33,6 @@ import tools.jackson.databind.JsonNode;
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -59,6 +59,10 @@ import java.util.regex.Pattern;
  *
  * <p><b>Auditoria:</b> criação, edição e exclusão gravam na trilha append-only (ADR-0008) na mesma transação com
  * o retrato antes/depois. Nenhuma linha é apagada ou alterada na trilha por este serviço.</p>
+ *
+ * <p><b>Transferências</b> (F1-T04, D123): a perna de uma transferência é editada/excluída pela rota do grupo
+ * ({@code /api/financas/transferencias/{grupoId}}); aqui o {@code PUT}/{@code DELETE} de uma perna responde 422
+ * {@code TRANSFERENCIA_EM_PAR}, para não deixar o par inconsistente. A leitura continua normal.</p>
  */
 @Service
 public class LancamentoFinanceiroService {
@@ -152,6 +156,7 @@ public class LancamentoFinanceiroService {
                                           LancamentoFinanceiroAtualizacaoRequest dados) {
         definirContexto(usuarioId, espacoId);
         LancamentoFinanceiro lancamento = carregar(id, espacoId);
+        exigirNaoTransferencia(lancamento);
         TipoLancamento tipo = tipo(dados.tipo());
         ContaFinanceira conta = contaDoEspaco(espacoId, dados.contaId());
         CategoriaFinanceira categoria = categoriaDoEspaco(espacoId, dados.categoriaId());
@@ -183,6 +188,7 @@ public class LancamentoFinanceiroService {
     public void excluir(Long usuarioId, Long espacoId, Long id) {
         definirContexto(usuarioId, espacoId);
         LancamentoFinanceiro lancamento = carregar(id, espacoId);
+        exigirNaoTransferencia(lancamento);
         Map<String, Object> antes = retrato(lancamento);
         try {
             lancamentos.delete(lancamento);
@@ -352,10 +358,24 @@ public class LancamentoFinanceiroService {
         if (tipo == null) {
             throw valorInvalido("tipo", "Tipo obrigatório.");
         }
+        TipoLancamento lancamento;
         try {
-            return TipoLancamento.valueOf(tipo.strip());
+            lancamento = TipoLancamento.valueOf(tipo.strip());
         } catch (IllegalArgumentException invalido) {
             throw valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
+        }
+        // TRANSFERENCIA existe no domínio, mas nasce só pelo TransferenciaService (duas pernas): a rota
+        // individual nunca a cria/edita.
+        if (lancamento != TipoLancamento.RECEITA && lancamento != TipoLancamento.DESPESA) {
+            throw valorInvalido("tipo", "Tipo inválido. Use RECEITA ou DESPESA.");
+        }
+        return lancamento;
+    }
+
+    /** A perna de transferência é uma unidade com a outra: a rota individual não a edita/exclui (D123). */
+    private static void exigirNaoTransferencia(LancamentoFinanceiro lancamento) {
+        if (lancamento.getTipo() == TipoLancamento.TRANSFERENCIA) {
+            throw new TransferenciaEmParException();
         }
     }
 
@@ -366,21 +386,10 @@ public class LancamentoFinanceiroService {
 
     /**
      * Retrato do registro para a trilha (ADR-0008): só campos simples e serializáveis. Datas viram texto ISO
-     * para o snapshot não depender do módulo de data do Jackson.
+     * para o snapshot não depender do módulo de data do Jackson. O formato é o mesmo das pernas de transferência
+     * (D122).
      */
     private static Map<String, Object> retrato(LancamentoFinanceiro lancamento) {
-        Map<String, Object> retrato = new LinkedHashMap<>();
-        retrato.put("id", lancamento.getId());
-        retrato.put("tipo", lancamento.getTipo() == null ? null : lancamento.getTipo().name());
-        retrato.put("descricao", lancamento.getDescricao());
-        retrato.put("valorCentavos", lancamento.getValorCentavos());
-        retrato.put("moeda", lancamento.getMoeda());
-        retrato.put("data", lancamento.getData() == null ? null : lancamento.getData().toString());
-        retrato.put("pagoEm", lancamento.getPagoEm() == null ? null : lancamento.getPagoEm().toString());
-        retrato.put("contaId", lancamento.getContaId());
-        retrato.put("categoriaId", lancamento.getCategoriaId());
-        retrato.put("observacao", lancamento.getObservacao());
-        retrato.put("versao", lancamento.getVersao());
-        return retrato;
+        return RetratoLancamento.de(lancamento);
     }
 }

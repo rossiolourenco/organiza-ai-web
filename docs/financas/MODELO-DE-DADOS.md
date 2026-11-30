@@ -84,7 +84,7 @@ não mudam no `PUT`.
 |---|---|---|
 | id | BIGSERIAL | |
 | espaco_id | BIGINT | obrigatório, RLS |
-| tipo | VARCHAR(20) | `RECEITA`, `DESPESA` na V011; `TRANSFERENCIA`, `AJUSTE`, `PAGAMENTO_FATURA`, `ESTORNO` entram com as tarefas donas |
+| tipo | VARCHAR(20) | `RECEITA`, `DESPESA` na V011; `TRANSFERENCIA` na V012; `AJUSTE`, `PAGAMENTO_FATURA`, `ESTORNO` entram com as tarefas donas |
 | descricao | VARCHAR(200) | |
 | valor_centavos | BIGINT | `> 0`; o sinal vem do tipo/direção (RN-012) |
 | moeda | CHAR(3) | igual à da conta |
@@ -93,8 +93,8 @@ não mudam no `PUT`.
 | conta_id | BIGINT NULL → contas_financeiras | FK composta por espaço; `NULL` em compra no cartão |
 | cartao_id / fatura_id | BIGINT NULL | compra no cartão (F2; colunas entram naquela migration) |
 | categoria_id | BIGINT NULL → categorias_financeiras | FK composta por espaço; `NULL` em transferência |
-| grupo_transferencia_id | UUID NULL | liga as duas pernas (RN-020; F1-T04) |
-| direcao_transferencia | VARCHAR(7) NULL | `SAIDA` / `ENTRADA` (F1-T04) |
+| grupo_transferencia_id | UUID NULL | liga as duas pernas (RN-020; F1-T04, V012) |
+| direcao_transferencia | VARCHAR(7) NULL | `SAIDA` / `ENTRADA` (F1-T04, V012) |
 | grupo_parcelamento_id, parcela_numero, parcela_total | | parcelamento (F2-T04) |
 | regra_recorrencia_id, data_ocorrencia | | recorrência (F2-T05) |
 | estorno_de_id | BIGINT NULL → lancamentos | estorno ligado ao original (RN-111; F3/F2) |
@@ -116,6 +116,19 @@ categorias (filhas/raízes) → espaço. **Borda:** descrição 200 (NFC, sem co
 letra/número), observação 2000 (aceita `<`/`>`), valor inteiro JSON `> 0`, datas `AAAA-MM-DD` no ano 0001–9999,
 `pagoEm` nulo = pendente, moeda da conta, categoria de natureza compatível; corpo declarado > 64 KB → 413.
 Retrato em `auditoria_financeira` (entidade `LANCAMENTO_FINANCEIRO`).
+
+(`V012__financas_transferencias.sql`, F1-T04): acrescenta `grupo_transferencia_id UUID` e
+`direcao_transferencia VARCHAR(7)` (nulas fora de transferência), amplia o CHECK de `tipo` para
+`RECEITA`/`DESPESA`/`TRANSFERENCIA` e adiciona `ck_lancamentos_transferencia_obrigatoria` (tipo
+`TRANSFERENCIA` exige grupo, direção e conta e **não** tem categoria), `ck_lancamentos_transferencia_exclusiva`
+(grupo/direção nulos fora do tipo) e `ck_lancamentos_direcao_transferencia` (`SAIDA`/`ENTRADA`), além do índice
+único parcial `uk_lancamentos_transferencia_perna (espaco_id, grupo_transferencia_id, direcao_transferencia)
+WHERE grupo_transferencia_id IS NOT NULL` (uma perna por direção em cada grupo/espaço). Nenhuma tabela, política
+ou `GRANT` novo: as quatro políticas da V011 filtram a linha inteira por `app.espaco_id` e o privilégio de tabela
+cobre as colunas. **Borda:** a transferência é criada/editada/excluída como par por
+`/api/financas/transferencias` (`grupoId`); sem categoria; mesmo valor/moeda/data/`pagoEm`/descrição nas duas
+pernas; origem ≠ destino; contas do mesmo espaço, ativas e com a mesma moeda; `Idempotency-Key` na criação. As
+pernas aparecem na lista de lançamentos com `grupoTransferenciaId`/`direcaoTransferencia`.
 
 ### grupos_parcelamento
 `id, espaco_id, valor_total_centavos, moeda, quantidade_parcelas, primeira_data DATE`

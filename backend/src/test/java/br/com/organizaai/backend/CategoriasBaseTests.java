@@ -163,7 +163,7 @@ class CategoriasBaseTests {
         String initdb = ler(POSTGRES);
         assertTrue(initdb.contains("migrations/V010__financas_categorias.sql"),
             "o initdb do PostgresIntegrationTests precisa aplicar a V010");
-        assertTrue(initdb.contains("12-privilegios.sql"),
+        assertTrue(initdb.contains("13-privilegios.sql"),
             "os privilégios do role têm de rodar depois da V010");
 
         String readme = ler(README);

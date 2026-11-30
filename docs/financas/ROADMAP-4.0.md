@@ -112,7 +112,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | 🟨 |
 | F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | 🟨 |
 | F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | 🟨 |
-| F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ⬜ |
+| F1-T04 | Transferências (RN-020..022) | ● | ● | ● | 🟨 |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
@@ -196,6 +196,18 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (backend 394 H2), incluindo o foco com recarga assíncrona após salvar/excluir, o aviso de categoria nos dois
 > sentidos e o `autocomplete="off"`; sem dependência/backend/migration. Spec §13; decisões D108–D116. A parte
 > `-mobile` continua pendente e a tarefa segue 🟨.
+
+> **F1-T04:** `-api` concluída em 2026-11-29 (modo autônomo) — `V012__financas_transferencias.sql` aditiva sobre
+> `lancamentos` (`grupo_transferencia_id UUID`, `direcao_transferencia`, CHECK do tipo ampliado, CHECKs do par e
+> índice único parcial `(espaco_id, grupo, direção)`; nenhuma tabela/política/`GRANT` novo), `POST/PUT/DELETE
+> /api/financas/transferencias` (par `SAIDA`/`ENTRADA` na mesma transação, `Idempotency-Key`/replay, `versao` das
+> duas pernas, 422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES`, 409 de arquivada/concorrência, 404
+> indistinguível), edição/exclusão como unidade com trilha por perna (ADR-0008) e recusa 422 `TRANSFERENCIA_EM_PAR`
+> na rota individual de lançamento. A lista existente passa a expor `grupoTransferenciaId`/`direcaoTransferencia`
+> (aditivo). Teste de propriedades com 200 valores aleatórios (soma assinada zero), rollback da 2ª perna, dois
+> `PUT` concorrentes 200/409 e guardas da V012; **420 testes H2 verdes** no gate full (backend + frontend 283
+> Karma + Admin). `--postgres` fica pendente no CI (Ryuk/Colima), com cenários de RLS/constraints escritos. Spec
+> `docs/specs/F1-T04-transferencias.md`; decisões D117–D126. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

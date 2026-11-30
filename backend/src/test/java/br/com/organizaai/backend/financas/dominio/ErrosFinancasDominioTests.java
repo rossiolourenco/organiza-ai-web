@@ -35,6 +35,20 @@ class ErrosFinancasDominioTests {
             "CHAVE_IDEMPOTENCIA_INVALIDA", 400);
         assertErro(new ChaveIdempotenciaReutilizadaException("Chave reutilizada."),
             "CHAVE_IDEMPOTENCIA_REUTILIZADA", 422);
+        assertErro(new TransferenciaMesmaContaException(), "TRANSFERENCIA_MESMA_CONTA", 422);
+        assertErro(new MoedasDiferentesException("Moedas diferentes."), "MOEDAS_DIFERENTES", 422);
+        assertErro(new TransferenciaNaoEncontradaException(), "NAO_ENCONTRADO", 404);
+        assertErro(new TransferenciaEmParException(), "TRANSFERENCIA_EM_PAR", 422);
+    }
+
+    @Test
+    @DisplayName("F1-T04/CA3/RN-005 — os erros de transferência apontam o campo do formulário")
+    void transferenciaApontaCampo() {
+        assertEquals("contaDestinoId", new TransferenciaMesmaContaException().campos().getFirst().campo());
+        assertEquals("contaDestinoId", new MoedasDiferentesException("Moedas diferentes.").campos()
+            .getFirst().campo());
+        assertTrue(new TransferenciaEmParException().campos().isEmpty());
+        assertTrue(new TransferenciaNaoEncontradaException().campos().isEmpty());
     }
 
     @Test

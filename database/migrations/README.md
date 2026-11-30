@@ -31,18 +31,22 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
     exceção de expurgo da trilha), **antes do jar 4.0** — o
     jar com `LancamentoFinanceiro` não sobe sem a tabela (`ddl-auto=validate`); **depois** da V009/V010 (a FK
     composta usa o `UNIQUE (espaco_id, id)` de contas e as categorias).
-12. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
-    V006/V008/V009/V010/V011 já aplicadas; a V007 ainda não).
-13. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+12. Executar **uma vez** `V012__financas_transferencias.sql` (aditiva: colunas de transferência, CHECKs e índice
+    único parcial em `lancamentos`; nenhuma tabela, política ou `GRANT` novo), **antes do jar 4.0** — a validação do
+    `LancamentoFinanceiro` exige as colunas; **depois** da V011. Pode entrar junto da V006/V008/V009/V010/V011.
+13. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
+    V006/V008/V009/V010/V011/V012 já aplicadas; a V007 ainda não).
+14. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
     LEVEL SECURITY` em `espacos`/`espaco_membros`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
     É a única migration que fica para o fim da janela.
-14. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
+15. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-15. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-16. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco`, o CRUD de contas/categorias/lançamentos (com a flag ligada no ensaio) e a
-    exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo + V006/V008/V009/V010/V011) e
-    repita espaço/CRUD/exclusão **depois** dela. A rotina de expurgo de PII roda 1 h após o start (flag ligada).
+16. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+17. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco`, o CRUD de contas/categorias/lançamentos/transferências (com a flag ligada no
+    ensaio) e a exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo +
+    V006/V008/V009/V010/V011/V012) e repita espaço/CRUD/exclusão **depois** dela. A rotina de expurgo de PII roda
+    1 h após o start (flag ligada).
 
 ## V002 — sessões, detalhes e histórico
 
@@ -349,3 +353,27 @@ coordenados; não há script destrutivo de rollback de V004.
 - **Efeito no deploy:** o jar 4.0 com `LancamentoFinanceiro` exige a V011 aplicada **antes de subir**
   (`ddl-auto=validate`), **depois** da V009/V010 e junto da V006/V008; a V007 continua sendo a única que fica
   para depois do backend novo (§3.1 do guia de deploy).
+
+## V012 — transferências entre contas (4.0, F1-T04)
+
+- **Aditiva e idempotente:** acrescenta a `lancamentos` (V011) as colunas `grupo_transferencia_id UUID` e
+  `direcao_transferencia VARCHAR(7)` (nulas fora de transferência), amplia o `CHECK` de `tipo` para
+  `RECEITA/DESPESA/TRANSFERENCIA` (`DROP CONSTRAINT IF EXISTS` + `ADD`) e acrescenta três `CHECK`s:
+  transferência exige grupo, direção e conta e **não** tem categoria; grupo/direção são nulos fora do tipo
+  `TRANSFERENCIA`; direção só `SAIDA`/`ENTRADA`. Nenhuma coluna existente muda de tipo, nenhum dado é removido.
+- **Unicidade do par:** índice único parcial
+  `uk_lancamentos_transferencia_perna (espaco_id, grupo_transferencia_id, direcao_transferencia) WHERE
+  grupo_transferencia_id IS NOT NULL` — no máximo uma perna de cada direção por grupo/espaço. O mesmo índice serve
+  à busca do par pelo serviço (prefixo `espaco_id, grupo_transferencia_id`), então não há índice redundante.
+- **Sem RLS/política/`GRANT` novo:** as quatro políticas da V011 filtram a linha inteira por `app.espaco_id` (e a
+  autoria por `app.usuario_id`); o privilégio de tabela (`SELECT, INSERT, UPDATE, DELETE`, com `TRUNCATE`
+  revogado) já cobre as colunas novas. A FK composta `(espaco_id, conta_id)` continua impedindo conta de outro
+  espaço em SQL manual; transferência de outro espaço é 404 e não aparece na lista.
+- **H2:** o schema rápido é gerado pelas anotações da entidade (CHECKs espelhados em `@Check`; a unicidade parcial
+  não existe no H2 e é provada no PostgreSQL). Guardas:
+  `TransferenciasMapeamentoTests`/`TransferenciasBaseTests`; comportamento real (RLS, constraints, cascade) no
+  `PostgresIntegrationTests`/`PostgresRlsIsolationTests`.
+- **Consumida por** `POST/PUT/DELETE /api/financas/transferencias` (F1-T04); a lista vem de
+  `GET /api/financas/lancamentos`, com `grupoTransferenciaId`/`direcaoTransferencia` em cada perna.
+- **Exclusão de conta:** as duas pernas saem junto do espaço/lançamentos (a exclusão de conta já remove
+  `lancamentos` antes de categorias/contas e a cascata do espaço cobre o resto).

@@ -89,8 +89,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/10-v010.sql")
         .withCopyFileToContainer(script("migrations/V011__financas_lancamentos.sql"),
             "/docker-entrypoint-initdb.d/11-v011.sql")
+        .withCopyFileToContainer(script("migrations/V012__financas_transferencias.sql"),
+            "/docker-entrypoint-initdb.d/12-v012.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/12-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/13-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -676,6 +678,150 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
             "a exclusão de conta remove os lançamentos antes do espaço");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
+    }
+
+    @Test
+    @DisplayName("F1-T04 — transferências: 201, replay, edição/exclusão em par, constraints e isolamento no PostgreSQL")
+    void transferenciasPersistemComParIdempotenciaEIsolamentoNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        var contaOrigem = criarComChave("/financas/contas", Map.of(
+            "nome", "Corrente PG", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        var contaDestino = criarComChave("/financas/contas", Map.of(
+            "nome", "Poupança PG", "tipo", "POUPANCA", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, contaOrigem.status);
+        assertEquals(201, contaDestino.status);
+        long origem = contaOrigem.body.get("id").asLong();
+        long destino = contaDestino.body.get("id").asLong();
+        Map<String, Object> corpo = Map.of(
+            "contaOrigemId", origem, "contaDestinoId", destino, "valorCentavos", 50000,
+            "data", "2026-12-05", "pagoEm", "2026-12-05", "descricao", "Transferência PG");
+        String chave = UUID.randomUUID().toString();
+
+        var criada = criarComChave("/financas/transferencias", corpo, a.token, chave);
+        assertEquals(201, criada.status, criada.body == null ? "" : criada.body.toString());
+        String grupo = criada.body.get("grupoId").asString();
+        assertEquals(50000, criada.body.get("valorCentavos").asLong());
+        assertEquals("BRL", criada.body.get("moeda").asString());
+        assertEquals(0, criada.body.get("versao").asInt());
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?"
+                + " and tipo = 'TRANSFERENCIA' and categoria_id is null",
+            Integer.class, espacoA, UUID.fromString(grupo)), "duas pernas TRANSFERENCIA sem categoria");
+        assertEquals(0, jdbc.queryForObject(
+            "select sum(case when direcao_transferencia = 'ENTRADA' then valor_centavos"
+                + " else -valor_centavos end) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?",
+            Long.class, espacoA, UUID.fromString(grupo)), "soma assinada zero (RN-020/RN-012)");
+
+        var replay = criarComChave("/financas/transferencias", corpo, a.token, chave);
+        assertEquals(201, replay.status);
+        assertEquals(grupo, replay.body.get("grupoId").asString());
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?",
+            Integer.class, espacoA, UUID.fromString(grupo)), "o replay não duplica as pernas");
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'CRIAR'",
+            Integer.class, espacoA), "uma linha de trilha por perna");
+
+        var atualizada = call("PUT", "/financas/transferencias/" + grupo, Map.of(
+            "contaOrigemId", origem, "contaDestinoId", destino, "valorCentavos", 30000,
+            "data", "2026-12-05", "pagoEm", "2026-12-05", "descricao", "Transferência PG ajustada",
+            "versao", 0), a.token);
+        assertEquals(200, atualizada.status, atualizada.body == null ? "" : atualizada.body.toString());
+        assertEquals(1, atualizada.body.get("versao").asInt());
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?"
+                + " and valor_centavos = 30000 and versao = 1", Integer.class, espacoA, UUID.fromString(grupo)),
+            "as duas pernas foram atualizadas com a mesma versão");
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'ALTERAR'",
+            Integer.class, espacoA), "uma linha de trilha ALTERAR por perna");
+        var conflito = call("PUT", "/financas/transferencias/" + grupo, Map.of(
+            "contaOrigemId", origem, "contaDestinoId", destino, "valorCentavos", 1,
+            "data", "2026-12-05", "descricao", "Versão velha", "versao", 0), a.token);
+        assertEquals(409, conflito.status);
+        assertEquals("CONFLITO_CONCORRENCIA", conflito.body.get("code").asString());
+
+        var exclusao = call("DELETE", "/financas/transferencias/" + grupo, null, a.token);
+        assertEquals(204, exclusao.status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?",
+            Integer.class, espacoA, UUID.fromString(grupo)), "a exclusão remove as duas pernas");
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'EXCLUIR'",
+            Integer.class, espacoA), "uma linha de trilha EXCLUIR por perna");
+        assertEquals(404, call("DELETE", "/financas/transferencias/" + grupo, null, a.token).status);
+
+        // Novo par para o isolamento com B e as constraints.
+        var outra = criarComChave("/financas/transferencias", corpo, a.token, UUID.randomUUID().toString());
+        assertEquals(201, outra.status);
+        String grupoOutro = outra.body.get("grupoId").asString();
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, b.id);
+        var putAlheio = call("PUT", "/financas/transferencias/" + grupoOutro, Map.of(
+            "contaOrigemId", origem, "contaDestinoId", destino, "valorCentavos", 1,
+            "data", "2026-12-05", "descricao", "Alheio", "versao", 0), b.token);
+        assertEquals(404, putAlheio.status);
+        assertEquals("NAO_ENCONTRADO", putAlheio.body.get("code").asString());
+        assertEquals(404, call("DELETE", "/financas/transferencias/" + grupoOutro, null, b.token).status);
+        assertEquals(0, call("GET", "/financas/lancamentos", null, b.token).body.size(),
+            "B não vê o par de A");
+
+        // A FK composta recusa perna apontando para conta de outro espaço, mesmo por SQL direto.
+        long contaB;
+        try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaB = inserirConta(admin, espacoB, "Conta B");
+        }
+        var contaAlheia = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, grupo_transferencia_id, direcao_transferencia) values (?, 'TRANSFERENCIA',"
+                    + " 'Alheia', 100, 'BRL', DATE '2026-11-29', ?, ?, 'SAIDA')",
+                espacoA, contaB, UUID.randomUUID()));
+        assertTrue(causaProfunda(contaAlheia).contains("fk_lancamentos_conta_espaco_fkey"),
+            causaProfunda(contaAlheia));
+
+        // As constraints da V012 recusam perna sem grupo, direção inválida e tipo mascarado.
+        var semGrupo = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                + " conta_id) values (?, 'TRANSFERENCIA', 'Sem grupo', 100, 'BRL', DATE '2026-11-29', ?)",
+                espacoA, origem));
+        assertTrue(causaProfunda(semGrupo).contains("ck_lancamentos_transferencia_obrigatoria"),
+            causaProfunda(semGrupo));
+        var direcaoInvalida = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, grupo_transferencia_id, direcao_transferencia) values (?, 'TRANSFERENCIA',"
+                    + " 'Lateral', 100, 'BRL', DATE '2026-11-29', ?, ?, 'LATERAL')",
+                espacoA, origem, UUID.randomUUID()));
+        assertTrue(causaProfunda(direcaoInvalida).contains("ck_lancamentos_direcao_transferencia"),
+            causaProfunda(direcaoInvalida));
+        long categoriaA = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        var despesaComGrupo = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, categoria_id, grupo_transferencia_id, direcao_transferencia) values (?,"
+                    + " 'DESPESA', 'Mascarada', 100, 'BRL', DATE '2026-11-29', ?, ?, ?, 'SAIDA')",
+                espacoA, origem, categoriaA, UUID.randomUUID()));
+        assertTrue(causaProfunda(despesaComGrupo).contains("ck_lancamentos_transferencia_exclusiva"),
+            causaProfunda(despesaComGrupo));
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
+            "a exclusão de conta remove as pernas de transferência junto do espaço");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
     }

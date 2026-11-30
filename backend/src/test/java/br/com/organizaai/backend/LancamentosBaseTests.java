@@ -214,7 +214,7 @@ class LancamentosBaseTests {
         String initdb = ler(POSTGRES);
         assertTrue(initdb.contains("migrations/V011__financas_lancamentos.sql"),
             "o initdb do PostgresIntegrationTests precisa aplicar a V011");
-        assertTrue(initdb.contains("12-privilegios.sql"),
+        assertTrue(initdb.contains("13-privilegios.sql"),
             "os privilégios do role têm de rodar depois das migrations financeiras");
 
         String readme = ler(README);

@@ -643,6 +643,126 @@ abstract class PostgresRlsIsolationTests {
     }
 
     @Test
+    @DisplayName("F1-T04 — transferências: o par de A não é lido nem alterado no contexto de B (FORCE + política)")
+    void transferenciasPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        UUID grupo = UUID.randomUUID();
+        long contaA1;
+        long contaA2;
+        long contaB;
+        long categoriaA;
+        long saida;
+        long entrada;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA1 = inserirConta(admin, f.espacoA(), "Conta A1");
+            contaA2 = inserirConta(admin, f.espacoA(), "Conta A2");
+            contaB = inserirConta(admin, f.espacoB(), "Conta B");
+            categoriaA = inserirCategoria(admin, f.espacoA(), null, "Categoria A", "DESPESA");
+            saida = inserirPernaTransferencia(admin, f.espacoA(), contaA1, grupo, "SAIDA", 500);
+            entrada = inserirPernaTransferencia(admin, f.espacoA(), contaA2, grupo, "ENTRADA", 500);
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(2, numero(app, "select count(*) from lancamentos where grupo_transferencia_id = '"
+                + grupo + "'"), "o par é visível no próprio espaço");
+            assertEquals(2, numero(app, "select count(*) from lancamentos where grupo_transferencia_id = '"
+                + grupo + "' and tipo = 'TRANSFERENCIA' and categoria_id is null"));
+            assertEquals(1, executar(app, "update lancamentos set valor_centavos = 700,"
+                + " atualizado_por = " + f.usuarioA() + " where id = " + saida),
+                "a perna é editável no próprio espaço");
+            assertEquals(1, executar(app, "update lancamentos set valor_centavos = 700,"
+                + " atualizado_por = " + f.usuarioA() + " where id = " + entrada));
+            assertEquals(0, executar(app, "update lancamentos set valor_centavos = 1 where espaco_id = "
+                + f.espacoB()), "nenhuma linha do outro espaço é afetada");
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioB());
+            definir(app, "app.espaco_id", f.espacoB());
+            assertEquals(0, numero(app, "select count(*) from lancamentos where grupo_transferencia_id = '"
+                + grupo + "'"), "o grupo de A não é visível no contexto de B");
+            assertEquals(0, executar(app, "update lancamentos set valor_centavos = 1 where grupo_transferencia_id = '"
+                + grupo + "'"), "o grupo de A não é alterado no contexto de B");
+            assertEquals(0, executar(app, "delete from lancamentos where grupo_transferencia_id = '"
+                + grupo + "'"), "o grupo de A não é excluído no contexto de B");
+        });
+
+        // A FK composta por espaço recusa uma perna apontando para conta de outro espaço, mesmo por SQL direto.
+        assertThrows(SQLException.class, () -> {
+            try (Connection app = conectarApp()) {
+                app.setAutoCommit(false);
+                try {
+                    definir(app, "app.usuario_id", f.usuarioA());
+                    definir(app, "app.espaco_id", f.espacoA());
+                    inserirPernaTransferencia(app, f.espacoA(), contaB, UUID.randomUUID(), "SAIDA", 100);
+                } finally {
+                    app.rollback();
+                }
+            }
+        });
+
+        // As constraints da V012 recusam as formas inválidas (23514) na própria transação do espaço.
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException semGrupo = assertThrows(SQLException.class, () -> executar(app,
+                    "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id)"
+                        + " values (" + f.espacoA() + ", 'TRANSFERENCIA', 'Sem grupo', 100, 'BRL',"
+                        + " DATE '2026-11-29', " + contaA1 + ")"));
+                assertEquals("23514", semGrupo.getSQLState(), semGrupo.getMessage());
+            } finally {
+                app.rollback();
+            }
+        }
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException comCategoria = assertThrows(SQLException.class, () -> executar(app,
+                    "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id,"
+                        + " categoria_id, grupo_transferencia_id, direcao_transferencia) values ("
+                        + f.espacoA() + ", 'TRANSFERENCIA', 'Com categoria', 100, 'BRL', DATE '2026-11-29',"
+                        + " " + contaA1 + ", " + categoriaA + ", '" + UUID.randomUUID() + "', 'SAIDA')"));
+                assertEquals("23514", comCategoria.getSQLState(), comCategoria.getMessage());
+            } finally {
+                app.rollback();
+            }
+        }
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException despesaComGrupo = assertThrows(SQLException.class, () -> executar(app,
+                    "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id,"
+                        + " categoria_id, grupo_transferencia_id, direcao_transferencia) values ("
+                        + f.espacoA() + ", 'DESPESA', 'Mascarada', 100, 'BRL', DATE '2026-11-29',"
+                        + " " + contaA1 + ", " + categoriaA + ", '" + UUID.randomUUID() + "', 'SAIDA')"));
+                assertEquals("23514", despesaComGrupo.getSQLState(), despesaComGrupo.getMessage());
+            } finally {
+                app.rollback();
+            }
+        }
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException direcaoInvalida = assertThrows(SQLException.class, () -> executar(app,
+                    "update lancamentos set direcao_transferencia = 'LATERAL' where id = " + saida));
+                assertEquals("23514", direcaoInvalida.getSQLState(), direcaoInvalida.getMessage());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("ADR-0008/0012 — o trigger recusa reescrever qualquer coluna da trilha fora de ip/user_agent")
     void trilhaSomentePiiPorTrigger() throws Exception {
         Fixtures f = fixtures();
@@ -990,6 +1110,25 @@ abstract class PostgresRlsIsolationTests {
             } else {
                 comando.setLong(6, atualizadoPor);
             }
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    /** Uma perna de transferência já formada ({@code tipo TRANSFERENCIA}, grupo/direção, sem categoria). */
+    static long inserirPernaTransferencia(Connection conexao, long espacoId, long contaId, UUID grupo,
+                                          String direcao, long valorCentavos) throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id, "
+                + "grupo_transferencia_id, direcao_transferencia) values (?, 'TRANSFERENCIA', 'Transferência',"
+                + " ?, 'BRL', DATE '2026-11-29', ?, ?, ?) returning id")) {
+            comando.setLong(1, espacoId);
+            comando.setLong(2, valorCentavos);
+            comando.setLong(3, contaId);
+            comando.setObject(4, grupo);
+            comando.setString(5, direcao);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);
