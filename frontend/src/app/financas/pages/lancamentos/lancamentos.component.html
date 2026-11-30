@@ -422,7 +422,7 @@
                       class="btn ghost small"
                       (click)="editarTransferencia(linha.transferencia)"
                       [disabled]="acoesBloqueadas || !podeEditarTransferencia(linha.transferencia)"
-                      [attr.aria-label]="'Editar transferência ' + linha.transferencia.descricao"
+                      [attr.aria-label]="'Editar transferência ' + rotuloDaTransferencia(linha.transferencia)"
                     >
                       Editar
                     </button>
@@ -434,7 +434,7 @@
                         (click)="excluirTransferencia(linha.transferencia)"
                         (keydown.escape)="cancelarExclusaoTransferencia()"
                         [disabled]="acoesBloqueadas"
-                        [attr.aria-label]="'Confirmar exclusão de ' + linha.transferencia.descricao"
+                        [attr.aria-label]="'Confirmar exclusão de ' + rotuloDaTransferencia(linha.transferencia)"
                       >
                         Confirmar
                       </button>
@@ -444,7 +444,7 @@
                         (click)="cancelarExclusaoTransferencia()"
                         (keydown.escape)="cancelarExclusaoTransferencia()"
                         [disabled]="acoesBloqueadas"
-                        [attr.aria-label]="'Cancelar exclusão de ' + linha.transferencia.descricao"
+                        [attr.aria-label]="'Cancelar exclusão de ' + rotuloDaTransferencia(linha.transferencia)"
                       >
                         Cancelar
                       </button>
@@ -456,7 +456,7 @@
                         [id]="'transferencia-excluir-' + linha.transferencia.chave"
                         (click)="pedirExclusaoTransferencia(linha.transferencia)"
                         [disabled]="acoesBloqueadas || !podeEditarTransferencia(linha.transferencia)"
-                        [attr.aria-label]="'Excluir transferência ' + linha.transferencia.descricao"
+                        [attr.aria-label]="'Excluir transferência ' + rotuloDaTransferencia(linha.transferencia)"
                       >
                         Excluir
                       </button>

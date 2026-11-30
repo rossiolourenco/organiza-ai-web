@@ -167,6 +167,7 @@ const contaDolar: ContaFinanceira = {
 };
 
 const grupoTransferencia = "7b0d1e2a-4c3f-4a55-9b7e-2f8c1d0a6e44";
+const outroGrupoTransferencia = "9c1e2f3a-5d4b-4b66-8c8f-3a9d2e1b7f55";
 
 const pernaSaida: LancamentoFinanceiro = {
   id: 90,
@@ -1251,6 +1252,40 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(texto()).toContain("Transferência");
       expect(texto()).toContain("2 lançamentos · 2 pagos · 0 pendentes");
       expect(elemento().querySelectorAll(".lancamento-item.transferencia").length).toBe(1);
+    });
+
+    it("identifica editar/excluir pela descrição, contas e data — duas transferências iguais não têm o mesmo nome (WCAG 2.5.3)", async () => {
+      const primeira = { ...pernaSaida, descricao: "Transferência" };
+      const segundaSaida = {
+        ...pernaSaida,
+        id: 92,
+        grupoTransferenciaId: outroGrupoTransferencia,
+        descricao: "Transferência",
+        contaId: 16,
+        valorCentavos: 1000,
+        data: "2026-11-21",
+      };
+      const segundaEntrada = {
+        ...pernaEntrada,
+        id: 93,
+        grupoTransferenciaId: outroGrupoTransferencia,
+        descricao: "Transferência",
+        contaId: 15,
+        valorCentavos: 1000,
+        data: "2026-11-21",
+      };
+
+      await montar({
+        lancamentos: [primeira, pernaEntrada, segundaSaida, segundaEntrada],
+        contas: [contaCorrente, contaPoupanca, contaDolar],
+      });
+
+      const rotulos = Array.from(
+        elemento().querySelectorAll(".lancamento-item.transferencia button"),
+      ).map((item) => item.getAttribute("aria-label"));
+      expect(rotulos).toContain("Editar transferência Transferência (Conta corrente → Poupança, 20/11/2026)");
+      expect(rotulos).toContain("Excluir transferência Transferência (Conta dólar → Poupança, 21/11/2026)");
+      expect(new Set(rotulos).size).toBe(rotulos.length);
     });
 
     it("marca o par incompleto e bloqueia editar/excluir, sem sumir com a perna (D134)", async () => {

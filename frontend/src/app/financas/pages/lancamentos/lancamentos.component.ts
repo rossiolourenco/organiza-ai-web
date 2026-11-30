@@ -633,6 +633,17 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return `Pago em ${formatarDataApi(transferencia.pagoEm) ?? transferencia.pagoEm}`;
   }
 
+  /**
+   * Nome acessível da linha da transferência: descrição + origem → destino + data. Duas transferências com a mesma
+   * descrição ficam com rótulos diferentes, então "Editar"/"Excluir" não são ambíguos para o leitor de tela
+   * (WCAG 2.5.3).
+   */
+  rotuloDaTransferencia(transferencia: TransferenciaConsolidada): string {
+    const origem = this.nomeDaContaDaTransferencia(transferencia.contaOrigemId);
+    const destino = this.nomeDaContaDaTransferencia(transferencia.contaDestinoId);
+    return `${transferencia.descricao} (${origem} → ${destino}, ${this.formatarDataDaTransferencia(transferencia)})`;
+  }
+
   nomeDaContaDaTransferencia(contaId: number | null): string {
     if (contaId === null) return "—";
     return this.contas.find((conta) => conta.id === contaId)?.nome ?? "—";
