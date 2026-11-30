@@ -657,7 +657,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   /** Edição/exclusão só com par completo e `grupoId` conhecido (D134): perna solta nunca quebra o par. */
   podeEditarTransferencia(transferencia: TransferenciaConsolidada): boolean {
-    return transferencia.completa && transferencia.grupoId !== null;
+    return transferencia.estado === "completa" && transferencia.grupoId !== null;
   }
 
   carregar(preservarErro = false): void {

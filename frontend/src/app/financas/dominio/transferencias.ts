@@ -5,9 +5,15 @@ import { LancamentoFinanceiro } from "../models/lancamento-financeiro";
  *
  * A API entrega cada perna como um lançamento `TRANSFERENCIA` com o mesmo `grupoTransferenciaId`; a tela mostra
  * **uma linha** por transferência, na posição da primeira perna na ordem do servidor (`data desc`, `id desc`).
- * Nenhum valor é recalculado: a linha usa os campos da perna `SAIDA` (ou `ENTRADA`, se a saída faltar) e só
- * sinaliza quando o par não está completo — nunca esconde a linha. O saldo é a F1-T05.
+ * Nenhum valor é recalculado: a linha usa os campos da perna `SAIDA` (ou `ENTRADA`, se a saída faltar) e classifica
+ * o par (`completa`/`parcial`/`divergente`) — nunca esconde a linha. O saldo é a F1-T05.
  */
+
+/**
+ * Estado do par na lista: `parcial` quando falta uma das pernas, `divergente` quando as duas existem mas não
+ * formam o par canônico (versões diferentes ou perna repetida). Só `completa` é editável/excluível (D134/D142).
+ */
+export type EstadoTransferencia = "completa" | "parcial" | "divergente";
 
 /** A transferência como a lista a exibe (a unidade, não a perna). */
 export interface TransferenciaConsolidada {
@@ -22,8 +28,7 @@ export interface TransferenciaConsolidada {
   pagoEm: string | null;
   descricao: string;
   versao: number;
-  /** `true` somente com exatamente uma perna `SAIDA`, uma `ENTRADA` e a mesma versão (o par editável). */
-  completa: boolean;
+  estado: EstadoTransferencia;
 }
 
 export type LinhaLancamento =
@@ -89,6 +94,19 @@ function consolidar(grupoId: string | null, pernas: readonly LancamentoFinanceir
     pagoEm: base.pagoEm,
     descricao: base.descricao,
     versao: base.versao,
-    completa: pernas.length === 2 && saida !== null && entrada !== null && saida.versao === entrada.versao,
+    estado: estadoDoPar(pernas, saida, entrada),
   };
+}
+
+/**
+ * Classifica o par para a lista: `completa` exige exatamente as duas pernas canônicas na mesma versão; sem uma
+ * direção é `parcial`; com as duas direções mas fora do canônico (versão divergente/perna repetida) é `divergente`.
+ */
+function estadoDoPar(
+  pernas: readonly LancamentoFinanceiro[],
+  saida: LancamentoFinanceiro | null,
+  entrada: LancamentoFinanceiro | null,
+): EstadoTransferencia {
+  if (saida === null || entrada === null) return "parcial";
+  return pernas.length === 2 && saida.versao === entrada.versao ? "completa" : "divergente";
 }

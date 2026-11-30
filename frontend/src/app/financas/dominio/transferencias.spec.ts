@@ -81,7 +81,7 @@ describe("agruparLancamentos", () => {
         pagoEm: "2026-11-20",
         descricao: "Para a poupança",
         versao: 0,
-        completa: true,
+        estado: "completa",
       }),
     );
   });
@@ -96,7 +96,7 @@ describe("agruparLancamentos", () => {
     expect(linhas.filter((linha) => linha.tipo === "TRANSFERENCIA").length).toBe(1);
   });
 
-  it("marca como incompleta a perna sem par, sem tratá-la como receita/despesa", () => {
+  it("marca como parcial a perna sem par, sem tratá-la como receita/despesa", () => {
     const saida = perna("grupo-3", "SAIDA", { valorCentavos: 700 });
 
     const linhas = agruparLancamentos([saida]);
@@ -104,7 +104,7 @@ describe("agruparLancamentos", () => {
     expect(linhas.length).toBe(1);
     const linha = linhas[0];
     if (linha?.tipo !== "TRANSFERENCIA") throw new Error("Linha de transferência esperada.");
-    expect(linha.transferencia.completa).toBeFalse();
+    expect(linha.transferencia.estado).toBe("parcial");
     expect(linha.transferencia.contaOrigemId).toBe(12);
     expect(linha.transferencia.contaDestinoId).toBeNull();
     expect(linha.transferencia.valorCentavos).toBe(700);
@@ -113,21 +113,26 @@ describe("agruparLancamentos", () => {
     const outra = agruparLancamentos([semGrupo])[0];
     if (outra?.tipo !== "TRANSFERENCIA") throw new Error("Linha de transferência esperada.");
     expect(outra.transferencia.grupoId).toBeNull();
-    expect(outra.transferencia.completa).toBeFalse();
+    expect(outra.transferencia.estado).toBe("parcial");
     expect(outra.transferencia.chave).toBe(`perna-${semGrupo.id}`);
   });
 
-  it("considera incompleto o par com versões divergentes ou com pernas repetidas", () => {
+  it("marca como divergente o par com versões diferentes", () => {
     const saida = perna("grupo-4", "SAIDA", { versao: 2 });
     const entrada = perna("grupo-4", "ENTRADA", { versao: 3 });
 
     const divergente = agruparLancamentos([saida, entrada])[0];
     if (divergente?.tipo !== "TRANSFERENCIA") throw new Error("Linha de transferência esperada.");
-    expect(divergente.transferencia.completa).toBeFalse();
+    expect(divergente.transferencia.estado).toBe("divergente");
+  });
 
-    const repetida = agruparLancamentos([saida, entrada, perna("grupo-4", "SAIDA", { versao: 2 })])[0];
+  it("marca como divergente o par com perna repetida", () => {
+    const saida = perna("grupo-5", "SAIDA", { versao: 2 });
+    const entrada = perna("grupo-5", "ENTRADA", { versao: 2 });
+
+    const repetida = agruparLancamentos([saida, entrada, perna("grupo-5", "SAIDA", { versao: 2 })])[0];
     if (repetida?.tipo !== "TRANSFERENCIA") throw new Error("Linha de transferência esperada.");
-    expect(repetida.transferencia.completa).toBeFalse();
+    expect(repetida.transferencia.estado).toBe("divergente");
   });
 
   it("cada perna aparece exatamente uma vez com grupos e lançamentos aleatórios (propriedade)", () => {
@@ -156,7 +161,7 @@ describe("agruparLancamentos", () => {
       expect(new Set(idsNasLinhas).size).toBe(totalSimples);
       expect(linhas.filter((linha) => linha.tipo === "TRANSFERENCIA").length).toBe(totalGrupos);
       expect(linhas.filter((linha) => linha.tipo === "TRANSFERENCIA").every((linha) =>
-        linha.tipo === "TRANSFERENCIA" && linha.transferencia.completa,
+        linha.tipo === "TRANSFERENCIA" && linha.transferencia.estado === "completa",
       )).toBeTrue();
     }
   });

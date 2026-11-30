@@ -1292,10 +1292,24 @@ describe("LancamentosFinanceirosComponent", () => {
       await montar({ lancamentos: [pernaSaida], contas: [contaCorrente, contaPoupanca] });
 
       expect(componente.linhas.length).toBe(1);
-      expect(transferenciaExibida().completa).toBeFalse();
+      expect(transferenciaExibida().estado).toBe("parcial");
       expect(componente.podeEditarTransferencia(transferenciaExibida())).toBeFalse();
       expect(texto()).toContain("Incompleta");
       expect(texto()).toContain("Par incompleto");
+      expect(botao("Editar").disabled).toBeTrue();
+      expect(botao("Excluir").disabled).toBeTrue();
+    });
+
+    it("marca o par divergente, orienta recarregar e bloqueia editar/excluir (D134/D142)", async () => {
+      await montar({
+        lancamentos: [pernaSaida, { ...pernaEntrada, versao: pernaSaida.versao + 1 }],
+        contas: [contaCorrente, contaPoupanca],
+      });
+
+      expect(transferenciaExibida().estado).toBe("divergente");
+      expect(componente.podeEditarTransferencia(transferenciaExibida())).toBeFalse();
+      expect(texto()).toContain("Versões divergentes");
+      expect(texto()).toContain("recarregue a lista");
       expect(botao("Editar").disabled).toBeTrue();
       expect(botao("Excluir").disabled).toBeTrue();
     });

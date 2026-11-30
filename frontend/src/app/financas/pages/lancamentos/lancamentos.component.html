@@ -395,8 +395,10 @@
                       } @else {
                         <span class="badge info">Pago</span>
                       }
-                      @if (!linha.transferencia.completa) {
-                        <span class="badge danger">Incompleta</span>
+                      @if (linha.transferencia.estado !== "completa") {
+                        <span class="badge danger">
+                          {{ linha.transferencia.estado === "divergente" ? "Versões divergentes" : "Incompleta" }}
+                        </span>
                       }
                       @if (contaArquivadaNaTransferencia(linha.transferencia)) {
                         <span class="badge warning">Conta arquivada</span>
@@ -408,8 +410,11 @@
                       @if (linha.transferencia.pagoEm !== null) {
                         · {{ statusDaTransferencia(linha.transferencia) }}
                       }
-                      @if (!linha.transferencia.completa) {
+                      @if (linha.transferencia.estado === "parcial") {
                         · Par incompleto: edite ou exclua somente quando as duas pernas estiverem disponíveis.
+                      } @else if (linha.transferencia.estado === "divergente") {
+                        · As pernas estão em versões diferentes: recarregue a lista e tente de novo; se persistir,
+                        avise o suporte.
                       }
                     </span>
                   </div>
