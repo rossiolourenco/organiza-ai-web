@@ -205,9 +205,10 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > indistinguível), edição/exclusão como unidade com trilha por perna (ADR-0008) e recusa 422 `TRANSFERENCIA_EM_PAR`
 > na rota individual de lançamento. A lista existente passa a expor `grupoTransferenciaId`/`direcaoTransferencia`
 > (aditivo). Teste de propriedades com 200 valores aleatórios (soma assinada zero), rollback da 2ª perna, dois
-> `PUT` concorrentes 200/409 e guardas da V012; **420 testes H2 verdes** no gate full (backend + frontend 283
-> Karma + Admin). `--postgres` fica pendente no CI (Ryuk/Colima), com cenários de RLS/constraints escritos. Spec
-> `docs/specs/F1-T04-transferencias.md`; decisões D117–D126. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> `PUT` concorrentes 200/409 e guardas da V012; **423 testes H2 verdes** no gate full (420 da entrega + 3 da
+> rodada de correções; backend + frontend 283 Karma + Admin). `--postgres` fica pendente no CI (Ryuk/Colima),
+> com cenários de RLS/constraints escritos. Spec
+> `docs/specs/F1-T04-transferencias.md`; decisões D117–D132. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

@@ -439,6 +439,10 @@ _Última atualização: 2026-11-29_
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
+- **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
+  conta/categoria/moeda/arquivamento, então uma sessão velha pode receber 404/409 enganoso em vez de
+  `CONFLITO_CONCORRENCIA`; a transferência já confere logo após carregar o par (D129). Corrigir junto da F1-T06 (lista/
+  filtros) ou na próxima edição de `LancamentoFinanceiroService`, com teste de versão vencida + conta inexistente.
 - Checkstyle/Spotless no backend e lint/Prettier no frontend continuam pendentes (dívida P2); tarefa própria
   antes da Fase 1, a criar no roadmap.
 - Usuário do PostgreSQL de produção sem privilégio de dono/sem BYPASSRLS antes de ligar Finanças (ADR-0006).

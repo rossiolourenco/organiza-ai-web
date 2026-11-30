@@ -43,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
  * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V012 (no initdb, de `02-v002.sql`
- * a `12-v012.sql`) e o script de papéis de teste (para a V007/V008/V009/V010/V011/V012 concederem os privilégios
- * ao usuário da aplicação), exatamente como o runbook
+ * a `12-v012.sql`) e o script de papéis de teste (para as V007–V011, que têm `GRANT`, concederem os privilégios
+ * ao usuário da aplicação; a V012 não cria tabela nem concede privilégio), exatamente como o runbook
  * de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
