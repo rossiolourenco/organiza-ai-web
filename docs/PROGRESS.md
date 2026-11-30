@@ -869,16 +869,18 @@ _Última atualização: 2026-11-30_
 - **F1-T06-api — `--postgres`/CA13 pendente (condição de merge):** o teste PG novo (consulta JPQL com cursor/texto,
   histórico em `jsonb` e ação em lote) está escrito e roda no job `web-postgres`; no ambiente local os testes PG
   ficam ignorados (Ryuk/Colima), como nas tarefas anteriores.
-- **F1-T06 — clientes:** a tela web atual ainda usa o array legado até a `F1-T06-web` trocar para `/consulta`
-  (filtros, carregar mais, lote e histórico); a `F1-T06-mobile` implementa o mesmo contrato. A rota legada responde
-  `Deprecation: true`, ignora query e, **acima de 1.000 lançamentos, responde 422** `CONSULTA_MUITO_AMPLA` até a
-  migração; a rota, o teto e o teste de 1.000 saem na F1-T10 depois das duas partes.
+- **F1-T06 — clientes:** a tela web já usa `/consulta` (filtros, carregar mais, lote e histórico — F1-T06-web); a
+  `F1-T06-mobile` implementa o mesmo contrato. A rota legada responde `Deprecation: true`, ignora query e,
+  **acima de 1.000 lançamentos, responde 422** `CONSULTA_MUITO_AMPLA` até a migração; a rota, o teto e o teste de
+  1.000 saem na F1-T10 depois das duas partes.
 - **F1-T06 — N+1 do lote (F1-T08):** a validação carrega 1 lançamento por item (até 100 SELECTs). Aceitável no
   volume pessoal; avaliar `findByIdInAndEspacoId(ids, espacoId)` (uma consulta + mapa por id) quando o dashboard
   medir o p95.
 - **F1-T06 — aceitos na revisão:** busca textual full scan sem rate limit de leitura (F1-T10; risco documentado);
-  cursor forjável só devolve o próprio espaço (sem vazamento) e ids globais do histórico a rever na F4; XFF
-  herdado segue o R5; `--postgres`/CA13 é condição de merge no CI.
+  cursor forjável só devolve o próprio espaço (sem vazamento); ids globais do histórico a rever na F4, junto do
+  nome/apelido do autor (R20/D213); `?texto=` da consulta pode ir ao access log do Nginx (**R21**, dono
+  infraestrutura/F1-T10 — `log_format` sem query ou busca por POST); XFF herdado segue o R5; `--postgres`/CA13 é
+  condição de merge no CI.
 - **F1-T06 — busca/índice e `pagoEm` (baixos):** a busca é `locate(lower(...))` full scan do espaço, sem
   `pg_trgm`/`unaccent` e sem fold de acento; medir na F1-T08/F1-T10 antes de uma migration de índice. O período
   filtra a competência (`data`); um filtro por data de pagamento (`pagoEm`) exige decisão de UX/índice própria.
@@ -1176,10 +1178,10 @@ _Última atualização: 2026-11-30_
   (`DADOS_INVALIDOS` × `VALOR_INVALIDO`); histórico valida entrada antes do 404 e `ocorridoEm` ISO-8601; caminho
   literal do lote em `GET/PUT/DELETE` → 405; `LimitesConsulta` (50/100); rota legada com `Deprecation: true` e
   query ignorada; corrida real do `@Version` provada com `TransactionTemplate`; D187/spec §9 sem `COUNT`.
-- F1-T06-web deve trocar `LancamentoFinanceiroService.listar()` para `/consulta` (o array legado continua válido
-  até 1.000, mas o novo contrato é `{itens, proximoCursor, temMais}`); os filtros e o "carregar mais" usam o cursor
-  devolvido como veio. A tela de contas (F1-T05-web) só deve persistir `data`/`incluirArquivadas` na URL junto da
-  decisão de filtros da F1-T06-web (D176).
+- F1-T06-web **concluída**: `LancamentoFinanceiroService.listar()` saiu e a tela usa `/consulta` (o array legado
+  continua válido até 1.000, mas o novo contrato é `{itens, proximoCursor, temMais}`); os filtros e o "carregar
+  mais" usam o cursor devolvido como veio. A tela de contas (F1-T05-web) segue com `data`/`incluirArquivadas` fora
+  da URL; persistir esses campos é decisão própria da tela de contas (a D176 cobre os filtros de lançamentos).
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

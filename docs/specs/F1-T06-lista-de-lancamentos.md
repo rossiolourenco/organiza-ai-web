@@ -444,6 +444,9 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195
   exige decisão de UX e índice próprio.
 - **W12 (chave de idempotência em memória):** a API não muda a criação; no web a decisão é **manter em memória**
   (D202), porque o W4 proíbe dado financeiro em storage. O mobile e a F1-T10 avaliam a própria política.
+- **Ids globais do histórico (F4):** o diálogo mostra `Você`/`Usuário #id`/"Autor não disponível"; a F4 (espaço
+  compartilhado) revisa a numeração/escopo e passa a exibir nome/apelido do autor, sem mudar o contrato agora
+  (R20/D213).
 - **Rate limit da ação em lote:** a cota é consumida por item; o contador continua em memória/por instância (R6).
   Um lote de 100 itens com cota de 60 é recusado antes do efeito.
 
