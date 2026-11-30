@@ -5,6 +5,7 @@ import br.com.organizaai.backend.financas.model.LancamentoFinanceiro;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -31,8 +32,9 @@ public record TransferenciaResponse(
     /**
      * Monta a visão da unidade a partir das duas pernas.
      *
-     * @throws IllegalStateException o par não tem exatamente uma perna de cada direção (estado impossível pelo
-     *                               serviço/banco; falha alto em vez de devolver dado ambíguo)
+     * @throws IllegalStateException o par não tem exatamente uma perna de cada direção ou as duas pernas não têm a
+     *                               mesma {@code versao} (estado impossível pelo serviço/banco; falha alto em vez
+     *                               de devolver dado ambíguo ou esconder um par divergente)
      */
     public static TransferenciaResponse de(List<LancamentoFinanceiro> pernas) {
         if (pernas == null || pernas.size() != 2) {
@@ -50,8 +52,12 @@ public record TransferenciaResponse(
         if (saida == null || entrada == null) {
             throw new IllegalStateException("Transferência exige uma perna SAIDA e uma ENTRADA.");
         }
-        int versao = Math.max(saida.getVersao() == null ? 0 : saida.getVersao(),
-            entrada.getVersao() == null ? 0 : entrada.getVersao());
+        // As pernas são atualizadas juntas; versões divergentes são estado impossível. Um Math.max aqui esconderia
+        // o par inconsistente e o PUT seguinte ficaria em 409 eterno (fail closed).
+        if (saida.getVersao() == null || !Objects.equals(saida.getVersao(), entrada.getVersao())) {
+            throw new IllegalStateException(
+                "Transferência inconsistente: as duas pernas precisam ter a mesma versão.");
+        }
         return new TransferenciaResponse(
             saida.getGrupoTransferenciaId(),
             saida.getContaId(),
@@ -61,6 +67,6 @@ public record TransferenciaResponse(
             saida.getData(),
             saida.getPagoEm(),
             saida.getDescricao(),
-            versao);
+            saida.getVersao());
     }
 }

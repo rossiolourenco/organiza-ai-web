@@ -337,6 +337,26 @@ class TransferenciasFinanceirasApiTests {
             Integer.class, espacoId, UUID.fromString(grupo)), "as duas pernas têm a mesma versão");
         assertEquals(409, vencida.status);
         assertEquals("CONFLITO_CONCORRENCIA", vencida.body.get("code").asString());
+
+        // A versão vencida é conferida logo depois de carregar o par: mesma conta (seria 422) e conta inexistente
+        // (seria 404) respondem 409, para a sessão velha recarregar em vez de perseguir um erro enganoso.
+        Map<String, Object> vencidaMesmaConta = dados(origem, origem, 100);
+        vencidaMesmaConta.put("versao", 0);
+        var mesmaContaVencida = call("PUT", "/financas/transferencias/" + grupo, vencidaMesmaConta, conta.token);
+        Map<String, Object> vencidaContaInexistente = dados(origem, 999999, 100);
+        vencidaContaInexistente.put("versao", 0);
+        var contaInexistenteVencida = call("PUT", "/financas/transferencias/" + grupo, vencidaContaInexistente,
+            conta.token);
+
+        for (var stale : List.of(mesmaContaVencida, contaInexistenteVencida)) {
+            assertEquals(409, stale.status, String.valueOf(stale.body));
+            assertEquals("CONFLITO_CONCORRENCIA", stale.body.get("code").asString());
+        }
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?"
+                + " and valor_centavos = 30000", Integer.class, espacoId, UUID.fromString(grupo)),
+            "as tentativas vencidas não mudaram o par");
+
         assertEquals(2, trilha(espacoId, "ALTERAR"));
         List<String> antes = jdbc.queryForList(
             "select antes from auditoria_financeira where espaco_id = ?"

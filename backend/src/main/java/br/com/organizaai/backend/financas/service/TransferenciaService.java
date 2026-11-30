@@ -99,6 +99,7 @@ public class TransferenciaService {
         List<LancamentoFinanceiro> pernas = carregarPar(espacoId, grupo);
         LancamentoFinanceiro saida = perna(pernas, DirecaoTransferencia.SAIDA);
         LancamentoFinanceiro entrada = perna(pernas, DirecaoTransferencia.ENTRADA);
+        exigirVersao(dados.versao(), saida, entrada);
 
         ContaFinanceira origem = contaDoEspaco(espacoId, dados.contaOrigemId());
         ContaFinanceira destino = contaDoEspaco(espacoId, dados.contaDestinoId());
@@ -113,10 +114,6 @@ public class TransferenciaService {
         LocalDate data = CamposLancamento.data(dados.data(), "data");
         LocalDate pagoEm = CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm");
         String descricao = CamposLancamento.descricao(dados.descricao());
-        if (!Objects.equals(dados.versao(), saida.getVersao())
-            || !Objects.equals(dados.versao(), entrada.getVersao())) {
-            throw conflito();
-        }
 
         Map<String, Object> antesSaida = RetratoLancamento.de(saida);
         Map<String, Object> antesEntrada = RetratoLancamento.de(entrada);
@@ -268,6 +265,17 @@ public class TransferenciaService {
             return UUID.fromString(grupoId.strip());
         } catch (IllegalArgumentException invalido) {
             throw new TransferenciaNaoEncontradaException();
+        }
+    }
+
+    /**
+     * A versão enviada precisa ser a das duas pernas (atualizadas juntas). É conferida logo depois de carregar o
+     * par: uma sessão velha recebe 409 antes de validação de conta/moeda/valor/data/arquivamento, que poderia
+     * devolver um 400/422/409 enganoso para um estado desatualizado.
+     */
+    private static void exigirVersao(Integer versao, LancamentoFinanceiro saida, LancamentoFinanceiro entrada) {
+        if (!Objects.equals(versao, saida.getVersao()) || !Objects.equals(versao, entrada.getVersao())) {
+            throw conflito();
         }
     }
 
