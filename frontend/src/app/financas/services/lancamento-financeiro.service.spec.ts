@@ -25,6 +25,8 @@ describe("LancamentoFinanceiroService", () => {
     pagoEm: "2026-11-29",
     contaId: 12,
     categoriaId: 34,
+    grupoTransferenciaId: null,
+    direcaoTransferencia: null,
     observacao: "Restaurante",
     versao: 0,
     criadoEm: "2026-11-29T15:04:05Z",

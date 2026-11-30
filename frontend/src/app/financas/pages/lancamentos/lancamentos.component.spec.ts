@@ -4,12 +4,15 @@ import { provideRouter } from "@angular/router";
 import { Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
+import { TransferenciaConsolidada } from "../../dominio/transferencias";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import { ContaFinanceira } from "../../models/conta-financeira";
 import { LancamentoFinanceiro } from "../../models/lancamento-financeiro";
+import { Transferencia } from "../../models/transferencia";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "../../services/lancamento-financeiro.service";
+import { TransferenciaService } from "../../services/transferencia.service";
 import { LancamentosFinanceirosComponent } from "./lancamentos.component";
 
 const contaCorrente: ContaFinanceira = {
@@ -102,6 +105,8 @@ const almoco: LancamentoFinanceiro = {
   pagoEm: "2026-11-29",
   contaId: 12,
   categoriaId: 34,
+  grupoTransferenciaId: null,
+  direcaoTransferencia: null,
   observacao: "Restaurante",
   versao: 0,
   criadoEm: "2026-11-29T15:04:05Z",
@@ -118,6 +123,8 @@ const salario: LancamentoFinanceiro = {
   pagoEm: null,
   contaId: 12,
   categoriaId: 36,
+  grupoTransferenciaId: null,
+  direcaoTransferencia: null,
   observacao: null,
   versao: 2,
   criadoEm: "2026-11-05T09:00:00Z",
@@ -134,10 +141,68 @@ const lancamentoAntigo: LancamentoFinanceiro = {
   pagoEm: null,
   contaId: 13,
   categoriaId: 37,
+  grupoTransferenciaId: null,
+  direcaoTransferencia: null,
   observacao: null,
   versao: 1,
   criadoEm: "2026-10-01T10:00:00Z",
   atualizadoEm: "2026-10-01T10:00:00Z",
+};
+
+const contaPoupanca: ContaFinanceira = {
+  ...contaCorrente,
+  id: 15,
+  nome: "Poupança",
+  tipo: "POUPANCA",
+  saldoInicialCentavos: 0,
+  dataSaldoInicial: "2026-01-01",
+  versao: 2,
+};
+
+const contaDolar: ContaFinanceira = {
+  ...contaCorrente,
+  id: 16,
+  nome: "Conta dólar",
+  moeda: "USD",
+};
+
+const grupoTransferencia = "7b0d1e2a-4c3f-4a55-9b7e-2f8c1d0a6e44";
+
+const pernaSaida: LancamentoFinanceiro = {
+  id: 90,
+  tipo: "TRANSFERENCIA",
+  descricao: "Para a poupança",
+  valorCentavos: 50000,
+  moeda: "BRL",
+  data: "2026-11-20",
+  pagoEm: "2026-11-20",
+  contaId: 12,
+  categoriaId: null,
+  grupoTransferenciaId: grupoTransferencia,
+  direcaoTransferencia: "SAIDA",
+  observacao: null,
+  versao: 3,
+  criadoEm: "2026-11-20T10:00:00Z",
+  atualizadoEm: "2026-11-20T10:00:00Z",
+};
+
+const pernaEntrada: LancamentoFinanceiro = {
+  ...pernaSaida,
+  id: 91,
+  contaId: 15,
+  direcaoTransferencia: "ENTRADA",
+};
+
+const transferenciaApi: Transferencia = {
+  grupoId: grupoTransferencia,
+  contaOrigemId: 12,
+  contaDestinoId: 15,
+  valorCentavos: 50000,
+  moeda: "BRL",
+  data: "2026-11-20",
+  pagoEm: "2026-11-20",
+  descricao: "Para a poupança",
+  versao: 3,
 };
 
 function problema(status: number, corpo: Record<string, unknown> = {}): HttpErrorResponse {
@@ -146,13 +211,14 @@ function problema(status: number, corpo: Record<string, unknown> = {}): HttpErro
 
 /** Valores parciais do formulário tipado do componente (usado para dirigir a tela sem o DOM). */
 interface ValoresFormulario {
-  tipo?: "RECEITA" | "DESPESA";
+  tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA";
   descricao?: string;
   valorCentavos?: number | null;
   data?: string | null;
   pago?: boolean;
   pagoEm?: string | null;
   contaId?: number | null;
+  contaDestinoId?: number | null;
   categoriaId?: number | null;
   observacao?: string;
 }
@@ -172,6 +238,9 @@ describe("LancamentosFinanceirosComponent", () => {
   let criar: jasmine.Spy;
   let atualizar: jasmine.Spy;
   let excluir: jasmine.Spy;
+  let criarTransferencia: jasmine.Spy;
+  let atualizarTransferencia: jasmine.Spy;
+  let excluirTransferencia: jasmine.Spy;
 
   async function montar(dados: DadosDaTela = {}, falharCarga = false): Promise<void> {
     const lancamentos = dados.lancamentos ?? [almoco, salario];
@@ -189,6 +258,9 @@ describe("LancamentosFinanceirosComponent", () => {
     criar = jasmine.createSpy("criar").and.returnValue(of(almoco));
     atualizar = jasmine.createSpy("atualizar").and.returnValue(of(almoco));
     excluir = jasmine.createSpy("excluir").and.returnValue(of(undefined));
+    criarTransferencia = jasmine.createSpy("criarTransferencia").and.returnValue(of(transferenciaApi));
+    atualizarTransferencia = jasmine.createSpy("atualizarTransferencia").and.returnValue(of(transferenciaApi));
+    excluirTransferencia = jasmine.createSpy("excluirTransferencia").and.returnValue(of(undefined));
 
     await TestBed.configureTestingModule({
       imports: [LancamentosFinanceirosComponent],
@@ -198,6 +270,7 @@ describe("LancamentosFinanceirosComponent", () => {
           provide: LancamentoFinanceiroService,
           useValue: { listar, criar, atualizar, excluir },
         },
+        { provide: TransferenciaService, useValue: { criar: criarTransferencia, atualizar: atualizarTransferencia, excluir: excluirTransferencia } },
         { provide: ContaFinanceiraService, useValue: { listar: listarContas } },
         { provide: CategoriaFinanceiraService, useValue: { listar: listarCategorias } },
       ],
@@ -266,6 +339,32 @@ describe("LancamentosFinanceirosComponent", () => {
       categoriaId: 34,
       observacao: "Restaurante",
     });
+  }
+
+  function preencherTransferenciaNova(): void {
+    preencher({
+      tipo: "TRANSFERENCIA",
+      descricao: "Para a poupança",
+      valorCentavos: 50000,
+      data: "2026-11-20",
+      pago: true,
+      pagoEm: "2026-11-20",
+      contaId: 12,
+      contaDestinoId: 15,
+    });
+  }
+
+  /** A transferência consolidada exibida na lista (falha se não houver). */
+  function transferenciaExibida(): TransferenciaConsolidada {
+    const linha = componente.linhas.find((item) => item.tipo === "TRANSFERENCIA");
+    if (!linha || linha.tipo !== "TRANSFERENCIA") throw new Error("Transferência não encontrada na lista.");
+    return linha.transferencia;
+  }
+
+  function opcoes(seletor: string): string[] {
+    return Array.from(elemento().querySelectorAll(`${seletor} option`) as NodeListOf<HTMLOptionElement>).map(
+      (opcao) => opcao.textContent?.trim() ?? "",
+    );
   }
 
   it("lista os lançamentos na ordem do servidor com valor assinado, data, conta, categoria e status (RF-03/RN-012)", async () => {
@@ -1137,5 +1236,309 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(gravar).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  describe("transferências (F1-T04-web)", () => {
+    it("exibe as duas pernas como uma linha neutra, na ordem do servidor (RF-03/D134)", async () => {
+      await montar({ lancamentos: [almoco, pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+
+      expect(componente.linhas.length).toBe(2);
+      expect(texto()).toContain("Para a poupança");
+      expect(texto().indexOf("Para a poupança")).toBeGreaterThan(texto().indexOf("Almoço"));
+      expect(texto()).toContain("Conta corrente → Poupança");
+      expect(texto()).toContain("R$ 500,00");
+      expect(texto()).not.toContain("- R$ 500,00");
+      expect(texto()).toContain("Transferência");
+      expect(texto()).toContain("2 lançamentos · 2 pagos · 0 pendentes");
+      expect(elemento().querySelectorAll(".lancamento-item.transferencia").length).toBe(1);
+    });
+
+    it("marca o par incompleto e bloqueia editar/excluir, sem sumir com a perna (D134)", async () => {
+      await montar({ lancamentos: [pernaSaida], contas: [contaCorrente, contaPoupanca] });
+
+      expect(componente.linhas.length).toBe(1);
+      expect(transferenciaExibida().completa).toBeFalse();
+      expect(componente.podeEditarTransferencia(transferenciaExibida())).toBeFalse();
+      expect(texto()).toContain("Incompleta");
+      expect(texto()).toContain("Par incompleto");
+      expect(botao("Editar").disabled).toBeTrue();
+      expect(botao("Excluir").disabled).toBeTrue();
+    });
+
+    it("cria a transferência com o contrato, sem moeda/observação e com Idempotency-Key (RF-01/RN-100)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+
+      expect(componente.valorPreview).toBe("R$ 500,00");
+      enviar();
+
+      expect(criarTransferencia).toHaveBeenCalledTimes(1);
+      expect(criar).not.toHaveBeenCalled();
+      const [dados, chave] = criarTransferencia.calls.mostRecent().args;
+      expect(dados).toEqual({
+        contaOrigemId: 12,
+        contaDestinoId: 15,
+        valorCentavos: 50000,
+        data: "2026-11-20",
+        pagoEm: "2026-11-20",
+        descricao: "Para a poupança",
+      });
+      expect(dados.moeda).toBeUndefined();
+      expect(dados.observacao).toBeUndefined();
+      expect(dados.categoriaId).toBeUndefined();
+      expect(dados.espacoId).toBeUndefined();
+      expect(dados.versao).toBeUndefined();
+      expect(typeof chave).toBe("string");
+      expect((chave as string).length).toBeGreaterThanOrEqual(16);
+      expect(texto()).toContain("Transferência criada.");
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
+      expect(componente.form.controls.contaDestinoId.value).toBeNull();
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("reusa a chave na retentativa e renova após sucesso ou payload alterado na transferência (D135)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(throwError(() => problema(500)));
+
+      enviar();
+      enviar();
+
+      expect(criarTransferencia.calls.count()).toBe(2);
+      const primeira = criarTransferencia.calls.argsFor(0)[1] as string;
+      expect(criarTransferencia.calls.argsFor(1)[1]).toBe(primeira);
+
+      preencher({ valorCentavos: 30000 });
+      enviar();
+      const alterada = criarTransferencia.calls.argsFor(2)[1] as string;
+      expect(alterada).not.toBe(primeira);
+
+      criarTransferencia.and.returnValue(of(transferenciaApi));
+      enviar();
+      expect(criarTransferencia.calls.argsFor(3)[1]).toBe(alterada);
+
+      preencherTransferenciaNova();
+      enviar();
+      expect(criarTransferencia.calls.count()).toBe(5);
+      expect(criarTransferencia.calls.argsFor(4)[1]).not.toBe(alterada);
+    });
+
+    it("edita a transferência pela unidade com a versão das duas pernas (RF-02/RN-103)", async () => {
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+      clicar("Editar");
+
+      expect(componente.transferenciaEditando?.grupoId).toBe(grupoTransferencia);
+      expect(componente.form.controls.tipo.value).toBe("TRANSFERENCIA");
+      expect(componente.form.controls.tipo.disabled).toBeTrue();
+      expect(componente.form.controls.contaId.value).toBe(12);
+      expect(componente.form.controls.contaDestinoId.value).toBe(15);
+      expect(componente.form.controls.valorCentavos.value).toBe(50000);
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(componente.form.controls.pago.value).toBeTrue();
+      expect(texto()).toContain("Editar transferência");
+      expect(elemento().querySelector("#lancamento-categoria")).toBeNull();
+
+      preencher({ valorCentavos: 30000, descricao: "Para a poupança nova" });
+      enviar();
+
+      expect(atualizarTransferencia).toHaveBeenCalledTimes(1);
+      expect(atualizar).not.toHaveBeenCalled();
+      const [grupoId, dados] = atualizarTransferencia.calls.mostRecent().args;
+      expect(grupoId).toBe(grupoTransferencia);
+      expect(dados).toEqual({
+        contaOrigemId: 12,
+        contaDestinoId: 15,
+        valorCentavos: 30000,
+        data: "2026-11-20",
+        pagoEm: "2026-11-20",
+        descricao: "Para a poupança nova",
+        versao: 3,
+      });
+      expect(texto()).toContain("Transferência atualizada.");
+      expect(texto()).toContain("Novo lançamento");
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("em 409 na edição da transferência mostra a mensagem, sai da edição e recarrega (D136)", async () => {
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+      clicar("Editar");
+      atualizarTransferencia.and.returnValue(
+        throwError(() =>
+          problema(409, {
+            code: "CONFLITO_CONCORRENCIA",
+            message: "A transferência foi alterada por outra sessão. Recarregue e tente novamente.",
+          }),
+        ),
+      );
+
+      enviar();
+
+      expect(texto()).toContain("A transferência foi alterada por outra sessão. Recarregue e tente novamente.");
+      expect(componente.transferenciaEditando).toBeNull();
+      expect(componente.form.controls.contaDestinoId.value).toBeNull();
+      expect(texto()).toContain("Novo lançamento");
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("exclui a transferência em unidade, com confirmação, foco e recarga (RF-02/D139)", async () => {
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+
+      clicar("Excluir");
+      expect(excluirTransferencia).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(botao("Confirmar"));
+
+      clicar("Cancelar");
+      expect(excluirTransferencia).not.toHaveBeenCalled();
+      const excluirDeVolta = botao("Excluir");
+      expect(excluirDeVolta.id).toBe(`transferencia-excluir-${grupoTransferencia}`);
+      expect(document.activeElement).toBe(excluirDeVolta);
+
+      clicar("Excluir");
+      clicar("Confirmar");
+
+      expect(excluirTransferencia).toHaveBeenCalledOnceWith(grupoTransferencia);
+      expect(texto()).toContain("Transferência excluída.");
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("em 404 ao excluir a transferência mostra a mensagem e recarrega (D136)", async () => {
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+      excluirTransferencia.and.returnValue(
+        throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Transferência não encontrada." })),
+      );
+
+      clicar("Excluir");
+      clicar("Confirmar");
+
+      expect(texto()).toContain("Transferência não encontrada.");
+      expect(componente.confirmandoExclusaoTransferencia).toBeNull();
+      expect(componente.ocupado).toBeFalse();
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("recusa origem igual ao destino sem chamar a API e foca a conta de destino (RN-022)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      preencher({ contaDestinoId: 12 });
+
+      enviar();
+
+      expect(criarTransferencia).not.toHaveBeenCalled();
+      expect(texto()).toContain("Confira os campos destacados.");
+      expect(texto()).toContain("Escolha contas diferentes.");
+      const destino = elemento().querySelector("#lancamento-conta-destino") as HTMLSelectElement;
+      expect(destino.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(destino);
+    });
+
+    it("mostra o erro de campo do Problem Details no contaDestinoId (422 TRANSFERENCIA_MESMA_CONTA)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(
+        throwError(() =>
+          problema(422, {
+            code: "TRANSFERENCIA_MESMA_CONTA",
+            message: "Escolha contas diferentes para a transferência.",
+            errors: [{ campo: "contaDestinoId", mensagem: "Escolha contas diferentes no servidor." }],
+          }),
+        ),
+      );
+
+      enviar();
+
+      expect(texto()).toContain("Escolha contas diferentes no servidor.");
+      expect(componente.contaDestinoInvalida).toBeTrue();
+      expect(componente.form.controls.contaDestinoId.value).toBe(15);
+      expect(componente.form.controls.descricao.value).toBe("Para a poupança");
+    });
+
+    it("oferece só contas ativas para uma nova e mantém as arquivadas já usadas na edição (D137)", async () => {
+      const pernaDestinoArquivada = { ...pernaEntrada, contaId: 13 };
+      await montar({
+        lancamentos: [pernaSaida, pernaDestinoArquivada],
+        contas: [contaCorrente, contaArquivada, contaArquivadaNaoUsada],
+      });
+
+      expect(componente.contasDisponiveis.map((conta) => conta.id)).toEqual([12]);
+      expect(opcoes("#lancamento-conta")).not.toContain("Poupança antiga (arquivada)");
+
+      clicar("Editar");
+      expect(componente.contasDisponiveis.map((conta) => conta.id)).toEqual([12, 13]);
+      expect(opcoes("#lancamento-conta")).toContain("Conta corrente");
+      expect(opcoes("#lancamento-conta-destino")).toContain("Poupança antiga (arquivada)");
+      expect(opcoes("#lancamento-conta-destino")).not.toContain("Conta fechada (arquivada)");
+    });
+
+    it("não oferece a conta de origem como destino e avisa quando as moedas diferem (RN-005/RN-022)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaDolar] });
+      preencherTransferenciaNova();
+      preencher({ contaDestinoId: 15 });
+      expect(componente.contasDestinoDisponiveis.map((conta) => conta.id)).toEqual([16]);
+
+      preencher({ contaDestinoId: 16 });
+      expect(componente.avisoMoedasDiferentes).toContain("moedas diferentes");
+      expect(texto()).toContain("As contas escolhidas usam moedas diferentes");
+
+      enviar();
+      expect(criarTransferencia).toHaveBeenCalledTimes(1);
+    });
+
+    it("no 401 limpa a transferência e a chave pendente (W4)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+
+      enviar();
+
+      expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.contaDestinoId.value).toBeNull();
+      expect(componente.transferenciaEditando).toBeNull();
+
+      const primeira = criarTransferencia.calls.argsFor(0)[1] as string;
+      criarTransferencia.and.returnValue(of(transferenciaApi));
+      preencherTransferenciaNova();
+      enviar();
+      expect(criarTransferencia.calls.argsFor(1)[1]).not.toBe(primeira);
+    });
+
+    it("não oferece transferência ao editar um lançamento e trava o tipo na edição da transferência (D136)", async () => {
+      await montar({ lancamentos: [almoco, pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+
+      componente.editar(almoco);
+      fixture.detectChanges();
+      expect(componente.tiposDisponiveis).toEqual(["DESPESA", "RECEITA"]);
+      expect(opcoes("#lancamento-tipo")).not.toContain("Transferência");
+
+      // A rota individual de lançamento recusa perna de transferência (422): a tela nunca oferece essa edição.
+      componente.editar(pernaSaida);
+      expect(componente.lancamentoEditando?.id).toBe(almoco.id);
+
+      componente.cancelarEdicao();
+      componente.editarTransferencia(transferenciaExibida());
+      fixture.detectChanges();
+      expect(componente.form.controls.tipo.disabled).toBeTrue();
+      expect(opcoes("#lancamento-tipo")).toEqual(["Transferência"]);
+    });
+
+    it("não grava valor de transferência em localStorage/sessionStorage (W4)", async () => {
+      const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+      localStorage.clear();
+      sessionStorage.clear();
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+
+      enviar();
+      clicar("Excluir");
+      clicar("Confirmar");
+
+      expect(criarTransferencia).toHaveBeenCalledTimes(1);
+      expect(excluirTransferencia).toHaveBeenCalledOnceWith(grupoTransferencia);
+      expect(gravar).not.toHaveBeenCalled();
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+    });
   });
 });

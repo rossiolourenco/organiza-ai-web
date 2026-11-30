@@ -19,6 +19,11 @@ import { dataApiValida, dataHojeApi, formatarDataApi } from "../../dominio/data"
 import { formatarCentavos, normalizarMoeda } from "../../dominio/dinheiro";
 import { chaveIdempotencia } from "../../dominio/idempotencia";
 import { traduzirErroApi } from "../../dominio/problema-api";
+import {
+  LinhaLancamento,
+  TransferenciaConsolidada,
+  agruparLancamentos,
+} from "../../dominio/transferencias";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import { ContaFinanceira } from "../../models/conta-financeira";
 import {
@@ -26,11 +31,14 @@ import {
   LancamentoFinanceiroAtualizacao,
   LancamentoFinanceiroCriacao,
   TIPOS_LANCAMENTO,
-  TipoLancamento,
+  TIPOS_LANCAMENTO_FINANCEIRO,
+  TipoLancamentoFinanceiro,
 } from "../../models/lancamento-financeiro";
+import { TransferenciaCriacao, TransferenciaAtualizacao } from "../../models/transferencia";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "../../services/lancamento-financeiro.service";
+import { TransferenciaService } from "../../services/transferencia.service";
 
 /** Limites do contrato (RC-05/§8.2); a autoridade continua no servidor. */
 const MAX_DESCRICAO = 200;
@@ -69,25 +77,27 @@ function dataCalendario(controle: AbstractControl): ValidationErrors | null {
 }
 
 interface FormularioLancamento {
-  tipo: FormControl<TipoLancamento>;
+  tipo: FormControl<TipoLancamentoFinanceiro>;
   descricao: FormControl<string>;
   valorCentavos: FormControl<number | null>;
   data: FormControl<string | null>;
   pago: FormControl<boolean>;
   pagoEm: FormControl<string | null>;
   contaId: FormControl<number | null>;
+  contaDestinoId: FormControl<number | null>;
   categoriaId: FormControl<number | null>;
   observacao: FormControl<string>;
 }
 
 /**
- * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web).
+ * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web; transferências na F1-T04-web).
  *
- * Lista as receitas/despesas do espaço na ordem do servidor (`data desc`, `id desc`) e cria/edita com o contrato da
- * spec §8: `Idempotency-Key` por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status (nulo =
- * pendente). O espaço vem da sessão no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de
- * centavos + moeda: a tela só coleta e formata; o sinal vem do tipo (RN-012) e nenhum saldo/total é calculado aqui
- * (F1-T05).
+ * Lista receitas/despesas e transferências do espaço na ordem do servidor (`data desc`, `id desc`) e cria/edita com
+ * o contrato da spec §8: `Idempotency-Key` por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status
+ * (nulo = pendente). A transferência é uma **unidade** de duas pernas: a tela envia origem/destino e edita/exclui
+ * pelo `grupoId`, exibindo as duas pernas como uma única linha (RF-03/D124). O espaço vem da sessão no servidor —
+ * nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de centavos + moeda: a tela só coleta e formata; o
+ * sinal vem do tipo (RN-012), a transferência não recebe sinal e nenhum saldo/total é calculado aqui (F1-T05).
  */
 @Component({
   selector: "app-lancamentos-financeiros",
@@ -97,10 +107,11 @@ interface FormularioLancamento {
   styleUrl: "./lancamentos.component.css",
 })
 export class LancamentosFinanceirosComponent implements OnInit {
-  readonly tipos = TIPOS_LANCAMENTO;
-  readonly rotulosTipo: Record<TipoLancamento, string> = {
+  readonly tipos = TIPOS_LANCAMENTO_FINANCEIRO;
+  readonly rotulosTipo: Record<TipoLancamentoFinanceiro, string> = {
     DESPESA: "Despesa",
     RECEITA: "Receita",
+    TRANSFERENCIA: "Transferência",
   };
 
   lancamentos: LancamentoFinanceiro[] = [];
@@ -114,26 +125,38 @@ export class LancamentosFinanceirosComponent implements OnInit {
   feedback: string | null = null;
   errosServidor: Record<string, string> = {};
   lancamentoEditando: LancamentoFinanceiro | null = null;
+  transferenciaEditando: TransferenciaConsolidada | null = null;
   confirmandoExclusao: number | null = null;
+  confirmandoExclusaoTransferencia: string | null = null;
 
   @ViewChild("campoDescricao") private campoDescricao?: ElementRef<HTMLInputElement>;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
   @ViewChild("campoData") private campoData?: CampoDataComponent;
   @ViewChild("campoPagoEm") private campoPagoEm?: CampoDataComponent;
   @ViewChild("campoConta") private campoConta?: ElementRef<HTMLSelectElement>;
+  @ViewChild("campoContaDestino") private campoContaDestino?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoCategoria") private campoCategoria?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoObservacao") private campoObservacao?: ElementRef<HTMLTextAreaElement>;
   @ViewChild("tituloFormulario") private tituloFormulario?: ElementRef<HTMLElement>;
   @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
 
   /**
-   * Foco no "Confirmar" assim que ele entra no DOM: o botão "Excluir" sai do lugar e o foco cairia no `body`.
-   * O setter do `ViewChild` roda na atualização da view, depois de o botão existir (WCAG 2.4.3).
+   * Foco no "Confirmar" da exclusão de lançamento assim que ele entra no DOM: o botão "Excluir" sai do lugar e o
+   * foco cairia no `body`. O setter do `ViewChild` roda na atualização da view, depois de o botão existir (WCAG
+   * 2.4.3).
    */
   @ViewChild("confirmarExclusao")
   private set confirmarExclusao(ref: ElementRef<HTMLButtonElement> | undefined) {
     if (!ref || !this.focoPendenteNaConfirmacao) return;
     this.focoPendenteNaConfirmacao = false;
+    ref.nativeElement.focus();
+  }
+
+  /** Mesmo foco no "Confirmar", na linha da transferência (F1-T04). */
+  @ViewChild("confirmarExclusaoTransferencia")
+  private set confirmarExclusaoTransferencia(ref: ElementRef<HTMLButtonElement> | undefined) {
+    if (!ref || !this.focoPendenteNaConfirmacaoTransferencia) return;
+    this.focoPendenteNaConfirmacaoTransferencia = false;
     ref.nativeElement.focus();
   }
 
@@ -151,8 +174,22 @@ export class LancamentosFinanceirosComponent implements OnInit {
     alvo.nativeElement.focus();
   }
 
+  /** Mesmo retorno de foco ao "Excluir" da transferência (F1-T04). */
+  @ViewChildren("excluirTransferencia")
+  private set botoesExcluirTransferencia(refs: QueryList<ElementRef<HTMLButtonElement>>) {
+    const grupoId = this.focoPendenteNoExcluirTransferencia;
+    if (grupoId === null) return;
+    const alvo = refs.find((ref) => ref.nativeElement.id === `transferencia-excluir-${grupoId}`);
+    if (!alvo) return;
+    this.focoPendenteNoExcluirTransferencia = null;
+    alvo.nativeElement.focus();
+  }
+
   readonly form = new FormGroup<FormularioLancamento>({
-    tipo: new FormControl<TipoLancamento>("DESPESA", { nonNullable: true, validators: [Validators.required] }),
+    tipo: new FormControl<TipoLancamentoFinanceiro>("DESPESA", {
+      nonNullable: true,
+      validators: [Validators.required],
+    }),
     descricao: new FormControl("", {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(MAX_DESCRICAO), Validators.pattern(DESCRICAO_VALIDA)],
@@ -166,6 +203,8 @@ export class LancamentosFinanceirosComponent implements OnInit {
     pago: new FormControl(false, { nonNullable: true }),
     pagoEm: new FormControl<string | null>(null),
     contaId: new FormControl<number | null>(null, { validators: [Validators.required] }),
+    // Obrigatória apenas no modo transferência; os validadores são trocados em `aplicarTipo` (D133).
+    contaDestinoId: new FormControl<number | null>(null),
     categoriaId: new FormControl<number | null>(null, { validators: [Validators.required] }),
     observacao: new FormControl("", {
       nonNullable: true,
@@ -182,6 +221,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
   /** Lançamento cujo "Excluir" deve receber o foco ao sair da confirmação, consumido pelo `ViewChildren`. */
   private focoPendenteNoExcluir: number | null = null;
 
+  /** Mesmos pedidos de foco para a linha da transferência (F1-T04). */
+  private focoPendenteNaConfirmacaoTransferencia = false;
+  private focoPendenteNoExcluirTransferencia: string | null = null;
+
   /**
    * Foco no título do formulário depois da recarga que segue um salvamento: o botão de envio fica desabilitado
    * durante a operação e o foco cairia no `body` (WCAG 2.4.3). O título continua montado durante a recarga; aplicar o
@@ -197,6 +240,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   constructor(
     private lancamentoService: LancamentoFinanceiroService,
+    private transferenciaService: TransferenciaService,
     private contaService: ContaFinanceiraService,
     private categoriaService: CategoriaFinanceiraService,
   ) {
@@ -206,30 +250,57 @@ export class LancamentosFinanceirosComponent implements OnInit {
       this.erro = null;
     });
 
-    // A categoria pertence a uma natureza: trocar o tipo limpa uma seleção que deixou de ser compatível (RN-071).
+    // A categoria pertence a uma natureza e a transferência não tem categoria: trocar o tipo ajusta validadores e
+    // limpa a seleção que deixou de ser compatível (RN-071/D133).
     this.form.controls.tipo.valueChanges.pipe(takeUntilDestroyed()).subscribe((tipo) => {
+      this.aplicarTipo(tipo);
       const categoriaId = this.form.controls.categoriaId.value;
       if (categoriaId === null) return;
       const categoria = this.categorias.find((item) => item.id === categoriaId);
-      if (!categoria || categoria.natureza !== tipo) {
+      if (tipo === "TRANSFERENCIA" || !categoria || categoria.natureza !== tipo) {
         this.form.controls.categoriaId.setValue(null, { emitEvent: false });
       }
+    });
+
+    // A conta de origem é metade da regra "origem ≠ destino": revalidar o destino quando ela muda (RN-022).
+    this.form.controls.contaId.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      const destino = this.form.controls.contaDestinoId;
+      if (destino.validator) destino.updateValueAndValidity({ emitEvent: false });
     });
 
     // "Pago" é um estado derivado de `pagoEm`: desmarcado não há data e o lançamento fica pendente (D75/D109).
     this.form.controls.pago.valueChanges.pipe(takeUntilDestroyed()).subscribe((pago) => {
       this.aplicarStatusPago(pago);
     });
+
+    this.aplicarTipo(this.form.controls.tipo.value);
   }
 
   ngOnInit(): void {
     this.carregar();
   }
 
-  /** Lançamentos na ordem do servidor (`data desc`, `id desc`); a tela não reordena nem pagina (D112). */
+  /** Linhas da lista: transferências consolidadas em uma linha e lançamentos simples um por linha (RF-03). */
+  get linhas(): LinhaLancamento[] {
+    return agruparLancamentos(this.lancamentos);
+  }
+
+  /** Tipos oferecidos: a transferência em edição é a única opção; lançamento comum não vira transferência (D136). */
+  get tiposDisponiveis(): readonly TipoLancamentoFinanceiro[] {
+    if (this.transferenciaEditando) return ["TRANSFERENCIA"];
+    return this.lancamentoEditando ? TIPOS_LANCAMENTO : TIPOS_LANCAMENTO_FINANCEIRO;
+  }
+
+  /** O formulário está no modo transferência (F1-T04). */
+  get ehTransferencia(): boolean {
+    return this.form.controls.tipo.value === "TRANSFERENCIA";
+  }
+
+  /** Linhas na ordem do servidor (`data desc`, `id desc`); transferência conta como uma linha (D134). */
   get resumoLancamentos(): string {
-    const total = this.lancamentos.length;
-    const pagos = this.lancamentos.filter((lancamento) => lancamento.pagoEm !== null).length;
+    const linhas = this.linhas;
+    const total = linhas.length;
+    const pagos = linhas.filter((linha) => this.estaPago(linha)).length;
     const pendentes = total - pagos;
     return `${total} ${total === 1 ? "lançamento" : "lançamentos"} · ${pagos} ${
       pagos === 1 ? "pago" : "pagos"
@@ -250,13 +321,15 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   /**
-   * Moeda exibida no campo de valor: a da conta selecionada, a do lançamento em edição, a da primeira conta ou
-   * `BRL` (fallback explícito da D44 enquanto `espacos.moeda_padrao` só aceita `BRL` — F4-T03).
+   * Moeda exibida no campo de valor: a da conta de origem (na transferência) ou da conta selecionada, a do registro
+   * em edição, a da primeira conta ou `BRL` (fallback explícito da D44 enquanto `espacos.moeda_padrao` só aceita
+   * `BRL` — F4-T03).
    */
   get moeda(): string {
-    return normalizarMoeda(
-      this.contaSelecionada()?.moeda ?? this.lancamentoEditando?.moeda ?? this.contas[0]?.moeda ?? "BRL",
-    );
+    const base = this.ehTransferencia
+      ? this.contaSelecionada()?.moeda ?? this.transferenciaEditando?.moeda
+      : this.contaSelecionada()?.moeda ?? this.lancamentoEditando?.moeda;
+    return normalizarMoeda(base ?? this.contas[0]?.moeda ?? "BRL");
   }
 
   get contasAtivas(): ContaFinanceira[] {
@@ -264,19 +337,34 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   /**
-   * Contas oferecidas no formulário: só as ativas, mais a conta arquivada que o lançamento em edição já usa (RF-09 —
-   * trocar para uma arquivada é 409; manter a já usada continua permitido e o histórico editável).
+   * Contas oferecidas no formulário: só as ativas, mais as arquivadas que o registro em edição já usa (RF-09 —
+   * trocar para uma arquivada é 409; manter a já usada continua permitido e o histórico editável). Na transferência,
+   * as duas pontas já usadas continuam selecionáveis (D77/D137).
    */
   get contasDisponiveis(): ContaFinanceira[] {
-    const atual = this.lancamentoEditando?.contaId ?? null;
-    return this.contas.filter((conta) => !conta.arquivada || conta.id === atual);
+    const atuais = new Set<number>();
+    if (this.lancamentoEditando) atuais.add(this.lancamentoEditando.contaId);
+    if (this.transferenciaEditando) {
+      const { contaOrigemId, contaDestinoId } = this.transferenciaEditando;
+      if (contaOrigemId !== null) atuais.add(contaOrigemId);
+      if (contaDestinoId !== null) atuais.add(contaDestinoId);
+    }
+    return this.contas.filter((conta) => !conta.arquivada || atuais.has(conta.id));
+  }
+
+  /** Destino disponível: a origem não é oferecida de novo (RN-022); a arquivada já usada na edição permanece. */
+  get contasDestinoDisponiveis(): ContaFinanceira[] {
+    const origem = this.form.controls.contaId.value;
+    return this.contasDisponiveis.filter((conta) => conta.id !== origem);
   }
 
   /**
    * Categorias oferecidas: as da natureza do tipo, ativas, mais a arquivada já usada pelo lançamento em edição
-   * (RF-09/RN-070/RN-071). Raízes e filhas são aceitas; a pai só aparece como caminho no rótulo.
+   * (RF-09/RN-070/RN-071). Raízes e filhas são aceitas; a pai só aparece como caminho no rótulo. A transferência não
+   * tem categoria (RN-022), então a lista fica vazia nesse modo.
    */
   get categoriasDisponiveis(): CategoriaFinanceira[] {
+    if (this.ehTransferencia) return [];
     const tipo = this.form.controls.tipo.value;
     const atual = this.lancamentoEditando?.categoriaId ?? null;
     return this.categorias.filter(
@@ -284,22 +372,36 @@ export class LancamentosFinanceirosComponent implements OnInit {
     );
   }
 
-  /** Prévia assinada do valor (o campo da F0-T08 coleta só a magnitude; o sinal de exibição vem do tipo). */
+  /** Prévia do valor: assinada pelo tipo, neutra na transferência; só formatação do inteiro de centavos. */
   get valorPreview(): string | null {
     const valor = this.form.controls.valorCentavos.value;
     if (valor === null || !Number.isSafeInteger(valor) || valor <= 0) return null;
     try {
-      return `${this.form.controls.tipo.value === "RECEITA" ? "+" : "-"} ${formatarCentavos(valor, this.moeda)}`;
+      const formatado = formatarCentavos(valor, this.moeda);
+      return this.ehTransferencia ? formatado : `${this.form.controls.tipo.value === "RECEITA" ? "+" : "-"} ${formatado}`;
     } catch {
       return null;
     }
   }
 
+  /** Aviso de que a transferência só é aceita entre contas da mesma moeda (RN-005); o servidor é a autoridade. */
+  get avisoMoedasDiferentes(): string | null {
+    if (!this.ehTransferencia) return null;
+    const origem = this.contaSelecionada();
+    const destinoId = this.form.controls.contaDestinoId.value;
+    if (!origem || destinoId === null) return null;
+    const destino = this.contas.find((conta) => conta.id === destinoId);
+    if (!destino || origem.moeda === destino.moeda) return null;
+    return "As contas escolhidas usam moedas diferentes. A transferência precisa ser entre contas da mesma moeda.";
+  }
+
   /**
    * Aviso de RN-014: lançamento anterior à `dataSaldoInicial` da conta é aceito e não entra no saldo (F1-T05).
    * A comparação é lexicográfica em `AAAA-MM-DD` — datas civis válidas, sem `Date`/fuso — e **não bloqueia** o envio.
+   * Não se aplica à transferência, que não tem categoria e move o saldo das duas contas (F1-T05).
    */
   get avisoSaldoInicial(): string | null {
+    if (this.ehTransferencia) return null;
     const conta = this.contaSelecionada();
     const data = this.form.controls.data.value;
     if (!conta || !data || !dataApiValida(data)) return null;
@@ -378,14 +480,37 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   get erroConta(): string | null {
-    const servidor = this.erroDoServidor("contaId");
+    const servidor =
+      this.erroDoServidor("contaId") ?? (this.ehTransferencia ? this.erroDoServidor("contaOrigemId") : null);
     if (servidor) return servidor;
 
     const controle = this.form.controls.contaId;
-    return controle.touched && controle.hasError("required") ? "Escolha a conta." : null;
+    if (!controle.touched || !controle.hasError("required")) return null;
+    return this.ehTransferencia ? "Escolha a conta de origem." : "Escolha a conta.";
+  }
+
+  get erroContaDestino(): string | null {
+    if (!this.ehTransferencia) return null;
+
+    const servidor = this.erroDoServidor("contaDestinoId");
+    if (servidor) return servidor;
+
+    const controle = this.form.controls.contaDestinoId;
+    if (!controle.touched || !controle.invalid) return null;
+    if (controle.hasError("required")) return "Escolha a conta de destino.";
+    if (controle.hasError("mesmaConta")) return "Escolha contas diferentes.";
+    return null;
+  }
+
+  get contaDestinoInvalida(): boolean {
+    if (!this.ehTransferencia) return false;
+    const controle = this.form.controls.contaDestinoId;
+    return (controle.invalid && controle.touched) || !!this.erroDoServidor("contaDestinoId");
   }
 
   get erroCategoria(): string | null {
+    if (this.ehTransferencia) return null;
+
     const servidor = this.erroDoServidor("categoriaId");
     if (servidor) return servidor;
 
@@ -394,6 +519,8 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   get erroObservacao(): string | null {
+    if (this.ehTransferencia) return null;
+
     const servidor = this.erroDoServidor("observacao");
     if (servidor) return servidor;
 
@@ -408,11 +535,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   get observacaoInvalida(): boolean {
     const controle = this.form.controls.observacao;
-    return (controle.invalid && controle.touched) || !!this.erroDoServidor("observacao");
+    return !this.ehTransferencia && ((controle.invalid && controle.touched) || !!this.erroDoServidor("observacao"));
   }
 
-  rotuloDoTipo(tipo: TipoLancamento | string): string {
-    return this.rotulosTipo[tipo as TipoLancamento] ?? tipo;
+  rotuloDoTipo(tipo: TipoLancamentoFinanceiro | string): string {
+    return this.rotulosTipo[tipo as TipoLancamentoFinanceiro] ?? tipo;
   }
 
   rotuloDaConta(conta: ContaFinanceira): string {
@@ -429,16 +556,18 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return formatarDataApi(lancamento.data) ?? lancamento.data;
   }
 
-  /** Valor com o sinal de exibição do tipo; formatação só do inteiro de centavos, sem cálculo (ADR-0003/0009). */
+  /** Valor com o sinal de exibição do tipo; a transferência é neutra e não recebe `+`/`-` (RN-022). */
   formatarValor(lancamento: LancamentoFinanceiro): string {
     try {
       const formatado = formatarCentavos(lancamento.valorCentavos, lancamento.moeda);
+      if (lancamento.tipo === "TRANSFERENCIA") return formatado;
       return `${lancamento.tipo === "RECEITA" ? "+" : "-"} ${formatado}`;
     } catch {
       return "—";
     }
   }
 
+  /** Status exibido: a data efetiva do pagamento ou "Pendente" (`pagoEm` nulo, D75). */
   statusDoLancamento(lancamento: LancamentoFinanceiro): string {
     if (lancamento.pagoEm === null) return "Pendente";
     return `Pago em ${formatarDataApi(lancamento.pagoEm) ?? lancamento.pagoEm}`;
@@ -459,6 +588,47 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   categoriaArquivada(lancamento: LancamentoFinanceiro): boolean {
     return this.categoriaDoLancamento(lancamento)?.arquivada === true;
+  }
+
+  /** Chave de `track` da linha (`LANCAMENTO-<id>` ou `TRANSFERENCIA-<grupoId>`), estável entre recargas. */
+  chaveDaLinha(linha: LinhaLancamento): string {
+    return linha.tipo === "LANCAMENTO"
+      ? `LANCAMENTO-${linha.lancamento.id}`
+      : `TRANSFERENCIA-${linha.transferencia.chave}`;
+  }
+
+  formatarDataDaTransferencia(transferencia: TransferenciaConsolidada): string {
+    return formatarDataApi(transferencia.data) ?? transferencia.data;
+  }
+
+  /** Valor da transferência sem sinal: ela não é receita nem despesa (RN-022). */
+  formatarValorDaTransferencia(transferencia: TransferenciaConsolidada): string {
+    try {
+      return formatarCentavos(transferencia.valorCentavos, transferencia.moeda);
+    } catch {
+      return "—";
+    }
+  }
+
+  statusDaTransferencia(transferencia: TransferenciaConsolidada): string {
+    if (transferencia.pagoEm === null) return "Pendente";
+    return `Pago em ${formatarDataApi(transferencia.pagoEm) ?? transferencia.pagoEm}`;
+  }
+
+  nomeDaContaDaTransferencia(contaId: number | null): string {
+    if (contaId === null) return "—";
+    return this.contas.find((conta) => conta.id === contaId)?.nome ?? "—";
+  }
+
+  contaArquivadaNaTransferencia(transferencia: TransferenciaConsolidada): boolean {
+    return [transferencia.contaOrigemId, transferencia.contaDestinoId].some(
+      (contaId) => contaId !== null && this.contas.find((conta) => conta.id === contaId)?.arquivada === true,
+    );
+  }
+
+  /** Edição/exclusão só com par completo e `grupoId` conhecido (D134): perna solta nunca quebra o par. */
+  podeEditarTransferencia(transferencia: TransferenciaConsolidada): boolean {
+    return transferencia.completa && transferencia.grupoId !== null;
   }
 
   carregar(preservarErro = false): void {
@@ -497,21 +667,32 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   salvar(): void {
     if (this.acoesBloqueadas) return;
+    if (this.transferenciaEditando) {
+      this.salvarEdicaoTransferencia();
+      return;
+    }
     if (this.lancamentoEditando) {
       this.salvarEdicao();
+      return;
+    }
+    if (this.ehTransferencia) {
+      this.salvarCriacaoTransferencia();
       return;
     }
     this.salvarCriacao();
   }
 
   editar(lancamento: LancamentoFinanceiro): void {
-    if (this.acoesBloqueadas) return;
+    if (this.acoesBloqueadas || lancamento.tipo === "TRANSFERENCIA") return;
 
+    this.transferenciaEditando = null;
     this.lancamentoEditando = lancamento;
     this.confirmandoExclusao = null;
+    this.confirmandoExclusaoTransferencia = null;
     this.erro = null;
     this.feedback = null;
     this.errosServidor = {};
+    this.form.controls.tipo.enable({ emitEvent: false });
     this.form.reset({
       tipo: lancamento.tipo,
       descricao: lancamento.descricao,
@@ -520,13 +701,44 @@ export class LancamentosFinanceirosComponent implements OnInit {
       pago: lancamento.pagoEm !== null,
       pagoEm: lancamento.pagoEm,
       contaId: lancamento.contaId,
+      contaDestinoId: null,
       categoriaId: lancamento.categoriaId,
       observacao: lancamento.observacao ?? "",
     });
   }
 
+  /** Edita a transferência como unidade: origem/destino/valor/data/`pagoEm`/descrição e o tipo travado (D136). */
+  editarTransferencia(transferencia: TransferenciaConsolidada): void {
+    if (this.acoesBloqueadas || !this.podeEditarTransferencia(transferencia)) return;
+    if (transferencia.contaOrigemId === null || transferencia.contaDestinoId === null) return;
+
+    this.lancamentoEditando = null;
+    this.transferenciaEditando = transferencia;
+    this.confirmandoExclusao = null;
+    this.confirmandoExclusaoTransferencia = null;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+    this.form.controls.tipo.enable({ emitEvent: false });
+    this.form.reset({
+      tipo: "TRANSFERENCIA",
+      descricao: transferencia.descricao,
+      valorCentavos: transferencia.valorCentavos,
+      data: transferencia.data,
+      pago: transferencia.pagoEm !== null,
+      pagoEm: transferencia.pagoEm,
+      contaId: transferencia.contaOrigemId,
+      contaDestinoId: transferencia.contaDestinoId,
+      categoriaId: null,
+      observacao: "",
+    });
+    // O tipo da unidade não muda: despesa/receita são outro recurso e o servidor recusa perna isolada (D123/D136).
+    this.form.controls.tipo.disable({ emitEvent: false });
+  }
+
   cancelarEdicao(): void {
     this.lancamentoEditando = null;
+    this.transferenciaEditando = null;
     this.erro = null;
     this.feedback = null;
     this.errosServidor = {};
@@ -550,6 +762,44 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.executarAcao(lancamento, "Lançamento excluído.", (id) => this.lancamentoService.excluir(id), true);
   }
 
+  pedirExclusaoTransferencia(transferencia: TransferenciaConsolidada): void {
+    if (this.acoesBloqueadas || !this.podeEditarTransferencia(transferencia)) return;
+    this.focoPendenteNaConfirmacaoTransferencia = true;
+    this.confirmandoExclusaoTransferencia = transferencia.grupoId;
+  }
+
+  cancelarExclusaoTransferencia(): void {
+    const grupoId = this.confirmandoExclusaoTransferencia;
+    this.confirmandoExclusaoTransferencia = null;
+    if (grupoId !== null) this.focoPendenteNoExcluirTransferencia = grupoId;
+  }
+
+  /** Exclui as duas pernas pela unidade (`DELETE /transferencias/{grupoId}`), com confirmação e foco (D136). */
+  excluirTransferencia(transferencia: TransferenciaConsolidada): void {
+    if (this.acoesBloqueadas || !this.podeEditarTransferencia(transferencia)) return;
+    const grupoId = transferencia.grupoId;
+    if (grupoId === null) return;
+
+    this.ocupado = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+    this.transferenciaService
+      .excluir(grupoId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.ocupado = false;
+          this.confirmandoExclusaoTransferencia = null;
+          this.removerEdicaoSeForTransferencia(grupoId);
+          this.feedback = "Transferência excluída.";
+          this.tituloLista?.nativeElement.focus();
+          this.carregar();
+        },
+        error: (erro: HttpErrorResponse) => this.tratarErroDeAcaoTransferencia(erro, transferencia),
+      });
+  }
+
   private salvarCriacao(): void {
     const dados = this.dadosDoFormulario();
     if (!dados) return;
@@ -569,6 +819,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
       });
   }
 
+  private salvarCriacaoTransferencia(): void {
+    const dados = this.dadosDaTransferencia();
+    if (!dados) return;
+
+    this.salvando = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+
+    const chave = this.chaveDoEnvio(dados);
+    this.transferenciaService
+      .criar(dados, chave)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => this.concluirSalvamento("Transferência criada."),
+        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, false),
+      });
+  }
+
   private salvarEdicao(): void {
     const lancamento = this.lancamentoEditando;
     const dados = this.dadosDaAtualizacao();
@@ -584,6 +853,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => this.concluirSalvamento("Lançamento atualizado."),
+        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, true),
+      });
+  }
+
+  private salvarEdicaoTransferencia(): void {
+    const transferencia = this.transferenciaEditando;
+    const dados = this.dadosDaAtualizacaoTransferencia();
+    if (!transferencia || !dados || transferencia.grupoId === null) return;
+
+    this.salvando = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+
+    this.transferenciaService
+      .atualizar(transferencia.grupoId, dados)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => this.concluirSalvamento("Transferência atualizada."),
         error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, true),
       });
   }
@@ -618,6 +906,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.salvando = false;
     this.chavePendente = null;
     this.lancamentoEditando = null;
+    this.transferenciaEditando = null;
     this.resetarFormulario();
     this.feedback = mensagem;
     // O botão de envio saiu do jogo enquanto `salvando`/`carregando`: o foco volta ao título do formulário quando
@@ -642,15 +931,17 @@ export class LancamentosFinanceirosComponent implements OnInit {
     // interceptor ainda não tenha navegado para o login (defesa em profundidade, W4).
     if (erro.status === 401) {
       this.lancamentoEditando = null;
+      this.transferenciaEditando = null;
       this.chavePendente = null;
       this.resetarFormulario();
     }
 
-    // Versão vencida (409) ou lançamento excluído em outra sessão (404): a edição não continua com estado velho
-    // (D32/D113). Na CRIAÇÃO o formulário é preservado — um 409/404 ali pode ser conta/categoria arquivada ou a
-    // flag desligada — e a chave pendente continua valendo para a retentativa do mesmo payload.
+    // Versão vencida (409) ou registro excluído em outra sessão (404): a edição não continua com estado velho
+    // (D32/D113/D136). Na CRIAÇÃO o formulário é preservado — um 409/404 ali pode ser conta arquivada ou a flag
+    // desligada — e a chave pendente continua valendo para a retentativa do mesmo payload.
     if (ehEdicao && (erro.status === 409 || erro.status === 404)) {
       this.lancamentoEditando = null;
+      this.transferenciaEditando = null;
       this.resetarFormulario();
       this.carregar(true);
     }
@@ -686,10 +977,37 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.resetarFormulario();
   }
 
+  private tratarErroDeAcaoTransferencia(erro: HttpErrorResponse, transferencia: TransferenciaConsolidada): void {
+    this.ocupado = false;
+    const eraExclusao =
+      transferencia.grupoId !== null && this.confirmandoExclusaoTransferencia === transferencia.grupoId;
+    this.confirmandoExclusaoTransferencia = null;
+    // A confirmação fechou e o botão focado saiu do DOM: o foco vai para o título da lista, como no sucesso. A
+    // transferência pode ter sido excluída em outra sessão e o "Excluir" não voltar — nada fica pendente.
+    this.focoPendenteNoExcluirTransferencia = null;
+    if (eraExclusao) this.tituloLista?.nativeElement.focus();
+
+    if (erro.status === 409 || erro.status === 404) {
+      this.removerEdicaoSeForTransferencia(transferencia.grupoId);
+      this.carregar(true);
+    }
+
+    this.erro = traduzirErroApi(erro).mensagem;
+  }
+
+  /** Sai da edição quando a transferência mexida é a mesma que está no formulário (excluída em outra sessão). */
+  private removerEdicaoSeForTransferencia(grupoId: string | null): void {
+    if (grupoId === null || this.transferenciaEditando?.grupoId !== grupoId) return;
+    this.transferenciaEditando = null;
+    this.resetarFormulario();
+  }
+
   private dadosDoFormulario(): LancamentoFinanceiroCriacao | null {
     if (!this.validarFormulario()) return null;
 
     const valores = this.form.getRawValue();
+    if (valores.tipo === "TRANSFERENCIA") return null;
+
     const valor = valores.valorCentavos;
     if (valor === null || !Number.isSafeInteger(valor) || valor <= 0 || valor > TETO_CENTAVOS) {
       this.invalidar("Confira os campos destacados.");
@@ -731,6 +1049,53 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return { ...dados, versao: lancamento.versao };
   }
 
+  /**
+   * Corpo da transferência: as duas pontas, valor, data, `pagoEm` e descrição. Sem `moeda` (vem da conta), sem
+   * `observacao`/`categoria` e sem ids de espaço/usuário (D135). Origem e destino precisam ser diferentes.
+   */
+  private dadosDaTransferencia(): TransferenciaCriacao | null {
+    if (!this.validarFormulario()) return null;
+
+    const valores = this.form.getRawValue();
+    const valor = valores.valorCentavos;
+    if (valor === null || !Number.isSafeInteger(valor) || valor <= 0 || valor > TETO_CENTAVOS) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+    if (valores.contaId === null || valores.contaDestinoId === null || valores.contaId === valores.contaDestinoId) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+    if (!valores.data || !dataApiValida(valores.data)) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+
+    const pagoEm = valores.pago ? valores.pagoEm : null;
+    if (valores.pago && (!pagoEm || !dataApiValida(pagoEm))) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+
+    return {
+      contaOrigemId: valores.contaId,
+      contaDestinoId: valores.contaDestinoId,
+      valorCentavos: valor,
+      data: valores.data,
+      pagoEm,
+      descricao: valores.descricao.trim(),
+    };
+  }
+
+  private dadosDaAtualizacaoTransferencia(): TransferenciaAtualizacao | null {
+    const transferencia = this.transferenciaEditando;
+    if (!transferencia) return null;
+
+    const dados = this.dadosDaTransferencia();
+    if (!dados) return null;
+    return { ...dados, versao: transferencia.versao };
+  }
+
   /** Bloqueia o envio de um formulário inválido, marcando tudo e levando o foco ao primeiro campo com erro (D38). */
   private validarFormulario(): boolean {
     if (this.form.invalid) {
@@ -746,7 +1111,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.erro = mensagem;
   }
 
-  private chaveDoEnvio(dados: LancamentoFinanceiroCriacao): string {
+  private chaveDoEnvio(dados: object): string {
     const impressao = JSON.stringify(dados);
     if (!this.chavePendente || this.chavePendente.impressao !== impressao) {
       this.chavePendente = { chave: chaveIdempotencia(), impressao };
@@ -767,14 +1132,17 @@ export class LancamentosFinanceirosComponent implements OnInit {
       this.campoPagoEm?.focar();
     } else if (controles.contaId.invalid) {
       this.campoConta?.nativeElement.focus();
-    } else if (controles.categoriaId.invalid) {
+    } else if (this.ehTransferencia && controles.contaDestinoId.invalid) {
+      this.campoContaDestino?.nativeElement.focus();
+    } else if (!this.ehTransferencia && controles.categoriaId.invalid) {
       this.campoCategoria?.nativeElement.focus();
-    } else if (controles.observacao.invalid) {
+    } else if (!this.ehTransferencia && controles.observacao.invalid) {
       this.campoObservacao?.nativeElement.focus();
     }
   }
 
   private resetarFormulario(): void {
+    this.form.controls.tipo.enable({ emitEvent: false });
     this.form.reset({
       tipo: "DESPESA",
       descricao: "",
@@ -783,9 +1151,39 @@ export class LancamentosFinanceirosComponent implements OnInit {
       pago: false,
       pagoEm: null,
       contaId: null,
+      contaDestinoId: null,
       categoriaId: null,
       observacao: "",
     });
+  }
+
+  /**
+   * Ajusta os validadores ao tipo escolhido: a transferência não tem categoria e exige a conta de destino, diferente
+   * da origem (RN-022/D133); despesa/receita seguem exigindo categoria.
+   */
+  private aplicarTipo(tipo: TipoLancamentoFinanceiro): void {
+    const categoria = this.form.controls.categoriaId;
+    const destino = this.form.controls.contaDestinoId;
+
+    if (tipo === "TRANSFERENCIA") {
+      categoria.clearValidators();
+      categoria.setValue(null, { emitEvent: false });
+      destino.setValidators([Validators.required, (controle: AbstractControl) => this.validarDestino(controle)]);
+      destino.setValue(this.transferenciaEditando ? destino.value : null, { emitEvent: false });
+    } else {
+      categoria.setValidators([Validators.required]);
+      destino.clearValidators();
+      destino.setValue(null, { emitEvent: false });
+    }
+
+    categoria.updateValueAndValidity({ emitEvent: false });
+    destino.updateValueAndValidity({ emitEvent: false });
+  }
+
+  /** Origem e destino precisam ser contas diferentes (RN-022); o servidor repete a regra com 422. */
+  private validarDestino(controle: AbstractControl): ValidationErrors | null {
+    const origem = this.form.controls.contaId.value;
+    return origem !== null && controle.value === origem ? { mesmaConta: true } : null;
   }
 
   /** "Pago" liga a data obrigatória (inicialmente a data do lançamento ou hoje); desligar volta a pendente. */
@@ -810,11 +1208,18 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return this.contas.find((conta) => conta.id === id) ?? null;
   }
 
+  private estaPago(linha: LinhaLancamento): boolean {
+    return linha.tipo === "LANCAMENTO"
+      ? linha.lancamento.pagoEm !== null
+      : linha.transferencia.pagoEm !== null;
+  }
+
   private contaDoLancamento(lancamento: LancamentoFinanceiro): ContaFinanceira | null {
     return this.contas.find((conta) => conta.id === lancamento.contaId) ?? null;
   }
 
   private categoriaDoLancamento(lancamento: LancamentoFinanceiro): CategoriaFinanceira | null {
+    if (lancamento.categoriaId === null) return null;
     return this.categorias.find((categoria) => categoria.id === lancamento.categoriaId) ?? null;
   }
 

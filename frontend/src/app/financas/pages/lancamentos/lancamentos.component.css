@@ -99,6 +99,19 @@
   color: var(--danger);
 }
 
+/* Transferência é neutra: não é receita nem despesa (RN-022). */
+.lancamento-valor.transferencia {
+  color: var(--text);
+}
+
+.lancamento-item.transferencia {
+  border-style: dashed;
+}
+
+.transferencia-hint {
+  margin: 0 0 12px;
+}
+
 .lancamento-actions {
   display: flex;
   gap: 6px;

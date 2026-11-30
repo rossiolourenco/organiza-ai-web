@@ -141,3 +141,83 @@ CA-limite com `-1`/`-teto` e §3.1 do deploy com a V012 antes do jar.
 - Nenhuma. As escolhas do rascunho foram fechadas no modo autônomo (D117–D126 em `docs/auto/DECISOES-F1.md`):
   escopo só `-api`, `V012` aditiva, `pagoEm` em vez de `pago`, 404 `NAO_ENCONTRADO`, sem `GET` por grupo, auditoria
   por perna, bloqueio da rota de lançamento e `--postgres` como condição de merge no CI.
+
+## 12. Entrega da parte `-web` (F1-T04-web)
+
+### 12.1 O que foi entregue
+
+- **Formulário (mesma tela `/financas/lancamentos`):** o seletor de tipo ganhou **Transferência**. Nesse modo o
+  formulário mostra **conta de origem**, **conta de destino**, valor (`app-campo-dinheiro`), data (`app-campo-data`),
+  descrição e pago/pendente (`pagoEm`), e esconde categoria/observação — a transferência não tem categoria e não
+  recebe sinal (RN-020/RN-022). O tipo fica travado ao editar uma transferência e não é oferecido ao editar um
+  lançamento comum (D133/D136).
+- **Contrato de escrita:** `POST /api/financas/transferencias` com
+  `{contaOrigemId, contaDestinoId, valorCentavos, data, pagoEm, descricao}` + `Idempotency-Key` por envio (reusada
+  só na retentativa do mesmo payload e renovada após sucesso/alteração/`401`); `PUT /{grupoId}` com a `versao` das
+  duas pernas; `DELETE /{grupoId}` sem corpo. `moeda`, `observacao`, `categoriaId`, ids de espaço/usuário e `versao`
+  na criação não vão no corpo (D135).
+- **Lista:** as duas pernas de `GET /api/financas/lancamentos` viram **uma linha** (serviço/domínio
+  `agruparLancamentos`), com `Origem → Destino`, valor neutro, status pago/pendente, badges de transferência e de
+  conta arquivada, e editar/excluir pela unidade. Par incompleto aparece como "Incompleta", com as ações
+  desabilitadas — nunca é escondido nem tratado como receita/despesa (D134). O resumo conta a transferência como um
+  lançamento.
+- **Erros e concorrência:** `errors[]` de `contaOrigemId`/`contaDestinoId` marcam a conta certa (incluindo o 422
+  `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES`); `409`/`404` na edição encerram e recarregam; na criação o
+  formulário e a chave são preservados; `401` descarta formulário/edição/chave (W4). Aviso não bloqueante quando as
+  contas escolhidas usam moedas diferentes (a autoridade é o 422 da API).
+- **Contas arquivadas:** só contas ativas são oferecidas para uma transferência nova; na edição, as duas pontas já
+  usadas continuam selecionáveis (D77); a origem não é oferecida como destino (RN-022, D137).
+- **Acessibilidade/UX:** foco no primeiro inválido (descrição → valor → data → pagamento → origem → destino), foco no
+  "Confirmar" e retorno ao "Excluir" (`Escape`), foco no título da lista após excluir e no título do formulário após
+  salvar; bloqueio durante operação em voo/recarga; nenhum valor em `localStorage`/`sessionStorage`.
+- **Sem backend/migration/dependência:** nenhum arquivo de backend, banco, Tarefas, Admin ou shell foi alterado.
+
+### 12.2 Critérios de aceite da parte `-web`
+
+- [x] **CA-web-1** — com a flag ligada, a tela de lançamentos oferece "Transferência"; `/financas` continua abrindo
+  contas e a navegação do módulo não mudou.
+- [x] **CA-web-2** — criar envia origem/destino/valor/data/`pagoEm`/descrição + `Idempotency-Key`, sem `moeda`,
+  `observacao`, `categoriaId`, ids de espaço/usuário ou `versao`; sucesso recarrega e limpa o formulário; a chave é
+  reusada na retentativa idêntica e renovada após sucesso/payload diferente/`401`.
+- [x] **CA-web-3** — a lista consolida as duas pernas em uma linha na ordem do servidor, com valor neutro
+  (`R$ 500,00`, nunca `- R$ 500,00`), origem → destino, status e badge; o resumo conta uma linha.
+- [x] **CA-web-4** — editar preenche origem/destino/valor/data/`pagoEm`/descrição, envia a `versao` das duas pernas e
+  usa `PUT /transferencias/{grupoId}`; o seletor de tipo fica travado; `409`/`404` encerram a edição e recarregam.
+- [x] **CA-web-5** — excluir pede confirmação, devolve o foco ao "Excluir"/título, usa `DELETE /transferencias/{grupoId}`
+  e recarrega; `409` mostra a mensagem do servidor.
+- [x] **CA-web-6** — origem igual ao destino é recusada no formulário (sem chamar a API) e o 422 do servidor marca o
+  `contaDestinoId`; a origem não aparece nas opções de destino.
+- [x] **CA-web-7** — contas arquivadas não são oferecidas para uma transferência nova; as já usadas continuam
+  selecionáveis na edição; moedas diferentes geram aviso não bloqueante e continuam recusadas pela API.
+- [x] **CA-web-8** — par incompleto/versões divergentes aparece marcado e sem editar/excluir; nunca é exibido como
+  receita/despesa.
+- [x] **CA-web-9** — formulário inválido não chama a API; centavos > 0 e ≤ teto, descrição ≤ 200 e datas seguem a
+  borda; `422`/`409`/`404`/`401`/5xx exibem texto seguro e o foco vai ao campo certo.
+- [x] **CA-web-10** — nenhum valor financeiro em storage; Tarefas/Admin/shell intactos; sem dependência nova.
+
+### 12.3 Execução real (2026-11-29)
+
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build Angular (WARNING de budget já
+conhecido: 663,05 kB contra 650 kB) e **306 testes Karma**, 0 falhas (283 anteriores + 23 novos: 5 do domínio
+`transferencias` — inclusive propriedade com 200 rodadas —, 3 do `TransferenciaService` e 15 do componente). O
+**gate completo** (`bash scripts/verify-premium.sh`) também rodou **verde** no fim da tarefa: backend H2 + `package` +
+tsc/build + os 306 testes Karma. `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration).
+
+Validação humana pendente: conferir no navegador a troca para "Transferência", a digitação do valor, o
+pago/pendente, os selects de origem/destino (inclusive arquivadas na edição), o aviso de moedas diferentes e o
+anúncio de erro com leitor de tela; não há teste visual/E2E.
+
+### 12.4 Decisões da parte `-web`
+
+`docs/auto/DECISOES-F1.md` D133–D141: modo transferência na tela existente (D133); consolidação pura das pernas
+(D134); contrato de escrita sem `moeda`/`observacao` e com a chave por payload (D135); edição pela unidade e tipo
+travado (D136); contas arquivadas e moedas diferentes (D137); mapeamento de erros (D138); foco/W4 (D139); evidência
+de testes (D140); documentação (D141).
+
+### 12.5 Pendências desta parte
+
+- **`-mobile`:** continua pendente no `organiza-ai`; a tela web desta §12 e o contrato da §8 são a referência.
+- **Filtro por conta:** a lista não tem filtro por conta nesta fase, então "mostrar a perna daquela conta" (RF-03)
+  não tem caso de uso; a F1-T06 (paginação/filtros) é dona do contrato e do estado "carregar mais".
+- **Saldos/totais:** a tela não soma nada (F1-T05 calcula no backend); o valor da transferência é exibido sem sinal.
+- **`--postgres`/CA-isolamento:** segue condição de merge no CI (`web-postgres`), não tocado por esta parte.

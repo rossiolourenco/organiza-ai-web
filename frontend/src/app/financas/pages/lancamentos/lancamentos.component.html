@@ -6,8 +6,8 @@
       <span class="eyebrow">FINANÇAS · LANÇAMENTOS</span>
       <h1 class="page-title">Lançamentos</h1>
       <p class="page-sub">
-        Registre as receitas e despesas do dia a dia. O valor é sempre em centavos e o sinal vem do tipo; esta tela
-        não soma nem calcula saldos.
+        Registre as receitas, despesas e transferências do dia a dia. O valor é sempre em centavos e o sinal vem do
+        tipo; a transferência é neutra e esta tela não soma nem calcula saldos.
       </p>
     </div>
     <div class="page-actions">
@@ -26,12 +26,26 @@
       <article class="card" aria-labelledby="titulo-form-lancamento">
         <div class="card-head">
           <div>
-            <span class="eyebrow">{{ lancamentoEditando ? "EDITAR" : "NOVO" }}</span>
+            <span class="eyebrow">{{ lancamentoEditando || transferenciaEditando ? "EDITAR" : ehTransferencia ? "TRANSFERIR" : "NOVO" }}</span>
             <h2 class="card-title" id="titulo-form-lancamento" #tituloFormulario tabindex="-1">
-              {{ lancamentoEditando ? "Editar lançamento" : "Novo lançamento" }}
+              @if (transferenciaEditando) {
+                Editar transferência
+              } @else if (lancamentoEditando) {
+                Editar lançamento
+              } @else if (ehTransferencia) {
+                Nova transferência
+              } @else {
+                Novo lançamento
+              }
             </h2>
           </div>
         </div>
+
+        @if (ehTransferencia) {
+          <p class="hint transferencia-hint" role="status">
+            A transferência move o valor entre duas contas e não entra nas receitas nem nas despesas do mês.
+          </p>
+        }
 
         <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate autocomplete="off">
           <div class="field">
@@ -43,7 +57,7 @@
               [attr.aria-invalid]="erroTipo ? 'true' : null"
               [attr.aria-describedby]="erroTipo ? 'erro-lancamento-tipo' : null"
             >
-              @for (tipo of tipos; track tipo) {
+              @for (tipo of tiposDisponiveis; track tipo) {
                 <option [value]="tipo">{{ rotuloDoTipo(tipo) }}</option>
               }
             </select>
@@ -115,86 +129,137 @@
                 [invalido]="pagoEmInvalida"
               />
             } @else {
-              <small class="hint">Desmarcado, o lançamento fica pendente (sem data de pagamento).</small>
+              <small class="hint">Desmarcado, o registro fica pendente (sem data de pagamento).</small>
             }
           </div>
 
-          <div class="field">
-            <label for="lancamento-conta">Conta</label>
-            <select
-              #campoConta
-              id="lancamento-conta"
-              class="input"
-              formControlName="contaId"
-              [attr.aria-invalid]="erroConta ? 'true' : null"
-              [attr.aria-describedby]="erroConta ? 'erro-lancamento-conta' : null"
-            >
-              <option [ngValue]="null">Selecione a conta</option>
-              @for (conta of contasDisponiveis; track conta.id) {
-                <option [ngValue]="conta.id">{{ rotuloDaConta(conta) }}</option>
+          @if (ehTransferencia) {
+            <div class="field">
+              <label for="lancamento-conta">Conta de origem</label>
+              <select
+                #campoConta
+                id="lancamento-conta"
+                class="input"
+                formControlName="contaId"
+                [attr.aria-invalid]="erroConta ? 'true' : null"
+                [attr.aria-describedby]="erroConta ? 'erro-lancamento-conta' : null"
+              >
+                <option [ngValue]="null">Selecione a conta de origem</option>
+                @for (conta of contasDisponiveis; track conta.id) {
+                  <option [ngValue]="conta.id">{{ rotuloDaConta(conta) }}</option>
+                }
+              </select>
+              @if (erroConta) {
+                <small class="erro-campo" id="erro-lancamento-conta" role="alert">{{ erroConta }}</small>
               }
-            </select>
-            @if (erroConta) {
-              <small class="erro-campo" id="erro-lancamento-conta" role="alert">{{ erroConta }}</small>
-            }
-            @if (!erroDeCarga && contasDisponiveis.length === 0) {
-              <small class="hint">
-                Nenhuma conta ativa. <a routerLink="/financas/contas">Crie ou desarquive uma conta</a> para lançar.
-              </small>
-            }
-            @if (avisoSaldoInicial) {
-              <small class="aviso" role="status">{{ avisoSaldoInicial }}</small>
-            }
-          </div>
-
-          <div class="field">
-            <label for="lancamento-categoria">Categoria</label>
-            <select
-              #campoCategoria
-              id="lancamento-categoria"
-              class="input"
-              formControlName="categoriaId"
-              [attr.aria-invalid]="erroCategoria ? 'true' : null"
-              [attr.aria-describedby]="erroCategoria ? 'erro-lancamento-categoria' : null"
-            >
-              <option [ngValue]="null">Selecione a categoria</option>
-              @for (categoria of categoriasDisponiveis; track categoria.id) {
-                <option [ngValue]="categoria.id">{{ rotuloDaCategoria(categoria) }}</option>
+              @if (!erroDeCarga && contasDisponiveis.length < 2) {
+                <small class="hint">
+                  Você precisa de ao menos duas contas ativas para transferir.
+                  <a routerLink="/financas/contas">Crie ou desarquive uma conta</a>.
+                </small>
               }
-            </select>
-            @if (erroCategoria) {
-              <small class="erro-campo" id="erro-lancamento-categoria" role="alert">{{ erroCategoria }}</small>
-            }
-            @if (!erroDeCarga && categoriasDisponiveis.length === 0) {
-              <small class="hint">
-                Nenhuma categoria de {{ rotuloDoTipo(form.controls.tipo.value).toLowerCase() }} ativa.
-                <a routerLink="/financas/categorias">Crie ou desarquive uma categoria</a> para este tipo.
-              </small>
-            }
-          </div>
+            </div>
 
-          <div class="field full">
-            <label for="lancamento-observacao">Observação (opcional)</label>
-            <textarea
-              #campoObservacao
-              id="lancamento-observacao"
-              class="input"
-              rows="3"
-              formControlName="observacao"
-              maxlength="2000"
-              [attr.aria-invalid]="erroObservacao ? 'true' : null"
-              [attr.aria-describedby]="erroObservacao ? 'erro-lancamento-observacao' : null"
-            ></textarea>
-            @if (erroObservacao) {
-              <small class="erro-campo" id="erro-lancamento-observacao" role="alert">{{ erroObservacao }}</small>
-            }
-          </div>
+            <div class="field">
+              <label for="lancamento-conta-destino">Conta de destino</label>
+              <select
+                #campoContaDestino
+                id="lancamento-conta-destino"
+                class="input"
+                formControlName="contaDestinoId"
+                [attr.aria-invalid]="erroContaDestino ? 'true' : null"
+                [attr.aria-describedby]="erroContaDestino ? 'erro-lancamento-conta-destino' : null"
+              >
+                <option [ngValue]="null">Selecione a conta de destino</option>
+                @for (conta of contasDestinoDisponiveis; track conta.id) {
+                  <option [ngValue]="conta.id">{{ rotuloDaConta(conta) }}</option>
+                }
+              </select>
+              @if (erroContaDestino) {
+                <small class="erro-campo" id="erro-lancamento-conta-destino" role="alert">{{ erroContaDestino }}</small>
+              }
+              @if (avisoMoedasDiferentes) {
+                <small class="aviso" role="status">{{ avisoMoedasDiferentes }}</small>
+              }
+            </div>
+          } @else {
+            <div class="field">
+              <label for="lancamento-conta">Conta</label>
+              <select
+                #campoConta
+                id="lancamento-conta"
+                class="input"
+                formControlName="contaId"
+                [attr.aria-invalid]="erroConta ? 'true' : null"
+                [attr.aria-describedby]="erroConta ? 'erro-lancamento-conta' : null"
+              >
+                <option [ngValue]="null">Selecione a conta</option>
+                @for (conta of contasDisponiveis; track conta.id) {
+                  <option [ngValue]="conta.id">{{ rotuloDaConta(conta) }}</option>
+                }
+              </select>
+              @if (erroConta) {
+                <small class="erro-campo" id="erro-lancamento-conta" role="alert">{{ erroConta }}</small>
+              }
+              @if (!erroDeCarga && contasDisponiveis.length === 0) {
+                <small class="hint">
+                  Nenhuma conta ativa. <a routerLink="/financas/contas">Crie ou desarquive uma conta</a> para lançar.
+                </small>
+              }
+              @if (avisoSaldoInicial) {
+                <small class="aviso" role="status">{{ avisoSaldoInicial }}</small>
+              }
+            </div>
+
+            <div class="field">
+              <label for="lancamento-categoria">Categoria</label>
+              <select
+                #campoCategoria
+                id="lancamento-categoria"
+                class="input"
+                formControlName="categoriaId"
+                [attr.aria-invalid]="erroCategoria ? 'true' : null"
+                [attr.aria-describedby]="erroCategoria ? 'erro-lancamento-categoria' : null"
+              >
+                <option [ngValue]="null">Selecione a categoria</option>
+                @for (categoria of categoriasDisponiveis; track categoria.id) {
+                  <option [ngValue]="categoria.id">{{ rotuloDaCategoria(categoria) }}</option>
+                }
+              </select>
+              @if (erroCategoria) {
+                <small class="erro-campo" id="erro-lancamento-categoria" role="alert">{{ erroCategoria }}</small>
+              }
+              @if (!erroDeCarga && categoriasDisponiveis.length === 0) {
+                <small class="hint">
+                  Nenhuma categoria de {{ rotuloDoTipo(form.controls.tipo.value).toLowerCase() }} ativa.
+                  <a routerLink="/financas/categorias">Crie ou desarquive uma categoria</a> para este tipo.
+                </small>
+              }
+            </div>
+
+            <div class="field full">
+              <label for="lancamento-observacao">Observação (opcional)</label>
+              <textarea
+                #campoObservacao
+                id="lancamento-observacao"
+                class="input"
+                rows="3"
+                formControlName="observacao"
+                maxlength="2000"
+                [attr.aria-invalid]="erroObservacao ? 'true' : null"
+                [attr.aria-describedby]="erroObservacao ? 'erro-lancamento-observacao' : null"
+              ></textarea>
+              @if (erroObservacao) {
+                <small class="erro-campo" id="erro-lancamento-observacao" role="alert">{{ erroObservacao }}</small>
+              }
+            </div>
+          }
 
           <div class="field full acoes">
             <button type="submit" class="btn" [disabled]="acoesBloqueadas">
-              {{ salvando ? "Salvando…" : lancamentoEditando ? "Salvar alterações" : "Adicionar lançamento" }}
+              {{ salvando ? "Salvando…" : transferenciaEditando ? "Salvar transferência" : lancamentoEditando ? "Salvar alterações" : ehTransferencia ? "Transferir" : "Adicionar lançamento" }}
             </button>
-            @if (lancamentoEditando) {
+            @if (lancamentoEditando || transferenciaEditando) {
               <button type="button" class="btn ghost" (click)="cancelarEdicao()" [disabled]="acoesBloqueadas">
                 Cancelar
               </button>
@@ -220,98 +285,184 @@
             <p class="small muted">Não foi possível carregar os lançamentos.</p>
             <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
           </div>
-        } @else if (lancamentos.length === 0) {
+        } @else if (linhas.length === 0) {
           <p class="small muted">Nenhum lançamento ainda. Registre o primeiro ao lado.</p>
         } @else {
           <ul class="lancamento-list" aria-label="Lançamentos">
-            @for (lancamento of lancamentos; track lancamento.id) {
-              <li class="lancamento-item">
-                <span class="lancamento-data">
-                  <time [attr.datetime]="lancamento.data">{{ formatarData(lancamento) }}</time>
-                </span>
-                <div class="lancamento-info">
-                  <div class="lancamento-titulo">
-                    <strong>{{ lancamento.descricao }}</strong>
-                    <span
-                      class="badge"
-                      [class.success]="lancamento.tipo === 'RECEITA'"
-                      [class.danger]="lancamento.tipo === 'DESPESA'"
-                    >
-                      {{ rotuloDoTipo(lancamento.tipo) }}
+            @for (linha of linhas; track chaveDaLinha(linha)) {
+              @if (linha.tipo === "LANCAMENTO") {
+                <li class="lancamento-item">
+                  <span class="lancamento-data">
+                    <time [attr.datetime]="linha.lancamento.data">{{ formatarData(linha.lancamento) }}</time>
+                  </span>
+                  <div class="lancamento-info">
+                    <div class="lancamento-titulo">
+                      <strong>{{ linha.lancamento.descricao }}</strong>
+                      <span
+                        class="badge"
+                        [class.success]="linha.lancamento.tipo === 'RECEITA'"
+                        [class.danger]="linha.lancamento.tipo === 'DESPESA'"
+                      >
+                        {{ rotuloDoTipo(linha.lancamento.tipo) }}
+                      </span>
+                      @if (linha.lancamento.pagoEm === null) {
+                        <span class="badge warning">Pendente</span>
+                      } @else {
+                        <span class="badge info">Pago</span>
+                      }
+                      @if (contaArquivada(linha.lancamento)) {
+                        <span class="badge warning">Conta arquivada</span>
+                      }
+                      @if (categoriaArquivada(linha.lancamento)) {
+                        <span class="badge warning">Categoria arquivada</span>
+                      }
+                    </div>
+                    <span class="lancamento-meta">
+                      {{ nomeDaConta(linha.lancamento) }} · {{ nomeDaCategoria(linha.lancamento) }}
+                      @if (linha.lancamento.pagoEm !== null) {
+                        · {{ statusDoLancamento(linha.lancamento) }}
+                      }
                     </span>
-                    @if (lancamento.pagoEm === null) {
-                      <span class="badge warning">Pendente</span>
+                  </div>
+                  <span
+                    class="lancamento-valor"
+                    [class.receita]="linha.lancamento.tipo === 'RECEITA'"
+                    [class.despesa]="linha.lancamento.tipo === 'DESPESA'"
+                  >
+                    {{ formatarValor(linha.lancamento) }}
+                  </span>
+                  <div class="lancamento-actions">
+                    <button
+                      type="button"
+                      class="btn ghost small"
+                      (click)="editar(linha.lancamento)"
+                      [disabled]="acoesBloqueadas"
+                      [attr.aria-label]="'Editar lançamento ' + linha.lancamento.descricao"
+                    >
+                      Editar
+                    </button>
+                    @if (confirmandoExclusao !== linha.lancamento.id) {
+                      <button
+                        #excluirLancamento
+                        type="button"
+                        class="btn ghost small"
+                        [id]="'lancamento-excluir-' + linha.lancamento.id"
+                        (click)="pedirExclusao(linha.lancamento)"
+                        [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Excluir lançamento ' + linha.lancamento.descricao"
+                      >
+                        Excluir
+                      </button>
                     } @else {
-                      <span class="badge info">Pago</span>
-                    }
-                    @if (contaArquivada(lancamento)) {
-                      <span class="badge warning">Conta arquivada</span>
-                    }
-                    @if (categoriaArquivada(lancamento)) {
-                      <span class="badge warning">Categoria arquivada</span>
+                      <button
+                        #confirmarExclusao
+                        type="button"
+                        class="btn danger small"
+                        (click)="excluir(linha.lancamento)"
+                        (keydown.escape)="cancelarExclusao()"
+                        [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Confirmar exclusão de ' + linha.lancamento.descricao"
+                      >
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        class="btn ghost small"
+                        (click)="cancelarExclusao()"
+                        (keydown.escape)="cancelarExclusao()"
+                        [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Cancelar exclusão de ' + linha.lancamento.descricao"
+                      >
+                        Cancelar
+                      </button>
                     }
                   </div>
-                  <span class="lancamento-meta">
-                    {{ nomeDaConta(lancamento) }} · {{ nomeDaCategoria(lancamento) }}
-                    @if (lancamento.pagoEm !== null) {
-                      · {{ statusDoLancamento(lancamento) }}
-                    }
+                </li>
+              } @else {
+                <li class="lancamento-item transferencia">
+                  <span class="lancamento-data">
+                    <time [attr.datetime]="linha.transferencia.data">{{
+                      formatarDataDaTransferencia(linha.transferencia)
+                    }}</time>
                   </span>
-                </div>
-                <span
-                  class="lancamento-valor"
-                  [class.receita]="lancamento.tipo === 'RECEITA'"
-                  [class.despesa]="lancamento.tipo === 'DESPESA'"
-                >
-                  {{ formatarValor(lancamento) }}
-                </span>
-                <div class="lancamento-actions">
-                  <button
-                    type="button"
-                    class="btn ghost small"
-                    (click)="editar(lancamento)"
-                    [disabled]="acoesBloqueadas"
-                    [attr.aria-label]="'Editar lançamento ' + lancamento.descricao"
-                  >
-                    Editar
-                  </button>
-                  @if (confirmandoExclusao !== lancamento.id) {
-                    <button
-                      #excluirLancamento
-                      type="button"
-                      class="btn ghost small"
-                      [id]="'lancamento-excluir-' + lancamento.id"
-                      (click)="pedirExclusao(lancamento)"
-                      [disabled]="acoesBloqueadas"
-                      [attr.aria-label]="'Excluir lançamento ' + lancamento.descricao"
-                    >
-                      Excluir
-                    </button>
-                  } @else {
-                    <button
-                      #confirmarExclusao
-                      type="button"
-                      class="btn danger small"
-                      (click)="excluir(lancamento)"
-                      (keydown.escape)="cancelarExclusao()"
-                      [disabled]="acoesBloqueadas"
-                      [attr.aria-label]="'Confirmar exclusão de ' + lancamento.descricao"
-                    >
-                      Confirmar
-                    </button>
+                  <div class="lancamento-info">
+                    <div class="lancamento-titulo">
+                      <strong>{{ linha.transferencia.descricao }}</strong>
+                      <span class="badge info">Transferência</span>
+                      @if (linha.transferencia.pagoEm === null) {
+                        <span class="badge warning">Pendente</span>
+                      } @else {
+                        <span class="badge info">Pago</span>
+                      }
+                      @if (!linha.transferencia.completa) {
+                        <span class="badge danger">Incompleta</span>
+                      }
+                      @if (contaArquivadaNaTransferencia(linha.transferencia)) {
+                        <span class="badge warning">Conta arquivada</span>
+                      }
+                    </div>
+                    <span class="lancamento-meta">
+                      {{ nomeDaContaDaTransferencia(linha.transferencia.contaOrigemId) }} →
+                      {{ nomeDaContaDaTransferencia(linha.transferencia.contaDestinoId) }}
+                      @if (linha.transferencia.pagoEm !== null) {
+                        · {{ statusDaTransferencia(linha.transferencia) }}
+                      }
+                      @if (!linha.transferencia.completa) {
+                        · Par incompleto: edite ou exclua somente quando as duas pernas estiverem disponíveis.
+                      }
+                    </span>
+                  </div>
+                  <span class="lancamento-valor transferencia">
+                    {{ formatarValorDaTransferencia(linha.transferencia) }}
+                  </span>
+                  <div class="lancamento-actions">
                     <button
                       type="button"
                       class="btn ghost small"
-                      (click)="cancelarExclusao()"
-                      (keydown.escape)="cancelarExclusao()"
-                      [disabled]="acoesBloqueadas"
-                      [attr.aria-label]="'Cancelar exclusão de ' + lancamento.descricao"
+                      (click)="editarTransferencia(linha.transferencia)"
+                      [disabled]="acoesBloqueadas || !podeEditarTransferencia(linha.transferencia)"
+                      [attr.aria-label]="'Editar transferência ' + linha.transferencia.descricao"
                     >
-                      Cancelar
+                      Editar
                     </button>
-                  }
-                </div>
-              </li>
+                    @if (linha.transferencia.grupoId !== null && confirmandoExclusaoTransferencia === linha.transferencia.grupoId) {
+                      <button
+                        #confirmarExclusaoTransferencia
+                        type="button"
+                        class="btn danger small"
+                        (click)="excluirTransferencia(linha.transferencia)"
+                        (keydown.escape)="cancelarExclusaoTransferencia()"
+                        [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Confirmar exclusão de ' + linha.transferencia.descricao"
+                      >
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        class="btn ghost small"
+                        (click)="cancelarExclusaoTransferencia()"
+                        (keydown.escape)="cancelarExclusaoTransferencia()"
+                        [disabled]="acoesBloqueadas"
+                        [attr.aria-label]="'Cancelar exclusão de ' + linha.transferencia.descricao"
+                      >
+                        Cancelar
+                      </button>
+                    } @else {
+                      <button
+                        #excluirTransferencia
+                        type="button"
+                        class="btn ghost small"
+                        [id]="'transferencia-excluir-' + linha.transferencia.chave"
+                        (click)="pedirExclusaoTransferencia(linha.transferencia)"
+                        [disabled]="acoesBloqueadas || !podeEditarTransferencia(linha.transferencia)"
+                        [attr.aria-label]="'Excluir transferência ' + linha.transferencia.descricao"
+                      >
+                        Excluir
+                      </button>
+                    }
+                  </div>
+                </li>
+              }
             }
           </ul>
         }

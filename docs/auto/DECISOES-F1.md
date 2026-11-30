@@ -1767,3 +1767,89 @@
 - **Sem** dependência, migration, mudança de contrato de sucesso, alteração de Tarefas/Admin ou de
   CI/gate/`AGENTS.md`/`opencode.jsonc`/`dev-standards`. Nenhum teste existente foi enfraquecido: os testes
   alterados ganharam asserções; os 3 novos cobrem o par divergente/sem versão.
+
+## F1-T04-web — transferências na tela de lançamentos
+
+### D133 — Escopo só `-web`, na mesma tela de lançamentos
+- **Contexto:** a spec §9 fala em "aba Transferência em `financas/pages/lancamento-form`", mas o web da F1-T03
+  entregou a tela em `financas/pages/lancamentos` (formulário e lista juntos). Criar rota/tela nova duplicaria a
+  carga de contas/categorias e a lógica de idempotência.
+- **Opções:** (a) rota nova `/financas/transferencias`; (b) terceira opção "Transferência" no seletor de tipo da
+  tela existente; (c) modal separado.
+- **Escolha:** (b). O seletor "Tipo" ganha "Transferência"; ao escolhê-la, o formulário mostra origem/destino e
+  esconde categoria/observação, mantendo descrição, valor, data e pago/pendente. A lista ganha linha própria.
+- **Motivo:** é a menor mudança que atende RF-01/RF-02/RF-03, reusa a carga conjunta e os padrões já revisados
+  (problema-api, foco, W4) e não toca em rota, shell, Tarefas ou Admin. "Aba" é interpretada como modo do
+  formulário, não como rota nova.
+
+### D134 — Uma linha por transferência, consolidada no cliente
+- **Contexto:** a API devolve **duas pernas** em `GET /lancamentos` (D124) e o cliente precisa desenhar uma linha
+  (RF-03). A lista não tem filtro por conta nesta fase.
+- **Escolha:** função pura `agruparLancamentos` em `financas/dominio/transferencias.ts`: agrupa por
+  `grupoTransferenciaId`, mantém a posição da primeira perna na ordem do servidor (`data desc`, `id desc`), usa a
+  perna `SAIDA` como origem e a `ENTRADA` como destino e ignora as demais pernas da linha. Par incompleto
+  (menos de duas pernas, falta uma direção ou versões divergentes) vira linha "Incompleta", com editar/excluir
+  desabilitados; nunca some da lista nem é somado.
+- **Motivo:** o servidor garante o par (V012/serviço); o cliente não deve recalcular saldo nem esconder dado
+  inconsistente. Sem filtro por conta, "mostrar a perna daquela conta" (RF-03) fica sem caso de uso e a F1-T06 é
+  dona da paginação/filtros.
+
+### D135 — Contrato de escrita da transferência
+- **Escolha:** `POST /api/financas/transferencias` com `{contaOrigemId, contaDestinoId, valorCentavos, data,
+  pagoEm, descricao}` + `Idempotency-Key`; `moeda`, `observacao`, `versao` e ids de espaço/usuário ficam fora do
+  corpo (a moeda vem da conta, `pagoEm` nulo = pendente e a versão só existe no `PUT`). A chave segue o padrão
+  D29/D111: por impressão digital do payload, reusada na retentativa idêntica e renovada após sucesso, alteração
+  ou `401`. `PUT /{grupoId}` envia o mesmo corpo + `versao`; `DELETE /{grupoId}` não pede versão.
+- **Motivo:** espelha o contrato da §8 e o comportamento já revisado da F1-T03; não inventa campo que a API não
+  aceita (`observacao`/`moeda`/`pago`).
+
+### D136 — Edição pela unidade, com o tipo travado
+- **Contexto:** a unidade pública é o `grupoId`; um lançamento comum não pode virar transferência pelo `PUT` de
+  lançamento (D123) e a perna de transferência não é editável por `/lancamentos/{id}`.
+- **Escolha:** "Editar" na linha da transferência entra no modo Transferência com origem/destino/valor/data/
+  `pagoEm`/descrição e o seletor de tipo **desabilitado**; `salvar` usa `PUT /transferencias/{grupoId}` com a
+  `versao` da linha. `409`/`404` encerram a edição e recarregam (mensagem do servidor preservada); `401` reseta
+  estado e chave. Ao editar um lançamento comum, "Transferência" não é oferecida no seletor.
+- **Motivo:** mantém a integridade do par e espelha o 422 `TRANSFERENCIA_EM_PAR`; a versão é a das duas pernas
+  (RN-103) e a falha de concorrência já tem tratamento padrão na tela.
+
+### D137 — Contas arquivadas e mesma moeda
+- **Escolha:** origem/destino novos só oferecem contas ativas; na edição, as contas já usadas pela transferência
+  continuam selecionáveis (D77) e a conta de destino não oferece a de origem. O formulário valida origem ≠
+  destino (mensagem no `contaDestinoId`, além do 422 do servidor) e mostra um aviso informativo (não bloqueante)
+  quando as duas contas selecionadas usam moedas diferentes — a autoridade é o 422 `MOEDAS_DIFERENTES`.
+- **Motivo:** evita a viagem ao servidor nos casos mais comuns sem duplicar a regra; moeda diferente é regra de
+  domínio (RN-005) e continua sendo recusada na API.
+
+### D138 — Erros e campos do Problem Details
+- **Escolha:** `contaOrigemId` do `errors[]` marca a conta de origem (`contaId` do formulário) e `contaDestinoId`
+  marca a de destino; `422` `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` chegam no `contaDestinoId` e são
+  exibidos ali, com a `message` no topo. `409`/`404` na edição encerram e recarregam; na criação o formulário e a
+  chave são preservados (mesmo comportamento da F1-T03); `413`/`429`/5xx usam o texto seguro do
+  `traduzirErroApi`.
+- **Motivo:** é o contrato real do backend (`TransferenciaMesmaContaException`/`MoedasDiferentesException` com
+  `ErroCampo("contaDestinoId")`) e mantém o padrão de acessibilidade já revisado.
+
+### D139 — Acessibilidade, foco e W4
+- **Escolha:** foco no primeiro inválido na ordem descrição → valor → data → pagamento → origem → destino; foco no
+  "Confirmar" da exclusão e retorno ao "Excluir" com `Escape`; foco no título da lista após excluir e no título do
+  formulário após salvar; ações bloqueadas durante operação em voo/recarga; nenhum valor financeiro em
+  `localStorage`/`sessionStorage`.
+- **Motivo:** replica os padrões já aprovados nas telas de contas/categorias/lançamentos (WCAG 2.4.3, W4) sem
+  introduzir componente novo de foco.
+
+### D140 — Evidência de testes
+- **Escolha:** testes de domínio da consolidação (ordem, par completo, incompleto, pernas isoladas), de serviço
+  (URL/método/headers/`Idempotency-Key`) e de componente (criar, editar, excluir, 409/404/422/401, conta
+  arquivada, mesma conta, idempotência, foco e W4). Os testes existentes ganham apenas os campos novos das
+  fixtures; nenhuma asserção é removida ou enfraquecida.
+- **Pendência de propriedades:** não há cálculo financeiro novo no cliente (só agrupamento e formatação), então a
+  propriedade coberta é a da consolidação (cada perna aparece uma única vez e o par completo vira uma linha). A
+  soma assinada zero já está provada na `F1-T04-api`.
+- **Gate:** `bash scripts/verify-premium.sh --frontend` (tsc + build + Karma). `--postgres` não se aplica (sem
+  backend/banco).
+
+### D141 — Documentação da parte
+- **Escolha:** spec `F1-T04` ganha a §12 com o que foi entregue, critérios `CA-web-*`, execução real e pendências;
+  o roadmap segue 🟨 (falta `-mobile`) e o `PROGRESS.md` registra a parte `-web`.
+- **Motivo:** mesmo formato das partes `-api`/`-web` anteriores e rastreabilidade para o `-mobile`.

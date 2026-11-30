@@ -210,6 +210,17 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > com cenários de RLS/constraints escritos. Spec
 > `docs/specs/F1-T04-transferencias.md`; decisões D117–D132. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
+> **F1-T04 (`-web`)** concluída em 2026-11-29 (modo autônomo) — a tela `/financas/lancamentos` ganhou o modo
+> **Transferência** (origem/destino/valor/data/pago/pendente/descrição, sem categoria/observação), com
+> `Idempotency-Key` por envio, `PUT/DELETE` pela unidade (`grupoId`) com a `versao` das duas pernas e o tipo travado
+> na edição. A lista consolida as duas pernas do `GET /lancamentos` em **uma linha** neutra (`Origem → Destino`,
+> valor sem sinal), marca par incompleto como somente leitura e não trata transferência como receita/despesa.
+> Contas arquivadas só na edição das que já são usadas, aviso de moedas diferentes, 422 da mesma conta no
+> `contaDestinoId`, foco/W4 no padrão das telas anteriores. **306 testes Karma verdes** (283 + 23: 5 de domínio
+> inclusive propriedade com 200 rodadas, 3 do serviço e 15 do componente) no gate `--frontend`. Sem
+> backend/migration/dependência; Tarefas/Admin/shell intactos. Spec §12; decisões D133–D141. `-mobile` pendente; a
+> tarefa fica 🟨.
+
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
