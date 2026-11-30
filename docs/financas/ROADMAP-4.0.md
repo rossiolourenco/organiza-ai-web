@@ -232,11 +232,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > lançamentos); âncora dupla do realizado (competência e `pagoEm` na data inicial, RN-014); sem migration, entidade,
 > dependência ou trilha. A rodada 1 da revisão fixou o relógio dos testes HTTP/PG (previsto determinístico, testado
 > em 2025/2027), fez moeda divergente e `dataSaldoInicial` nulo falharem alto antes da consulta, moveu a montagem do
-> DTO para o serviço e incluiu transferência na comparação agregada. **469 testes H2 verdes** (464 da entrega + 5
-> correções) e gate **full verde** (Karma 313); `--postgres` executou os **40
+> DTO para o serviço e incluiu transferência na comparação agregada. **472 testes H2 verdes** (464 da entrega + 5
+> da revisão + 3 da verificação final) e gate **full verde** (Karma 313); `--postgres` executou os **40
 > testes** (2 novos: fluxo/isolamento e agregação sob RLS com o role restrito) e ficaram **ignorados no ambiente**
-> (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Spec
-> `docs/specs/F1-T05-saldos.md`; decisões D149–D164. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Na verificação final
+> (2026-11-30), estouro de valor gravado na leitura (conta `Long.MAX_VALUE` + 1 centavo) passou a devolver 500
+> `ERRO_INTERNO` com correlação em vez de 422, e o mesmo furo da moeda corrompida (D160) foi fechado; o teto do saldo
+> inicial acima de `2^53-1` (efeito nos clientes) fica como pendência de produto com a **F1-T10/owner** (D165). Spec
+> `docs/specs/F1-T05-saldos.md`; decisões D149–D165. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 > **F1-T08 (dashboard) — pendências herdadas da F1-T05:** (a) decidir a apresentação do total quando uma
 > transferência tem uma perna em conta arquivada e a consulta usa `incluirArquivadas=false` — hoje o total (soma das

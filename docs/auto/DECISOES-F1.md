@@ -2111,3 +2111,27 @@
   (GET fora do rate limit de escritas, sem índice/migration novo).
 - **Motivo:** o comportamento atual é o literal de D153/RN-015 e mudá-lo sem produto seria uma decisão nova; registrar
   a borda evita que o dashboard a descubra em produção.
+
+### D165 — Estouro na leitura vira 500 (dado do banco); teto do saldo inicial fica com a F1-T10/owner
+- **Contexto:** a F1-T01 aceita qualquer `long` em `saldoInicialCentavos` (o `@CentavosInteiros` só confere o
+  intervalo de `long`: `Long.MAX_VALUE` passa) e o teto de R$ 100 bi da F1-T03 vale só para o valor do lançamento.
+  Uma conta com `Long.MAX_VALUE` mais uma receita paga de 1 centavo estoura em `Dinheiro.somar`, e o
+  `EstouroAritmeticoException` (422) vazava pelo `GET /api/financas/saldos`, culpando a requisição por um estado
+  gravado no banco — contra D160/D161 (dado do banco = 500).
+- **Opções:** (a) aplicar teto ao saldo inicial (ex.: `2^53-1`, limite de inteiro exato em JavaScript); (b) converter
+  `EstouroAritmeticoException` em falha alta na leitura e manter o contrato da F1-T01; (c) os dois.
+- **Escolha:** (b) nesta verificação. O serviço converte o estouro em `IllegalStateException` (`falhaAlta`), coberto
+  por unitário (original preservado como suprimido) e HTTP (conta `Long.MAX_VALUE` + receita paga de 1 centavo →
+  500 `ERRO_INTERNO` com `correlationId`, sem ecoar valores). O `falhaAlta` também fechou o mesmo vazamento da moeda
+  corrompida (D160): o `ExceptionHandlerExceptionResolver` do Spring procura handler na **cadeia de causas**, então
+  um `ErroDominio` como causa voltava 400/422; o original passa a ir como **suprimido** e o HTTP de `moeda` inválida
+  ganhou teste. (a) fica como pendência com dono **F1-T10/owner**: decidir o teto (proposta `2^53-1`) para o saldo
+  inicial, a migração de contas acima dele e o efeito nos clientes.
+- **Efeito nos clientes (`> 2^53-1`):** os centavos vão no JSON como número; em JavaScript (web e mobile) um inteiro
+  acima de `2^53-1` perde precisão ao ser lido (`9223372036854775807` chega como `9223372036854776000`), então o
+  cliente pode exibir um valor diferente do gravado. A web já mostra `—` para valor não seguro na tela de contas
+  (F1-T01-web); a conta com movimento que estoura agora falha em 500 em vez de 422, e a conta parada ainda devolve o
+  número impreciso. O cálculo no servidor continua exato; o teto é decisão de contrato da F1-T10, não desta correção.
+- **Motivo:** 422 numa leitura não descreve nada que o cliente possa corrigir e expõe um número interno; 500 mantém o
+  fail closed sem mudar o contrato da F1-T01 no meio da fase. O teto mexe na criação (web/mobile) e exige decisão do
+  dono do produto, por isso fica registrado com dono e **não** é aplicado aqui.

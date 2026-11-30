@@ -302,7 +302,8 @@ espaço com `Clock` injetável (D154); 2–3 consultas agregadas por conta, sem 
 validado na borda (D156); domínio de referência × produção (D157); cobertura e `--postgres` (D158); documentação
 sem ADR (D159); moeda corrompida no banco falha alto em vez de 400 (D160); moeda divergente/data inicial nula falham
 alto antes da consulta (D161); DTO montado no mapper do serviço (D162); relógio fixo no HTTP/PG e teste passado/futuro
-(D163); borda do total com perna arquivada e fator de medição da F1-T08 (D164).
+(D163); borda do total com perna arquivada e fator de medição da F1-T08 (D164); estouro de dado gravado na leitura
+vira 500 e teto do saldo inicial fica com a F1-T10/owner (D165).
 
 ### 12.5 Pendências desta parte
 
@@ -322,6 +323,10 @@ alto antes da consulta (D161); DTO montado no mapper do serviço (D162); relógi
   datasource/repositório no role restrito — não é barato; fica registrado para a F1-T10 (D163).
 - **F1-T06:** filtros/paginação da lista não mudam este contrato; se a lista passar a ser paginada, o saldo continua
   sendo do espaço inteiro (não da página).
+- **F1-T10/owner — teto do saldo inicial:** `saldoInicialCentavos` aceita qualquer `long` (F1-T01); acima de
+  `2^53-1` o número JSON perde precisão no JavaScript dos clientes. A leitura trata estouro de dado gravado como 500
+  (D165), mas o teto de contrato (proposta `2^53-1`), a migração de contas acima dele e o texto dos clientes ficam
+  com a **F1-T10/owner**; não foi aplicado nesta correção para não mudar o contrato da F1-T01.
 
 ### 12.6 Correções da revisão/auditoria (rodada 1, 2026-11-30)
 
@@ -343,3 +348,26 @@ alto antes da consulta (D161); DTO montado no mapper do serviço (D162); relógi
 - **Medição/custo:** D155 confirmada (2–3 consultas por conta, `GET` fora do rate limit); o fator
   **contas × consultas** entrou na medição da F1-T08 (D164).
 - **Borda de arquivada:** registrada na §8.2, na §12.5 e no roadmap como item de produto da F1-T08 (D153/D164).
+
+### 12.7 Verificação final (2026-11-30)
+
+- **Estouro na leitura → 500:** com conta de `saldoInicialCentavos = Long.MAX_VALUE` e uma receita paga de 1
+  centavo, o `GET /api/financas/saldos` passou a devolver **500 `ERRO_INTERNO`** com `correlationId` e sem ecoar
+  valores (antes vazava `422 ESTOURO_ARITMETICO`). O serviço converte `EstouroAritmeticoException` em
+  `IllegalStateException` (`falhaAlta`) e o `Math.multiplyExact` do sinal também vira o mesmo erro de domínio antes
+  da conversão. Coberto por `SaldosFinanceirosApiTests.estouroNaLeituraVira500Generico` e
+  `SaldoFinanceiroServiceTests.estouroDeValorGravadoFalhaAlto` (D165).
+- **Causa × suprimido:** o `ExceptionHandlerExceptionResolver` do Spring procura handler também na cadeia de causas;
+  um `ErroDominio` como causa fazia o 500 voltar como 400/422. O original vai como **suprimido** em `falhaAlta`, e o
+  mesmo furo da moeda corrompida (D160) foi fechado com
+  `SaldosFinanceirosApiTests.moedaComCodigoInvalidoNoBancoFalhaCom500Generico`.
+- **Teto do saldo inicial:** **não** aplicado nesta correção (mudaria o contrato da F1-T01). Fica como pendência de
+  produto com dono **F1-T10/owner** e efeito nos clientes `> 2^53-1` registrado na §12.5 e no `PROGRESS.md` (D165).
+- **`RelogioAjustavel`:** o javadoc agora proíbe configurar a suíte para execução paralela (bean singleton mutável,
+  leitura em outro thread) e o instante é `volatile`; `ThreadLocal` não serve porque o servidor HTTP lê o relógio de
+  outro thread.
+- **Formatação:** corpo de `transferenciaMudaAsContasENaoOTotal` quebrado após a assinatura (sem mudança de teste).
+- **Gate (2026-11-30):** `bash scripts/verify-premium.sh` **full verde** — backend **472 H2** (464 da entrega + 5 da
+  revisão + 3 desta verificação), 0 falhas/erros/skips + `package` + tsc/build + **313 Karma**, 0 falhas.
+  `--postgres` segue ignorado no ambiente (Ryuk/Colima; **40 testes PG**), condição de merge no CI
+  (`web-postgres`).

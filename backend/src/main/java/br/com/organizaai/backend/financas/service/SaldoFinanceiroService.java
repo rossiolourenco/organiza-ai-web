@@ -4,6 +4,7 @@ import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.CalculadoraSaldo;
 import br.com.organizaai.backend.financas.dominio.Dinheiro;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
+import br.com.organizaai.backend.financas.dominio.EstouroAritmeticoException;
 import br.com.organizaai.backend.financas.dominio.Moeda;
 import br.com.organizaai.backend.financas.dominio.MoedaInvalidaException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
@@ -45,6 +46,11 @@ import java.util.List;
  * <p><b>Contas arquivadas (RN-015):</b> ficam fora da lista e do total por padrão; com
  * {@code incluirArquivadas=true} entram na lista e o total passa a somar exatamente as contas devolvidas. Os
  * totais acumulam com {@link Dinheiro} (centavos + moeda; estouro falha alto).</p>
+ *
+ * <p><b>Estouro aritmético na leitura (D165):</b> um {@link EstouroAritmeticoException} só pode vir de valor
+ * <b>gravado</b> (saldo inicial ou lançamento), nunca da entrada desta rota. Como dado do banco é falha de
+ * servidor (D160/D161), ele é convertido em {@link IllegalStateException} — 500 genérico com correlação — em vez de
+ * vazar o 422 de domínio para o cliente.</p>
  */
 @Service
 public class SaldoFinanceiroService {
@@ -71,7 +77,8 @@ public class SaldoFinanceiroService {
      * @param data              data de referência (nula = hoje no fuso do espaço)
      * @param incluirArquivadas inclui as contas arquivadas na lista e no total (padrão do chamador: {@code false})
      * @throws ValorInvalidoException  data fora de 0001–9999 (defesa em profundidade; a borda valida antes)
-     * @throws IllegalStateException   espaço ausente, fuso inválido ou agregado incoerente (falha alta)
+     * @throws IllegalStateException   espaço ausente, fuso inválido, agregado incoerente ou estouro aritmético de
+     *                                 valor gravado (D165; falha alta em vez de 422 de entrada)
      */
     @Transactional(readOnly = true)
     public SaldosDoEspaco calcular(Long usuarioId, Long espacoId, LocalDate data, boolean incluirArquivadas) {
@@ -92,11 +99,16 @@ public class SaldoFinanceiroService {
         List<SaldosDoEspaco.SaldoDeConta> saldos = new ArrayList<>(doEspaco.size());
         Dinheiro totalRealizado = Dinheiro.zero(moeda);
         Dinheiro totalPrevisto = Dinheiro.zero(moeda);
-        for (ContaFinanceira conta : doEspaco) {
-            CalculadoraSaldo.Saldo saldo = saldoDaConta(espacoId, conta, moeda, hoje, referencia);
-            saldos.add(new SaldosDoEspaco.SaldoDeConta(conta, saldo.realizado(), saldo.previsto()));
-            totalRealizado = totalRealizado.somar(saldo.realizado());
-            totalPrevisto = totalPrevisto.somar(saldo.previsto());
+        try {
+            for (ContaFinanceira conta : doEspaco) {
+                CalculadoraSaldo.Saldo saldo = saldoDaConta(espacoId, conta, moeda, hoje, referencia);
+                saldos.add(new SaldosDoEspaco.SaldoDeConta(conta, saldo.realizado(), saldo.previsto()));
+                totalRealizado = totalRealizado.somar(saldo.realizado());
+                totalPrevisto = totalPrevisto.somar(saldo.previsto());
+            }
+        } catch (EstouroAritmeticoException estouro) {
+            throw falhaAlta("Estouro aritmético no cálculo de saldos do espaço " + espacoId
+                + ": saldo inicial ou lançamento gravado fora do intervalo de long em centavos.", estouro);
         }
         return new SaldosDoEspaco(hoje, referencia, moeda, saldos, totalRealizado, totalPrevisto);
     }
@@ -140,7 +152,11 @@ public class SaldoFinanceiroService {
             espacoId, conta.getId(), dataSaldoInicial, limite), moeda);
     }
 
-    /** Aplica o sinal de RN-012 sobre as somas agrupadas e acumula em {@link Dinheiro} (estouro falha alto). */
+    /**
+     * Aplica o sinal de RN-012 sobre as somas agrupadas e acumula em {@link Dinheiro} (estouro falha alto). O
+     * {@code multiplyExact} do sinal também pode estourar ({@code Long.MIN_VALUE}); vira o mesmo
+     * {@link EstouroAritmeticoException} para a leitura tratar todo estouro de dado gravado num único ponto (D165).
+     */
     private static Dinheiro somarAssinado(List<SomatorioLancamento> somatorios, Moeda moeda) {
         Dinheiro total = Dinheiro.zero(moeda);
         for (SomatorioLancamento somatorio : somatorios) {
@@ -148,7 +164,14 @@ public class SaldoFinanceiroService {
                 throw new IllegalStateException("Agregado de lançamento sem total no cálculo de saldo.");
             }
             long sinal = SinalLancamento.sinal(somatorio.getTipo(), somatorio.getDirecao());
-            total = total.somar(Dinheiro.de(Math.multiplyExact(somatorio.getTotal(), sinal), moeda));
+            long assinado;
+            try {
+                assinado = Math.multiplyExact(somatorio.getTotal(), sinal);
+            } catch (ArithmeticException estouro) {
+                throw new EstouroAritmeticoException(
+                    "Sinal do agregado de lançamento excede o limite em centavos.");
+            }
+            total = total.somar(Dinheiro.de(assinado, moeda));
         }
         return total;
     }
@@ -172,8 +195,20 @@ public class SaldoFinanceiroService {
         try {
             return Moeda.de(codigo);
         } catch (MoedaInvalidaException falha) {
-            throw new IllegalStateException("Moeda inválida no " + contexto + ": " + codigo + ".", falha);
+            throw falhaAlta("Moeda inválida no " + contexto + ": " + codigo + ".", falha);
         }
+    }
+
+    /**
+     * Falha alta de valor lido do banco (D160/D161/D165). O erro original fica como <b>suprimido</b>, nunca como
+     * causa: o {@code ExceptionHandlerExceptionResolver} do Spring procura handler também na cadeia de causas, e
+     * um {@link ErroDominio} ali faria o 500 virar o status de domínio (422/400), culpando a requisição por um
+     * estado gravado. O suprimido preserva o contexto para o log sem esse efeito.
+     */
+    private static IllegalStateException falhaAlta(String mensagem, RuntimeException original) {
+        IllegalStateException falha = new IllegalStateException(mensagem);
+        falha.addSuppressed(original);
+        return falha;
     }
 
     /** Defesa em profundidade da data de referência (a borda valida o ISO e o intervalo). */

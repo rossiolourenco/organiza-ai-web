@@ -1,6 +1,7 @@
 package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
+import br.com.organizaai.backend.financas.dominio.EstouroAritmeticoException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.model.ContaFinanceira;
 import br.com.organizaai.backend.financas.model.DirecaoTransferencia;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -223,6 +225,28 @@ class SaldoFinanceiroServiceTests {
 
         assertTrue(falha.getMessage().contains("saldo inicial"));
         verifyNoInteractions(lancamentos);
+    }
+
+    @Test
+    @DisplayName("D161/D165 — estouro aritmético de valor gravado na leitura falha alto (500), nunca 422")
+    void estouroDeValorGravadoFalhaAlto() {
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
+        ContaFinanceira conta = conta(1L, "No limite", Long.MAX_VALUE, false);
+        when(contas.findByEspacoIdAndArquivadoEmIsNullOrderByNomeAsc(ESPACO)).thenReturn(List.of(conta));
+        SomatorioLancamento receitaPaga = somatorio(TipoLancamento.RECEITA, null, 1);
+        when(lancamentos.somarPagosPorTipo(any(), any(), any(), any())).thenReturn(List.of(receitaPaga));
+        when(lancamentos.somarPendentesPorTipo(any(), any(), any(), any())).thenReturn(List.of());
+
+        IllegalStateException falha = assertThrows(IllegalStateException.class,
+            () -> servico().calcular(USUARIO, ESPACO, LocalDate.of(2026, 12, 31), false));
+
+        assertNull(falha.getCause(),
+            "ErroDominio como causa faria o Spring casar o handler de domínio (422) em vez do 500");
+        assertEquals(1, falha.getSuppressed().length,
+            "o erro original fica no log como suprimido, para o suporte achar o valor gravado");
+        assertTrue(falha.getSuppressed()[0] instanceof EstouroAritmeticoException);
+        assertTrue(falha.getMessage().contains("Estouro aritmético"),
+            "o contexto do dado fora do intervalo vai para o log, não para o cliente");
     }
 
     @Test

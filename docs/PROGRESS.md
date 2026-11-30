@@ -354,6 +354,13 @@ _Última atualização: 2026-11-30_
   (pacote `service`, `dto` sem dependência de serviço, provado por teste de arquitetura); comparação agregada
   inclui transferência (uma perna por conta); borda do total com perna em conta arquivada e fator
   "contas × consultas" registrados para a F1-T08. Nenhum teste enfraquecido; Tarefas/Admin intactos.
+- Verificação final da **F1-T05-api** (2026-11-30): estouro aritmético de valor **gravado** na leitura
+  (`Long.MAX_VALUE` + receita de 1 centavo) deixou de vazar 422 e vira 500 `ERRO_INTERNO` com `correlationId`, sem
+  ecoar valores; a conversão usa `falhaAlta` com o erro original **suprimido** (o Spring casa handler pela cadeia de
+  causas, então um `ErroDominio` como causa voltava 400/422 — o mesmo furo existia na moeda corrompida do D160,
+  agora coberto por HTTP). O teto do saldo inicial **não** foi aplicado: fica com **F1-T10/owner** (D165).
+  `RelogioAjustavel` documenta que a suíte não pode rodar em paralelo e o campo virou `volatile`. Nenhum teste
+  enfraquecido; Tarefas/Admin intactos.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -496,6 +503,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T05-api: "hoje" no fuso do espaço com `Clock` injetável (RN-080), sinal RN-012 no serviço (`SinalLancamento`) e agregação por tipo/direção no SQL; âncora dupla do realizado (competência + `pagoEm` na data inicial, RN-014); 2–3 consultas indexadas por conta | RN-012/RN-014/RN-080, DECISOES-F1 (D151/D152/D154/D155) |
 | 2026-11-30 | F1-T05-api: `data` como texto `AAAA-MM-DD` validado na borda (400 `VALOR_INVALIDO` + `errors[data]`; vazio = hoje); domínio `CalculadoraSaldo`/`MovimentoSaldo` como referência comparada com a consulta no teste; **469 H2** e gate full verde (Karma 313); **40 testes PG** ignorados no ambiente (condição de merge no CI) | skill `organiza-financas-dominio`, spec F1-T05 §12, DECISOES-F1 (D156–D163) |
 | 2026-11-30 | F1-T05-api (revisão rodada 1): `Clock` bean + `RelogioAjustavel` no H2/PG (previsto determinístico em 2025/2027), moeda divergente e `dataSaldoInicial` nulo falham alto antes da consulta, DTO montado no `SaldosResponseMapper` (teste de arquitetura), transferência na comparação agregada; borda de conta arquivada e fator contas × consultas na F1-T08 | reviewer/security-auditor, spec F1-T05 §12.6, DECISOES-F1 (D161–D164) |
+| 2026-11-30 | F1-T05-api (verificação final): estouro de dado gravado na leitura vira 500 `ERRO_INTERNO` com correlação (nunca 422) e o mesmo furo da moeda corrompida (D160) foi fechado — original como suprimido, porque o Spring casa handler pela cadeia de causas; `RelogioAjustavel` sem execução paralela e teto do saldo inicial com a F1-T10/owner | verificação final (orquestrador), spec F1-T05 §12.7, DECISOES-F1 (D165) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -782,6 +790,11 @@ _Última atualização: 2026-11-30_
   role restrito — fica para a F1-T10 (D163).
 - **F1-T05 — telas pendentes:** `-web`/`-mobile` precisam exibir os saldos consumindo o contrato §8 (só formatar
   centavos/datas, nunca somar); sem isso a tarefa fica 🟨.
+- **F1-T05 — teto do saldo inicial (produto, F1-T10/owner):** a API aceita qualquer `long` em
+  `saldoInicialCentavos` (F1-T01), acima do que o JSON do cliente representa com exatidão (`> 2^53-1`; a web mostra
+  `—` para valor não seguro, ver F1-T01-web). A leitura converte estouro de dado gravado em 500 (D165), mas o teto
+  de contrato (proposta `2^53-1`), a migração de contas acima dele e o texto dos clientes ficam para a
+  **F1-T10/owner**; não foi aplicado na verificação para não mudar o contrato da F1-T01.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.

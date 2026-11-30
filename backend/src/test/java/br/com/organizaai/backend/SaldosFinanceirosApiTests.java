@@ -293,7 +293,8 @@ class SaldosFinanceirosApiTests {
 
     @Test
     @DisplayName("CA3/RN-012 — transferência muda as duas contas e não muda o total do espaço")
-    void transferenciaMudaAsContasENaoOTotal() throws Exception {        Conta dono = conta();
+    void transferenciaMudaAsContasENaoOTotal() throws Exception {
+        Conta dono = conta();
         long corrente = criarConta(dono, "Corrente", 100000, "2026-01-01");
         long poupanca = criarConta(dono, "Poupanca", 0, "2026-01-01");
 
@@ -408,6 +409,49 @@ class SaldosFinanceirosApiTests {
         assertEquals("Erro interno. Tente novamente mais tarde.", resposta.body.get("message").asString());
         assertFalse(resposta.body.toString().contains("USD"), "o detalhe interno não vaza para o cliente");
         assertTrue(resposta.response.headers().firstValue("Content-Type").orElse("")
+            .startsWith("application/problem+json"));
+    }
+
+    @Test
+    @DisplayName("D160 — código de moeda corrompido no banco vira 500 genérico, nunca 400 de entrada")
+    void moedaComCodigoInvalidoNoBancoFalhaCom500Generico() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 100000, "2026-01-01");
+        assertEquals(1, jdbc.update("update contas_financeiras set moeda = 'XYZ' where id = ?", contaId));
+
+        var resposta = saldos(dono, "data=2026-12-31");
+
+        assertEquals(500, resposta.status, String.valueOf(resposta.body));
+        assertEquals("ERRO_INTERNO", resposta.body.get("code").asString());
+        assertEquals("Erro interno. Tente novamente mais tarde.", resposta.body.get("message").asString());
+        assertFalse(resposta.body.toString().contains("XYZ"), "o detalhe interno não vaza para o cliente");
+    }
+
+    @Test
+    @DisplayName("D161/D165 — estouro na leitura (dado do banco) vira 500 genérico com correlação, nunca 422")
+    void estouroNaLeituraVira500Generico() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "No limite", Long.MAX_VALUE, "2026-01-01");
+        lancar(dono, "RECEITA", 1, "2026-02-01", "2026-02-01", contaId);
+
+        String correlacao = UUID.randomUUID().toString();
+        var response = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/financas/saldos?data=2026-12-31"))
+            .header("Authorization", "Bearer " + dono.token)
+            .header("X-Correlation-Id", correlacao)
+            .GET().build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode body = json.readTree(response.body());
+
+        assertEquals(500, response.statusCode(), String.valueOf(body));
+        assertEquals("ERRO_INTERNO", body.get("code").asString());
+        assertEquals("Erro interno. Tente novamente mais tarde.", body.get("message").asString());
+        assertEquals(correlacao, body.get("correlationId").asString(),
+            "o suporte acha o log pela correlação da requisição");
+        assertFalse(body.toString().contains("9223372036854775807"), "o saldo inicial gravado não é ecoado");
+        assertFalse(body.toString().contains("9223372036854775808"), "o resultado estourado não é ecoado");
+        assertFalse(body.toString().contains("ESTOURO_ARITMETICO"), "a leitura não devolve o código de domínio 422");
+        assertFalse(body.has("errors"), "500 não tem errors[]: não há campo de entrada a corrigir");
+        assertTrue(response.headers().firstValue("Content-Type").orElse("")
             .startsWith("application/problem+json"));
     }
 
