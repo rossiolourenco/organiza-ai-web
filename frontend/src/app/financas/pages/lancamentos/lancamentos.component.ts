@@ -107,7 +107,6 @@ interface FormularioLancamento {
   styleUrl: "./lancamentos.component.css",
 })
 export class LancamentosFinanceirosComponent implements OnInit {
-  readonly tipos = TIPOS_LANCAMENTO_FINANCEIRO;
   readonly rotulosTipo: Record<TipoLancamentoFinanceiro, string> = {
     DESPESA: "Despesa",
     RECEITA: "Receita",
