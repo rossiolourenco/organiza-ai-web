@@ -23,11 +23,13 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -174,7 +176,7 @@ class SaldoFinanceiroServiceTests {
     }
 
     @Test
-    @DisplayName("RN-001 — moeda corrompida no banco falha alto (dado inválido), nunca vira 400 de entrada")
+    @DisplayName("RN-001/D160 — moeda corrompida no banco falha alto (dado inválido), nunca vira 400 de entrada")
     void moedaInvalidaFalhaAlto() {
         when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
         ContaFinanceira conta = conta(1L, "Corrente", 0, false);
@@ -190,6 +192,37 @@ class SaldoFinanceiroServiceTests {
 
         assertThrows(IllegalStateException.class,
             () -> servico().calcular(USUARIO, ESPACO, null, false), "moeda do espaço");
+    }
+
+    @Test
+    @DisplayName("RN-005/D161 — conta em moeda diferente da do espaço falha alto antes da consulta (nunca 422)")
+    void moedaDaContaDiferenteDoEspacoFalhaAlto() {
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
+        ContaFinanceira conta = conta(1L, "Dolar", 0, false);
+        conta.setMoeda("USD");
+        when(contas.findByEspacoIdAndArquivadoEmIsNullOrderByNomeAsc(ESPACO)).thenReturn(List.of(conta));
+
+        IllegalStateException falha = assertThrows(IllegalStateException.class,
+            () -> servico().calcular(USUARIO, ESPACO, null, false));
+
+        assertTrue(falha.getMessage().contains("USD"), "o contexto do dado corrompido fica no log");
+        assertTrue(falha.getMessage().contains("BRL"), "as duas moedas aparecem no contexto");
+        verifyNoInteractions(lancamentos);
+    }
+
+    @Test
+    @DisplayName("RN-014/D161 — conta sem data de saldo inicial falha alto antes de consultar lançamentos")
+    void dataSaldoInicialNulaFalhaAlto() {
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
+        ContaFinanceira conta = conta(1L, "Corrente", 0, false);
+        conta.setDataSaldoInicial(null);
+        when(contas.findByEspacoIdAndArquivadoEmIsNullOrderByNomeAsc(ESPACO)).thenReturn(List.of(conta));
+
+        IllegalStateException falha = assertThrows(IllegalStateException.class,
+            () -> servico().calcular(USUARIO, ESPACO, null, false));
+
+        assertTrue(falha.getMessage().contains("saldo inicial"));
+        verifyNoInteractions(lancamentos);
     }
 
     @Test

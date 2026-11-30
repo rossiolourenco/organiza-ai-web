@@ -57,13 +57,7 @@ public class SaldoFinanceiroService {
 
     @Autowired
     public SaldoFinanceiroService(ContaFinanceiraRepository contas, LancamentoFinanceiroRepository lancamentos,
-                                  EspacoRepository espacos, ContextoEspacoRls contextoRls) {
-        this(contas, lancamentos, espacos, contextoRls, Clock.systemDefaultZone());
-    }
-
-    /** Construtor de teste com relógio controlado (RN-080). */
-    SaldoFinanceiroService(ContaFinanceiraRepository contas, LancamentoFinanceiroRepository lancamentos,
-                           EspacoRepository espacos, ContextoEspacoRls contextoRls, Clock relogio) {
+                                  EspacoRepository espacos, ContextoEspacoRls contextoRls, Clock relogio) {
         this.contas = contas;
         this.lancamentos = lancamentos;
         this.espacos = espacos;
@@ -99,7 +93,7 @@ public class SaldoFinanceiroService {
         Dinheiro totalRealizado = Dinheiro.zero(moeda);
         Dinheiro totalPrevisto = Dinheiro.zero(moeda);
         for (ContaFinanceira conta : doEspaco) {
-            CalculadoraSaldo.Saldo saldo = saldoDaConta(espacoId, conta, hoje, referencia);
+            CalculadoraSaldo.Saldo saldo = saldoDaConta(espacoId, conta, moeda, hoje, referencia);
             saldos.add(new SaldosDoEspaco.SaldoDeConta(conta, saldo.realizado(), saldo.previsto()));
             totalRealizado = totalRealizado.somar(saldo.realizado());
             totalPrevisto = totalPrevisto.somar(saldo.previsto());
@@ -110,26 +104,40 @@ public class SaldoFinanceiroService {
     /**
      * Saldo de uma conta: realizado até a data pedida, previsto ancorado no realizado de hoje. Quando a data pedida
      * é o próprio hoje, a consulta do realizado é reaproveitada (duas consultas em vez de três).
+     *
+     * <p><b>Dado corrompido falha alto antes da consulta:</b> a conta precisa estar na moeda do espaço (uma moeda
+     * até a F4-T03) e ter a data do saldo inicial. Sem essas guardas, a soma lançaria 422 de entrada para um dado
+     * do banco e o JPQL compararia {@code pagoEm >= null}, devolvendo vazio em silêncio (D160/D161).</p>
      */
-    private CalculadoraSaldo.Saldo saldoDaConta(Long espacoId, ContaFinanceira conta, LocalDate hoje,
-                                                LocalDate referencia) {
-        Moeda moeda = moeda(conta.getMoeda(), "conta " + conta.getId());
-        Dinheiro pagosAteReferencia = pagos(espacoId, conta, referencia, moeda);
+    private CalculadoraSaldo.Saldo saldoDaConta(Long espacoId, ContaFinanceira conta, Moeda moedaEspaco,
+                                                LocalDate hoje, LocalDate referencia) {
+        Moeda moedaConta = moeda(conta.getMoeda(), "conta " + conta.getId());
+        if (moedaConta != moedaEspaco) {
+            throw new IllegalStateException("Moeda da conta " + conta.getId() + " (" + moedaConta.codigo()
+                + ") difere da moeda do espaço " + espacoId + " (" + moedaEspaco.codigo() + ").");
+        }
+        LocalDate dataSaldoInicial = conta.getDataSaldoInicial();
+        if (dataSaldoInicial == null) {
+            throw new IllegalStateException("Conta " + conta.getId() + " sem data de saldo inicial.");
+        }
+        Dinheiro pagosAteReferencia = pagos(espacoId, conta, dataSaldoInicial, referencia, moedaConta);
         Dinheiro pagosAteHoje = hoje.equals(referencia) ? pagosAteReferencia
-            : pagos(espacoId, conta, hoje, moeda);
-        Dinheiro pendentesAteReferencia = pendentes(espacoId, conta, referencia, moeda);
-        return CalculadoraSaldo.compor(Dinheiro.de(conta.getSaldoInicialCentavos(), moeda),
+            : pagos(espacoId, conta, dataSaldoInicial, hoje, moedaConta);
+        Dinheiro pendentesAteReferencia = pendentes(espacoId, conta, dataSaldoInicial, referencia, moedaConta);
+        return CalculadoraSaldo.compor(Dinheiro.de(conta.getSaldoInicialCentavos(), moedaConta),
             pagosAteReferencia, pagosAteHoje, pendentesAteReferencia);
     }
 
-    private Dinheiro pagos(Long espacoId, ContaFinanceira conta, LocalDate limite, Moeda moeda) {
+    private Dinheiro pagos(Long espacoId, ContaFinanceira conta, LocalDate dataSaldoInicial, LocalDate limite,
+                           Moeda moeda) {
         return somarAssinado(lancamentos.somarPagosPorTipo(
-            espacoId, conta.getId(), conta.getDataSaldoInicial(), limite), moeda);
+            espacoId, conta.getId(), dataSaldoInicial, limite), moeda);
     }
 
-    private Dinheiro pendentes(Long espacoId, ContaFinanceira conta, LocalDate limite, Moeda moeda) {
+    private Dinheiro pendentes(Long espacoId, ContaFinanceira conta, LocalDate dataSaldoInicial, LocalDate limite,
+                               Moeda moeda) {
         return somarAssinado(lancamentos.somarPendentesPorTipo(
-            espacoId, conta.getId(), conta.getDataSaldoInicial(), limite), moeda);
+            espacoId, conta.getId(), dataSaldoInicial, limite), moeda);
     }
 
     /** Aplica o sinal de RN-012 sobre as somas agrupadas e acumula em {@link Dinheiro} (estouro falha alto). */
