@@ -146,6 +146,16 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         return causa.getMessage() == null ? "" : causa.getMessage();
     }
 
+    /** Item de {@code contas[]} da resposta de saldos pelo id da conta. */
+    static JsonNode contaSaldo(JsonNode corpo, long contaId) {
+        for (JsonNode conta : corpo.get("contas")) {
+            if (conta.get("contaId").asLong() == contaId) {
+                return conta;
+            }
+        }
+        throw new AssertionError("conta " + contaId + " ausente da resposta de saldos: " + corpo);
+    }
+
     /** SQLState da causa mais profunda (ex.: {@code 42501} negado, {@code 23503} FK). */
     static String codigoSql(Throwable falha) {
         for (Throwable causa = falha; causa != null; causa = causa.getCause()) {
@@ -825,6 +835,83 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "a exclusão de conta remove as pernas de transferência junto do espaço");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
+    }
+
+    @Test
+    @DisplayName("F1-T05 — saldos no PostgreSQL: pagos/pendentes, transferência, âncora e isolamento por espaço")
+    void saldosRealizadoEPrevistoNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+
+        var corrente = criarComChave("/financas/contas", Map.of(
+            "nome", "Corrente saldo PG", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        var poupanca = criarComChave("/financas/contas", Map.of(
+            "nome", "Poupanca saldo PG", "tipo", "POUPANCA", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, corrente.status, corrente.body == null ? "" : corrente.body.toString());
+        assertEquals(201, poupanca.status, poupanca.body == null ? "" : poupanca.body.toString());
+        long contaCorrente = corrente.body.get("id").asLong();
+        long contaPoupanca = poupanca.body.get("id").asLong();
+        long despesa = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        long receita = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'RECEITA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "RECEITA", "descricao", "Entrada PG", "valorCentavos", 30000,
+            "data", "2026-02-01", "pagoEm", "2026-02-01", "contaId", contaCorrente,
+            "categoriaId", receita), a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Pendente PG", "valorCentavos", 2000,
+            "data", "2026-12-20", "contaId", contaCorrente, "categoriaId", despesa),
+            a.token, UUID.randomUUID().toString()).status);
+        // Antes da data do saldo inicial: ignorado por RN-014, inclusive a soma no PostgreSQL.
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Antes da ancora PG", "valorCentavos", 9999,
+            "data", "2025-12-31", "pagoEm", "2025-12-31", "contaId", contaCorrente,
+            "categoriaId", despesa), a.token, UUID.randomUUID().toString()).status);
+        var transferencia = criarComChave("/financas/transferencias", Map.of(
+            "contaOrigemId", contaCorrente, "contaDestinoId", contaPoupanca, "valorCentavos", 50000,
+            "data", "2026-03-01", "pagoEm", "2026-03-01", "descricao", "Transferencia saldo PG"),
+            a.token, UUID.randomUUID().toString());
+        assertEquals(201, transferencia.status, transferencia.body == null ? "" : transferencia.body.toString());
+
+        var saldos = call("GET", "/financas/saldos?data=2026-12-31", null, a.token);
+        assertEquals(200, saldos.status, saldos.body == null ? "" : saldos.body.toString());
+        assertEquals("BRL", saldos.body.get("moeda").asString());
+        assertEquals("2026-12-31", saldos.body.get("data").asString());
+        assertEquals(2, saldos.body.get("contas").size());
+
+        JsonNode saldoCorrente = contaSaldo(saldos.body, contaCorrente);
+        assertEquals(80000, saldoCorrente.get("saldoRealizadoCentavos").asLong(),
+            "100000 + 30000 - 50000: entrada paga e perna SAIDA da transferência; a de 2025 fica fora da âncora");
+        assertEquals(78000, saldoCorrente.get("saldoPrevistoCentavos").asLong(),
+            "realizado de hoje (80000) - despesa pendente de 20/12 (2000)");
+        JsonNode saldoPoupanca = contaSaldo(saldos.body, contaPoupanca);
+        assertEquals(50000, saldoPoupanca.get("saldoRealizadoCentavos").asLong());
+        assertEquals(50000, saldoPoupanca.get("saldoPrevistoCentavos").asLong());
+        assertEquals(130000, saldos.body.get("totalRealizadoCentavos").asLong());
+        assertEquals(128000, saldos.body.get("totalPrevistoCentavos").asLong());
+
+        // B não vê nem soma o saldo de A (filtro por espaço no repositório; a RLS é provada na classe herdada).
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        var saldosB = call("GET", "/financas/saldos", null, b.token);
+        assertEquals(200, saldosB.status);
+        assertEquals(0, saldosB.body.get("contas").size());
+        assertEquals(0, saldosB.body.get("totalRealizadoCentavos").asLong());
+        assertEquals(0, saldosB.body.get("totalPrevistoCentavos").asLong());
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
+            "a exclusão de conta remove os lançamentos que alimentavam o saldo");
     }
 
     @Test

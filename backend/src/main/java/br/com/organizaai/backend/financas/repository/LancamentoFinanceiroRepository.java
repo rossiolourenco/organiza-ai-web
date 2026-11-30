@@ -1,11 +1,14 @@
 package br.com.organizaai.backend.financas.repository;
 
+import br.com.organizaai.backend.financas.model.DirecaoTransferencia;
 import br.com.organizaai.backend.financas.model.LancamentoFinanceiro;
+import br.com.organizaai.backend.financas.model.TipoLancamento;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,4 +45,58 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
     @Modifying
     @Query("delete from LancamentoFinanceiro l where l.espacoId = :espacoId")
     int removerDoEspaco(@Param("espacoId") Long espacoId);
+
+    /**
+     * Soma assinada dos lançamentos <b>pagos</b> da conta até o limite, para o saldo realizado (RN-010, F1-T05).
+     *
+     * <p>O agrupamento por tipo/direção deixa o sinal (RN-012) no serviço, em Java — o SQL não repete a regra e
+     * não usa {@code CASE}, que variaria entre H2 e PostgreSQL. A âncora {@code data >= :dataSaldoInicial} é a
+     * RN-014: lançamento anterior ao saldo inicial não entra; {@code pagoEm >= :dataSaldoInicial} evita contar de
+     * novo um pagamento que o saldo inicial já reflete. O filtro principal usa o índice
+     * {@code (espaco_id, conta_id, data)} da V011; {@code pago_em} é filtrado sobre ele.</p>
+     */
+    @Query("""
+        select l.tipo as tipo, l.direcaoTransferencia as direcao, sum(l.valorCentavos) as total
+          from LancamentoFinanceiro l
+         where l.espacoId = :espacoId
+           and l.contaId = :contaId
+           and l.pagoEm is not null
+           and l.pagoEm >= :dataSaldoInicial
+           and l.pagoEm <= :limite
+           and l.data >= :dataSaldoInicial
+         group by l.tipo, l.direcaoTransferencia
+        """)
+    List<SomatorioLancamento> somarPagosPorTipo(@Param("espacoId") Long espacoId,
+                                                @Param("contaId") Long contaId,
+                                                @Param("dataSaldoInicial") LocalDate dataSaldoInicial,
+                                                @Param("limite") LocalDate limite);
+
+    /**
+     * Soma assinada dos lançamentos <b>pendentes</b> com competência até o limite, para o saldo previsto
+     * (RN-011, F1-T05). Mesma âncora da RN-014 e mesmo agrupamento do realizado.
+     */
+    @Query("""
+        select l.tipo as tipo, l.direcaoTransferencia as direcao, sum(l.valorCentavos) as total
+          from LancamentoFinanceiro l
+         where l.espacoId = :espacoId
+           and l.contaId = :contaId
+           and l.pagoEm is null
+           and l.data <= :limite
+           and l.data >= :dataSaldoInicial
+         group by l.tipo, l.direcaoTransferencia
+        """)
+    List<SomatorioLancamento> somarPendentesPorTipo(@Param("espacoId") Long espacoId,
+                                                    @Param("contaId") Long contaId,
+                                                    @Param("dataSaldoInicial") LocalDate dataSaldoInicial,
+                                                    @Param("limite") LocalDate limite);
+
+    /** Agregado por tipo/direção; o sinal de RN-012 é aplicado pelo serviço de saldo. */
+    interface SomatorioLancamento {
+
+        TipoLancamento getTipo();
+
+        DirecaoTransferencia getDirecao();
+
+        Long getTotal();
+    }
 }

@@ -943,6 +943,45 @@ abstract class PostgresRlsIsolationTests {
         });
     }
 
+    @Test
+    @DisplayName("F1-T05 — a soma agregada do saldo só enxerga conta/lançamento do espaço em contexto (FORCE + política)")
+    void saldosAgregadosPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long contaA;
+        long contaB;
+        long categoriaA;
+        long categoriaB;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta do saldo A");
+            categoriaA = inserirCategoria(admin, f.espacoA(), null, "Categoria do saldo A", "DESPESA");
+            contaB = inserirConta(admin, f.espacoB(), "Conta do saldo B");
+            categoriaB = inserirCategoria(admin, f.espacoB(), null, "Categoria do saldo B", "DESPESA");
+            inserirLancamento(admin, f.espacoA(), contaA, categoriaA, "Despesa do saldo A");
+            inserirLancamento(admin, f.espacoB(), contaB, categoriaB, "Despesa do saldo B");
+        }
+        // Mesma forma da consulta agregada do repositório (por conta, com a âncora/data): a RLS precisa
+        // limitar o conjunto antes de somar — um id explícito de outro espaço devolve zero, nunca o valor alheio.
+        String soma = "select coalesce(sum(valor_centavos), 0) from lancamentos"
+            + " where conta_id = %d and data >= DATE '2026-11-01' and data <= DATE '2026-12-31'";
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1000, numero(app, soma.formatted(contaA)), "soma do próprio espaço");
+            assertEquals(0, numero(app, soma.formatted(contaB)),
+                "conta de outro espaço não entra na soma, mesmo com o id explícito");
+            assertEquals(0, numero(app, "select count(*) from contas_financeiras where id = " + contaB),
+                "a conta de outro espaço não é visível para o saldo");
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioB());
+            definir(app, "app.espaco_id", f.espacoB());
+            assertEquals(1000, numero(app, soma.formatted(contaB)));
+            assertEquals(0, numero(app, soma.formatted(contaA)));
+        });
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
