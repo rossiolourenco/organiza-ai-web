@@ -982,6 +982,48 @@ abstract class PostgresRlsIsolationTests {
         });
     }
 
+    @Test
+    @DisplayName("F1-T07 — ajustes: leitura/escrita só no espaço em contexto (FORCE + política)")
+    void ajustesPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long contaA;
+        long ajusteA;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta do ajuste A");
+            ajusteA = inserirAjuste(admin, f.espacoA(), contaA, "POSITIVO", 5000);
+            inserirConta(admin, f.espacoB(), "Conta do ajuste B");
+        }
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(1, numero(app, "select count(*) from lancamentos where tipo = 'AJUSTE'"));
+            assertEquals(ajusteA, numero(app, "select id from lancamentos where tipo = 'AJUSTE'"));
+            assertEquals(0, numero(app, "select count(*) from lancamentos where espaco_id = " + f.espacoB()),
+                "ajuste de outro espaço não é visível mesmo com o id explícito");
+            assertEquals(1, executar(app,
+                "update lancamentos set descricao = 'Ajuste editado' where id = " + ajusteA),
+                "escrita no próprio ajuste é permitida");
+            assertEquals(0, executar(app,
+                "delete from lancamentos where espaco_id = " + f.espacoB()),
+                "exclusão em ajuste de outro espaço não afeta nenhuma linha");
+        });
+
+        try (Connection app = conectarApp()) {
+            app.setAutoCommit(false);
+            try {
+                definir(app, "app.usuario_id", f.usuarioA());
+                definir(app, "app.espaco_id", f.espacoA());
+                SQLException alheio = assertThrows(SQLException.class,
+                    () -> inserirAjuste(app, f.espacoB(), contaA, "NEGATIVO", 100));
+                assertTrue(alheio.getSQLState().startsWith("42501"),
+                    "inserir ajuste em espaço alheio é violação de política: " + alheio.getSQLState());
+            } finally {
+                app.rollback();
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- apoio
 
     record Fixtures(long usuarioA, long usuarioB, long usuarioC, long espacoA, long espacoB) {
@@ -1168,6 +1210,23 @@ abstract class PostgresRlsIsolationTests {
             comando.setLong(3, contaId);
             comando.setObject(4, grupo);
             comando.setString(5, direcao);
+            try (ResultSet linhas = comando.executeQuery()) {
+                assertTrue(linhas.next());
+                return linhas.getLong(1);
+            }
+        }
+    }
+
+    /** Um ajuste de saldo já formado ({@code tipo AJUSTE}, direção, sem categoria). */
+    static long inserirAjuste(Connection conexao, long espacoId, long contaId, String direcao, long valorCentavos)
+        throws SQLException {
+        try (PreparedStatement comando = conexao.prepareStatement(
+            "insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data, conta_id, "
+                + "direcao_ajuste) values (?, 'AJUSTE', 'Ajuste', ?, 'BRL', DATE '2026-11-29', ?, ?) returning id")) {
+            comando.setLong(1, espacoId);
+            comando.setLong(2, valorCentavos);
+            comando.setLong(3, contaId);
+            comando.setString(4, direcao);
             try (ResultSet linhas = comando.executeQuery()) {
                 assertTrue(linhas.next());
                 return linhas.getLong(1);

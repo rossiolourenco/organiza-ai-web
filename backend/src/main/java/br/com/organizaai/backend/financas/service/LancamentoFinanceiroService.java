@@ -1,6 +1,7 @@
 package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
+import br.com.organizaai.backend.financas.dominio.AjusteEmRotaPropriaException;
 import br.com.organizaai.backend.financas.dominio.CategoriaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.CategoriaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
@@ -212,7 +213,7 @@ public class LancamentoFinanceiroService {
                                           LancamentoFinanceiroAtualizacaoRequest dados) {
         definirContexto(usuarioId, espacoId);
         LancamentoFinanceiro lancamento = carregar(id, espacoId);
-        exigirNaoTransferencia(lancamento);
+        exigirTipoIndividual(lancamento);
         TipoLancamento tipo = tipo(dados.tipo());
         ContaFinanceira conta = contaDoEspaco(espacoId, dados.contaId());
         CategoriaFinanceira categoria = categoriaDoEspaco(espacoId, dados.categoriaId());
@@ -244,7 +245,7 @@ public class LancamentoFinanceiroService {
     public void excluir(Long usuarioId, Long espacoId, Long id) {
         definirContexto(usuarioId, espacoId);
         LancamentoFinanceiro lancamento = carregar(id, espacoId);
-        exigirNaoTransferencia(lancamento);
+        exigirTipoIndividual(lancamento);
         Map<String, Object> antes = retrato(lancamento);
         try {
             lancamentos.delete(lancamento);
@@ -446,10 +447,16 @@ public class LancamentoFinanceiroService {
         return lancamento;
     }
 
-    /** A perna de transferência é uma unidade com a outra: a rota individual não a edita/exclui (D123). */
-    private static void exigirNaoTransferencia(LancamentoFinanceiro lancamento) {
+    /**
+     * A perna de transferência é uma unidade com a outra (D123) e o ajuste de saldo é editado pela rota própria
+     * (F1-T07): a rota individual de lançamento não edita/exclui nenhum dos dois.
+     */
+    private static void exigirTipoIndividual(LancamentoFinanceiro lancamento) {
         if (lancamento.getTipo() == TipoLancamento.TRANSFERENCIA) {
             throw new TransferenciaEmParException();
+        }
+        if (lancamento.getTipo() == TipoLancamento.AJUSTE) {
+            throw new AjusteEmRotaPropriaException();
         }
     }
 

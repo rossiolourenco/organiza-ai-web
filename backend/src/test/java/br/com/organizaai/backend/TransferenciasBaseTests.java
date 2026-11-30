@@ -123,7 +123,7 @@ class TransferenciasBaseTests {
         String initdb = ler(POSTGRES);
         int v011 = initdb.indexOf("migrations/V011__financas_lancamentos.sql");
         int v012 = initdb.indexOf("migrations/V012__financas_transferencias.sql");
-        int privilegios = initdb.indexOf("13-privilegios.sql");
+        int privilegios = initdb.indexOf("14-privilegios.sql");
         assertTrue(v011 >= 0, "o initdb aplica a V011");
         assertTrue(v012 > v011, "a V012 vem depois da V011 (a tabela precisa existir)");
         assertTrue(privilegios > v012, "os privilégios do role vêm depois de todas as migrations financeiras");

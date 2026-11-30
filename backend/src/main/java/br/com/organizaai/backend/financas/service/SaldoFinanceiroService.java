@@ -163,7 +163,8 @@ public class SaldoFinanceiroService {
             if (somatorio.getTotal() == null) {
                 throw new IllegalStateException("Agregado de lançamento sem total no cálculo de saldo.");
             }
-            long sinal = SinalLancamento.sinal(somatorio.getTipo(), somatorio.getDirecao());
+            long sinal = SinalLancamento.sinal(somatorio.getTipo(), somatorio.getDirecao(),
+                somatorio.getDirecaoAjuste());
             long assinado;
             try {
                 assinado = Math.multiplyExact(somatorio.getTotal(), sinal);

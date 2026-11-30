@@ -4,6 +4,7 @@ import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.EstouroAritmeticoException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.model.ContaFinanceira;
+import br.com.organizaai.backend.financas.model.DirecaoAjuste;
 import br.com.organizaai.backend.financas.model.DirecaoTransferencia;
 import br.com.organizaai.backend.financas.model.Espaco;
 import br.com.organizaai.backend.financas.model.TipoConta;
@@ -119,6 +120,31 @@ class SaldoFinanceiroServiceTests {
         verify(lancamentos).somarPagosPorTipo(ESPACO, 1L, inicio, referencia);
         verify(lancamentos).somarPagosPorTipo(ESPACO, 1L, inicio, hoje);
         verify(lancamentos).somarPendentesPorTipo(ESPACO, 1L, inicio, referencia);
+    }
+
+    @Test
+    @DisplayName("RN-012/F1-T07 — o ajuste positivo soma e o negativo subtrai no saldo realizado (agrupado por direção)")
+    void ajusteNoSaldo() {
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
+        ContaFinanceira conta = conta(1L, "Corrente", 100000, false);
+        when(contas.findByEspacoIdAndArquivadoEmIsNullOrderByNomeAsc(ESPACO)).thenReturn(List.of(conta));
+
+        LocalDate inicio = LocalDate.of(2026, 1, 1);
+        LocalDate hoje = LocalDate.of(2026, 11, 29);
+        LocalDate referencia = LocalDate.of(2026, 12, 31);
+        SomatorioLancamento ajustePositivo = somatorioAjuste(DirecaoAjuste.POSITIVO, 5000);
+        SomatorioLancamento ajusteNegativo = somatorioAjuste(DirecaoAjuste.NEGATIVO, 2000);
+        when(lancamentos.somarPagosPorTipo(ESPACO, 1L, inicio, referencia))
+            .thenReturn(List.of(ajustePositivo, ajusteNegativo));
+        when(lancamentos.somarPagosPorTipo(ESPACO, 1L, inicio, hoje))
+            .thenReturn(List.of(ajustePositivo, ajusteNegativo));
+        when(lancamentos.somarPendentesPorTipo(ESPACO, 1L, inicio, referencia)).thenReturn(List.of());
+
+        SaldosDoEspaco saldos = servico().calcular(USUARIO, ESPACO, referencia, false);
+
+        // realizado = 100000 + 5000 - 2000; previsto idem (sem pendentes)
+        assertEquals(103000, saldos.contas().getFirst().realizado().centavos());
+        assertEquals(103000, saldos.contas().getFirst().previsto().centavos());
     }
 
     @Test
@@ -293,6 +319,16 @@ class SaldoFinanceiroServiceTests {
         SomatorioLancamento somatorio = mock(SomatorioLancamento.class);
         when(somatorio.getTipo()).thenReturn(tipo);
         when(somatorio.getDirecao()).thenReturn(direcao);
+        when(somatorio.getDirecaoAjuste()).thenReturn(null);
+        when(somatorio.getTotal()).thenReturn(total);
+        return somatorio;
+    }
+
+    private static SomatorioLancamento somatorioAjuste(DirecaoAjuste direcaoAjuste, long total) {
+        SomatorioLancamento somatorio = mock(SomatorioLancamento.class);
+        when(somatorio.getTipo()).thenReturn(TipoLancamento.AJUSTE);
+        when(somatorio.getDirecao()).thenReturn(null);
+        when(somatorio.getDirecaoAjuste()).thenReturn(direcaoAjuste);
         when(somatorio.getTotal()).thenReturn(total);
         return somatorio;
     }

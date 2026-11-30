@@ -342,7 +342,7 @@ class LancamentosConsultaApiTests {
         assertEquals("contaId", campoInvalido(consultar(conta, "contaId=abc")));
         assertEquals("categoriaId", campoInvalido(consultar(conta, "categoriaId=-1")));
         assertEquals("status", campoInvalido(consultar(conta, "status=QUITADO")));
-        assertEquals("tipo", campoInvalido(consultar(conta, "tipo=AJUSTE")));
+        assertEquals("tipo", campoInvalido(consultar(conta, "tipo=PAGAMENTO_FATURA")));
         assertEquals("limite", campoInvalido(consultar(conta, "limite=0")));
         assertEquals("limite", campoInvalido(consultar(conta, "limite=101")));
         assertEquals("limite", campoInvalido(consultar(conta, "limite=abc")));

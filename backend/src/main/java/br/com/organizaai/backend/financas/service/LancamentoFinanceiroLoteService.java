@@ -1,6 +1,7 @@
 package br.com.organizaai.backend.financas.service;
 
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
+import br.com.organizaai.backend.financas.dominio.AjusteEmRotaPropriaException;
 import br.com.organizaai.backend.financas.dominio.CategoriaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.CategoriaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
@@ -102,6 +103,9 @@ public class LancamentoFinanceiroLoteService {
                 .orElseThrow(LancamentoNaoEncontradoException::new);
             if (lancamento.getTipo() == TipoLancamento.TRANSFERENCIA) {
                 throw new TransferenciaEmParException();
+            }
+            if (lancamento.getTipo() == TipoLancamento.AJUSTE) {
+                throw new AjusteEmRotaPropriaException();
             }
             if (!Objects.equals(item.versao(), lancamento.getVersao())) {
                 throw conflito();
@@ -216,6 +220,7 @@ public class LancamentoFinanceiroLoteService {
             case RECEITA -> NaturezaCategoria.RECEITA;
             case DESPESA -> NaturezaCategoria.DESPESA;
             case TRANSFERENCIA -> throw new TransferenciaEmParException();
+            case AJUSTE -> throw new AjusteEmRotaPropriaException();
         };
         if (categoria.getNatureza() != esperada) {
             throw new NaturezaIncompativelException("categoriaId",

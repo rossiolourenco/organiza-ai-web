@@ -32,6 +32,8 @@ final class RetratoLancamento {
             ? null : lancamento.getGrupoTransferenciaId().toString());
         retrato.put("direcaoTransferencia", lancamento.getDirecaoTransferencia() == null
             ? null : lancamento.getDirecaoTransferencia().name());
+        retrato.put("direcaoAjuste", lancamento.getDirecaoAjuste() == null
+            ? null : lancamento.getDirecaoAjuste().name());
         retrato.put("observacao", lancamento.getObservacao());
         retrato.put("versao", lancamento.getVersao());
         return retrato;

@@ -18,8 +18,8 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Lançamento de receita ou despesa do espaço (RF-030/031/033, F1-T03; transferência na F1-T04;
- * {@code MODELO-DE-DADOS.md}, {@code V011}/{@code V012}).
+ * Lançamento de receita ou despesa do espaço (RF-030/031/033, F1-T03; transferência na F1-T04; ajuste de saldo na
+ * F1-T07 — RF-014; {@code MODELO-DE-DADOS.md}, {@code V011}/{@code V012}/{@code V013}).
  *
  * <p>Pertence ao espaço ({@code espaco_id}), nunca ao usuário: a RLS da V011 filtra por {@code app.espaco_id} e
  * toda consulta do repositório recebe o espaço resolvido pelo servidor (ADR-0005, ADR-0006).</p>
@@ -44,9 +44,9 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "lancamentos")
-// Espelha os CHECKs da V011/V012 no H2 dos testes rápidos (o Hibernate não mapeia as FKs compostas nem os
+// Espelha os CHECKs da V011/V012/V013 no H2 dos testes rápidos (o Hibernate não mapeia as FKs compostas nem os
 // índices parciais).
-@Check(name = "ck_lancamentos_tipo", constraints = "tipo IN ('RECEITA', 'DESPESA', 'TRANSFERENCIA')")
+@Check(name = "ck_lancamentos_tipo", constraints = "tipo IN ('RECEITA', 'DESPESA', 'TRANSFERENCIA', 'AJUSTE')")
 @Check(name = "ck_lancamentos_valor_positivo", constraints = "valor_centavos > 0")
 @Check(name = "ck_lancamentos_conta_obrigatoria",
     constraints = "tipo NOT IN ('RECEITA', 'DESPESA') OR conta_id IS NOT NULL")
@@ -60,6 +60,13 @@ import java.util.UUID;
         + " OR tipo = 'TRANSFERENCIA'")
 @Check(name = "ck_lancamentos_direcao_transferencia",
     constraints = "direcao_transferencia IS NULL OR direcao_transferencia IN ('SAIDA', 'ENTRADA')")
+@Check(name = "ck_lancamentos_ajuste_obrigatoria",
+    constraints = "tipo <> 'AJUSTE' OR (direcao_ajuste IS NOT NULL"
+        + " AND conta_id IS NOT NULL AND categoria_id IS NULL)")
+@Check(name = "ck_lancamentos_ajuste_exclusiva",
+    constraints = "direcao_ajuste IS NULL OR tipo = 'AJUSTE'")
+@Check(name = "ck_lancamentos_direcao_ajuste",
+    constraints = "direcao_ajuste IS NULL OR direcao_ajuste IN ('POSITIVO', 'NEGATIVO')")
 public class LancamentoFinanceiro {
 
     @Id
@@ -114,6 +121,14 @@ public class LancamentoFinanceiro {
     @Enumerated(EnumType.STRING)
     @Column(name = "direcao_transferencia", length = 7)
     private DirecaoTransferencia direcaoTransferencia;
+
+    /**
+     * Direção do ajuste de saldo ({@code POSITIVO} = entrada, {@code NEGATIVO} = saída — RN-012); nula fora do tipo
+     * {@code AJUSTE} (F1-T07, V013).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "direcao_ajuste", length = 8)
+    private DirecaoAjuste direcaoAjuste;
 
     /** Texto livre do usuário (TEXT); limite de 2000 aplicado na borda/serviço. */
     @Column(columnDefinition = "TEXT")
@@ -172,6 +187,8 @@ public class LancamentoFinanceiro {
     public void setDirecaoTransferencia(DirecaoTransferencia direcaoTransferencia) {
         this.direcaoTransferencia = direcaoTransferencia;
     }
+    public DirecaoAjuste getDirecaoAjuste() { return direcaoAjuste; }
+    public void setDirecaoAjuste(DirecaoAjuste direcaoAjuste) { this.direcaoAjuste = direcaoAjuste; }
     public String getObservacao() { return observacao; }
     public void setObservacao(String observacao) { this.observacao = observacao; }
     public Long getCriadoPor() { return criadoPor; }

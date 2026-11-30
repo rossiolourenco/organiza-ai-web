@@ -275,7 +275,7 @@ public class LancamentoFinanceiroController {
         try {
             return TipoLancamento.valueOf(texto.strip());
         } catch (IllegalArgumentException falha) {
-            throw valorInvalido("tipo", "Tipo inválido. Use RECEITA, DESPESA ou TRANSFERENCIA.");
+            throw valorInvalido("tipo", "Tipo inválido. Use RECEITA, DESPESA, TRANSFERENCIA ou AJUSTE.");
         }
     }
 

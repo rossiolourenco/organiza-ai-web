@@ -415,6 +415,19 @@ _Última atualização: 2026-11-30_
   continua fora da URL, mas a consulta `?texto=` pode ir ao access log: **risco aceito R21** (D204), dono
   infraestrutura/F1-T10. **376 testes Karma verdes** (365 + 11) e gate full; nenhum teste enfraquecido, Tarefas/Admin
   intactos. Spec §13; decisões D204–D214.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T07-api** — ajuste de saldo (RF-014).
+  `V013__financas_ajustes.sql` acrescenta `direcao_ajuste VARCHAR(8)` a `lancamentos`, amplia o CHECK do tipo para
+  incluir `AJUSTE` e adiciona `ck_lancamentos_ajuste_obrigatoria`/`_exclusiva`/`_direcao` (AJUSTE exige direção +
+  conta e sem categoria; direção `POSITIVO`/`NEGATIVO` nula fora do tipo), sem tabela, política ou `GRANT` novo;
+  `TipoLancamento.AJUSTE` + enum `DirecaoAjuste`; `POST/PUT/DELETE /api/financas/ajustes` com `Idempotency-Key`/
+  replay de `Location`, `versao` no `PUT` (409), 404 indistinguível (ajuste/conta), 409 `CONTA_ARQUIVADA`, 422
+  `MOEDA_INCOMPATIVEL`/`CHAVE_IDEMPOTENCIA_REUTILIZADA` e trilha `LANCAMENTO_FINANCEIRO` por operação. O ajuste
+  entra no saldo realizado/previsto (RN-012) via `SinalLancamento` (agora com as duas direções) e no agrupamento das
+  consultas de saldo; a rota individual de lançamento recusa o ajuste (422 `AJUSTE_EM_ROTA_PROPRIA`); a lista
+  expõe `direcaoAjuste` (aditivo). **Números verdes no H2** (suíte completa) e `--postgres` com os cenários de
+  ajuste escritos (fluxo/constraints/isolamento), ignorados no ambiente (Ryuk/Colima) — condição de merge no CI
+  (`web-postgres`). Spec `docs/specs/F1-T07-ajuste-de-saldo.md`; decisões D215+ em `docs/auto/DECISOES-F1.md`.
+  `-web`/`-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -424,6 +437,7 @@ _Última atualização: 2026-11-30_
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
+- **F1-T07** — parte `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -446,6 +460,13 @@ _Última atualização: 2026-11-30_
    ações em lote na seleção e histórico em tela própria, usando a spec F1-T06 §8 e a tela web da §13 como referência.
 9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
    `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
+10. **F1-T07-web** (`organiza-ai-web`): formulário de ajuste (direção, valor, data, conta, descrição) com
+    `Idempotency-Key` por envio e edição/exclusão pela rota própria, usando a spec F1-T07 §8 e a tela de contas como
+    referência.
+11. **F1-T07-mobile** (`organiza-ai`): idem no app, sobre o contrato da spec F1-T07 §8.
+12. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
+    no job `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas
+    anteriores.
 
 ## Decisões recentes
 

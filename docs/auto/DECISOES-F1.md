@@ -2669,3 +2669,101 @@
   comparação de URL no domínio), sem alterar nenhum teste existente para baixo. Gate completo
   `bash scripts/verify-premium.sh` no HEAD desta rodada.
 - **Motivo:** cada achado tem teste nomeado; o gate é a evidência, não uma afirmação.
+
+## F1-T07-api (2026-11-30) — ajuste de saldo
+
+### D215 — Escopo: só a parte `-api`, com V013 própria aditiva
+- **Contexto:** o roadmap marca `F1-T07` com API ●, Web ● e Mobile ●; a regra é uma sub-tarefa por repositório. O
+  ajuste é um novo tipo de `lancamentos` (V011/V012), não uma tabela nova.
+- **Opções:** (a) só a API e deixar `-web`/`-mobile` pendentes; (b) adiantar a tela; (c) alterar a V011/V012 para
+  caber a direção.
+- **Escolha:** (a), com `V013__financas_ajustes.sql` aditiva (a V011/V012 ficam imutáveis — D117).
+- **Motivo:** mesma regra das F1-T01..T06; uma migration publicada não é reescrita e o ajuste é uma coluna +
+  constraints sobre `lancamentos`, coberta pela RLS/`GRANT` já existentes.
+
+### D216 — Direção do ajuste: enum próprio `POSITIVO`/`NEGATIVO`, magnitude sempre positiva
+- **Contexto:** RN-012 lista "ajuste positivo" (entrada) e "ajuste negativo" (saída); ADR-0003 proíbe valor negativo
+  gravado (o sinal vem do tipo/direção). A transferência já usa `direcao_transferencia` (`SAIDA`/`ENTRADA`), mas essa
+  coluna tem `CHECK` nulo fora de `TRANSFERENCIA` (V012).
+- **Opções:** (a) reusar `direcao_transferencia`; (b) nova coluna `direcao_ajuste` com enum próprio; (c) permitir
+  `valor_centavos` negativo no ajuste.
+- **Escolha:** (b). `DirecaoAjuste` (`POSITIVO`/`NEGATIVO`), coluna `direcao_ajuste VARCHAR(8)` e o request usa
+  `direcao` (o response/entidade/coluna usam `direcaoAjuste`). A magnitude continua `valor_centavos > 0`.
+- **Motivo:** (a) violaria o CHECK da V012 e misturaria semântica; (c) quebraria o "sinal vem do tipo" (ADR-0003) e
+  o `ck_lancamentos_valor_positivo`. O literal de RN-012 é "positivo/negativo".
+
+### D217 — Sem categoria e com conta obrigatória (RF-014.2)
+- **Contexto:** o ajuste corrige o saldo da conta, não é receita/despesa com categoria.
+- **Escolha:** CHECK `tipo <> 'AJUSTE' OR (direcao_ajuste IS NOT NULL AND conta_id IS NOT NULL AND categoria_id IS
+  NULL)` + o serviço grava `categoriaId = null`. A moeda vem da conta; conta arquivada recusa ajuste novo (409).
+- **Motivo:** um ajuste com categoria poluiria relatórios por categoria (F3-T01) e a RN-022/RN-012 o definem como
+  correção direta; mesma defesa de conta arquivada dos lançamentos/transferências (D77).
+
+### D218 — Contrato: `POST/PUT/DELETE /api/financas/ajustes`, resposta = lançamento com `direcaoAjuste`
+- **Contexto:** o ajuste é um lançamento; a leitura canônica é a lista (`GET /lancamentos` e `/consulta`).
+- **Escolha:** sem `GET` próprio. `POST` (201 + `Location` + `Idempotency-Key`), `PUT /{id}` (com `versao`) e
+  `DELETE /{id}`. A resposta é `LancamentoFinanceiroResponse` com o campo novo `direcaoAjuste` (aditivo, nulo nos
+  demais tipos). `descricao`/`observacao` com a mesma defesa do lançamento; `moeda` opcional (igual à conta).
+- **Motivo:** não duplica o contrato da lista; o `LancamentoFinanceiroResponse` já é a forma serializada do
+  lançamento e ganhar um campo nulo é aditivo para os clientes existentes.
+
+### D219 — `pagoEm` opcional (nulo = pendente), como a transferência
+- **Contexto:** RN-010/011 tratam pago e pendente; um ajuste pode ser imediato (pago) ou projetado (pendente).
+- **Escolha:** `pagoEm` opcional; ausente/nulo = pendente. O cliente de ajuste imediato envia `pagoEm` = `data`.
+- **Motivo:** mantém um único contrato de status (pago/pendente por `pagoEm`, D75) e evita inventar uma regra de
+  "ajuste é sempre pago" que o modelo não exige.
+
+### D220 — `AJUSTE` no mapa de sinal (RN-012) e no agrupamento do saldo
+- **Contexto:** o saldo (F1-T05) agrupa por `tipo, direcao_transferencia`; sem a direção do ajuste, positivo e
+  negativo cairiam no mesmo grupo e o sinal não seria distinguível.
+- **Escolha:** `SinalLancamento.sinal(tipo, direcaoTransferencia, direcaoAjuste)` ganha o caso `AJUSTE`
+  (`POSITIVO`→+1, `NEGATIVO`→−1, fail closed); as duas consultas de saldo passam a agrupar também por
+  `direcao_ajuste` e a projeção expõe `direcaoAjuste`. A assinatura é package-private e só é usada no serviço de
+  saldo e nos testes.
+- **Motivo:** RN-012 exige o sinal do ajuste no saldo; o `switch` exaustivo obriga a decisão a cada tipo novo e o
+  agrupamento por direção mantém a soma exata sem `CASE` no SQL (D152).
+
+### D221 — A rota individual de lançamento recusa o ajuste (422 `AJUSTE_EM_ROTA_PROPRIA`)
+- **Contexto:** `PUT/DELETE /api/financas/lancamentos/{id}` edita receita/despesa; um ajuste por ali teria dois
+  caminhos de edição (o DTO não expressa a direção).
+- **Escolha:** generalizar `exigirNaoTransferencia` → `exigirTipoIndividual`, recusando `TRANSFERENCIA` (422
+  `TRANSFERENCIA_EM_PAR`, inalterado) **e** `AJUSTE` (422 `AJUSTE_EM_ROTA_PROPRIA`). O `PUT`/`DELETE` de ajuste por
+  `/lancamentos/{id}` responde 422 antes de qualquer efeito.
+- **Motivo:** mesma decisão da transferência (D123); um único caminho de edição/exclusão por recurso e o recurso
+  existe (não é 404).
+
+### D222 — Sem tabela/política/`GRANT`/índice novo
+- **Contexto:** o ajuste é uma coluna aditiva em `lancamentos`; as 4 políticas da V011 e o `GRANT` de tabela já
+  cobrem a linha inteira.
+- **Escolha:** a V013 não cria tabela, política, `GRANT` nem índice; a guarda `AjustesSaldoBaseTests` prova isso e
+  a lista de startup (`VerificacaoUsuarioRls`) continua com 7 tabelas. O initdb do `PostgresIntegrationTests` ganha
+  a V013 como `13-v013.sql` e os privilégios viram `14-privilegios.sql`.
+- **Motivo:** menor mudança possível e isolamento por espaço preservado sem novo privilégio; a `FORCE`/RLS herdada
+  da V011 é a segunda camada.
+
+### D223 — Testes: propriedades do sinal, HTTP, guarda e PostgreSQL (condição de merge)
+- **Contexto:** cálculo financeiro exige propriedades (AGENTS.md); o ajuste toca o sinal do saldo (RN-012).
+- **Escolha:** `SinalLancamentoTests` (+AJUSTE, count 4), `AjusteSaldoPropriedadesTests` (2 propriedades × 200
+  magnitudes aleatórias), `SaldoFinanceiroServiceTests` (+ajuste no saldo), `AjustesSaldoApiTests` (CRUD, replay,
+  bordas, saldo, isolamento), `AjustesSaldoFlagDesligadaTests`, `AjusteSaldoServiceTests` (defesa em profundidade) e
+  `AjustesSaldoBaseTests` (guarda V013); cenários de ajuste em `PostgresIntegrationTests` (fluxo/constraints) e
+  `PostgresRlsIsolationTests` (isolamento). `--postgres` segue **condição de merge** no CI (Ryuk/Colima no ambiente).
+- **Motivo:** toda RN tocada com teste nomeado; a propriedade do sinal cobre o cálculo novo (magnitude × direção →
+  saldo) e a paridade real fica no PostgreSQL.
+
+### D224 — Documentação sem ADR nova
+- **Contexto:** a tarefa segue ADR-0003 (dinheiro), ADR-0006 (RLS), ADR-0007 (erros) e ADR-0008 (trilha).
+- **Escolha:** spec `docs/specs/F1-T07-ajuste-de-saldo.md`, `MODELO-DE-DADOS.md`, `database/migrations/README.md`,
+  `docs/DEPLOY-VM-POSTGRESQL.md` §3.1, roadmap e PROGRESS; **sem ADR** e sem tocar em gate/CI/`opencode.jsonc`.
+- **Motivo:** nenhuma decisão arquitetural relevante nova (sem dependência/serviço/infraestrutura); as escolhas são
+  de contrato/regra registradas aqui e na spec.
+
+## Pendências registradas para a Fase 1/release (F1-T07)
+
+- **`-web`/`-mobile`:** consomem o contrato da spec §8 (formulário de ajuste com direção, valor, data, conta e
+  descrição; `Idempotency-Key` por envio; edição/exclusão pela rota própria).
+- **`--postgres`/CA-isolamento:** os cenários de ajuste em `PostgresIntegrationTests`/`PostgresRlsIsolationTests`
+  (fluxo, constraints da V013 e isolamento por RLS) estão escritos e rodam no job `web-postgres`; `bash
+  scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
+- **Teto do saldo inicial (`> 2^53-1`)** continua com a F1-T10/owner (D165); o ajuste usa o teto de valor de
+  lançamento (R$ 100 bi) já existente, dentro do inteiro seguro do JavaScript.

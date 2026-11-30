@@ -47,9 +47,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V012 (no initdb, de `02-v002.sql`
- * a `12-v012.sql`) e o script de papéis de teste (para as V007–V011, que têm `GRANT`, concederem os privilégios
- * ao usuário da aplicação; a V012 não cria tabela nem concede privilégio), exatamente como o runbook
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V013 (no initdb, de `02-v002.sql`
+ * a `13-v013.sql`) e o script de papéis de teste (para as V007–V011, que têm `GRANT`, concederem os privilégios
+ * ao usuário da aplicação; a V012 e a V013 não criam tabela nem concedem privilégio), exatamente como o runbook
  * de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
@@ -114,8 +114,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "/docker-entrypoint-initdb.d/11-v011.sql")
         .withCopyFileToContainer(script("migrations/V012__financas_transferencias.sql"),
             "/docker-entrypoint-initdb.d/12-v012.sql")
+        .withCopyFileToContainer(script("migrations/V013__financas_ajustes.sql"),
+            "/docker-entrypoint-initdb.d/13-v013.sql")
         // Privilégios do usuário da aplicação (espelha o runbook §2.1); depois das migrations.
-        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/13-privilegios.sql");
+        .withCopyFileToContainer(privilegios(), "/docker-entrypoint-initdb.d/14-privilegios.sql");
 
     @Value("${local.server.port}")
     int port;
@@ -855,6 +857,116 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
             "a exclusão de conta remove as pernas de transferência junto do espaço");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
+    }
+
+    @Test
+    @DisplayName("F1-T07 — ajustes: 201, replay, edição/exclusão, constraints e isolamento no PostgreSQL")
+    void ajustesPersistemComDirecaoIdempotenciaEIsolamentoNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+        var contaCriada = criarComChave("/financas/contas", Map.of(
+            "nome", "Corrente do ajuste", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, contaCriada.status, contaCriada.body == null ? "" : contaCriada.body.toString());
+        long contaA = contaCriada.body.get("id").asLong();
+
+        Map<String, Object> corpo = Map.of(
+            "direcao", "POSITIVO", "descricao", "Ajuste PG", "valorCentavos", 5000,
+            "data", "2026-12-05", "pagoEm", "2026-12-05", "contaId", contaA);
+        String chave = UUID.randomUUID().toString();
+
+        var criado = criarComChave("/financas/ajustes", corpo, a.token, chave);
+        assertEquals(201, criado.status, criado.body == null ? "" : criado.body.toString());
+        long ajusteId = criado.body.get("id").asLong();
+        assertEquals("AJUSTE", criado.body.get("tipo").asString());
+        assertEquals("POSITIVO", criado.body.get("direcaoAjuste").asString());
+        assertEquals("/api/financas/ajustes/" + ajusteId,
+            criado.response.headers().firstValue("Location").orElse(""), "Location da criação");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and tipo = 'AJUSTE'"
+                + " and direcao_ajuste = 'POSITIVO' and categoria_id is null",
+            Integer.class, espacoA), "um ajuste POSITIVO sem categoria");
+
+        var replay = criarComChave("/financas/ajustes", corpo, a.token, chave);
+        assertEquals(201, replay.status);
+        assertEquals(ajusteId, replay.body.get("id").asLong());
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA));
+
+        var atualizado = call("PUT", "/financas/ajustes/" + ajusteId, Map.of(
+            "direcao", "NEGATIVO", "descricao", "Ajuste PG editado", "valorCentavos", 2000,
+            "data", "2026-12-05", "contaId", contaA, "versao", 0), a.token);
+        assertEquals(200, atualizado.status, atualizado.body == null ? "" : atualizado.body.toString());
+        assertEquals("NEGATIVO", atualizado.body.get("direcaoAjuste").asString());
+        assertEquals(1, atualizado.body.get("versao").asInt());
+        var conflito = call("PUT", "/financas/ajustes/" + ajusteId, Map.of(
+            "direcao", "NEGATIVO", "descricao", "Versão velha", "valorCentavos", 1,
+            "data", "2026-12-05", "contaId", contaA, "versao", 0), a.token);
+        assertEquals(409, conflito.status);
+
+        var saldo = call("GET", "/financas/saldos?data=2026-12-31", null, a.token);
+        assertEquals(200, saldo.status);
+        assertEquals(100000 - 2000, saldo.body.get("totalRealizadoCentavos").asLong(),
+            "o ajuste NEGATIVO pago reduz o saldo no PostgreSQL");
+
+        var exclusao = call("DELETE", "/financas/ajustes/" + ajusteId, null, a.token);
+        assertEquals(204, exclusao.status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and tipo = 'AJUSTE'",
+            Integer.class, espacoA), "a exclusão remove o ajuste");
+        assertEquals(404, call("DELETE", "/financas/ajustes/" + ajusteId, null, a.token).status);
+
+        // Novo ajuste para o isolamento com B e as constraints da V013.
+        var outro = criarComChave("/financas/ajustes", corpo, a.token, UUID.randomUUID().toString());
+        assertEquals(201, outro.status);
+        long ajusteOutro = outro.body.get("id").asLong();
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        assertEquals(404, call("PUT", "/financas/ajustes/" + ajusteOutro, Map.of(
+            "direcao", "POSITIVO", "descricao", "Alheio", "valorCentavos", 1,
+            "data", "2026-12-05", "contaId", contaA, "versao", 0), b.token).status);
+        assertEquals(404, call("DELETE", "/financas/ajustes/" + ajusteOutro, null, b.token).status);
+        assertEquals(0, call("GET", "/financas/lancamentos", null, b.token).body.size(),
+            "B não vê o ajuste de A");
+
+        // As constraints da V013: sem direção, com categoria, direção inválida e direção em despesa.
+        var semDirecao = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id) values (?, 'AJUSTE', 'Sem direção', 100, 'BRL', DATE '2026-11-29', ?)",
+                espacoA, contaA));
+        assertTrue(causaProfunda(semDirecao).contains("ck_lancamentos_ajuste_obrigatoria"),
+            causaProfunda(semDirecao));
+        long categoriaA = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        var comCategoria = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, categoria_id, direcao_ajuste) values (?, 'AJUSTE', 'Com categoria', 100,"
+                    + " 'BRL', DATE '2026-11-29', ?, ?, 'POSITIVO')", espacoA, contaA, categoriaA));
+        assertTrue(causaProfunda(comCategoria).contains("ck_lancamentos_ajuste_obrigatoria"),
+            causaProfunda(comCategoria));
+        var direcaoInvalida = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, direcao_ajuste) values (?, 'AJUSTE', 'Lateral', 100, 'BRL',"
+                    + " DATE '2026-11-29', ?, 'LATERAL')", espacoA, contaA));
+        assertTrue(causaProfunda(direcaoInvalida).contains("ck_lancamentos_direcao_ajuste"),
+            causaProfunda(direcaoInvalida));
+        var despesaComDirecao = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"
+                    + " conta_id, categoria_id, direcao_ajuste) values (?, 'DESPESA', 'Mascarada', 100, 'BRL',"
+                    + " DATE '2026-11-29', ?, ?, 'POSITIVO')", espacoA, contaA, categoriaA));
+        assertTrue(causaProfunda(despesaComDirecao).contains("ck_lancamentos_ajuste_exclusiva"),
+            causaProfunda(despesaComDirecao));
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-teste-2026"), a.token).status);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA),
+            "a exclusão de conta remove o ajuste junto do espaço");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA));
     }

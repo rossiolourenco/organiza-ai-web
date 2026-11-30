@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.repository;
 
+import br.com.organizaai.backend.financas.model.DirecaoAjuste;
 import br.com.organizaai.backend.financas.model.DirecaoTransferencia;
 import br.com.organizaai.backend.financas.model.LancamentoFinanceiro;
 import br.com.organizaai.backend.financas.model.TipoLancamento;
@@ -60,7 +61,8 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
      * {@code (espaco_id, conta_id, data)} da V011; {@code pago_em} é filtrado sobre ele.</p>
      */
     @Query("""
-        select l.tipo as tipo, l.direcaoTransferencia as direcao, sum(l.valorCentavos) as total
+        select l.tipo as tipo, l.direcaoTransferencia as direcao, l.direcaoAjuste as direcaoAjuste,
+               sum(l.valorCentavos) as total
           from LancamentoFinanceiro l
          where l.espacoId = :espacoId
            and l.contaId = :contaId
@@ -68,7 +70,7 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
            and l.pagoEm >= :dataSaldoInicial
            and l.pagoEm <= :limite
            and l.data >= :dataSaldoInicial
-         group by l.tipo, l.direcaoTransferencia
+         group by l.tipo, l.direcaoTransferencia, l.direcaoAjuste
         """)
     List<SomatorioLancamento> somarPagosPorTipo(@Param("espacoId") Long espacoId,
                                                 @Param("contaId") Long contaId,
@@ -80,26 +82,29 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
      * (RN-011, F1-T05). Mesma âncora da RN-014 e mesmo agrupamento do realizado.
      */
     @Query("""
-        select l.tipo as tipo, l.direcaoTransferencia as direcao, sum(l.valorCentavos) as total
+        select l.tipo as tipo, l.direcaoTransferencia as direcao, l.direcaoAjuste as direcaoAjuste,
+               sum(l.valorCentavos) as total
           from LancamentoFinanceiro l
          where l.espacoId = :espacoId
            and l.contaId = :contaId
            and l.pagoEm is null
            and l.data <= :limite
            and l.data >= :dataSaldoInicial
-         group by l.tipo, l.direcaoTransferencia
+         group by l.tipo, l.direcaoTransferencia, l.direcaoAjuste
         """)
     List<SomatorioLancamento> somarPendentesPorTipo(@Param("espacoId") Long espacoId,
                                                     @Param("contaId") Long contaId,
                                                     @Param("dataSaldoInicial") LocalDate dataSaldoInicial,
                                                     @Param("limite") LocalDate limite);
 
-    /** Agregado por tipo/direção; o sinal de RN-012 é aplicado pelo serviço de saldo. */
+    /** Agregado por tipo/direções; o sinal de RN-012 é aplicado pelo serviço de saldo. */
     interface SomatorioLancamento {
 
         TipoLancamento getTipo();
 
         DirecaoTransferencia getDirecao();
+
+        DirecaoAjuste getDirecaoAjuste();
 
         Long getTotal();
     }

@@ -12,7 +12,8 @@ import java.time.LocalDate;
  * <p>{@code pagoEm} nulo = pendente; preenchido = pago. {@code moeda} acompanha o valor (ADR-0003) e é a da
  * conta. {@code versao} é a que o cliente deve devolver no {@code PUT}. O espaço/dono não é exposto: é sempre o
  * do usuário autenticado. {@code grupoTransferenciaId}/{@code direcaoTransferencia} são nulos em receita/despesa e
- * permitem ao cliente agrupar as duas pernas como uma linha (RF-03/D124).</p>
+ * permitem ao cliente agrupar as duas pernas como uma linha (RF-03/D124); {@code direcaoAjuste} é
+ * {@code POSITIVO}/{@code NEGATIVO} no tipo {@code AJUSTE} (RF-014, F1-T07) e nulo nos demais.</p>
  */
 public record LancamentoFinanceiroResponse(
 
@@ -27,6 +28,7 @@ public record LancamentoFinanceiroResponse(
     Long categoriaId,
     String grupoTransferenciaId,
     String direcaoTransferencia,
+    String direcaoAjuste,
     String observacao,
     int versao,
     Instant criadoEm,
@@ -48,6 +50,8 @@ public record LancamentoFinanceiroResponse(
                 : lancamento.getGrupoTransferenciaId().toString(),
             lancamento.getDirecaoTransferencia() == null ? null
                 : lancamento.getDirecaoTransferencia().name(),
+            lancamento.getDirecaoAjuste() == null ? null
+                : lancamento.getDirecaoAjuste().name(),
             lancamento.getObservacao(),
             lancamento.getVersao() == null ? 0 : lancamento.getVersao(),
             lancamento.getCriadoEm(),

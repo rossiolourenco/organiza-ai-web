@@ -34,18 +34,22 @@ O backend permanece com `ddl-auto=validate`. Nenhuma migração é executada aut
 12. Executar **uma vez** `V012__financas_transferencias.sql` (aditiva: colunas de transferência, CHECKs e índice
     único parcial em `lancamentos`; nenhuma tabela, política ou `GRANT` novo), **antes do jar 4.0** — a validação do
     `LancamentoFinanceiro` exige as colunas; **depois** da V011. Pode entrar junto da V006/V008/V009/V010/V011.
-13. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
-    V006/V008/V009/V010/V011/V012 já aplicadas; a V007 ainda não).
-14. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
+13. Executar **uma vez** `V013__financas_ajustes.sql` (aditiva: coluna `direcao_ajuste`, CHECK do tipo ampliado para
+    incluir `AJUSTE` e três CHECKs da linha de ajuste; nenhuma tabela, política ou `GRANT` novo), **antes do jar
+    4.0** — a validação do `LancamentoFinanceiro` exige a coluna; **depois** da V011/V012. Pode entrar junto da
+    V006/V008/V009/V010/V011/V012.
+14. Subir o backend com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
+    V006/V008/V009/V010/V011/V012/V013 já aplicadas; a V007 ainda não).
+15. Executar **uma vez** `V007__financas_rls.sql` **depois** do backend novo no ar (a migration liga `FORCE ROW
     LEVEL SECURITY` em `espacos`/`espaco_membros`; ver a ordem da janela em `docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
     É a única migration que fica para o fim da janela.
-15. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
+16. Implantar o Web atualizado junto do backend. O login mantém `id/nome/email` e acrescenta `token`;
     as requisições exigem `Authorization: Bearer ...`. Sessões antigas exigem novo login.
-16. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
-17. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
-    `GET /api/financas/espaco`, o CRUD de contas/categorias/lançamentos/transferências (com a flag ligada no
+17. Provisionar o primeiro SUPER_ADMIN com `ADMIN_BOOTSTRAP_EMAIL` e `ADMIN_BOOTSTRAP_PASSWORD`.
+18. Validar cadastro, login, CRUD, lixeira, hábitos, exclusão de categoria, recorrência, console `/admin`,
+    `GET /api/financas/espaco`, o CRUD de contas/categorias/lançamentos/transferências/ajustes (com a flag ligada no
     ensaio) e a exclusão de conta. Faça o smoke test do CRUD **antes** da V007 (backend novo +
-    V006/V008/V009/V010/V011/V012) e repita espaço/CRUD/exclusão **depois** dela. A rotina de expurgo de PII roda
+    V006/V008/V009/V010/V011/V012/V013) e repita espaço/CRUD/exclusão **depois** dela. A rotina de expurgo de PII roda
     1 h após o start (flag ligada).
 
 ## V002 — sessões, detalhes e histórico
@@ -377,3 +381,25 @@ coordenados; não há script destrutivo de rollback de V004.
   `GET /api/financas/lancamentos`, com `grupoTransferenciaId`/`direcaoTransferencia` em cada perna.
 - **Exclusão de conta:** as duas pernas saem junto do espaço/lançamentos (a exclusão de conta já remove
   `lancamentos` antes de categorias/contas e a cascata do espaço cobre o resto).
+
+## V013 — ajuste de saldo (4.0, F1-T07)
+
+- **Aditiva e idempotente:** acrescenta a `lancamentos` (V011/V012) a coluna `direcao_ajuste VARCHAR(8)` (nula fora
+  do tipo `AJUSTE`), amplia o `CHECK` de `tipo` para `RECEITA/DESPESA/TRANSFERENCIA/AJUSTE` (`DROP CONSTRAINT IF
+  EXISTS` + `ADD`) e acrescenta três `CHECK`s: ajuste exige direção e conta e **não** tem categoria; direção nula
+  fora do tipo `AJUSTE`; direção só `POSITIVO`/`NEGATIVO`. Nenhuma coluna existente muda de tipo, nenhum dado é
+  removido.
+- **Sinal (RN-012):** o valor é sempre positivo em centavos (ADR-0003); a direção `POSITIVO` soma e `NEGATIVO`
+  subtrai no saldo da conta — o mesmo mapa de sinal de receita/despesa/transferência (`SinalLancamento`, F1-T05).
+- **Sem RLS/política/`GRANT`/índice novo:** as quatro políticas da V011 filtram a linha inteira por `app.espaco_id`
+  (e a autoria por `app.usuario_id`); o privilégio de tabela já cobre a coluna nova. A FK composta
+  `(espaco_id, conta_id)` continua impedindo conta de outro espaço em SQL manual; ajuste de outro espaço é 404 e
+  não aparece na lista.
+- **H2:** o schema rápido é gerado pelas anotações da entidade (CHECKs espelhados em `@Check`). Guardas:
+  `AjustesSaldoBaseTests`; comportamento real (RLS, constraints, cascade) no
+  `PostgresIntegrationTests`/`PostgresRlsIsolationTests`.
+- **Consumida por** `POST/PUT/DELETE /api/financas/ajustes` (F1-T07); o ajuste aparece em
+  `GET /api/financas/lancamentos` (e `/consulta`), com `tipo=AJUSTE` e `direcaoAjuste`. A rota individual de
+  lançamento recusa o ajuste (422 `AJUSTE_EM_ROTA_PROPRIA`), como a transferência.
+- **Exclusão de conta:** o ajuste sai junto do espaço/lançamentos (a exclusão de conta já remove `lancamentos`
+  antes de categorias/contas e a cascata do espaço cobre o resto).

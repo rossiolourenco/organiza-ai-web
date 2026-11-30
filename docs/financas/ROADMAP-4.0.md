@@ -115,7 +115,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | 🟨 |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | 🟨 |
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | 🟨 |
-| F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
+| F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | 🟨 |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
@@ -285,6 +285,16 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `grupoId`, preservou `errors[]` de 409 do lote, reduziu chamadas do histórico (`@let`), limpou dados no 401 de
 > leitura e limitou o `Retry-After`; o `?texto=` no access log virou **risco aceito R21** (infra/F1-T10) —
 > **376 Karma verdes** (365 + 11). Spec §13; decisões D196–D203 e D204–D214. `-mobile` pendente; a tarefa fica 🟨.
+
+> **F1-T07 (`-api`)** concluída em 2026-11-30 (modo autônomo) — `V013__financas_ajustes.sql` (coluna
+> `direcao_ajuste VARCHAR(8)`, CHECK do tipo ampliado para incluir `AJUSTE` e três CHECKs da linha de ajuste; sem
+> tabela/política/`GRANT`), `TipoLancamento.AJUSTE` + enum `DirecaoAjuste` (`POSITIVO`/`NEGATIVO`),
+> `POST/PUT/DELETE /api/financas/ajustes` com `Idempotency-Key`/replay de `Location`, `versao` no `PUT`, 404/409/422
+> no padrão do módulo e trilha `LANCAMENTO_FINANCEIRO` por operação. O ajuste entra no saldo (RN-012) via
+> `SinalLancamento` e no agrupamento da consulta de saldo; a rota individual de lançamento o recusa (422
+> `AJUSTE_EM_ROTA_PROPRIA`). A lista de lançamentos expõe `direcaoAjuste` (aditivo). Spec
+> `docs/specs/F1-T07-ajuste-de-saldo.md`; decisões D215+ em `docs/auto/DECISOES-F1.md`. `-web`/`-mobile` pendentes;
+> a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

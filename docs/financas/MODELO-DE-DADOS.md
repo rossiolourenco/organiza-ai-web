@@ -84,7 +84,7 @@ não mudam no `PUT`.
 |---|---|---|
 | id | BIGSERIAL | |
 | espaco_id | BIGINT | obrigatório, RLS |
-| tipo | VARCHAR(20) | `RECEITA`, `DESPESA` na V011; `TRANSFERENCIA` na V012; `AJUSTE`, `PAGAMENTO_FATURA`, `ESTORNO` entram com as tarefas donas |
+| tipo | VARCHAR(20) | `RECEITA`, `DESPESA` na V011; `TRANSFERENCIA` na V012; `AJUSTE` na V013 (F1-T07); `PAGAMENTO_FATURA`, `ESTORNO` entram com as tarefas donas |
 | descricao | VARCHAR(200) | |
 | valor_centavos | BIGINT | `> 0`; o sinal vem do tipo/direção (RN-012) |
 | moeda | CHAR(3) | igual à da conta |
@@ -95,6 +95,7 @@ não mudam no `PUT`.
 | categoria_id | BIGINT NULL → categorias_financeiras | FK composta por espaço; `NULL` em transferência |
 | grupo_transferencia_id | UUID NULL | liga as duas pernas (RN-020; F1-T04, V012) |
 | direcao_transferencia | VARCHAR(7) NULL | `SAIDA` / `ENTRADA` (F1-T04, V012) |
+| direcao_ajuste | VARCHAR(8) NULL | `POSITIVO` / `NEGATIVO` (F1-T07, V013; nula fora do tipo `AJUSTE`) |
 | grupo_parcelamento_id, parcela_numero, parcela_total | | parcelamento (F2-T04) |
 | regra_recorrencia_id, data_ocorrencia | | recorrência (F2-T05) |
 | estorno_de_id | BIGINT NULL → lancamentos | estorno ligado ao original (RN-111; F3/F2) |
@@ -130,6 +131,16 @@ cobre as colunas. **Borda:** a transferência é criada/editada/excluída como p
 pernas; origem ≠ destino; contas do mesmo espaço, ativas e com a mesma moeda; `Idempotency-Key` na criação. As
 pernas aparecem na lista de lançamentos com `grupoTransferenciaId`/`direcaoTransferencia`.
 
+(`V013__financas_ajustes.sql`, F1-T07): acrescenta `direcao_ajuste VARCHAR(8)` (nula fora do tipo `AJUSTE`), amplia
+o CHECK de `tipo` para `RECEITA`/`DESPESA`/`TRANSFERENCIA`/`AJUSTE` e adiciona `ck_lancamentos_ajuste_obrigatoria`
+(tipo `AJUSTE` exige direção e conta e **não** tem categoria), `ck_lancamentos_ajuste_exclusiva` (direção nula fora
+do tipo) e `ck_lancamentos_direcao_ajuste` (`POSITIVO`/`NEGATIVO`). Nenhuma tabela, política ou `GRANT` novo: as
+quatro políticas da V011 filtram a linha inteira por `app.espaco_id` e o privilégio de tabela cobre a coluna.
+**Borda:** o ajuste é criado/editado/excluído por `/api/financas/ajustes` (uma linha, `tipo=AJUSTE`, sem categoria);
+a magnitude é sempre positiva e a direção define o sinal no saldo (RN-012); `Idempotency-Key` na criação e `versao`
+no `PUT`. O ajuste aparece na lista de lançamentos com `tipo=AJUSTE`/`direcaoAjuste` e a rota individual de
+lançamento o recusa (422).
+
 ### grupos_parcelamento
 `id, espaco_id, valor_total_centavos, moeda, quantidade_parcelas, primeira_data DATE`
 
@@ -163,8 +174,10 @@ SHA-256 da operação + corpo canônico e `resposta` é o envelope `{"status":<i
 `lotes_importacao`, `tags_financeiras` / `lancamento_tags`, `centros_custo`, `projetos_financeiros`, `anexos_lancamento`, `regras_categorizacao`.
 
 ## Integridade
-- `valor_centavos > 0` em lançamentos (o sinal vem do tipo; ajuste futuro usa o tipo/direção).
+- `valor_centavos > 0` em lançamentos (o sinal vem do tipo; na transferência, da direção `SAIDA`/`ENTRADA`; no
+  ajuste, da direção `POSITIVO`/`NEGATIVO` — RN-012).
 - Transferência: exatamente duas linhas com o mesmo `grupo_transferencia_id`, uma `SAIDA` e uma `ENTRADA`, mesmo valor e moeda.
+- Ajuste: uma linha `AJUSTE` com `direcao_ajuste` `POSITIVO`/`NEGATIVO`, conta obrigatória e sem categoria (RF-014).
 - `categoria.natureza` compatível com `lancamento.tipo`.
 - Toda FK aponta para registro do **mesmo espaço** (verificado no service + RLS + FK composta/teste).
 - Conta/categoria com lançamento não é excluída (`RESTRICT` + 409); o caminho é arquivar ou reclassificar/excluir os lançamentos.
