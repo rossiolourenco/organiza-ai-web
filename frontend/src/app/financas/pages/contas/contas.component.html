@@ -24,7 +24,7 @@
     <div class="card flash danger" role="alert">{{ erro }}</div>
   }
 
-  <section class="card saldos" aria-labelledby="titulo-saldos">
+  <section class="card saldos" aria-labelledby="titulo-saldos" [attr.aria-busy]="saldosCarregando">
     <div class="card-head">
       <div>
         <span class="eyebrow">SALDOS</span>
@@ -64,8 +64,11 @@
           Tentar novamente os saldos
         </button>
       </div>
-    } @else if (saldos) {
-      <dl class="saldo-totais" aria-live="polite">
+    }
+
+    <!-- Região viva persistente: existe desde a montagem para o leitor de tela anunciar a troca dos totais. -->
+    <dl class="saldo-totais" aria-live="polite" aria-atomic="true">
+      @if (saldos && !saldosCarregando) {
         <div>
           <dt>Realizado em {{ dataReferencia }}</dt>
           <dd>{{ totalRealizado }}</dd>
@@ -74,7 +77,9 @@
           <dt>Previsto em {{ dataReferencia }}</dt>
           <dd>{{ totalPrevisto }}</dd>
         </div>
-      </dl>
+      }
+    </dl>
+    @if (saldos && !saldosCarregando) {
       <p class="hint">{{ notaTotais }}</p>
       @if (previstoAncoradoEmHoje) {
         <p class="hint">O previsto parte do realizado de hoje ({{ hojeDoEspaco }}); a data limita os pendentes.</p>

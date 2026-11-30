@@ -8,7 +8,7 @@ import { CampoDataComponent } from "../../components/campo-data/campo-data.compo
 import { CampoDinheiroComponent } from "../../components/campo-dinheiro/campo-dinheiro.component";
 import { FinancasNavComponent } from "../../components/financas-nav/financas-nav.component";
 import { dataApiValida, dataHojeApi, formatarDataApi } from "../../dominio/data";
-import { formatarCentavos, normalizarMoeda } from "../../dominio/dinheiro";
+import { formatarCentavos, moedaValida, normalizarMoeda } from "../../dominio/dinheiro";
 import { chaveIdempotencia } from "../../dominio/idempotencia";
 import { traduzirErroApi } from "../../dominio/problema-api";
 import {
@@ -59,6 +59,38 @@ function dataCalendario(controle: AbstractControl): ValidationErrors | null {
   const valor: unknown = controle.value;
   if (valor === null || valor === undefined || valor === "") return null;
   return typeof valor === "string" && dataApiValida(valor) ? null : { dataCalendario: true };
+}
+
+function numeroInteiro(valor: unknown): valor is number {
+  return typeof valor === "number" && Number.isInteger(valor);
+}
+
+/**
+ * Confere o shape do contrato da §8.1 antes de a resposta virar valores na tela (defesa A4 da auditoria).
+ *
+ * O TypeScript não protege em runtime: uma resposta truncada/corrompida (`contas` nulo, centavos como texto) faria o
+ * `Map` lançar dentro do `next`, deixando o card preso em "Carregando". Só os campos lidos pela tela são validados,
+ * com inteiros de `number` (o `—` continua cuidando do intervalo seguro).
+ */
+function respostaDeSaldosValida(resposta: unknown): resposta is SaldosDoEspaco {
+  if (typeof resposta !== "object" || resposta === null) return false;
+  const saldos = resposta as SaldosDoEspaco;
+
+  if (!Array.isArray(saldos.contas)) return false;
+  if (typeof saldos.hoje !== "string" || typeof saldos.data !== "string" || typeof saldos.moeda !== "string") {
+    return false;
+  }
+  if (!numeroInteiro(saldos.totalRealizadoCentavos) || !numeroInteiro(saldos.totalPrevistoCentavos)) return false;
+
+  return saldos.contas.every(
+    (conta) =>
+      typeof conta === "object" &&
+      conta !== null &&
+      numeroInteiro(conta.contaId) &&
+      typeof conta.moeda === "string" &&
+      numeroInteiro(conta.saldoRealizadoCentavos) &&
+      numeroInteiro(conta.saldoPrevistoCentavos),
+  );
 }
 
 interface FormularioConta {
@@ -194,7 +226,16 @@ export class ContasComponent implements OnInit {
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
 
-  /** Última data efetivamente consultada para os saldos (`data` da resposta); `null` = hoje do servidor. */
+  /**
+   * Data da última consulta **pedida** (`null` = "hoje" decidido pelo servidor), gravada no início de cada consulta.
+   *
+   * Retry e recargas em segundo plano repetem esta referência — inclusive enquanto a consulta explícita ainda está
+   * em voo, para não descartarem um "Ver saldo" com uma data antiga (D171/D174). Depois de um sucesso, é atualizada
+   * para a `data` efetiva devolvida pelo servidor.
+   */
+  private dataSolicitada: string | null = null;
+
+  /** Data devolvida pelo servidor na última resposta com sucesso; usada só no rótulo "Realizado/Previsto em ...". */
   private dataAplicada: string | null = null;
 
   /** Descarta resposta de uma leitura de saldos antiga quando outra já foi disparada. */
@@ -218,10 +259,10 @@ export class ContasComponent implements OnInit {
       this.erro = null;
     });
 
-    // Arquivadas mudam a lista e o total da RN-015; reconsulta com a última data aplicada (não com a digitação).
+    // Arquivadas mudam a lista e o total da RN-015; reconsulta com a última data pedida (não com a digitação).
     this.formSaldos.controls.incluirArquivadas.valueChanges
       .pipe(takeUntilDestroyed())
-      .subscribe(() => this.carregarSaldos(this.dataAplicada));
+      .subscribe(() => this.carregarSaldos(this.dataSolicitada));
 
     // A mensagem de erro do campo pertence à data anterior; some quando o usuário edita.
     this.formSaldos.controls.data.valueChanges
@@ -385,8 +426,11 @@ export class ContasComponent implements OnInit {
 
   /** Formata centavos + moeda do servidor; valor não seguro (só por API) não é exibido com precisão. */
   formatarValor(centavos: number, moeda: string): string {
+    // Moeda válida de outra escala (ex.: JPY) não é trocada por BRL: sem centavos, a tela mostra "—" (F4-T03).
+    const codigo = typeof moeda === "string" ? moeda.trim().toUpperCase() : "";
+    if (!moedaValida(codigo)) return "—";
     try {
-      return formatarCentavos(centavos, normalizarMoeda(moeda));
+      return formatarCentavos(centavos, codigo);
     } catch {
       return "—";
     }
@@ -406,7 +450,7 @@ export class ContasComponent implements OnInit {
 
   /** Data de referência devolvida pelo servidor (nunca recalculada no cliente). */
   get dataReferencia(): string {
-    return this.formatarDataDoServidor(this.saldos?.data);
+    return this.formatarDataDoServidor(this.dataAplicada);
   }
 
   /** "Hoje" no fuso do espaço, como o servidor devolveu (RN-080). */
@@ -426,7 +470,7 @@ export class ContasComponent implements OnInit {
   get notaTotais(): string {
     return this.incluiArquivadas
       ? "Os totais vêm do servidor e incluem as contas arquivadas porque você as incluiu."
-      : "Os totais vêm do servidor e somam as contas exibidas. Contas arquivadas ficam fora por padrão.";
+      : "Os totais vêm do servidor e somam as contas incluídas no saldo. Contas arquivadas ficam fora por padrão.";
   }
 
   /** Aplica a data digitada; vazio/parcial não chama a API e usa o caminho "Hoje" (D167). */
@@ -455,10 +499,10 @@ export class ContasComponent implements OnInit {
     this.carregarSaldos(null, true);
   }
 
-  /** "Tentar novamente" do card: repete a última data aplicada (ou hoje, se nunca houve resposta). */
+  /** "Tentar novamente" do card: repete a data pedida (ou hoje, se nunca houve consulta). */
   recarregarSaldos(): void {
     if (this.saldosCarregando) return;
-    this.carregarSaldos(this.dataAplicada);
+    this.carregarSaldos(this.dataSolicitada);
   }
 
   carregar(preservarErro = false): void {
@@ -481,18 +525,23 @@ export class ContasComponent implements OnInit {
       },
     });
 
-    // Escritas na conta (criar/editar/arquivar/excluir) mudam os saldos: relê com a última data aplicada (D171).
-    this.carregarSaldos(this.dataAplicada);
+    // Escritas na conta (criar/editar/arquivar/excluir) mudam os saldos: relê com a última data pedida (D171).
+    this.carregarSaldos(this.dataSolicitada);
   }
 
   /**
-   * `GET /api/financas/saldos` com a data aplicada e o `incluirArquivadas` do filtro.
+   * `GET /api/financas/saldos` com a data pedida e o `incluirArquivadas` do filtro.
+   *
+   * A data pedida é guardada antes do request: o retry e as recargas em segundo plano repetem o que foi pedido, não
+   * a última resposta. Assim um "Ver saldo" em voo não é substituído por uma consulta de data antiga.
    *
    * `atualizarCampo` só é verdadeiro nas consultas explícitas (primeira carga, "Ver saldo" e "Hoje"): recargas em
-   * segundo plano não sobrescrevem a digitação em andamento. A resposta é a única fonte dos valores (D168).
+   * segundo plano não sobrescrevem a digitação em andamento. A primeira resposta também não apaga o que o usuário
+   * digitou enquanto ela estava em voo. A resposta é a única fonte dos valores (D168).
    */
   private carregarSaldos(data: string | null, atualizarCampo = false): void {
     const geracao = ++this.geracaoSaldos;
+    this.dataSolicitada = data;
     this.saldosCarregando = true;
     this.erroSaldos = null;
     this.erroSaldosCampo = null;
@@ -503,14 +552,24 @@ export class ContasComponent implements OnInit {
       .subscribe({
         next: (saldos) => {
           if (geracao !== this.geracaoSaldos) return;
+          // Resposta fora do contrato (§8.1) não vira valor na tela: cai no erro genérico com retry (A4).
+          if (!respostaDeSaldosValida(saldos)) {
+            this.saldosCarregando = false;
+            this.saldos = null;
+            this.mapaSaldos = new Map();
+            this.erroSaldos = "A resposta do servidor veio em um formato inesperado.";
+            return;
+          }
           this.saldos = saldos;
           this.dataAplicada = saldos.data;
+          this.dataSolicitada = saldos.data;
           this.mapaSaldos = new Map(saldos.contas.map((conta) => [conta.contaId, conta]));
           this.saldosCarregando = false;
 
           if (this.primeiraCargaSaldos) {
             this.primeiraCargaSaldos = false;
-            atualizarCampo = true;
+            // Só preenche o campo vazio: digitação feita enquanto a primeira carga corria é preservada (D174).
+            if (this.formSaldos.controls.data.pristine) atualizarCampo = true;
           }
           // O campo recebe a data efetiva do servidor (no primeiro load, o `hoje` do fuso do espaço).
           if (atualizarCampo) this.formSaldos.controls.data.setValue(saldos.data);

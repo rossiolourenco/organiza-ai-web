@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from "@angular/common/http";
 import { ComponentFixture, TestBed } from "@angular/core/testing";
 import { provideRouter } from "@angular/router";
-import { Subject, of, throwError } from "rxjs";
+import { Observable, Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
 import { ContaFinanceira } from "../../models/conta-financeira";
@@ -120,6 +120,7 @@ describe("ContasComponent", () => {
   async function montar(
     contas: ContaFinanceira[] = [contaCorrente, contaArquivada],
     respostaSaldos?: SaldosDoEspaco,
+    primeiraConsulta?: Observable<SaldosDoEspaco>,
   ): Promise<void> {
     listar = jasmine.createSpy("listar").and.returnValue(of(contas));
     criar = jasmine.createSpy("criar").and.returnValue(of(contaCorrente));
@@ -130,7 +131,7 @@ describe("ContasComponent", () => {
     consultarSaldos = jasmine
       .createSpy("consultar")
       .and.callFake((data: string | null, incluirArquivadas: boolean) =>
-        of(respostaSaldos ?? saldosDe(contas, { data: data ?? undefined, incluirArquivadas })),
+        primeiraConsulta ?? of(respostaSaldos ?? saldosDe(contas, { data: data ?? undefined, incluirArquivadas })),
       );
 
     await TestBed.configureTestingModule({
@@ -283,7 +284,9 @@ describe("ContasComponent", () => {
     expect(texto()).toContain("Previsto em 29/11/2026");
     expect(componente.totalRealizado).toBe("R$ 1.234,56");
     expect(componente.totalPrevisto).toBe("R$ 1.234,56");
-    expect(texto()).toContain("Os totais vêm do servidor e somam as contas exibidas.");
+    expect(texto()).toContain(
+      "Os totais vêm do servidor e somam as contas incluídas no saldo. Contas arquivadas ficam fora por padrão.",
+    );
   });
 
   it("aplica a data escolhida e mostra o previsto do servidor, ancorado no hoje (RF-012.1/RN-011)", async () => {
@@ -382,10 +385,12 @@ describe("ContasComponent", () => {
   it("mostra erro dos saldos sem esconder a lista e tenta novamente (D170)", async () => {
     await montar();
     consultarSaldos.and.returnValue(throwError(() => problema(500)));
+    consultarSaldos.calls.reset();
 
     componente.recarregarSaldos();
     fixture.detectChanges();
 
+    expect(consultarSaldos).toHaveBeenCalledOnceWith("2026-11-29", false);
     expect(texto()).toContain("Não foi possível carregar os saldos.");
     expect(texto()).toContain("Conta corrente");
     expect(elemento().querySelector("ul[aria-label='Contas ativas']")).not.toBeNull();
@@ -395,6 +400,7 @@ describe("ContasComponent", () => {
     botaoSaldos("Tentar novamente os saldos").click();
     fixture.detectChanges();
 
+    expect(consultarSaldos.calls.mostRecent().args).toEqual(["2026-11-29", false]);
     expect(texto()).not.toContain("Não foi possível carregar os saldos.");
     expect(componente.saldos?.contas.length).toBe(1);
   });
@@ -418,6 +424,171 @@ describe("ContasComponent", () => {
     expect(entradaSaldo().getAttribute("aria-invalid")).toBe("true");
     expect(texto()).toContain("Data inválida. Use AAAA-MM-DD.");
   });
+
+  it("não apaga a data digitada quando a primeira carga de saldos resolve depois (D174)", async () => {
+    const primeira = new Subject<SaldosDoEspaco>();
+    await montar([contaCorrente], undefined, primeira.asObservable());
+
+    const entrada = entradaSaldo();
+    entrada.value = "31/12/2026";
+    entrada.dispatchEvent(new Event("input"));
+    fixture.detectChanges();
+
+    expect(componente.formSaldos.controls.data.value).toBe("2026-12-31");
+    expect(componente.formSaldos.controls.data.dirty).toBeTrue();
+
+    primeira.next(saldosDe([contaCorrente], { hoje: "2026-11-29" }));
+    primeira.complete();
+    fixture.detectChanges();
+
+    // A resposta preenche os totais, mas não sobrescreve a digitação em andamento.
+    expect(componente.saldos?.data).toBe("2026-11-29");
+    expect(componente.formSaldos.controls.data.value).toBe("2026-12-31");
+    expect(entradaSaldo().value).toBe("31/12/2026");
+  });
+
+  it("retry de 'Ver saldo' repete a data pedida mesmo depois de a consulta falhar (D171/D174)", async () => {
+    await montar();
+    componente.formSaldos.controls.data.setValue("2026-12-31");
+    consultarSaldos.calls.reset();
+    consultarSaldos.and.returnValue(throwError(() => problema(500)));
+
+    enviarSaldos();
+
+    expect(consultarSaldos).toHaveBeenCalledOnceWith("2026-12-31", false);
+    expect(texto()).toContain("Não foi possível carregar os saldos.");
+    expect(componente.saldos).toBeNull();
+
+    consultarSaldos.calls.reset();
+    consultarSaldos.and.returnValue(of(saldosDe([contaCorrente], { data: "2026-12-31" })));
+    botaoSaldos("Tentar novamente os saldos").click();
+    fixture.detectChanges();
+
+    // O retry usa a data pedida, não a última data que chegou a ser aplicada (2026-11-29).
+    expect(consultarSaldos).toHaveBeenCalledOnceWith("2026-12-31", false);
+    expect(componente.saldos?.data).toBe("2026-12-31");
+    expect(texto()).toContain("Realizado em 31/12/2026");
+  });
+
+  it("recarga de fundo durante 'Ver saldo' usa a data pedida e descarta a resposta antiga (D171/D174)", async () => {
+    await montar();
+    const emVoo = new Subject<SaldosDoEspaco>();
+    const recarga = new Subject<SaldosDoEspaco>();
+    consultarSaldos.calls.reset();
+    consultarSaldos.and.returnValues(emVoo.asObservable(), recarga.asObservable());
+
+    componente.formSaldos.controls.data.setValue("2026-12-31");
+    enviarSaldos();
+
+    expect(consultarSaldos).toHaveBeenCalledOnceWith("2026-12-31", false);
+    expect(componente.saldosCarregando).toBeTrue();
+
+    componente.formSaldos.controls.incluirArquivadas.setValue(true);
+    fixture.detectChanges();
+
+    expect(consultarSaldos).toHaveBeenCalledTimes(2);
+    expect(consultarSaldos.calls.mostRecent().args).toEqual(["2026-12-31", true]);
+
+    // A resposta da consulta substituída (geração anterior) não pode vencer a recarga disparada depois.
+    emVoo.next(saldosDe([contaCorrente], { data: "2026-12-31", totalRealizadoCentavos: 111 }));
+    emVoo.complete();
+    fixture.detectChanges();
+
+    expect(componente.saldosCarregando).toBeTrue();
+    expect(componente.totalRealizado).not.toBe("R$ 1,11");
+
+    recarga.next(saldosDe([contaCorrente], { data: "2026-12-31", incluirArquivadas: true }));
+    recarga.complete();
+    fixture.detectChanges();
+
+    expect(componente.saldosCarregando).toBeFalse();
+    expect(componente.saldos?.data).toBe("2026-12-31");
+    expect(texto()).toContain("Realizado em 31/12/2026");
+  });
+
+  it("mantém a região viva dos totais no DOM e marca a seção ocupada durante a consulta (WCAG 4.1.3)", async () => {
+    const pendente = new Subject<SaldosDoEspaco>();
+    await montar([contaCorrente], undefined, pendente.asObservable());
+
+    const secao = elemento().querySelector(".saldos") as HTMLElement;
+    const regiao = secao.querySelector(".saldo-totais") as HTMLElement;
+    expect(secao.getAttribute("aria-busy")).toBe("true");
+    expect(regiao).not.toBeNull();
+    expect(regiao.getAttribute("aria-live")).toBe("polite");
+    expect(regiao.getAttribute("aria-atomic")).toBe("true");
+
+    pendente.next(saldosDe([contaCorrente]));
+    pendente.complete();
+    fixture.detectChanges();
+
+    expect(secao.getAttribute("aria-busy")).toBe("false");
+    // A mesma região (não recriada junto do conteúdo) continua no DOM e passa a ter os totais.
+    expect(secao.querySelector(".saldo-totais")).toBe(regiao);
+    expect(regiao.textContent).toContain("R$ 1.234,56");
+  });
+
+  it("a recarga pós-escrita usa a última data aplicada, não a digitada (D171/CA-web-7)", async () => {
+    await montar();
+    componente.formSaldos.controls.data.setValue("2026-12-31");
+    consultarSaldos.calls.reset();
+
+    preencherContaNova();
+    enviar();
+
+    expect(criar).toHaveBeenCalledTimes(1);
+    expect(consultarSaldos).toHaveBeenCalledOnceWith("2026-11-29", false);
+  });
+
+  it("mostra — para moeda válida sem escala 2 em vez de trocar por BRL (F4-T03)", async () => {
+    await montar([contaCorrente]);
+
+    expect(componente.formatarValor(1000, "JPY")).toBe("—");
+    expect(componente.formatarValor(1000, "brl")).toBe("R$ 10,00");
+  });
+
+  const respostasForaDoContrato: { rotulo: string; resposta: () => SaldosDoEspaco }[] = [
+    {
+      rotulo: "contas sem ser lista",
+      resposta: () => ({ ...saldosDe([contaCorrente]), contas: "x" }) as unknown as SaldosDoEspaco,
+    },
+    {
+      rotulo: "centavos de conta como texto",
+      resposta: () => {
+        const base = saldosDe([contaCorrente]);
+        return {
+          ...base,
+          contas: [{ ...base.contas[0], saldoRealizadoCentavos: "10" }],
+        } as unknown as SaldosDoEspaco;
+      },
+    },
+    {
+      rotulo: "total como texto",
+      resposta: () => ({ ...saldosDe([contaCorrente]), totalPrevistoCentavos: "10" }) as unknown as SaldosDoEspaco,
+    },
+  ];
+
+  for (const caso of respostasForaDoContrato) {
+    it(`cai no erro genérico com retry quando a resposta foge do contrato (${caso.rotulo}, A4)`, async () => {
+      await montar();
+      consultarSaldos.and.returnValue(of(caso.resposta()));
+
+      componente.recarregarSaldos();
+      fixture.detectChanges();
+
+      expect(componente.saldosCarregando).toBeFalse();
+      expect(componente.saldos).toBeNull();
+      expect(texto()).toContain("Não foi possível carregar os saldos.");
+      expect(texto()).toContain("A resposta do servidor veio em um formato inesperado.");
+      expect(botaoSaldos("Tentar novamente os saldos").disabled).toBeFalse();
+
+      consultarSaldos.and.returnValue(of(saldosDe([contaCorrente])));
+      botaoSaldos("Tentar novamente os saldos").click();
+      fixture.detectChanges();
+
+      expect(texto()).not.toContain("Não foi possível carregar os saldos.");
+      expect(componente.totalRealizado).toBe("R$ 1.234,56");
+    });
+  }
 
   it("mostra — para valor fora do intervalo seguro em vez de exibir impreciso (RN-001)", async () => {
     await montar(
@@ -488,6 +659,8 @@ describe("ContasComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
     // O saldo da conta nova depende do inicial: a recarga da lista também relê os saldos (D171).
     expect(consultarSaldos).toHaveBeenCalledTimes(2);
+    // A recarga reusa a data aplicada da primeira resposta, não uma digitação pendente (D171).
+    expect(consultarSaldos.calls.argsFor(1)).toEqual(["2026-11-29", false]);
   });
 
   it("envia saldo negativo quando o controle de sinal está marcado (RN-010, D31)", async () => {
