@@ -683,8 +683,8 @@
                       type="button"
                       class="btn ghost small"
                       (click)="abrirHistoricoDaTransferencia(linha.transferencia, $event)"
-                      [disabled]="bloqueado"
-                      [attr.aria-label]="'Ver histórico da transferência ' + rotuloDaTransferencia(linha.transferencia)"
+                      [disabled]="bloqueado || !podeVerHistoricoDaTransferencia(linha.transferencia)"
+                      [attr.aria-label]="rotuloHistoricoDaTransferencia(linha.transferencia)"
                     >
                       Histórico
                     </button>
@@ -813,28 +813,30 @@
         } @else {
           <ol class="historico-lista" aria-label="Eventos do histórico">
             @for (evento of historicoItens; track evento.id) {
+              @let campos = camposDoHistorico(evento);
+              @let moedaDoEventoAtual = moedaDoEvento(evento);
               <li class="historico-evento">
                 <div class="historico-topo">
                   <span class="badge info">{{ rotuloDaOperacao(evento.operacao) }}</span>
                   <strong>{{ formatarOcorridoEm(evento) }}</strong>
                   <span class="small muted">{{ rotuloDoAutor(evento) }}</span>
                 </div>
-                @if (camposDoHistorico(evento).length === 0) {
+                @if (campos.length === 0) {
                   <p class="small muted">Sem detalhes registrados.</p>
                 } @else {
                   <dl class="historico-campos">
-                    @for (campo of camposDoHistorico(evento); track campo.campo) {
+                    @for (campo of campos; track campo.campo) {
                       <div class="historico-campo">
                         <dt>{{ campo.rotulo }}</dt>
                         <dd>
                           @if (evento.antes !== null) {
-                            <span>{{ formatarValorHistorico(campo.campo, campo.antes, moedaDoEvento(evento)) }}</span>
+                            <span>{{ formatarValorHistorico(campo.campo, campo.antes, moedaDoEventoAtual) }}</span>
                           }
                           @if (evento.antes !== null && evento.depois !== null) {
                             <span aria-hidden="true"> → </span>
                           }
                           @if (evento.depois !== null) {
-                            <span>{{ formatarValorHistorico(campo.campo, campo.depois, moedaDoEvento(evento)) }}</span>
+                            <span>{{ formatarValorHistorico(campo.campo, campo.depois, moedaDoEventoAtual) }}</span>
                           }
                         </dd>
                       </div>

@@ -7,10 +7,14 @@ import {
   filtrosParaUrl,
   lerFiltrosDaUrl,
   normalizarTextoBusca,
+  urlForaDaCanonica,
 } from "./filtros-lancamentos";
 
-function url(valores: Record<string, string | null>): { get: (nome: string) => string | null } {
-  return { get: (nome) => valores[nome] ?? null };
+function url(valores: Record<string, string | null>): {
+  get: (nome: string) => string | null;
+  keys: string[];
+} {
+  return { get: (nome) => valores[nome] ?? null, keys: Object.keys(valores) };
 }
 
 describe("filtros de lançamentos", () => {
@@ -86,6 +90,36 @@ describe("filtros de lançamentos", () => {
     });
     expect(chaveDaUrl(filtros)).toBe("contaId=12&de=2026-11-01&status=PAGO&tipo=TRANSFERENCIA");
     expect(chaveDaUrl({ ...filtros, texto: "outro texto" })).toBe(chaveDaUrl(filtros));
+  });
+
+  it("compara a URL com a forma canônica para normalizar uma vez na abertura (D196/W4)", () => {
+    const filtros = {
+      de: "2026-11-01",
+      ate: null,
+      contaId: 12,
+      categoriaId: null,
+      status: "PAGO" as const,
+      tipo: null,
+      texto: null,
+    };
+
+    expect(
+      urlForaDaCanonica(
+        url({ de: "2026-11-01", contaId: "12", status: "PAGO" }),
+        filtros,
+      ),
+    ).toBeFalse();
+
+    // Valor inválido descartado pela leitura.
+    expect(urlForaDaCanonica(url({ contaId: "0" }), filtros)).toBeTrue();
+    // Texto de busca nunca deve permanecer na URL.
+    expect(urlForaDaCanonica(url({ de: "2026-11-01", contaId: "12", status: "PAGO", texto: "mercado" }), filtros))
+      .toBeTrue();
+    // Chave desconhecida também é removida pela normalização.
+    expect(urlForaDaCanonica(url({ de: "2026-11-01", contaId: "12", status: "PAGO", extra: "1" }), filtros))
+      .toBeTrue();
+    // Forma canônica parcial não é aceita como completa.
+    expect(urlForaDaCanonica(url({ de: "2026-11-01" }), filtros)).toBeTrue();
   });
 
   it("reconhece filtros ativos inclusive o texto em memória", () => {

@@ -9,9 +9,11 @@ import { dataApiValida } from "./data";
  * Filtros da consulta de lançamentos: validação de URL, serialização e utilidades puras (F1-T06-web).
  *
  * A URL guarda apenas filtros **estruturados** (`de`, `ate`, `contaId`, `categoriaId`, `status`, `tipo`). O
- * `texto` de busca fica só em memória: descrição/observação é dado financeiro e não deve aparecer em histórico
- * do navegador nem em log de acesso do servidor (W4/privacidade). A autoridade das regras continua no servidor;
- * aqui é só UX para não enviar uma consulta que já nasce inválida.
+ * `texto` de busca fica só em memória: descrição/observação não deve aparecer em histórico do navegador,
+ * bookmarks ou links compartilhados (W4/D196). A consulta em si ainda leva `?texto=` à API e esse parâmetro pode
+ * ser registrado no access log do servidor — risco aceito (R21), com mitigação no Nginx/F1-T10 (`log_format` sem
+ * query ou busca por POST). A autoridade das regras continua no servidor; aqui é só UX para não enviar uma
+ * consulta que já nasce inválida.
  */
 
 /** Menor e maior comprimento aceitos para o texto de busca (`texto` > 100 é 400 na API). */
@@ -20,6 +22,8 @@ export const MAX_TEXTO_BUSCA = 100;
 /** Interface mínima de `ParamMap`/`URLSearchParams` usada pela leitura da URL (testável sem Router). */
 export interface ParametrosUrl {
   get(nome: string): string | null;
+  /** Chaves presentes na URL; permite comparar a forma canônica (o `ParamMap` real sempre as expõe). */
+  keys?: readonly string[];
 }
 
 const STATUS_VALIDOS: readonly StatusLancamento[] = ["PAGO", "PENDENTE"];
@@ -60,6 +64,24 @@ export function filtrosParaUrl(filtros: FiltrosLancamentos): Record<string, stri
   if (filtros.status !== null) params["status"] = filtros.status;
   if (filtros.tipo !== null) params["tipo"] = filtros.tipo;
   return params;
+}
+
+/**
+ * `true` quando a URL atual difere da forma canônica dos filtros lidos (valor inválido descartado, `texto` presente
+ * ou chave desconhecida). A tela usa isso para `replaceUrl` uma vez na abertura, sem criar entrada no histórico e
+ * sem manter busca em link/bookmark (D196/W4).
+ */
+export function urlForaDaCanonica(params: ParametrosUrl, filtros: FiltrosLancamentos): boolean {
+  const esperados = filtrosParaUrl(filtros);
+  const chavesEsperadas = Object.keys(esperados);
+  if (!params.keys) {
+    return chavesEsperadas.some((campo) => params.get(campo) !== esperados[campo]);
+  }
+
+  if (params.keys.length !== chavesEsperadas.length) return true;
+  return params.keys.some(
+    (campo) => !Object.prototype.hasOwnProperty.call(esperados, campo) || params.get(campo) !== esperados[campo],
+  );
 }
 
 /**

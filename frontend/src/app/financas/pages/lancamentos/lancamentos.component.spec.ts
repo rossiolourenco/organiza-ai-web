@@ -311,6 +311,7 @@ describe("LancamentosFinanceirosComponent", () => {
     dados: DadosDaTela = {},
     falharCarga = false,
     paramsUrl: Record<string, string> = {},
+    antesDeCriar?: (router: Router) => void,
   ): Promise<void> {
     const lancamentos = dados.lancamentos ?? [almoco, salario];
     const contas = dados.contas ?? [contaCorrente, contaArquivada, contaArquivadaNaoUsada];
@@ -354,6 +355,7 @@ describe("LancamentosFinanceirosComponent", () => {
       ],
     }).compileComponents();
 
+    antesDeCriar?.(TestBed.inject(Router));
     fixture = TestBed.createComponent(LancamentosFinanceirosComponent);
     componente = fixture.componentInstance;
     fixture.detectChanges();
@@ -1217,6 +1219,28 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(botao("Editar").disabled).toBeFalse();
   });
 
+  it("em 401 na leitura limpa listas/seleção, fecha o histórico e não mantém dado na tela (W4/A3)", async () => {
+    await montar();
+    caixaSelecao("Almoço").click();
+    componente.abrirHistorico(almoco);
+    fixture.detectChanges();
+    expect(componente.historicoAberto).toBeTrue();
+
+    consultar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+    componente.carregar();
+    fixture.detectChanges();
+
+    expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+    expect(componente.lancamentos).toEqual([]);
+    expect(componente.contas).toEqual([]);
+    expect(componente.categorias).toEqual([]);
+    expect(componente.quantidadeSelecionada).toBe(0);
+    expect(componente.historicoAberto).toBeFalse();
+    expect(componente.historicoLancamento).toBeNull();
+    expect(componente.historicoItens).toEqual([]);
+    expect(elemento().querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it("limpa o formulário e a chave pendente no 401, sem depender do interceptor (W4)", async () => {
     await montar();
     preencherLancamentoNovo();
@@ -1829,6 +1853,79 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(consultar.calls.count()).toBe(2);
     });
 
+    it("preserva o texto em memória quando o voltar/avançar aplica a URL (D196)", async () => {
+      await montar();
+
+      preencherFiltros({ texto: "  Mercado  " });
+      aplicarFiltros();
+      expect((consultar.calls.mostRecent().args[0] as FiltrosLancamentos).texto).toBe("Mercado");
+
+      rota.emitir({ status: "PENDENTE" });
+      fixture.detectChanges();
+
+      expect((consultar.calls.mostRecent().args[0] as FiltrosLancamentos).texto).toBe("Mercado");
+      expect(componente.filtrosForm.controls.texto.value).toBe("Mercado");
+      expect(componente.filtrosForm.controls.status.value).toBe("PENDENTE");
+    });
+
+    it("canonicaliza uma vez na abertura a URL inválida e não guarda o texto de busca (D196/W4)", async () => {
+      let navegar: jasmine.Spy | undefined;
+      await montar({}, false, { contaId: "0", status: "X", texto: "mercado" }, (router) => {
+        navegar = spyOn(router, "navigate").and.resolveTo(true);
+      });
+
+      expect(navegar).toHaveBeenCalledTimes(1);
+      const opcoes = navegar?.calls.mostRecent().args[1] as {
+        queryParams: Record<string, string>;
+        replaceUrl: boolean;
+      };
+      expect(opcoes.queryParams).toEqual({});
+      expect(opcoes.replaceUrl).toBeTrue();
+      expect(consultar.calls.first().args[0]).toEqual(FILTROS_VAZIOS);
+      expect(componente.filtrosForm.controls.texto.value).toBe("");
+    });
+
+    it("não navega na abertura quando a URL já é canônica", async () => {
+      let navegar: jasmine.Spy | undefined;
+      await montar({}, false, { status: "PENDENTE", contaId: "12" }, (router) => {
+        navegar = spyOn(router, "navigate").and.resolveTo(true);
+      });
+
+      expect(navegar).not.toHaveBeenCalled();
+      expect((consultar.calls.first().args[0] as FiltrosLancamentos).status).toBe("PENDENTE");
+    });
+
+    it("descarta conta/categoria inexistente do link, recarrega uma vez e avisa o recorte (CA4)", async () => {
+      await montar();
+      const router = TestBed.inject(Router);
+      const navegar = spyOn(router, "navigate").and.resolveTo(true);
+      consultar.and.returnValues(
+        throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Conta não encontrada." })),
+        of(pagina([almoco])),
+      );
+
+      rota.emitir({ contaId: "99", categoriaId: "98", status: "PAGO" });
+      fixture.detectChanges();
+
+      expect(consultar.calls.count()).toBe(3);
+      const recarga = consultar.calls.mostRecent().args[0] as FiltrosLancamentos;
+      expect(recarga.contaId).toBeNull();
+      expect(recarga.categoriaId).toBeNull();
+      expect(recarga.status).toBe("PAGO");
+      expect(componente.filtrosForm.controls.contaId.value).toBeNull();
+      expect(componente.filtrosForm.controls.categoriaId.value).toBeNull();
+      expect(texto()).toContain("conta e categoria");
+      expect(texto()).toContain("descartados");
+      expect(componente.erroDeCarga).toBeFalse();
+      expect(navegar).toHaveBeenCalledWith(
+        [],
+        jasmine.objectContaining({
+          queryParams: { status: "PAGO" },
+          replaceUrl: true,
+        }),
+      );
+    });
+
     it("aplica os filtros, atualiza a URL sem o texto e recarrega a primeira página (RF-032/D176)", async () => {
       await montar();
       const router = TestBed.inject(Router);
@@ -2050,6 +2147,62 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(consultar).toHaveBeenCalledTimes(2);
     });
 
+    it("preserva o errors[categoriaId] de um 409 do lote mesmo com a recarga que limpa erros (D200)", async () => {
+      await montar();
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+      componente.loteForm.controls.categoriaId.setValue(34);
+      acoesEmLote.and.returnValue(
+        throwError(() =>
+          problema(409, {
+            code: "CATEGORIA_ARQUIVADA",
+            message: "A categoria está arquivada.",
+            errors: [{ campo: "categoriaId", mensagem: "Escolha uma categoria ativa." }],
+          }),
+        ),
+      );
+
+      clicarLote("Mudar categoria");
+
+      expect(componente.quantidadeSelecionada).toBe(0);
+      expect(consultar).toHaveBeenCalledTimes(2);
+      expect(componente.errosLote["categoriaId"]).toBe("Escolha uma categoria ativa.");
+      expect(texto()).toContain("A categoria está arquivada.");
+    });
+
+    it("limita o Retry-After entre 0 e 3600 segundos e ignora valor não numérico (A4)", async () => {
+      await montar();
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+
+      const responder = (retryAfter: string): void => {
+        acoesEmLote.and.returnValue(
+          throwError(
+            () =>
+              new HttpErrorResponse({
+                status: 429,
+                headers: new HttpHeaders({ "Retry-After": retryAfter }),
+                error: { code: "MUITAS_REQUISICOES" },
+              }),
+          ),
+        );
+        clicarLote("Marcar pendente");
+      };
+
+      responder("999999");
+      expect(texto()).toContain("Aguarde 3600 segundo(s).");
+
+      responder("-5");
+      expect(texto()).toContain("Aguarde 0 segundo(s).");
+
+      responder("12.9");
+      expect(texto()).toContain("Aguarde 12 segundo(s).");
+
+      responder("abc");
+      expect(texto()).toContain("Muitas tentativas.");
+      expect(texto()).not.toContain("segundo(s).");
+    });
+
     it("exclui em lote só depois da confirmação, com foco no Confirmar e recarga (RF-07/CA8)", async () => {
       await montar();
       caixaSelecao("Almoço").click();
@@ -2137,6 +2290,67 @@ describe("LancamentosFinanceirosComponent", () => {
 
       expect(componente.historicoAberto).toBeFalse();
       expect(document.activeElement).toBe(abrir);
+    });
+
+    it("trata o título e o foco externo como antes do primeiro no trap de Tab (D201/WCAG 2.4.3)", async () => {
+      await montar({ lancamentos: [almoco] });
+      historico.and.returnValue(of(paginaHistorico([eventoAlteracao], "901", true)));
+
+      componente.abrirHistorico(almoco);
+      fixture.detectChanges();
+
+      const titulo = elemento().querySelector("#titulo-historico") as HTMLElement;
+      expect(document.activeElement).toBe(titulo);
+
+      titulo.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+      fixture.detectChanges();
+
+      const botoes = Array.from(
+        (elemento().querySelector('[role="dialog"]') as HTMLElement).querySelectorAll("button"),
+      );
+      const primeiro = botoes.find((botao) => (botao.textContent ?? "").trim() === "Fechar") as HTMLButtonElement;
+      const ultimo = botoes.find(
+        (botao) => (botao.textContent ?? "").trim() === "Carregar mais eventos",
+      ) as HTMLButtonElement;
+      expect(ultimo).not.toBeUndefined();
+      expect(document.activeElement).toBe(ultimo);
+
+      ultimo.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(primeiro);
+    });
+
+    it("em 401 ao carregar o histórico fecha o diálogo e descarta os dados (W4/A3)", async () => {
+      await montar();
+      historico.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+
+      componente.abrirHistorico(almoco);
+      fixture.detectChanges();
+
+      expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+      expect(componente.historicoAberto).toBeFalse();
+      expect(componente.historicoLancamento).toBeNull();
+      expect(componente.historicoItens).toEqual([]);
+      expect(componente.lancamentos).toEqual([]);
+      expect(componente.contas).toEqual([]);
+      expect(componente.categorias).toEqual([]);
+    });
+
+    it("desabilita o histórico de transferência sem grupo e ajusta o nome acessível (D198)", async () => {
+      const pernaSemGrupo = { ...pernaSaida, id: 95, grupoTransferenciaId: null };
+      await montar({ lancamentos: [pernaSemGrupo], contas: [contaCorrente] });
+
+      const linha = elemento().querySelector(".lancamento-item.transferencia") as HTMLElement;
+      const botoes = Array.from(linha.querySelectorAll("button"));
+      const abrir = botoes.find((botao) => (botao.textContent ?? "").trim() === "Histórico") as HTMLButtonElement;
+
+      expect(abrir.disabled).toBeTrue();
+      expect(abrir.getAttribute("aria-label")).toBe("Histórico indisponível: transferência sem grupo");
+      abrir.click();
+      fixture.detectChanges();
+
+      expect(historico).not.toHaveBeenCalled();
+      expect(componente.historicoAberto).toBeFalse();
     });
 
     it("abre o histórico da transferência pela perna de saída e permite trocar de perna (F1-T04)", async () => {

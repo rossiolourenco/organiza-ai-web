@@ -1,5 +1,15 @@
 import { HttpErrorResponse } from "@angular/common/http";
-import { Component, DestroyRef, ElementRef, OnInit, QueryList, ViewChild, ViewChildren, inject } from "@angular/core";
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  HostListener,
+  OnInit,
+  QueryList,
+  ViewChild,
+  ViewChildren,
+  inject,
+} from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import {
   AbstractControl,
@@ -25,6 +35,7 @@ import {
   filtrosParaFormulario,
   filtrosParaUrl,
   lerFiltrosDaUrl,
+  urlForaDaCanonica,
 } from "../../dominio/filtros-lancamentos";
 import { CampoHistorico, camposDoEvento, rotuloOperacao } from "../../dominio/historico-lancamento";
 import { chaveIdempotencia } from "../../dominio/idempotencia";
@@ -300,10 +311,14 @@ export class LancamentosFinanceirosComponent implements OnInit {
   /** Foco no título do diálogo de histórico quando ele entra no DOM. */
   @ViewChild("tituloHistorico")
   private set tituloHistorico(ref: ElementRef<HTMLElement> | undefined) {
+    this.tituloHistoricoAtual = ref?.nativeElement ?? null;
     if (!ref || !this.focoPendenteNoHistorico) return;
     this.focoPendenteNoHistorico = false;
     ref.nativeElement.focus();
   }
+
+  /** Título focável do diálogo (fora da lista de tabuláveis): o trap o trata como "antes do primeiro". */
+  private tituloHistoricoAtual: HTMLElement | null = null;
 
   readonly form = new FormGroup<FormularioLancamento>({
     tipo: new FormControl<TipoLancamentoFinanceiro>("DESPESA", {
@@ -443,21 +458,32 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    const iniciais = lerFiltrosDaUrl(this.route.snapshot.queryParamMap);
+    const parametrosIniciais = this.route.snapshot.queryParamMap;
+    const iniciais = lerFiltrosDaUrl(parametrosIniciais);
     this.filtros = iniciais;
     this.aplicarFiltrosAoFormulario(iniciais);
     this.urlAtual = chaveDaUrl(iniciais);
 
+    // Uma URL com valor inválido/desconhecido ou com `texto` é normalizada uma única vez na abertura (sem criar
+    // entrada no histórico), para o link não reter busca nem um recorte que a tela descartou (D196/W4).
+    if (urlForaDaCanonica(parametrosIniciais, iniciais)) {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: filtrosParaUrl(iniciais),
+        replaceUrl: true,
+      });
+    }
+
     // Voltar/avançar do navegador: a URL é a fonte dos filtros estruturados. O eco da própria navegação é
-    // ignorado pela chave (o texto, que não vive na URL, continua na memória).
+    // ignorado pela chave (o texto, que não vive na URL, continua na memória — D196).
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const daUrl = lerFiltrosDaUrl(params);
       const chave = chaveDaUrl(daUrl);
       if (chave === this.urlAtual) return;
       this.urlAtual = chave;
-      this.filtros = daUrl;
+      this.filtros = { ...daUrl, texto: this.filtros.texto };
       this.errosFiltros = {};
-      this.aplicarFiltrosAoFormulario(daUrl);
+      this.aplicarFiltrosAoFormulario(this.filtros);
       this.carregar();
     });
 
@@ -945,6 +971,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return transferencia.estado === "completa" && transferencia.grupoId !== null;
   }
 
+  /**
+   * Histórico da linha consolidada exige `grupoId` e ao menos uma perna carregada. A perna sem grupo não tem como
+   * escolher a trilha e o botão fica desabilitado (antes era um botão vivo que não fazia nada).
+   */
+  podeVerHistoricoDaTransferencia(transferencia: TransferenciaConsolidada): boolean {
+    return (
+      transferencia.grupoId !== null &&
+      this.lancamentos.some((lancamento) => lancamento.grupoTransferenciaId === transferencia.grupoId)
+    );
+  }
+
+  /** Nome acessível do "Histórico" da transferência, inclusive quando indisponível (WCAG 2.5.3/4.1.2). */
+  rotuloHistoricoDaTransferencia(transferencia: TransferenciaConsolidada): string {
+    if (!this.podeVerHistoricoDaTransferencia(transferencia)) {
+      return "Histórico indisponível: transferência sem grupo";
+    }
+    return `Ver histórico da transferência ${this.rotuloDaTransferencia(transferencia)}`;
+  }
+
   // ------------------------------------------------------------------ filtros
 
   /** Aplica a barra de filtros, atualiza a URL (sem o texto) e recarrega a primeira página. */
@@ -1194,12 +1239,14 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     const problema = traduzirErroApi(erro);
     this.erro = this.mensagemComRetry(erro, problema.mensagem);
-    this.errosLote = problema.campos;
 
     if (erro.status === 409 || erro.status === 404) {
       this.selecionados.clear();
+      // `carregar` zera `errosLote` no início; o mapa do erro é gravado **depois** da recarga para o campo
+      // `errors[categoriaId]` continuar disponível na decisão de foco e no componente (D200).
       this.carregar(true);
     }
+    this.errosLote = problema.campos;
 
     if (this.erroDoLote("categoriaId")) {
       this.loteCategoria?.nativeElement.focus();
@@ -1212,11 +1259,18 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.focarAvisoDeErro();
   }
 
-  /** 429 do módulo traz `Retry-After` exposto no CORS; mostrar os segundos ajuda a retentativa. */
+  /**
+   * 429 do módulo traz `Retry-After` exposto no CORS; mostrar os segundos ajuda a retentativa. O header vem do
+   * servidor, mas é entrada externa: só um número finito entre 0 e 3600 é exibido (A4).
+   */
   private mensagemComRetry(erro: HttpErrorResponse, mensagem: string): string {
     if (erro.status !== 429) return mensagem;
-    const retry = erro.headers?.get("Retry-After");
-    return retry ? `${mensagem} Aguarde ${retry} segundo(s).` : mensagem;
+    const bruto = erro.headers?.get("Retry-After");
+    if (!bruto) return mensagem;
+    const segundos = Number(bruto);
+    if (!Number.isFinite(segundos)) return mensagem;
+    const limitado = Math.min(3600, Math.max(0, Math.trunc(segundos)));
+    return `${mensagem} Aguarde ${limitado} segundo(s).`;
   }
 
   // ------------------------------------------------------------------ histórico
@@ -1248,9 +1302,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   /** Na linha consolidada, abre a perna de saída (ou a primeira disponível) e permite trocar no diálogo. */
   abrirHistoricoDaTransferencia(transferencia: TransferenciaConsolidada, evento?: Event): void {
-    const pernas = transferencia.grupoId === null
-      ? []
-      : this.lancamentos.filter((lancamento) => lancamento.grupoTransferenciaId === transferencia.grupoId);
+    if (transferencia.grupoId === null) return;
+    const pernas = this.lancamentos.filter(
+      (lancamento) => lancamento.grupoTransferenciaId === transferencia.grupoId,
+    );
     const perna = pernas.find((item) => item.direcaoTransferencia === "SAIDA") ?? pernas[0];
     if (!perna) return;
     this.abrirHistorico(perna, evento);
@@ -1299,6 +1354,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
         },
         error: (erro: HttpErrorResponse) => {
           if (geracao !== this.geracaoHistorico) return;
+          if (erro.status === 401) {
+            this.tratarNaoAutenticado(erro);
+            return;
+          }
           this.historicoCarregando = false;
           this.historicoCarregandoMais = false;
           const mensagem = traduzirErroApi(erro).mensagem;
@@ -1338,8 +1397,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
     }
   }
 
-  /** `Escape` fecha e `Tab` circula dentro do diálogo (o foco não escapa para a tela de trás). */
+  /**
+   * Queda para `Tab` quando o foco está fora do diálogo (ex.: `body` depois de uma remoção): o evento não passa pela
+   * `<section>`, então o trap também escuta no documento.
+   */
+  @HostListener("document:keydown", ["$event"])
+  aoTeclarForaDoHistorico(evento: KeyboardEvent): void {
+    if (!this.historicoAberto) return;
+    const dialogo = this.dialogoHistorico?.nativeElement;
+    if (dialogo?.contains(document.activeElement)) return;
+    this.aoTeclarHistorico(evento);
+  }
+
+  /**
+   * `Escape` fecha e `Tab` circula dentro do diálogo (o foco não escapa para a tela de trás). O título focável
+   * (`tabindex="-1"`) e o foco fora do diálogo contam como "antes do primeiro": `Shift+Tab` vai ao último e `Tab` ao
+   * primeiro (D201/WCAG 2.4.3).
+   */
   aoTeclarHistorico(evento: KeyboardEvent): void {
+    if (!this.historicoAberto) return;
     if (evento.key === "Escape") {
       evento.preventDefault();
       this.fecharHistorico();
@@ -1358,10 +1434,12 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     const primeiro = focaveis[0];
     const ultimo = focaveis[focaveis.length - 1];
-    if (evento.shiftKey && document.activeElement === primeiro) {
+    const ativo = document.activeElement;
+    const antesDoPrimeiro = !dialogo.contains(ativo) || ativo === this.tituloHistoricoAtual;
+    if (evento.shiftKey && (antesDoPrimeiro || ativo === primeiro)) {
       evento.preventDefault();
       ultimo.focus();
-    } else if (!evento.shiftKey && document.activeElement === ultimo) {
+    } else if (!evento.shiftKey && (antesDoPrimeiro || ativo === ultimo)) {
       evento.preventDefault();
       primeiro.focus();
     }
@@ -1445,7 +1523,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   // ------------------------------------------------------------------ carga
 
-  carregar(preservarErro = false): void {
+  carregar(preservarErro = false, descartarFiltroMorto = true): void {
     const geracao = ++this.geracaoCarga;
     this.carregando = true;
     this.carregandoMais = false;
@@ -1481,7 +1559,13 @@ export class LancamentosFinanceirosComponent implements OnInit {
         },
         error: (erro: HttpErrorResponse) => {
           if (geracao !== this.geracaoCarga) return;
+          if (erro.status === 401) {
+            this.tratarNaoAutenticado(erro);
+            return;
+          }
           this.carregando = false;
+          // Link com conta/categoria que não existe mais: descarta o recorte, recarrega uma vez e avisa (CA4).
+          if (descartarFiltroMorto && this.descartarFiltroMorto(erro)) return;
           this.erroDeCarga = true;
           this.errosFiltros = traduzirErroApi(erro).campos;
           // A recarga que segue um 409/404 não pode sobrescrever a mensagem da escrita que a motivou (D42).
@@ -1491,6 +1575,76 @@ export class LancamentosFinanceirosComponent implements OnInit {
           this.aplicarFocoDoSalvamento();
         },
       });
+  }
+
+  /**
+   * 404 da consulta com `contaId`/`categoriaId` vindos do link: o recorte aponta para registro excluído (ou de outro
+   * espaço), então descarta os dois, atualiza a URL com `replaceUrl` e recarrega **uma vez** com aviso (D176/web).
+   *
+   * A recarga passa `descartarFiltroMorto=false`: um segundo 404 é erro real e não vira laço.
+   */
+  private descartarFiltroMorto(erro: HttpErrorResponse): boolean {
+    if (erro.status !== 404) return false;
+    const conta = this.filtros.contaId !== null;
+    const categoria = this.filtros.categoriaId !== null;
+    if (!conta && !categoria) return false;
+
+    const recorte = conta && categoria ? "conta e categoria" : conta ? "conta" : "categoria";
+    const plural = conta && categoria ? "Os filtros" : "O filtro";
+    const verbo = conta && categoria ? "não existem mais e foram descartados" : "não existe mais e foi descartado";
+    this.filtros = { ...this.filtros, contaId: null, categoriaId: null };
+    this.aplicarFiltrosAoFormulario(this.filtros);
+    this.errosFiltros = {};
+    this.urlAtual = chaveDaUrl(this.filtros);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: filtrosParaUrl(this.filtros),
+      replaceUrl: true,
+    });
+    const aviso = `${plural} de ${recorte} do link ${verbo}. A lista foi recarregada sem esse recorte.`;
+    // Uma escrita que motivou a recarga mantém a mensagem dela; o aviso do link é acrescentado (D42).
+    this.erro = this.erro ? `${this.erro} ${aviso}` : aviso;
+    this.carregar(true, false);
+    return true;
+  }
+
+  /**
+   * 401 em qualquer leitura: a sessão já caiu. A tela descarta lista/filtros/seleção/histórico e fecha o diálogo,
+   * como as escritas fazem (W4); o `authInterceptor` continua responsável por limpar a sessão e navegar.
+   */
+  private tratarNaoAutenticado(erro: HttpErrorResponse): void {
+    ++this.geracaoCarga;
+    ++this.geracaoHistorico;
+    this.lancamentos = [];
+    this.contas = [];
+    this.categorias = [];
+    this.selecionados.clear();
+    this.confirmandoExclusaoLote = false;
+    this.errosLote = {};
+    this.lancamentoEditando = null;
+    this.transferenciaEditando = null;
+    this.chavePendente = null;
+    this.resetarFormulario();
+
+    this.historicoAberto = false;
+    this.historicoLancamento = null;
+    this.historicoItens = [];
+    this.historicoCursor = null;
+    this.historicoTemMais = false;
+    this.historicoCarregando = false;
+    this.historicoCarregandoMais = false;
+    this.historicoErro = null;
+    this.historicoErroCarregarMais = null;
+    this.historicoGatilho = null;
+    this.focoPendenteNoHistorico = false;
+
+    this.carregando = false;
+    this.carregandoMais = false;
+    this.salvando = false;
+    this.ocupado = false;
+    this.erroDeCarga = false;
+    this.erroCarregarMais = null;
+    this.erro = traduzirErroApi(erro).mensagem;
   }
 
   /** Carrega a próxima página com o cursor e anexa sem repetir ids (keyset pode repetir após edição concorrente). */
@@ -1515,6 +1669,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
         },
         error: (erro: HttpErrorResponse) => {
           if (geracao !== this.geracaoCarga) return;
+          if (erro.status === 401) {
+            this.tratarNaoAutenticado(erro);
+            return;
+          }
           this.carregandoMais = false;
           this.erroCarregarMais = traduzirErroApi(erro).mensagem;
         },
