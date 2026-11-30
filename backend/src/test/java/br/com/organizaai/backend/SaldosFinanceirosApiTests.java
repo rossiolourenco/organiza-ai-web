@@ -4,11 +4,15 @@ import br.com.organizaai.backend.financas.dominio.CalculadoraSaldo;
 import br.com.organizaai.backend.financas.dominio.Dinheiro;
 import br.com.organizaai.backend.financas.dominio.Moeda;
 import br.com.organizaai.backend.financas.dominio.MovimentoSaldo;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
@@ -19,7 +23,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +57,10 @@ import static org.junit.jupiter.api.Assertions.fail;
 @Sql(scripts = "/financas/v008-h2.sql")
 class SaldosFinanceirosApiTests {
 
+    /** Instante fixo da suíte: 09:00 de 29/11/2026 em São Paulo, independente da data da máquina (RN-080). */
+    private static final String HOJE_FIXO = "2026-11-29T12:00:00Z";
+    private static final ZoneId FUSO_PADRAO = ZoneId.of("America/Sao_Paulo");
+
     @Value("${local.server.port}")
     int port;
 
@@ -58,6 +69,28 @@ class SaldosFinanceirosApiTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    RelogioAjustavel relogio;
+
+    @BeforeEach
+    void fixarRelogio() {
+        relogio.ajustar(HOJE_FIXO);
+    }
+
+    /**
+     * Substitui o relógio de produção por um controlado: os valores de `previsto` embutem `realizado(hoje)` e não
+     * podem depender da data em que a suíte roda (F1-T05, correção da revisão).
+     */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RelogioDeTeste {
+
+        @Bean
+        @Primary
+        RelogioAjustavel relogioDeSaldos() {
+            return new RelogioAjustavel(Instant.parse(HOJE_FIXO), ZoneOffset.UTC);
+        }
+    }
 
     record Resultado(int status, JsonNode body, HttpResponse<String> response) {
     }
@@ -196,6 +229,8 @@ class SaldosFinanceirosApiTests {
         assertEquals("2026-03-31", emMarco.body.get("data").asString());
         assertEquals("BRL", emMarco.body.get("moeda").asString());
         assertNotNull(emMarco.body.get("hoje"));
+        assertEquals("2026-11-29", emMarco.body.get("hoje").asString(),
+            "o relógio do teste é fixo: o hoje não depende da data da máquina");
         assertEquals(120100, emMarco.body.get("totalRealizadoCentavos").asLong());
         assertEquals(123100, emMarco.body.get("totalPrevistoCentavos").asLong());
 
@@ -217,9 +252,48 @@ class SaldosFinanceirosApiTests {
     }
 
     @Test
-    @DisplayName("CA3/RN-012 — transferência muda as duas contas e não muda o total do espaço")
-    void transferenciaMudaAsContasENaoOTotal() throws Exception {
+    @DisplayName("RN-011/RN-080 — previsto ancorado no hoje do relógio: passa com Clock fixo no passado e no futuro")
+    void previstoIndependenteDoRelogioDaMaquina() throws Exception {
         Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 100000, "2026-01-01");
+        lancar(dono, "RECEITA", 30000, "2026-01-05", "2026-01-10", contaId);
+        lancar(dono, "DESPESA", 2000, "2026-06-01", "2026-06-15", contaId);
+        lancar(dono, "RECEITA", 5000, "2026-03-01", null, contaId);
+        List<MovimentoSaldo> movimentos = List.of(
+            new MovimentoSaldo(30000, LocalDate.of(2026, 1, 5), LocalDate.of(2026, 1, 10)),
+            new MovimentoSaldo(-2000, LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 15)),
+            new MovimentoSaldo(5000, LocalDate.of(2026, 3, 1), null));
+        LocalDate referencia = LocalDate.of(2026, 12, 31);
+
+        try {
+            for (String instante : List.of("2025-06-01T12:00:00Z", "2027-06-01T12:00:00Z")) {
+                relogio.ajustar(instante);
+                var resposta = saldos(dono, "data=" + referencia);
+                assertEquals(200, resposta.status, String.valueOf(resposta.body));
+                LocalDate hoje = LocalDate.parse(resposta.body.get("hoje").asString());
+                assertEquals(Instant.parse(instante).atZone(FUSO_PADRAO).toLocalDate(), hoje,
+                    "o hoje vem do Clock fixo, não da data da máquina");
+
+                CalculadoraSaldo.Saldo esperado = CalculadoraSaldo.calcular(
+                    Dinheiro.de(100000, Moeda.BRL), LocalDate.of(2026, 1, 1), movimentos, hoje, referencia);
+                JsonNode conta = contaNoResultado(resposta.body, contaId);
+                assertEquals(esperado.realizado().centavos(), conta.get("saldoRealizadoCentavos").asLong(),
+                    "realizado em " + referencia + " com hoje=" + hoje);
+                assertEquals(esperado.previsto().centavos(), conta.get("saldoPrevistoCentavos").asLong(),
+                    "previsto ancora no realizado de hoje=" + hoje);
+                assertEquals(esperado.realizado().centavos(),
+                    resposta.body.get("totalRealizadoCentavos").asLong());
+                assertEquals(esperado.previsto().centavos(),
+                    resposta.body.get("totalPrevistoCentavos").asLong());
+            }
+        } finally {
+            relogio.ajustar(HOJE_FIXO);
+        }
+    }
+
+    @Test
+    @DisplayName("CA3/RN-012 — transferência muda as duas contas e não muda o total do espaço")
+    void transferenciaMudaAsContasENaoOTotal() throws Exception {        Conta dono = conta();
         long corrente = criarConta(dono, "Corrente", 100000, "2026-01-01");
         long poupanca = criarConta(dono, "Poupanca", 0, "2026-01-01");
 
@@ -320,6 +394,24 @@ class SaldosFinanceirosApiTests {
     }
 
     @Test
+    @DisplayName("D160/D161 — moeda da conta divergente no banco vira 500 genérico (dado corrompido), nunca 422")
+    void moedaDaContaDivergenteNoBancoFalhaCom500Generico() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 100000, "2026-01-01");
+        assertEquals(1, jdbc.update("update contas_financeiras set moeda = 'USD' where id = ?", contaId),
+            "a divergência é um dado corrompido no banco, não uma entrada do cliente");
+
+        var resposta = saldos(dono, "data=2026-12-31");
+
+        assertEquals(500, resposta.status, String.valueOf(resposta.body));
+        assertEquals("ERRO_INTERNO", resposta.body.get("code").asString());
+        assertEquals("Erro interno. Tente novamente mais tarde.", resposta.body.get("message").asString());
+        assertFalse(resposta.body.toString().contains("USD"), "o detalhe interno não vaza para o cliente");
+        assertTrue(resposta.response.headers().firstValue("Content-Type").orElse("")
+            .startsWith("application/problem+json"));
+    }
+
+    @Test
     @DisplayName("Contrato §8 — data inválida ou fora de 0001–9999 é 400 com errors[data]; vazio usa o padrão")
     void dataInvalida() throws Exception {
         Conta dono = conta();
@@ -346,6 +438,7 @@ class SaldosFinanceirosApiTests {
     void consultaAgregadaIgualAFuncaoPura() throws Exception {
         Conta dono = conta();
         long contaId = criarConta(dono, "Comparação", 0, "2026-01-01");
+        long destino = criarConta(dono, "Destino da comparação", 0, "2026-01-01");
         Random sorteio = new Random(20261129L);
         for (int i = 0; i < 15; i++) {
             boolean entrada = sorteio.nextBoolean();
@@ -355,31 +448,60 @@ class SaldosFinanceirosApiTests {
             lancar(dono, entrada ? "RECEITA" : "DESPESA", sorteio.nextLong(1, 500_000),
                 competencia.toString(), pagoEm == null ? null : pagoEm.toString(), contaId);
         }
+        // Uma perna por conta no fixture: o sinal de TRANSFERENCIA (RN-012) também entra na comparação.
+        var transferencia = call("POST", "/financas/transferencias", Map.of(
+            "contaOrigemId", contaId, "contaDestinoId", destino, "valorCentavos", 12345,
+            "data", "2026-07-01", "pagoEm", "2026-07-01", "descricao", "Transferencia da comparacao"),
+            dono.token, UUID.randomUUID().toString());
+        assertEquals(201, transferencia.status, String.valueOf(transferencia.body));
 
         LocalDate referencia = LocalDate.of(2026, 12, 31);
         var resposta = saldos(dono, "data=" + referencia);
         assertEquals(200, resposta.status, String.valueOf(resposta.body));
-        JsonNode conta = contaNoResultado(resposta.body, contaId);
         LocalDate hoje = LocalDate.parse(resposta.body.get("hoje").asString());
 
-        List<MovimentoSaldo> movimentos = jdbc.query(
-            "select tipo, valor_centavos, data, pago_em from lancamentos"
+        long totalRealizado = 0;
+        long totalPrevisto = 0;
+        for (long id : List.of(contaId, destino)) {
+            JsonNode conta = contaNoResultado(resposta.body, id);
+            List<MovimentoSaldo> movimentos = movimentos(dono, id);
+            assertEquals(id == contaId ? 16 : 1, movimentos.size(),
+                "conta " + id + ": 15 movimentos aleatórios + a perna da transferência (ou só a perna)");
+
+            CalculadoraSaldo.Saldo esperado = CalculadoraSaldo.calcular(
+                Dinheiro.de(0, Moeda.BRL), LocalDate.of(2026, 1, 1), movimentos, hoje, referencia);
+
+            assertEquals(esperado.realizado().centavos(), conta.get("saldoRealizadoCentavos").asLong(),
+                "conta " + id + ": a consulta agregada precisa concordar com a função pura (RN-010)");
+            assertEquals(esperado.previsto().centavos(), conta.get("saldoPrevistoCentavos").asLong(),
+                "conta " + id + ": a consulta agregada precisa concordar com a função pura (RN-011)");
+            totalRealizado += esperado.realizado().centavos();
+            totalPrevisto += esperado.previsto().centavos();
+        }
+        assertEquals(totalRealizado, resposta.body.get("totalRealizadoCentavos").asLong());
+        assertEquals(totalPrevisto, resposta.body.get("totalPrevistoCentavos").asLong());
+    }
+
+    /** Movimentos assinados da conta (RN-012) para a função pura; lê o banco direto, sem o serviço. */
+    List<MovimentoSaldo> movimentos(Conta dono, long contaId) {
+        return jdbc.query(
+            "select tipo, direcao_transferencia, valor_centavos, data, pago_em from lancamentos"
                 + " where espaco_id = ? and conta_id = ? order by id",
             (linhas, numero) -> new MovimentoSaldo(
-                "DESPESA".equals(linhas.getString("tipo"))
-                    ? -linhas.getLong("valor_centavos") : linhas.getLong("valor_centavos"),
+                valorAssinado(linhas.getString("tipo"), linhas.getString("direcao_transferencia"),
+                    linhas.getLong("valor_centavos")),
                 linhas.getObject("data", LocalDate.class),
                 linhas.getObject("pago_em", LocalDate.class)),
             espacoDe(dono.id), contaId);
+    }
 
-        CalculadoraSaldo.Saldo esperado = CalculadoraSaldo.calcular(
-            Dinheiro.de(0, Moeda.BRL), LocalDate.of(2026, 1, 1), movimentos, hoje, referencia);
-
-        assertEquals(esperado.realizado().centavos(), conta.get("saldoRealizadoCentavos").asLong(),
-            "a consulta agregada precisa concordar com a função pura (RN-010)");
-        assertEquals(esperado.previsto().centavos(), conta.get("saldoPrevistoCentavos").asLong(),
-            "a consulta agregada precisa concordar com a função pura (RN-011)");
-        assertEquals(esperado.realizado().centavos(), resposta.body.get("totalRealizadoCentavos").asLong());
-        assertEquals(esperado.previsto().centavos(), resposta.body.get("totalPrevistoCentavos").asLong());
+    /** Sinal de RN-012 calculado de forma independente no teste (não usa {@code SinalLancamento}). */
+    private static long valorAssinado(String tipo, String direcao, long valorCentavos) {
+        return switch (tipo) {
+            case "RECEITA" -> valorCentavos;
+            case "DESPESA" -> -valorCentavos;
+            case "TRANSFERENCIA" -> "ENTRADA".equals(direcao) ? valorCentavos : -valorCentavos;
+            default -> throw new IllegalStateException("Tipo sem sinal na comparação: " + tipo);
+        };
     }
 }

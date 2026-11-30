@@ -6,9 +6,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -25,6 +28,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -58,7 +63,24 @@ import static org.junit.jupiter.api.Assertions.*;
 @Testcontainers(disabledWithoutDocker = true)
 class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
+    /** Instante fixo da suíte: 09:00 de 29/11/2026 em São Paulo, independente da data da máquina (RN-080). */
+    private static final String HOJE_FIXO = "2026-11-29T12:00:00Z";
+
     private static final Path DATABASE = scriptDir();
+
+    /**
+     * Mesmo relógio controlado do teste H2: os valores de `previsto` embutem `realizado(hoje)` e não podem
+     * depender da data em que o CI roda (F1-T05, correção da revisão).
+     */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RelogioDeTeste {
+
+        @Bean
+        @Primary
+        RelogioAjustavel relogioDeSaldos() {
+            return new RelogioAjustavel(Instant.parse(HOJE_FIXO), ZoneOffset.UTC);
+        }
+    }
 
     @Container
     @ServiceConnection
@@ -885,6 +907,8 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(200, saldos.status, saldos.body == null ? "" : saldos.body.toString());
         assertEquals("BRL", saldos.body.get("moeda").asString());
         assertEquals("2026-12-31", saldos.body.get("data").asString());
+        assertEquals("2026-11-29", saldos.body.get("hoje").asString(),
+            "o relógio do teste é fixo: o hoje não depende da data da máquina");
         assertEquals(2, saldos.body.get("contas").size());
 
         JsonNode saldoCorrente = contaSaldo(saldos.body, contaCorrente);
