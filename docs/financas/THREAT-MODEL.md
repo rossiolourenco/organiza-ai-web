@@ -240,7 +240,9 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 **O que já existe:** `ModulosService` lê `GET /api/modulos` uma vez por sessão com timeout de 5 s e falha fechada;
 `financasGuard` manda para `/home` com a flag desligada; o seletor não reserva espaço nem altera Tarefas; a
 preferência do último módulo é local ao aparelho; `traduzirErroApi` só usa `message` de 4xx, ignora `detail`/5xx,
-higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam ponto flutuante nem `Date`.
+higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam ponto flutuante nem `Date`;
+`chaveIdempotencia` usa `crypto.randomUUID` → `crypto.getRandomValues` e só cai em tempo + contador local num
+ambiente sem Web Crypto (A1).
 
 | ID | Ameaça específica do web | Mitigação/estado | Teste |
 |---|---|---|---|
@@ -249,10 +251,12 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
 | W3 | Usuário adultera o estado local para "ligar" Finanças | O servidor decide; guard e seletor leem `GET /api/modulos`; preferência local não autoriza | `financas.guard.spec.ts`, `modulos.service.spec.ts`, `modulo-seletor.component.spec.ts` |
 | W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; as telas de contas (F1-T01) e de lançamentos (F1-T03) mantêm lista/formulário só em memória, não usam `localStorage`/`sessionStorage` e recarregam do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `lancamentos.component.spec.ts` (os mesmos dois cenários, com criação/exclusão de lançamento), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
 | W5 | CSRF | Bearer em header não é enviado automaticamente pelo navegador; sem cookie de sessão, não se aplica. Se R1 mudar para cookie, CSRF passa a ser obrigatório | — (decisão do dono) |
-| W6 | Erro do servidor exibido cru (HTML/stack) | `traduzirErroApi` usa texto local para 5xx/rede/2xx-3xx e nunca `detail` | `problema-api.spec.ts` |
+| W6 | Erro do servidor exibido cru (HTML/stack) | `traduzirErroApi` usa texto local para 5xx/rede/2xx-3xx e nunca `detail`; em **4xx desconhecido** a `message` é exibida sanitizada (controles/bidi removidos, espaços normalizados, 300 caracteres) e os `errors[]` limitados a 50 campos — contrato compartilhado com a F0-T08 (A2) | `problema-api.spec.ts` |
 | W7 | Valor/data digitados geram número errado (arredondamento/precisão) | Formatação e leitura por inteiros; sem `parseFloat`/`toFixed`; data sem fuso; o backend revalida na F1 | `dinheiro.spec.ts`, `data.spec.ts`, `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts` |
 | W8 | Exportação (F3) vaza ou injeta fórmula | Futuro: mesma sessão/espaço, prefixo `'`, sem link público | Futuro (F3-T03) |
 | W9 | Extensão/malware no dispositivo lê `localStorage` | Fora do controle da aplicação; R1 e orientação de uso | Aceito (R1) |
+| W10 | Logout/expiração em uma aba não encerra a sessão já carregada nas outras abas | Aceito (baixo, **A7**): `SessionService.limpar`/`authInterceptor` removem o token do storage e a próxima requisição de outra aba vai sem Bearer → 401 → `/login`; o guard barra navegação nova. O que resta é o dado já renderizado na aba aberta (memória) até navegar/recarregar, e o `no-store` impede cache. Sem listener de `storage`/`BroadcastChannel` hoje; **revisar na tarefa de sessão do núcleo/F1-T10** | `app-shell.component.spec.ts` (logout limpa estado) |
+| W11 | Chave `Idempotency-Key` previsível em ambiente sem Web Crypto (A1) | Aceito (baixo): `randomUUID` → `getRandomValues` (16 bytes/32 hex) e, só sem Web Crypto nenhuma, tempo + contador local; a chave não é segredo, a API a vincula a usuário/espaço + hash do payload e conteúdo divergente com a mesma chave → 422 (não duplica); **revisar no checklist da F1-T10** ou se a matriz de navegadores suportados deixar de ter Web Crypto (hoje nenhum) | `idempotencia.spec.ts` |
 
 ## 8. Mobile (`organiza-ai`) — revisada e assinada na F0-T09-mobile
 
@@ -344,8 +348,8 @@ higieniza controles/bidi e limita campos; os campos de dinheiro/data não usam p
   (nunca exibe 5xx/`detail`/protótipo/controle), `dinheiro.spec.ts`, `data.spec.ts`, `idempotencia.spec.ts`,
   `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts`, `contas.component.spec.ts` (W4 sem storage,
   foco/aria, erros de escrita), `lancamentos.component.spec.ts` (F1-T03: lista/valores assinados, `Idempotency-Key`,
-  `versao`, pago/pendente, RN-014, conta/categoria arquivada, 401/W4) e `financas.routes.spec.ts` (as três telas,
-  flag on/off).
+  `versao`, pago/pendente, RN-014, conta/categoria arquivada, aviso de categoria ativa, foco com recarga
+  assíncrona (`Subject`), 401/W4) e `financas.routes.spec.ts` (as três telas, flag on/off).
 
 ### 9.2 Faltantes — derivados deste threat model
 

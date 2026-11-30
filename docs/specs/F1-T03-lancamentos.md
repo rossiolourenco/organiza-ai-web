@@ -631,9 +631,10 @@ pendências no fim do mesmo arquivo.
 - **Formulário:** tipo (despesa/receita), descrição, valor (`app-campo-dinheiro`), data (`app-campo-data`), conta,
   categoria filtrada pela natureza do tipo e observação; **pago/pendente** por checkbox "Já foi pago" + data do
   pagamento (`pagoEm` nulo = pendente) e prévia assinada do valor. Conta/categoria arquivadas não são oferecidas
-  para novo; na edição, a que o lançamento já usa continua disponível (RF-09). Ao trocar o tipo, uma categoria de
-  natureza incompatível é limpa (RN-071). **Aviso de RN-014** quando a data é anterior à `dataSaldoInicial` da
-  conta, sem bloquear o envio.
+  para novo; na edição, a que o lançamento já usa continua disponível (RF-09) e o aviso de "nenhuma conta ativa"
+  não aparece quando ela é a única selecionável (D110). Ao trocar o tipo, uma categoria de natureza incompatível é
+  limpa (RN-071). **Aviso de RN-014** quando a data é anterior à `dataSaldoInicial` da conta, sem bloquear o envio.
+  O `<form>` usa `autocomplete="off"` (além da descrição) para reduzir a retenção de valores no dispositivo (A4).
 - **Contrato de escrita:** `POST` envia `{tipo,descricao,valorCentavos,data,pagoEm,contaId,categoriaId,observacao}`
   + `Idempotency-Key` por envio (reusada só na retentativa do mesmo payload e renovada após sucesso/alteração/
   `401`); `PUT` é substituição completa com a `versao` lida. `moeda`, `pago` e ids de espaço/usuário não vão no
@@ -647,8 +648,10 @@ pendências no fim do mesmo arquivo.
   `message` do servidor; a regressão ganhou teste nas duas telas.
 - **Acessibilidade/UX:** pt-BR, `role="alert"`/`role="status"`, foco no primeiro inválido (descrição → valor →
   data → pagamento → conta → categoria), foco no "Confirmar" e retorno ao "Excluir" (`Escape` cancela), foco no
-  título da lista após excluir e no título do formulário após salvar; ações bloqueadas durante operação em voo e
-  recarga. Nenhum dado financeiro em `localStorage`/`sessionStorage` (W4).
+  título da lista após excluir e no título do formulário após salvar; formulário e títulos ficam montados durante a
+  recarga (só o corpo da lista mostra "Carregando…"), então o foco chega ao destino mesmo com resposta assíncrona e
+  o `focus()` deixa de ser um no-op; ações bloqueadas durante operação em voo e recarga. Nenhum dado financeiro em
+  `localStorage`/`sessionStorage` (W4).
 - **Sem mudança de contrato/backend:** nenhuma rota, DTO, migration ou arquivo de backend foi tocado; nenhuma
   dependência nova; Tarefas/Admin/shell intactos.
 
@@ -681,13 +684,17 @@ pendências no fim do mesmo arquivo.
 
 ### 13.3 Execução real (2026-11-29)
 
-`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build Angular e **276 testes Karma**, 0
-falhas (234 anteriores + 42 novos: 4 do `LancamentoFinanceiroService`, 34 do componente — 33 `it` com um caso
+`bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build Angular e **283 testes Karma**, 0
+falhas (234 anteriores + 49 novos: 4 do `LancamentoFinanceiroService`, **41 do componente** — 40 `it` com um caso
 parametrizado em 404/409 —, 2 das rotas (abre com a flag ligada e protege o link direto com a flag desligada) e 1
-em cada tela de contas/categorias para o 409 de registro em uso). O build mantém o `WARNING` de budget inicial já
-conhecido (663,05 kB contra 650 kB de aviso; erro em 1 MB). O **gate completo** (`bash
-scripts/verify-premium.sh`) também rodou **verde** no fim da tarefa — backend H2 (394 testes, inalterado) + `package` +
-tsc/build + os 276 testes Karma. `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration).
+em cada tela de contas/categorias para o 409 de registro em uso). Na rodada 1 da revisão, os 7 testes novos cobrem
+o foco com recarga assíncrona (`Subject`/`whenStable`) após salvar, após excluir e na recarga que falha, o aviso de
+categoria nos dois sentidos (com o texto real de "ativa"), o aviso de conta quando a arquivada é a única
+selecionável, a primeira carga com erro sem os avisos de lista vazia e o `autocomplete="off"`. O build mantém o
+`WARNING` de budget inicial já conhecido (663,05 kB contra 650 kB de aviso; erro em 1 MB). O **gate completo**
+(`bash scripts/verify-premium.sh`) também rodou **verde** no fim da tarefa e de novo depois das correções — backend
+H2 (394 testes, inalterado) + `package` + tsc/build + os 283 testes Karma. `--postgres` não se aplica ao diff
+(nenhum arquivo de backend/banco/migration).
 
 Validação humana pendente: conferir no navegador a digitação do valor, o checkbox de pago e a data do pagamento,
 o aviso de RN-014, os selects de conta/categoria (inclusive arquivadas na edição) e o anúncio de erro com leitor de
@@ -695,10 +702,12 @@ tela; não há teste visual.
 
 ### 13.4 Decisões da parte `-web`
 
-`docs/auto/DECISOES-F1.md` D108–D115: escopo só web com carga conjunta das três listas (D108); pago/pendente por
+`docs/auto/DECISOES-F1.md` D108–D116: escopo só web com carga conjunta das três listas (D108); pago/pendente por
 checkbox + `pagoEm` (D109); conta/categoria arquivada e filtragem por natureza na tela (D110); `Idempotency-Key`/
 payload/`versao` (D111); lista plana sem filtros/totais e sinal de exibição (D112); tratamento de 409/404/401 e do
-409 de registro em uso (D113); foco/aria/W4 reusados (D114); sem dependência/backend, gate e testes (D115).
+409 de registro em uso (D113); foco/aria/W4 reusados (D114); sem dependência/backend, gate e testes (D115);
+correções da rodada 1 (D116 — foco com recarga assíncrona, asserção do aviso de categoria, aviso de conta e
+`autocomplete="off"`).
 
 ### 13.5 Pendências desta parte
 

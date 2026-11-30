@@ -1518,9 +1518,14 @@
 - **Escolha:** foco no primeiro inválido (descrição → valor → data → pagamento → conta → categoria), no
   "Confirmar" da exclusão (setter do `@ViewChild`), de volta ao "Excluir" ao cancelar (`Escape`), no título da lista
   após excluir e no título do formulário após salvar; `role="alert"`/`role="status"`; `aria-invalid`/
-  `aria-describedby` nos campos e nos textos de erro. Nenhum valor/lista/observação vai para
-  `localStorage`/`sessionStorage`; a tela comprova com `Storage.prototype.setItem` espionado e `length` zero.
-- **Motivo:** é o padrão já provado nas telas de contas/categorias (D38/D41/D69) e fecha o W4 no novo caminho.
+  `aria-describedby` nos campos e nos textos de erro. Formulário e títulos **ficam montados durante a recarga** (o
+  "Carregando…" é do corpo da lista), então o foco no título funciona também com resposta assíncrona — antes o
+  `@if (carregando)` desmontava os `<h2 tabindex="-1">` e o `focus()` virava no-op. O `<form>` leva
+  `autocomplete="off"` (A4). Nenhum valor/lista/observação vai para `localStorage`/`sessionStorage`; a tela comprova
+  com `Storage.prototype.setItem` espionado e `length` zero.
+- **Motivo:** é o padrão já provado nas telas de contas/categorias (D38/D41/D69) e fecha o W4 no novo caminho; o
+  teste da rodada 1 usa `Subject` para provar o foco com recarga realmente assíncrona (antes os mocks `of(...)`
+  escondiam o bug).
 
 ### D115 — Sem dependência/backend, gate e testes
 - **Escolha:** nenhuma dependência nova, nenhum arquivo de backend/banco/migration/CI; `--postgres` não se aplica.
@@ -1532,6 +1537,37 @@
   teto/centavos ímpares sem aritmética — um teste de propriedades próprio não se aplica (D83).
 - **Motivo:** o contrato já foi entregue e revisado na `-api`; concentrar o diff no módulo Finanças mantém
   Tarefas/Admin intactos e o risco restrito à borda de dinheiro.
+
+## Correções da revisão/auditoria da F1-T03-web (rodada 1)
+
+### D116 — Foco com recarga assíncrona, asserção vazia, aviso de conta e autofill
+- **Contexto:** `reviewer` (1 médio + 1 baixo + cosmético) e `security-auditor` (A1–A7, sem bloqueante/alto).
+  O médio: formulário e lista estavam **dentro** do `@if (carregando)`; toda recarga desmontava os títulos e o
+  `focus()` pós-salvar/excluir caía no `body`, sem teste pegando (mocks `of(...)` síncronos). O baixo: a asserção
+  do aviso de categoria usava um texto que não existe ("Nenhuma categoria de receita disponível."), então era
+  sempre verdadeira. O cosmético: "Nenhuma conta ativa…" aparecia mesmo editando um lançamento cuja conta
+  arquivada era legitimamente selecionável (D110).
+- **Escolha:**
+  - Formulário e ambos os títulos ficam **sempre montados** (como contas/categorias); o estado "Carregando…" e o
+    erro de carga vão para o corpo do card da lista. `aplicarFocoDoSalvamento()` consome o foco pendente também no
+    `error` da recarga. Dois testes novos com `Subject` (`next()` + `fixture.whenStable()`) provam
+    `document.activeElement` no título do formulário após salvar e no título da lista após excluir; um terceiro
+    cobre a recarga pós-salvamento que falha.
+  - A asserção passou ao texto real ("Nenhuma categoria de receita ativa.") e o cenário positivo/negativo ganhou
+    teste próprio: tipo com categoria ativa não mostra o aviso; tipo sem categoria ativa (inclusive quando só há
+    arquivada) mostra o aviso e o link para categorias.
+  - O aviso de conta passou a depender de `contasDisponiveis.length === 0` (e não de `contasAtivas`), com teste
+    em que a única conta é a arquivada usada pelo lançamento em edição; os dois avisos de lista vazia também não
+    aparecem quando a primeira carga falha (teste próprio, sem mensagem contraditória com o erro).
+  - `<form autocomplete="off">` além da descrição (A4), com teste de atributo.
+  - **Aceitos só registrados:** A1 (último fallback da chave sem Web Crypto) já está em D37 e no código; A2
+    (`message` de 4xx desconhecido sanitizada) é o contrato compartilhado da F0-T08/W1/W6; A5 (paginação) é D94,
+    dona F1-T06; A6 (rate limit por instância) é R6/D4; A7 (logout entre abas) foi registrado como **W10** no
+    threat model e nas pendências do PROGRESS. Nenhum teste foi enfraquecido; Tarefas/Admin intocados. **283 testes
+    Karma** (41 do componente) verdes no gate completo, backend H2 inalterado (394).
+- **Motivo:** manter os títulos montados é a menor mudança que corrige a causa do foco sem `afterNextRender` nem
+  estado extra, e alinha a tela ao padrão já revisado de contas/categorias; os testes com `Subject` fecham o falso
+  verde apontado.
 
 ## Pendências registradas para a Fase 1/release (F1-T03-web)
 

@@ -281,10 +281,13 @@ _Última atualização: 2026-11-29_
   conta/categoria arquivada não oferecida para novo (a já usada permanece editável), limite de centavos até R$ 100 bi,
   erros por campo do Problem Details, foco/aria e W4 no padrão das telas anteriores. A nav do módulo ganhou
   **Lançamentos** e a rota é lazy/protegida (`/financas` continua abrindo contas). As telas de contas/categorias
-  ganharam teste de regressão do 409 `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`. **276 testes Karma verdes**
-  no gate `--frontend` (234 + 42) e **gate completo verde** (backend 394 H2 + package + tsc/build + Karma);
-  `--postgres` não se aplica. Sem dependência, backend ou migration; Tarefas/Admin/shell intactos. Spec §13;
-  decisões D108–D115. A parte `-mobile` continua pendente; a tarefa segue 🟨.
+  ganharam teste de regressão do 409 `CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`. **283 testes Karma verdes**
+  no gate `--frontend` (234 + 49) e **gate completo verde** (backend 394 H2 + package + tsc/build + Karma);
+  `--postgres` não se aplica. Sem dependência, backend ou migration; Tarefas/Admin/shell intactos. Na rodada 1 da
+  revisão, formulário e títulos passaram a ficar montados durante a recarga (foco real após salvar/excluir, provado
+  com `Subject`), o aviso de categoria foi corrigido/testado, o aviso de conta só aparece sem conta selecionável e o
+  `<form>` ganhou `autocomplete="off"`; A1/A2/A5/A6/A7 foram registrados. Spec §13; decisões D108–D116. A parte
+  `-mobile` continua pendente; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -403,6 +406,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-web: conta/categoria arquivadas só na edição do lançamento que já as usa; categoria filtrada pela natureza e limpa ao trocar o tipo; aviso de RN-014 sem bloquear | RF-09/RN-014/RN-071, DECISOES-F1 (D110) |
 | 2026-11-29 | F1-T03-web: 409/404 na edição saem e recarregam; `POST` preserva formulário/chave; 401 reseta; 409 de conta/categoria em uso exibido pela `message` nas telas de contas/categorias (com teste), sem mapa novo | ADR-0007, DECISOES-F1 (D113) |
 | 2026-11-29 | F1-T03-web: **276 testes Karma verdes** no gate `--frontend` e gate completo verde (backend 394 H2); sem dependência/backend/migration; Tarefas/Admin intactos | spec F1-T03 §13, DECISOES-F1 (D115) |
+| 2026-11-29 | F1-T03-web (revisão): formulário e títulos sempre montados (o "Carregando…" é do corpo da lista), com foco provado por `Subject`/`whenStable` após salvar, excluir e na recarga que falha; asserção do aviso de categoria corrigida e cenário positivo/negativo; aviso de conta só sem conta selecionável; `<form autocomplete="off">` (A4) | reviewer (médio + baixo + cosmético), spec F1-T03 §13, DECISOES-F1 (D114/D116) |
+| 2026-11-29 | F1-T03-web (revisão): aceitos registrados — A1 (fallback da chave sem Web Crypto, D37/W11), A2 (`message` de 4xx sanitizada, W1/W6), A5 (paginação F1-T06, D94), A6 (rate limit por instância, R6/D4) e A7 (logout entre abas, W10); nenhum teste enfraquecido | `security-auditor` A1–A7, THREAT-MODEL §7 |
+| 2026-11-29 | F1-T03-web (revisão): **283 testes Karma verdes** no gate completo (backend 394 H2 + package + tsc/build + 283 Karma); sem backend/migration/dependência | spec F1-T03 §13 |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -633,6 +639,17 @@ _Última atualização: 2026-11-29_
 - **F1-T03-web — lista sem paginação/filtros (baixo, D112):** a tela renderiza todos os lançamentos que a API
   devolve, na ordem do servidor, sem busca nem "carregar mais"; a F1-T06 é dona do contrato (risco aceito D94) e,
   quando paginar, a tela precisa acompanhar. Não há soma/saldo na tela por decisão (F1-T05).
+- **F1-T03-web — A1 fallback da `Idempotency-Key` sem Web Crypto (baixo, aceito):** já documentado em D37 e no
+  threat model (W11); `randomUUID` → `getRandomValues` e o último recurso (`Date` + contador) só existe em ambiente
+  sem Web Crypto, coberto por `idempotencia.spec.ts`. Nenhum navegador suportado cai nele hoje.
+- **F1-T03-web — A2 `message` de 4xx desconhecido (baixo, aceito):** é o contrato compartilhado da F0-T08
+  (`traduzirErroApi`); a mensagem é sanitizada (controles/bidi, 300 caracteres) e limitada a 50 campos, coberta por
+  `problema-api.spec.ts` e registrada em W1/W6. `detail`/5xx nunca são exibidos.
+- **F1-T03-web — A6 rate limit por instância (baixo, aceito):** contador em memória (DD-02/R6/D4); com mais de uma
+  instância o limite é por instância. Trava/contador distribuído é decisão futura antes da F2-T05.
+- **F1-T03-web — A7 logout entre abas (baixo, aceito):** registrado como **W10** no threat model; a próxima
+  requisição da outra aba vai sem Bearer e cai em 401/`/login`, restando o dado já renderizado em memória até
+  navegar/recarregar. Sincronização por `storage`/`BroadcastChannel` fica com a tarefa de sessão do núcleo/F1-T10.
 - **F1-T03-web — validação manual (dono):** conferir no navegador a digitação do valor, o checkbox de pago e a
   data do pagamento, o aviso de RN-014, os selects com conta/categoria arquivadas na edição e o anúncio de erro com
   leitor de tela; os testes automatizados cobrem o comportamento, não o visual.
@@ -833,10 +850,19 @@ _Última atualização: 2026-11-29_
 - F1-T01-web: `rm`/`git rm` são negados no shell do executor autônomo, então a casca `financas-placeholder` (F0-T04)
   ficou no repositório **sem rota**; remover os quatro arquivos no wrap-up da fase (pendência do dono).
 - F1-T03-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T03-lancamentos.md` §13, decisões em
-  `docs/auto/DECISOES-F1.md` (D108–D115). Arquivos novos: `financas/models/lancamento-financeiro.ts`,
+  `docs/auto/DECISOES-F1.md` (D108–D116). Arquivos novos: `financas/models/lancamento-financeiro.ts`,
   `financas/services/lancamento-financeiro.service.ts`, `financas/pages/lancamentos/lancamentos.component.{ts,html,css,spec.ts}`;
   alterados `financas.routes.ts` (+ spec), `financas-nav.component.html` (+ spec) e os specs de contas/categorias
-  (409 de registro em uso). **276 testes frontend verdes** no gate `--frontend` (234 + 42) e gate completo verde.
+  (409 de registro em uso). **283 testes frontend verdes** no gate (`234 + 49`) e gate completo verde.
+- F1-T03-web (revisão): lista e formulário deixaram de ser desmontados na recarga (antes o `@if (carregando)`
+  envolvia a seção inteira): o "Carregando…" é do corpo do card da lista e os dois `<h2 tabindex="-1">` permanecem no
+  DOM, então o `focus()` após salvar/excluir chega ao título mesmo com resposta assíncrona (testes com `Subject` +
+  `fixture.whenStable()`); no erro de recarga o foco pendente do salvamento também vai ao título do formulário. O
+  aviso "Nenhuma categoria de ... ativa." é testado no texto real e nos dois sentidos, o de conta só aparece quando
+  `contasDisponiveis` está vazio, e o `<form>` leva `autocomplete="off"` (A4).
+- F1-T03-web (revisão): aceitos do `security-auditor` registrados — A1 já em D37/threat model W11; A2 é o contrato da
+  F0-T08 (W1/W6); A5 é D94 (dona F1-T06); A6 é R6/D4 (contador por instância); A7 virou **W10** no threat model
+  (logout entre abas, revisar na tarefa de sessão/F1-T10).
 - F1-T03-web: a tela carrega lançamentos + contas + categorias em `forkJoin` (`incluirArquivadas=true`), usa
   `pagoEm` como status (checkbox + data), não envia `moeda`/`pago`/ids de espaço e recarrega as três listas depois de
   cada escrita; o sinal `+`/`-` do valor é só exibição do tipo, sem soma. Conta/categoria arquivadas aparecem apenas

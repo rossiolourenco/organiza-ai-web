@@ -192,8 +192,9 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > e badges de arquivadas) e formulário de receita/despesa com `Idempotency-Key` por envio, `versao` no `PUT`,
 > **pago/pendente por `pagoEm`**, categoria filtrada pela natureza, aviso de RN-014 e conta/categoria arquivada
 > somente na edição do lançamento que já a usa. Item **Lançamentos** na sub-navegação e rota lazy protegida; as telas
-> de contas/categorias ganharam teste do 409 de registro em uso. **276 testes Karma verdes** no gate `--frontend` e
-> gate completo verde (backend 394 H2); sem dependência/backend/migration. Spec §13; decisões D108–D115. A parte
+> de contas/categorias ganharam teste do 409 de registro em uso. **283 testes Karma verdes** no gate completo
+> (backend 394 H2), incluindo o foco com recarga assíncrona após salvar/excluir, o aviso de categoria nos dois
+> sentidos e o `autocomplete="off"`; sem dependência/backend/migration. Spec §13; decisões D108–D116. A parte
 > `-mobile` continua pendente e a tarefa segue 🟨.
 
 ## Fase 2 — Planejamento (4.1)
