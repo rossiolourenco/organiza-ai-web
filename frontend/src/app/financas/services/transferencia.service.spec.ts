@@ -50,6 +50,8 @@ describe("TransferenciaService", () => {
     expect(requisicao.request.method).toBe("POST");
     expect(requisicao.request.body).toEqual(dados);
     expect(requisicao.request.headers.get("Idempotency-Key")).toBe("chave-1");
+    // `detectContentTypeHeader` é o que o backend escolhe para o header enviado: corpo objeto → JSON (evita 415).
+    expect(requisicao.request.detectContentTypeHeader()).toBe("application/json");
     expect(requisicao.request.body.moeda).toBeUndefined();
     expect(requisicao.request.body.observacao).toBeUndefined();
     expect(requisicao.request.body.versao).toBeUndefined();
@@ -72,6 +74,7 @@ describe("TransferenciaService", () => {
 
     expect(requisicao.request.method).toBe("PUT");
     expect(requisicao.request.body).toEqual(dados);
+    expect(requisicao.request.detectContentTypeHeader()).toBe("application/json");
     expect(requisicao.request.body.versao).toBe(3);
     expect(requisicao.request.body.moeda).toBeUndefined();
     requisicao.flush(transferencia);
