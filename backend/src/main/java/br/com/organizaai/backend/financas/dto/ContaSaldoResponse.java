@@ -1,8 +1,5 @@
 package br.com.organizaai.backend.financas.dto;
 
-import br.com.organizaai.backend.financas.model.ContaFinanceira;
-import br.com.organizaai.backend.financas.service.SaldosDoEspaco;
-
 import java.time.LocalDate;
 
 /**
@@ -13,6 +10,8 @@ import java.time.LocalDate;
  * data pedida (RN-010); {@code saldoPrevistoCentavos}, o previsto na mesma data, ancorado no realizado de hoje
  * (RN-011). {@code arquivada} permite ao cliente separar a conta quando pediu {@code incluirArquivadas=true}
  * (RN-015). O espaço/dono não é exposto: é sempre o do usuário autenticado.</p>
+ *
+ * <p>Montado pelo serviço ({@code SaldosResponseMapper}); este pacote não depende de {@code financas.service}.</p>
  */
 public record ContaSaldoResponse(
 
@@ -26,18 +25,4 @@ public record ContaSaldoResponse(
     long saldoRealizadoCentavos,
     long saldoPrevistoCentavos
 ) {
-
-    public static ContaSaldoResponse de(SaldosDoEspaco.SaldoDeConta saldo) {
-        ContaFinanceira conta = saldo.conta();
-        return new ContaSaldoResponse(
-            conta.getId(),
-            conta.getNome(),
-            conta.getTipo().name(),
-            conta.getMoeda(),
-            conta.arquivada(),
-            conta.getSaldoInicialCentavos(),
-            conta.getDataSaldoInicial(),
-            saldo.realizado().centavos(),
-            saldo.previsto().centavos());
-    }
 }

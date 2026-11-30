@@ -5,6 +5,7 @@ import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.SaldosResponse;
 import br.com.organizaai.backend.financas.service.EspacoPessoalService;
 import br.com.organizaai.backend.financas.service.SaldoFinanceiroService;
+import br.com.organizaai.backend.financas.service.SaldosResponseMapper;
 import br.com.organizaai.backend.security.UsuarioAtual;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,7 +53,8 @@ public class SaldoFinanceiroController {
         @RequestParam(name = "incluirArquivadas", defaultValue = "false") boolean incluirArquivadas) {
         long usuarioId = atual.id();
         long espacoId = espacos.garantirPessoal(usuarioId).getId();
-        return SaldosResponse.de(saldos.calcular(usuarioId, espacoId, dataDoFiltro(data), incluirArquivadas));
+        return SaldosResponseMapper.de(
+            saldos.calcular(usuarioId, espacoId, dataDoFiltro(data), incluirArquivadas));
     }
 
     /** {@code AAAA-MM-DD} obrigatório no calendário e no intervalo 0001–9999; vazio/ausente = nulo (hoje). */
