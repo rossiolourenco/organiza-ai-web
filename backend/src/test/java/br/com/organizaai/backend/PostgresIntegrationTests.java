@@ -1249,6 +1249,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals("Almoço F1T06", alterar.get("antes").get("descricao").asString());
         assertEquals("Almoço F1T06 editado", alterar.get("depois").get("descricao").asString());
         assertEquals(a.id, alterar.get("autorUsuarioId").asLong());
+        Instant.parse(alterar.get("ocorridoEm").asString());
         assertFalse(alterar.has("ip"), "IP nunca é exposto");
         assertFalse(alterar.has("userAgent"), "user-agent nunca é exposto");
         assertEquals("CRIAR", historico.body.get("itens").get(1).get("operacao").asString());

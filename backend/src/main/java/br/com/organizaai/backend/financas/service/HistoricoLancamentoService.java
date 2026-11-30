@@ -3,6 +3,7 @@ package br.com.organizaai.backend.financas.service;
 import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
 import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoException;
+import br.com.organizaai.backend.financas.dominio.LimitesConsulta;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.EventoHistoricoLancamentoResponse;
 import br.com.organizaai.backend.financas.dto.HistoricoLancamentoResponse;
@@ -31,10 +32,6 @@ import java.util.List;
  */
 @Service
 public class HistoricoLancamentoService {
-
-    /** Limite padrão e teto da página do histórico. */
-    static final int LIMITE_PADRAO = 50;
-    static final int LIMITE_MAXIMO = 100;
 
     private static final String SELECT = """
         select id, ocorrido_em, ator_usuario_id, operacao, antes, depois
@@ -68,11 +65,12 @@ public class HistoricoLancamentoService {
                                                   int limite, String cursor) {
         contextoRls.definirUsuario(usuarioId);
         contextoRls.definirEspaco(espacoId);
+        // Entrada inválida é 400 antes de qualquer consulta: não revela se o lançamento existe (como /consulta).
+        int tamanho = limiteValido(limite);
+        long cursorId = cursorId(cursor);
         if (lancamentoId == null || lancamentos.findByIdAndEspacoId(lancamentoId, espacoId).isEmpty()) {
             throw new LancamentoNaoEncontradoException();
         }
-        int tamanho = limiteValido(limite);
-        long cursorId = cursorId(cursor);
         List<EventoHistoricoLancamentoResponse> eventos = jdbc.query(SELECT,
             (linhas, numero) -> new EventoHistoricoLancamentoResponse(
                 linhas.getLong("id"),
@@ -92,8 +90,8 @@ public class HistoricoLancamentoService {
     }
 
     private static int limiteValido(int limite) {
-        if (limite < 1 || limite > LIMITE_MAXIMO) {
-            String mensagem = "Limite deve estar entre 1 e " + LIMITE_MAXIMO + ".";
+        if (limite < 1 || limite > LimitesConsulta.MAXIMO) {
+            String mensagem = "Limite deve estar entre 1 e " + LimitesConsulta.MAXIMO + ".";
             throw new ValorInvalidoException(mensagem, List.of(new ErroCampo("limite", mensagem)));
         }
         return limite;

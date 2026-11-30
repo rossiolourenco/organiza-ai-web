@@ -15,6 +15,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -239,6 +240,30 @@ class LancamentosConsultaApiTests {
     }
 
     @Test
+    @DisplayName("RF-032/CA1 — última página exatamente cheia: linhas == limite e temMais=false")
+    void ultimaPaginaExatamenteCheia() throws Exception {
+        Conta conta = conta();
+        long contaId = criarConta(conta, "Conta página cheia");
+        long categoria = criarCategoria(conta, "Categoria página cheia", "DESPESA", null);
+        for (int dia = 1; dia <= 4; dia++) {
+            criarLancamentoOk(conta, contaId, categoria, "DESPESA", "Cheia " + dia, 1000 + dia,
+                "2026-11-" + String.format("%02d", dia), null, null);
+        }
+
+        var primeira = consultar(conta, "limite=2");
+        assertEquals(200, primeira.status, String.valueOf(primeira.body));
+        assertEquals(2, primeira.body.get("itens").size());
+        assertTrue(primeira.body.get("temMais").asBoolean());
+
+        var segunda = consultar(conta, "limite=2&cursor=" + primeira.body.get("proximoCursor").asString());
+        assertEquals(200, segunda.status, String.valueOf(segunda.body));
+        assertEquals(2, segunda.body.get("itens").size(), "a última página veio cheia");
+        assertFalse(segunda.body.get("temMais").asBoolean(), "linhas == limite e não há mais uma");
+        assertTrue(segunda.body.get("proximoCursor") == null
+            || segunda.body.get("proximoCursor").isNull());
+    }
+
+    @Test
     @DisplayName("RF-032/CA2 — filtros combinados: período, conta, categoria (raiz inclui filha), status, tipo e texto")
     void filtrosCombinados() throws Exception {
         Conta conta = conta();
@@ -274,6 +299,8 @@ class LancamentosConsultaApiTests {
             "de=2026-11-02&ate=2026-11-03").body));
         assertEquals(List.of(almoco), idsOrdenados(consultar(conta, "texto=almo").body));
         assertEquals(List.of(jantar), idsOrdenados(consultar(conta, "texto=JANTAR").body));
+        assertEquals(0, consultar(conta, "texto=almoco").body.get("itens").size(),
+            "sem fold de acento: almoco não acha Almoço");
         assertEquals(List.of(jantar), idsOrdenados(consultar(conta, "texto=pizza").body),
             "busca na observação");
         assertEquals(List.of(cemPorCento), idsOrdenados(consultar(conta, "texto=%25").body),
@@ -362,6 +389,7 @@ class LancamentosConsultaApiTests {
         assertEquals("Almoço de equipe", alterar.get("depois").get("descricao").asString());
         assertEquals(conta.id, alterar.get("autorUsuarioId").asLong());
         assertFalse(alterar.get("ocorridoEm").asString().isBlank());
+        Instant.parse(alterar.get("ocorridoEm").asString());
         assertFalse(alterar.has("ip"), "IP nunca é exposto");
         assertFalse(alterar.has("userAgent"), "user-agent nunca é exposto");
         assertFalse(alterar.has("espacoId"), "espaço nunca é exposto");
@@ -382,6 +410,10 @@ class LancamentosConsultaApiTests {
         assertEquals("limite", campoInvalido(historico(conta, id, "limite=0")));
         assertEquals("limite", campoInvalido(historico(conta, id, "limite=101")));
         assertEquals("cursor", campoInvalido(historico(conta, id, "cursor=abc")));
+        assertEquals("limite", campoInvalido(historico(conta, 999999, "limite=0")),
+            "entrada inválida é 400 antes do 404");
+        assertEquals("cursor", campoInvalido(historico(conta, 999999, "cursor=abc")),
+            "entrada inválida é 400 antes do 404");
 
         Conta outra = conta();
         assertEquals(404, historico(outra, id, null).status, "histórico de outro espaço é 404");
@@ -436,9 +468,12 @@ class LancamentosConsultaApiTests {
         Long primeiroId = jdbc.queryForObject(
             "select min(id) from lancamentos where espaco_id = ?", Long.class, espaco);
         jdbc.update("delete from lancamentos where id = ?", primeiroId);
-        var legadoAbaixoDoTeto = call("GET", "/financas/lancamentos", null, conta.token);
+        var legadoAbaixoDoTeto = call("GET", "/financas/lancamentos?limite=1&status=PENDENTE", null,
+            conta.token);
         assertEquals(200, legadoAbaixoDoTeto.status, "até 1.000 a rota antiga continua array");
-        assertEquals(1000, legadoAbaixoDoTeto.body.size());
+        assertEquals(1000, legadoAbaixoDoTeto.body.size(), "filtros da rota nova são ignorados na legada");
+        assertEquals("true", legadoAbaixoDoTeto.response.headers().firstValue("Deprecation").orElse(""),
+            "a rota legada anuncia a depreciação");
     }
 
     @Test

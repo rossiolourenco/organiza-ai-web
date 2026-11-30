@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.repository;
 
+import br.com.organizaai.backend.financas.dominio.LimitesConsulta;
 import br.com.organizaai.backend.financas.dominio.StatusLancamento;
 import br.com.organizaai.backend.financas.model.LancamentoFinanceiro;
 import br.com.organizaai.backend.financas.model.TipoLancamento;
@@ -26,8 +27,6 @@ import java.util.Locale;
 @Repository
 public class LancamentoFinanceiroConsultaRepository {
 
-    private static final int LIMITE_MAXIMO = 100;
-
     @PersistenceContext
     private EntityManager em;
 
@@ -40,8 +39,8 @@ public class LancamentoFinanceiroConsultaRepository {
         if (filtro == null || filtro.espacoId() == null) {
             throw new IllegalStateException("A consulta de lançamentos exige o espaço resolvido no servidor.");
         }
-        if (filtro.limite() < 1 || filtro.limite() > LIMITE_MAXIMO) {
-            throw new IllegalStateException("Limite da consulta fora de 1.." + LIMITE_MAXIMO + ": "
+        if (filtro.limite() < 1 || filtro.limite() > LimitesConsulta.MAXIMO) {
+            throw new IllegalStateException("Limite da consulta fora de 1.." + LimitesConsulta.MAXIMO + ": "
                 + filtro.limite());
         }
         if (filtro.cursorData() == null || filtro.cursorId() == null || filtro.cursorId() <= 0) {

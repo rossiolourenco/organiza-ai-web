@@ -3,6 +3,7 @@ package br.com.organizaai.backend.financas.controller;
 import br.com.organizaai.backend.financas.config.LimiteEscritasFinancas;
 import br.com.organizaai.backend.financas.dominio.CursorLancamentos;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
+import br.com.organizaai.backend.financas.dominio.LimitesConsulta;
 import br.com.organizaai.backend.financas.dominio.MuitasRequisicoesException;
 import br.com.organizaai.backend.financas.dominio.StatusLancamento;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
@@ -52,10 +53,10 @@ import java.util.Map;
  * módulo) e o repositório filtra por ele — lançamento/conta/categoria de outro espaço é 404, igual a
  * inexistente.</p>
  *
- * <p><b>Lista:</b> a rota sem filtros ({@code GET /lancamentos}) é compatibilidade da F1-T03 e é limitada a 1.000
- * (422 acima); a consulta paginada é {@code GET /lancamentos/consulta} (RF-032). O histórico lê a trilha da
- * ADR-0008 sem IP/UA e as ações em lote ({@code POST /lancamentos/acoes-em-lote}) são atômicas, com a
- * {@code versao} de cada item (RN-103).</p>
+ * <p><b>Lista:</b> a rota sem filtros ({@code GET /lancamentos}) é compatibilidade da F1-T03, responde
+ * {@code Deprecation: true}, ignora query e é limitada a 1.000 (422 acima); a consulta paginada é
+ * {@code GET /lancamentos/consulta} (RF-032). O histórico lê a trilha da ADR-0008 sem IP/UA e as ações em lote
+ * ({@code POST /lancamentos/acoes-em-lote}) são atômicas, com a {@code versao} de cada item (RN-103).</p>
  *
  * <p>A criação usa {@link IdempotenciaFinanceira} (RN-100/101): {@code Idempotency-Key} é obrigatória, o mesmo
  * envio devolve exatamente o mesmo 201/corpo/{@code Location} e conteúdo diferente com a mesma chave é 422. O
@@ -72,7 +73,7 @@ public class LancamentoFinanceiroController {
     private static final String DATA_INVALIDA = "Data inválida. Use AAAA-MM-DD.";
     private static final String ID_INVALIDO = "Identificador inválido.";
     private static final String LIMITE_INVALIDO = "Limite deve estar entre 1 e "
-        + LancamentoFinanceiroService.LIMITE_CONSULTA_MAXIMO + ".";
+        + LimitesConsulta.MAXIMO + ".";
 
     private final LancamentoFinanceiroService lancamentos;
     private final LancamentoFinanceiroLoteService lote;
@@ -101,16 +102,20 @@ public class LancamentoFinanceiroController {
     /**
      * Lista legada em array (compatibilidade da F1-T03), até 1.000 lançamentos.
      *
-     * <p>Não aceita filtros nem pagina; acima de 1.000 responde 422 {@code CONSULTA_MUITO_AMPLA}. Clientes novos
-     * usam {@link #consultar}.</p>
+     * <p>Não aceita filtros nem pagina — qualquer query é ignorada. Acima de 1.000 responde 422
+     * {@code CONSULTA_MUITO_AMPLA}. A resposta traz {@code Deprecation: true} e clientes novos usam
+     * {@link #consultar}; a rota será removida quando Web/Mobile migrarem (F1-T10).</p>
      */
     @GetMapping
-    public List<LancamentoFinanceiroResponse> listar() {
+    public ResponseEntity<List<LancamentoFinanceiroResponse>> listar() {
         long usuarioId = atual.id();
         long espacoId = espacoAtivo(usuarioId);
-        return lancamentos.listar(usuarioId, espacoId).stream()
+        List<LancamentoFinanceiroResponse> corpo = lancamentos.listar(usuarioId, espacoId).stream()
             .map(LancamentoFinanceiroResponse::de)
             .toList();
+        return ResponseEntity.ok()
+            .header("Deprecation", "true")
+            .body(corpo);
     }
 
     /**
@@ -148,7 +153,7 @@ public class LancamentoFinanceiroController {
         return historicoService.consultar(usuarioId, espacoAtivo(usuarioId), id, limiteDoFiltro(limite), cursor);
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public LancamentoFinanceiroResponse buscar(@PathVariable Long id) {
         long usuarioId = atual.id();
         return LancamentoFinanceiroResponse.de(lancamentos.buscar(usuarioId, espacoAtivo(usuarioId), id));
@@ -176,7 +181,7 @@ public class LancamentoFinanceiroController {
             .body(resposta.corpo());
     }
 
-    @PutMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PutMapping(path = "/{id:\\d+}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public LancamentoFinanceiroResponse atualizar(
         @PathVariable Long id, @Valid @RequestBody LancamentoFinanceiroAtualizacaoRequest dados) {
         long usuarioId = atual.id();
@@ -184,7 +189,7 @@ public class LancamentoFinanceiroController {
             lancamentos.atualizar(usuarioId, espacoAtivo(usuarioId), id, dados));
     }
 
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id:\\d+}")
     public ResponseEntity<Void> excluir(@PathVariable Long id) {
         long usuarioId = atual.id();
         lancamentos.excluir(usuarioId, espacoAtivo(usuarioId), id);
@@ -276,11 +281,11 @@ public class LancamentoFinanceiroController {
 
     private static int limiteDoFiltro(String texto) {
         if (texto == null || texto.isBlank()) {
-            return LancamentoFinanceiroService.LIMITE_CONSULTA_PADRAO;
+            return LimitesConsulta.PADRAO;
         }
         try {
             int limite = Integer.parseInt(texto.strip());
-            if (limite < 1 || limite > LancamentoFinanceiroService.LIMITE_CONSULTA_MAXIMO) {
+            if (limite < 1 || limite > LimitesConsulta.MAXIMO) {
                 throw new NumberFormatException("limite fora da faixa");
             }
             return limite;

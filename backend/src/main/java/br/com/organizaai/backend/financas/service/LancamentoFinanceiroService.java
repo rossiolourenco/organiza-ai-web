@@ -9,6 +9,7 @@ import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.CursorLancamentos;
 import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoException;
+import br.com.organizaai.backend.financas.dominio.LimitesConsulta;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.NaturezaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.TransferenciaEmParException;
@@ -77,10 +78,6 @@ public class LancamentoFinanceiroService {
     /** Teto do filtro de texto: não é índice, é limite de entrada. */
     private static final int TEXTO_MAXIMO = 100;
 
-    /** Padrão e teto da página da consulta (F1-T06). */
-    public static final int LIMITE_CONSULTA_PADRAO = 50;
-    public static final int LIMITE_CONSULTA_MAXIMO = 100;
-
     /**
      * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
      * (formato/bidi, par substituto solto, uso privado) nem `<`/`>`: é devolvida crua para web/app e não pode
@@ -147,9 +144,9 @@ public class LancamentoFinanceiroService {
             throw CamposLancamento.valorInvalido("ate", "Data final não pode ser anterior à inicial.");
         }
         int limite = filtros.limite();
-        if (limite < 1 || limite > LIMITE_CONSULTA_MAXIMO) {
+        if (limite < 1 || limite > LimitesConsulta.MAXIMO) {
             throw CamposLancamento.valorInvalido("limite",
-                "Limite deve estar entre 1 e " + LIMITE_CONSULTA_MAXIMO + ".");
+                "Limite deve estar entre 1 e " + LimitesConsulta.MAXIMO + ".");
         }
         Long contaId = idDeFiltro(filtros.contaId(), "contaId");
         if (contaId != null && contas.findByIdAndEspacoId(contaId, espacoId).isEmpty()) {

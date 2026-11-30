@@ -42,6 +42,10 @@ import java.util.Set;
  * <p><b>Transferência:</b> a perna é uma unidade com a outra (RN-021); qualquer item de transferência recusa o
  * lote com 422 {@code TRANSFERENCIA_EM_PAR} e o cliente usa a rota do grupo. <b>Trilha:</b> uma linha
  * {@code ALTERAR}/{@code EXCLUIR} por item, na mesma transação (ADR-0008).</p>
+ *
+ * <p><b>Dívida (F1-T08):</b> a validação carrega um lançamento por item (no máximo 100 SELECTs por lote). É
+ * aceitável no volume pessoal; consolidar em uma consulta por ids
+ * ({@code findByIdInAndEspacoId}) quando o dashboard medir o p95.</p>
  */
 @Service
 public class LancamentoFinanceiroLoteService {
@@ -160,9 +164,22 @@ public class LancamentoFinanceiroLoteService {
         }
     }
 
+    /**
+     * Defesa em profundidade da lista: o DTO já recusa vazio/maior/nulo, mas o serviço também não pode deixar
+     * um item nulo virar NPE nem aceitar uma seleção fora do contrato.
+     */
     private static void exigirSemRepeticao(List<ItemAcaoLoteRequest> itens) {
+        if (itens == null || itens.isEmpty()) {
+            throw valorInvalido("itens", "Informe ao menos um lançamento.");
+        }
+        if (itens.size() > 100) {
+            throw valorInvalido("itens", "Uma ação em lote aceita no máximo 100 lançamentos.");
+        }
         Set<Long> ids = new HashSet<>();
         for (ItemAcaoLoteRequest item : itens) {
+            if (item == null) {
+                throw valorInvalido("itens", "Lançamento obrigatório.");
+            }
             if (!ids.add(item.id())) {
                 throw valorInvalido("itens", "Há lançamentos repetidos na seleção.");
             }

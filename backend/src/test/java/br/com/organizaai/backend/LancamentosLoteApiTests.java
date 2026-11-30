@@ -201,8 +201,7 @@ class LancamentosLoteApiTests {
         assertEquals(2, primeiroPendente.get("versao").asInt());
 
         var semData = lote(conta, "MARCAR_PAGO", null, null, List.of(item(primeiro, 2)));
-        assertEquals(400, semData.status);
-        assertTrue(temErro(semData.body, "pagoEm"), String.valueOf(semData.body));
+        assertEquals("pagoEm", campoInvalido(semData, "VALOR_INVALIDO"));
         assertEquals(2, lancamento(conta, primeiro).get("versao").asInt(), "nada foi alterado");
     }
 
@@ -271,8 +270,7 @@ class LancamentosLoteApiTests {
 
         var repetido = lote(conta, "MARCAR_PAGO", "2026-11-30", null,
             List.of(item(primeiro, 0), item(primeiro, 0)));
-        assertEquals(400, repetido.status);
-        assertTrue(temErro(repetido.body, "itens"), String.valueOf(repetido.body));
+        assertEquals("itens", campoInvalido(repetido, "VALOR_INVALIDO"));
         assertEquals(0, lancamento(conta, primeiro).get("versao").asInt());
     }
 
@@ -341,28 +339,46 @@ class LancamentosLoteApiTests {
         long lancamento = criarLancamento(conta, contaId, categoria, "DESPESA", 1000, null);
 
         assertEquals("acao", campoInvalido(lote(conta, "APAGAR", null, null,
-            List.of(item(lancamento, 0)))));
-        assertEquals("itens", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null, List.of())));
+            List.of(item(lancamento, 0))), "DADOS_INVALIDOS"));
+        assertEquals("itens", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null, List.of()),
+            "DADOS_INVALIDOS"));
         List<Map<String, Object>> cem = new ArrayList<>();
         for (int i = 0; i < 101; i++) {
             cem.add(item(lancamento, 0));
         }
-        assertEquals("itens", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null, cem)));
+        assertEquals("itens", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null, cem),
+            "DADOS_INVALIDOS"));
         assertEquals("categoriaId", campoInvalido(lote(conta, "MUDAR_CATEGORIA", null, null,
-            List.of(item(lancamento, 0)))));
+            List.of(item(lancamento, 0))), "VALOR_INVALIDO"));
         assertEquals("itens[0].id", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null,
-            List.of(Map.of("id", 0, "versao", 0)))));
+            List.of(Map.of("id", 0, "versao", 0))), "DADOS_INVALIDOS"));
         assertEquals("itens[0].versao", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null,
-            List.of(Map.of("id", lancamento)))));
+            List.of(Map.of("id", lancamento))), "DADOS_INVALIDOS"));
+        assertEquals("itens[0]", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null,
+            java.util.Collections.singletonList(null)), "DADOS_INVALIDOS"));
+        assertEquals("itens[1]", campoInvalido(lote(conta, "MARCAR_PAGO", "2026-11-30", null,
+            java.util.Arrays.asList(item(lancamento, 0), null, item(lancamento, 0))),
+            "DADOS_INVALIDOS"));
         assertEquals(0, lancamento(conta, lancamento).get("versao").asInt(), "nada foi aplicado");
     }
 
-    static String campoInvalido(Resultado resultado) {
+    static String campoInvalido(Resultado resultado, String codigoEsperado) {
         assertEquals(400, resultado.status, String.valueOf(resultado.body));
-        String codigo = resultado.body.get("code").asString();
-        assertTrue("VALOR_INVALIDO".equals(codigo) || "DADOS_INVALIDOS".equals(codigo),
-            "código de erro de entrada: " + codigo + " — " + resultado.body);
+        assertEquals(codigoEsperado, resultado.body.get("code").asString(), String.valueOf(resultado.body));
         return resultado.body.get("errors").get(0).get("campo").asString();
+    }
+
+    @Test
+    @DisplayName("RF-033/CA3 — método errado no caminho literal do lote é 405, não 400 do /{id}")
+    void metodoErradoNoCaminhoDoLoteEh405() throws Exception {
+        Conta conta = conta();
+        for (String metodo : List.of("GET", "PUT", "DELETE")) {
+            var resposta = call(metodo, "/financas/lancamentos/acoes-em-lote", null, conta.token);
+            assertEquals(405, resposta.status, metodo + ": " + resposta.body);
+            assertEquals("METODO_NAO_PERMITIDO", resposta.body.get("code").asString(), metodo);
+            assertTrue(resposta.response.headers().firstValue("Allow").orElse("").contains("POST"),
+                metodo + " deve anunciar POST: " + resposta.response.headers().map());
+        }
     }
 
     @Test

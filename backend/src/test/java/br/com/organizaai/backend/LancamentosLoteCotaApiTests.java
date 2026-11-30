@@ -19,6 +19,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -34,6 +36,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * zerada; um lote de 3 itens gasta os 3 créditos (1 do interceptor + 2 extras). Se o lote contasse só a
  * requisição, a escrita seguinte ainda caberia — ela precisa virar 429 com {@code Retry-After} e não alterar o
  * estado.</p>
+ *
+ * <p>Um item nulo no corpo é recusado pelo bean validation antes do controller: só a requisição consome cota
+ * (1 crédito), nunca os itens da lista. O segundo teste prova isso com duas requisições inválidas seguidas e um
+ * lote válido de 1 item ainda cabendo na janela.</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "spring.datasource.url=jdbc:h2:mem:lancamentos_lote_cota;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
@@ -57,6 +63,12 @@ class LancamentosLoteCotaApiTests {
     record Resultado(int status, JsonNode body, HttpResponse<String> response) {
     }
 
+    record Sessao(long usuarioId, String token) {
+    }
+
+    record Preparo(long espaco, long contaId, List<Long> ids) {
+    }
+
     Resultado call(String method, String path, Object body, String token) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api" + path))
             .header("Content-Type", "application/json");
@@ -72,9 +84,6 @@ class LancamentosLoteCotaApiTests {
             response);
     }
 
-    record Sessao(long usuarioId, String token) {
-    }
-
     Sessao login() throws Exception {
         String email = UUID.randomUUID() + "@demo.invalid";
         assertEquals(200, call("POST", "/usuarios",
@@ -85,10 +94,7 @@ class LancamentosLoteCotaApiTests {
         return new Sessao(login.body.get("id").asLong(), login.body.get("token").asString());
     }
 
-    @Test
-    @DisplayName("RF-014/DD-02/CA10 — lote de 3 itens com cota 3 esgota a janela e a escrita seguinte é 429")
-    void loteConsomeACotaPorItem() throws Exception {
-        Sessao sessao = login();
+    Preparo preparar(Sessao sessao) throws Exception {
         String token = sessao.token();
         assertEquals(200, call("GET", "/financas/espaco", null, token).status,
             "a criação do espaço é leitura e não consome cota");
@@ -121,6 +127,16 @@ class LancamentosLoteCotaApiTests {
         List<Long> ids = jdbc.queryForList("select id from lancamentos where espaco_id = ? order by id",
             Long.class, espaco);
         assertEquals(3, ids.size());
+        return new Preparo(espaco, contaId, ids);
+    }
+
+    @Test
+    @DisplayName("RF-014/DD-02/CA10 — lote de 3 itens com cota 3 esgota a janela e a escrita seguinte é 429")
+    void loteConsomeACotaPorItem() throws Exception {
+        Sessao sessao = login();
+        Preparo preparo = preparar(sessao);
+        String token = sessao.token();
+        List<Long> ids = preparo.ids();
 
         var lote = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
             "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
@@ -129,10 +145,10 @@ class LancamentosLoteCotaApiTests {
         assertEquals(200, lote.status, String.valueOf(lote.body));
         assertEquals(3, lote.body.get("afetados").asInt());
         assertEquals(3, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
-            + " and pago_em = DATE '2026-11-30' and versao = 1", Integer.class, espaco),
+            + " and pago_em = DATE '2026-11-30' and versao = 1", Integer.class, preparo.espaco()),
             "os 3 itens foram pagos");
 
-        var bloqueada = call("POST", "/financas/contas/" + contaId + "/arquivar", null, token);
+        var bloqueada = call("POST", "/financas/contas/" + preparo.contaId() + "/arquivar", null, token);
         assertEquals(429, bloqueada.status, String.valueOf(bloqueada.body));
         assertEquals("MUITAS_REQUISICOES", bloqueada.body.get("code").asString());
         String retryAfter = bloqueada.response.headers().firstValue("Retry-After").orElse("");
@@ -140,7 +156,50 @@ class LancamentosLoteCotaApiTests {
         long segundos = Long.parseLong(retryAfter);
         assertTrue(segundos >= 1 && segundos <= 60, "Retry-After na janela: " + segundos);
         assertEquals(0, jdbc.queryForObject("select count(*) from contas_financeiras where espaco_id = ?"
-            + " and arquivado_em is not null", Integer.class, espaco),
+            + " and arquivado_em is not null", Integer.class, preparo.espaco()),
             "a escrita bloqueada não arquivou a conta");
+    }
+
+    @Test
+    @DisplayName("RF-014/CA10 — item nulo no lote é 400 e consome só a requisição, nunca um crédito por item")
+    void itemNuloNaoConsomeCotaPorItem() throws Exception {
+        Sessao sessao = login();
+        Preparo preparo = preparar(sessao);
+        String token = sessao.token();
+        List<Long> ids = preparo.ids();
+
+        var soNulo = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", Collections.singletonList(null)), token);
+        assertEquals(400, soNulo.status, String.valueOf(soNulo.body));
+        assertEquals("DADOS_INVALIDOS", soNulo.body.get("code").asString());
+        assertEquals("itens[0]", soNulo.body.get("errors").get(0).get("campo").asString());
+
+        var nuloNoMeio = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", Arrays.asList(Map.of("id", ids.get(0), "versao", 0), null,
+                Map.of("id", ids.get(1), "versao", 0))), token);
+        assertEquals(400, nuloNoMeio.status, String.valueOf(nuloNoMeio.body));
+        assertEquals("DADOS_INVALIDOS", nuloNoMeio.body.get("code").asString());
+        assertEquals("itens[1]", nuloNoMeio.body.get("errors").get(0).get("campo").asString());
+
+        assertEquals(0, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
+            + " and pago_em is not null", Integer.class, preparo.espaco()), "nada foi gravado");
+        assertEquals(0, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
+            + " and versao <> 0", Integer.class, preparo.espaco()), "nenhuma versão mudou");
+
+        // 1 crédito de cada requisição inválida + 1 deste lote = 3: se o item nulo tivesse contado os itens da
+        // lista, este lote já seria 429.
+        var valido = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", List.of(Map.of("id", ids.get(0), "versao", 0))), token);
+        assertEquals(200, valido.status, String.valueOf(valido.body));
+        assertEquals(1, valido.body.get("afetados").asInt());
+        assertEquals(1, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
+            + " and pago_em = DATE '2026-11-30' and versao = 1", Integer.class, preparo.espaco()));
+
+        var bloqueada = call("POST", "/financas/contas/" + preparo.contaId() + "/arquivar", null, token);
+        assertEquals(429, bloqueada.status, String.valueOf(bloqueada.body));
+        assertEquals("MUITAS_REQUISICOES", bloqueada.body.get("code").asString());
     }
 }

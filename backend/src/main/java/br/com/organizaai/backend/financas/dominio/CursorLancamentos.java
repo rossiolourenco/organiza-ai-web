@@ -11,8 +11,9 @@ import java.util.List;
  *
  * <p>A lista é ordenada por {@code data desc, id desc} — a mesma chave do índice da V011. O cursor guarda a
  * última linha devolvida e a próxima página pede estritamente o que vem depois dela, sem {@code offset}: inserir
- * um lançamento novo com data mais recente não desloca uma página já carregada e uma edição não faz o item
- * aparecer duas vezes.</p>
+ * um lançamento novo com data mais recente não desloca uma página já carregada. <b>Limite:</b> editar a
+ * {@code data} de um lançamento ou excluir um item entre páginas pode pular/duplicar linhas — depois de editar ou
+ * excluir, o cliente recarrega a primeira página (sem cursor).</p>
  *
  * <p>O texto é <b>opaco</b> para o cliente: {@code base64url("AAAA-MM-DD:id")}, sem padding. Ele vale para o
  * mesmo conjunto de filtros da consulta; trocar os filtros com um cursor antigo pode pular/duplicar linhas (o
