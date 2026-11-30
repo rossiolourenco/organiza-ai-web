@@ -247,6 +247,8 @@ class TransferenciasFinanceirasApiTests {
         assertEquals(201, segunda.status);
         assertEquals(primeira.body.get("grupoId").asString(), segunda.body.get("grupoId").asString(),
             "o replay devolve a mesma transferência");
+        assertTrue(segunda.response.headers().firstValue("Location").isEmpty(),
+            "o replay também não devolve Location (D118)");
         assertEquals(422, outra.status);
         assertEquals("CHAVE_IDEMPOTENCIA_REUTILIZADA", outra.body.get("code").asString());
         long espacoId = espacoDe(conta.id);
@@ -291,10 +293,11 @@ class TransferenciasFinanceirasApiTests {
         Conta conta = conta();
         long origem = criarConta(conta, "Origem", 0);
         long destino = criarConta(conta, "Destino", 0);
-        jdbc.update("update contas_financeiras set moeda = 'USD' where id = ?", destino);
+        long espacoId = espacoDe(conta.id);
+        jdbc.update("update contas_financeiras set moeda = 'USD' where id = ? and espaco_id = ?", destino, espacoId);
         var diferentes = criarTransferencia(conta, origem, destino, 100);
 
-        jdbc.update("update contas_financeiras set moeda = 'BRL' where id = ?", destino);
+        jdbc.update("update contas_financeiras set moeda = 'BRL' where id = ? and espaco_id = ?", destino, espacoId);
         Map<String, Object> usd = dados(origem, destino, 100);
         usd.put("moeda", "USD");
         var incompativel = call("POST", "/financas/transferencias", usd, conta.token,
@@ -358,17 +361,28 @@ class TransferenciasFinanceirasApiTests {
             "as tentativas vencidas não mudaram o par");
 
         assertEquals(2, trilha(espacoId, "ALTERAR"));
-        List<String> antes = jdbc.queryForList(
-            "select antes from auditoria_financeira where espaco_id = ?"
-                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'ALTERAR'",
-            String.class, espacoId);
-        List<String> depois = jdbc.queryForList(
-            "select depois from auditoria_financeira where espaco_id = ?"
-                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'ALTERAR'",
-            String.class, espacoId);
-        for (int i = 0; i < 2; i++) {
-            assertEquals(50000, JsonFinanceiro.ler(antes.get(i)).get("valorCentavos").asLong());
-            assertEquals(30000, JsonFinanceiro.ler(depois.get(i)).get("valorCentavos").asLong());
+        List<Map<String, Object>> trilhaAlterar = jdbc.queryForList(
+            "select a.entidade_id, l.direcao_transferencia, a.antes, a.depois"
+                + " from auditoria_financeira a join lancamentos l on l.id = a.entidade_id"
+                + " where a.espaco_id = ? and a.entidade = 'LANCAMENTO_FINANCEIRO' and a.operacao = 'ALTERAR'"
+                + " order by a.entidade_id", espacoId);
+        assertEquals(2, trilhaAlterar.size());
+        Map<String, Map<String, Object>> porDirecao = new HashMap<>();
+        for (Map<String, Object> linha : trilhaAlterar) {
+            porDirecao.put((String) linha.get("direcao_transferencia"), linha);
+        }
+        assertEquals(2, porDirecao.size(), "uma linha de trilha por perna/direção");
+        for (String direcao : List.of("SAIDA", "ENTRADA")) {
+            Map<String, Object> linha = porDirecao.get(direcao);
+            assertNotNull(linha, "trilha da perna " + direcao);
+            JsonNode antesPerna = JsonFinanceiro.ler(linha.get("antes").toString());
+            JsonNode depoisPerna = JsonFinanceiro.ler(linha.get("depois").toString());
+            assertEquals(direcao, antesPerna.get("direcaoTransferencia").asString(),
+                "antes da perna " + direcao);
+            assertEquals(direcao, depoisPerna.get("direcaoTransferencia").asString(),
+                "depois da perna " + direcao);
+            assertEquals(50000, antesPerna.get("valorCentavos").asLong(), "antes da perna " + direcao);
+            assertEquals(30000, depoisPerna.get("valorCentavos").asLong(), "depois da perna " + direcao);
         }
 
         Map<String, Object> semVersao = dados(origem, destino, 100);
@@ -518,6 +532,8 @@ class TransferenciasFinanceirasApiTests {
         var centavo = criarTransferencia(conta, origem, destino, 1);
         var teto = criarTransferencia(conta, origem, destino, LimiteValorLancamento.TETO_CENTAVOS);
         var zero = criarTransferencia(conta, origem, destino, 0);
+        var negativo = criarTransferencia(conta, origem, destino, -1);
+        var negativoTeto = criarTransferencia(conta, origem, destino, -LimiteValorLancamento.TETO_CENTAVOS);
         Map<String, Object> decimal = dados(origem, destino, 1);
         decimal.put("valorCentavos", 1234.56);
         var decimalResultado = call("POST", "/financas/transferencias", decimal, conta.token,
@@ -535,7 +551,8 @@ class TransferenciasFinanceirasApiTests {
         assertEquals(1, centavo.body.get("valorCentavos").asLong());
         assertEquals(201, teto.status, String.valueOf(teto.body));
         assertEquals(LimiteValorLancamento.TETO_CENTAVOS, teto.body.get("valorCentavos").asLong());
-        for (var invalido : List.of(zero, decimalResultado, stringResultado, acimaResultado)) {
+        for (var invalido : List.of(zero, negativo, negativoTeto, decimalResultado, stringResultado,
+            acimaResultado)) {
             assertEquals(400, invalido.status, String.valueOf(invalido.body));
             assertEquals("DADOS_INVALIDOS", invalido.body.get("code").asString());
             assertTrue(temErro(invalido.body, "valorCentavos") || temErro(invalido.body, "valor"),
