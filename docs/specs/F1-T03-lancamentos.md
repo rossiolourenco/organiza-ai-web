@@ -328,8 +328,8 @@ query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categori
 
 > **F1-T06 (lista):** a consulta filtrada/paginada é `GET /api/financas/lancamentos/consulta` (contrato na spec
 > `F1-T06-lista-de-lancamentos.md` §8). A rota `GET /api/financas/lancamentos` desta spec continua como **array de
-> compatibilidade**, agora limitada a 1.000 (acima → 422 `CONSULTA_MUITO_AMPLA`); o CRUD, o `Location` e os erros
-> desta spec não mudam.
+> compatibilidade**, agora limitada a 1.000 (acima → 422 `CONSULTA_MUITO_AMPLA`), com `Deprecation: true` e
+> **query ignorada**; o CRUD, o `Location` e os erros desta spec não mudam.
 
 ### 8.2 Corpos
 

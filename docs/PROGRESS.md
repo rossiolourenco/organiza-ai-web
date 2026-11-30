@@ -381,6 +381,17 @@ _Última atualização: 2026-11-30_
   válida sem escala 2 (ex.: JPY) exibe `—` (D177). `data`/`incluirArquivadas` **não** foram para a URL: dono
   F1-T06 (D176). **334 testes Karma verdes** (325 + 9 do componente); gate full verde; nenhum teste enfraquecido;
   Tarefas/Admin intactos.
+- Correções da revisão/auditoria da **F1-T06-api** (rodada 1, 2026-11-30): item nulo no lote virou 400
+  `DADOS_INVALIDOS` com `errors[itens[i]]` (`@NotNull` no elemento + guarda no serviço, sem NPE e sem consumir
+  cota por item); o contrato de erro do lote ficou `DADOS_INVALIDOS` para bean validation e `VALOR_INVALIDO` para
+  regra do serviço, com teste de código único; histórico valida `limite`/`cursor` **antes** do 404 e
+  `ocorridoEm` é provado como ISO-8601; `GET/PUT/DELETE` no caminho literal do lote agora são 405 (não 400 do
+  `/{id}`); a última página cheia e o acento negativo (`almoco` × `Almoço`) ganharam teste; a corrida real do
+  `@Version` no flush foi provada com `TransactionTemplate` (409 sem efeito/trilha); a rota legada anuncia
+  `Deprecation: true` e ignora query; `LimitesConsulta` unificou 50/100 e o `LIMITE_PADRAO` morto saiu; D187/spec
+  §9 corrigidos (`PageRequest(0, 1001)`, sem `COUNT`/`countByEspacoId`). N+1 do lote (F1-T08), busca sem rate
+  limit de leitura (F1-T10), cursor forjável sem vazamento/ids globais do histórico (F4) e XFF (R5) registrados;
+  `--postgres`/CA13 segue condição de merge no CI. Nenhum teste enfraquecido; Tarefas/Admin intactos.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -538,7 +549,8 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-api: consulta `/financas/lancamentos/consulta` com cursor keyset `(data,id)`, `limite` 50/100, filtros de período/conta/categoria (raiz inclui filhas)/status/tipo/texto e `temMais` sem `COUNT`; rota antiga mantida em array com teto de 1.000 e 422 `CONSULTA_MUITO_AMPLA` acima | RF-032, D94, DECISOES-F1 (D179–D182/D188) |
 | 2026-11-30 | F1-T06-api: histórico de alterações lido da `auditoria_financeira` em `id desc`, com antes/depois e autor, **sem IP/UA/espacoId**; lançamento alheio/excluído é 404 e a leitura não grava trilha | RF-033/RN-112, ADR-0008/DD-03, DECISOES-F1 (D184) |
 | 2026-11-30 | F1-T06-api: ações em lote atômicas (`MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR`) com `versao` por item, 1..100, transferência recusada em par e uma trilha por item; a cota do DD-02 é consumida **por item** | RN-021/RN-103/RN-112, DD-02, DECISOES-F1 (D185/D186) |
-| 2026-11-30 | F1-T06-api: gate **full verde** (backend **495 H2** = 472 + 23 de cursor/erros/limite, consulta, histórico, lote e cota; frontend/Admin inalterados, Karma 334); sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 pendente de CI | spec F1-T06 §12, DECISOES-F1 (D178–D190) |
+| 2026-11-30 | F1-T06-api: gate **full verde** (backend **501 H2** = 472 + 29 de cursor/erros/limite, consulta, histórico, lote, cota, item nulo e corrida; frontend/Admin inalterados, Karma 334); sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 pendente de CI | spec F1-T06 §12, DECISOES-F1 (D178–D195) |
+| 2026-11-30 | F1-T06-api (revisão rodada 1): `itens:[null]` → 400 `DADOS_INVALIDOS` (`errors[itens[i]]`) + guarda no serviço, sem cota por item; contrato de erro do lote fixado (`DADOS_INVALIDOS` × `VALOR_INVALIDO`); histórico valida `limite`/`cursor` antes do 404 e `ocorridoEm` ISO-8601; `GET/PUT/DELETE` no caminho literal do lote → 405; última página cheia/acento negativo/corrida real do `@Version` (`TransactionTemplate`, 409 sem efeito) cobertos; `LimitesConsulta` (50/100) e `Deprecation: true` na rota legada; D187/spec §9 sem `COUNT` | reviewer/security-auditor, spec F1-T06 §12, DECISOES-F1 (D191–D195) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -835,8 +847,15 @@ _Última atualização: 2026-11-30_
   histórico em `jsonb` e ação em lote) está escrito e roda no job `web-postgres`; no ambiente local os testes PG
   ficam ignorados (Ryuk/Colima), como nas tarefas anteriores.
 - **F1-T06 — clientes:** a tela web atual ainda usa o array legado até a `F1-T06-web` trocar para `/consulta`
-  (filtros, carregar mais, lote e histórico); a `F1-T06-mobile` implementa o mesmo contrato. A rota legada e o teto
-  de 1.000 podem ser removidos na F1-T10 depois das duas partes.
+  (filtros, carregar mais, lote e histórico); a `F1-T06-mobile` implementa o mesmo contrato. A rota legada responde
+  `Deprecation: true`, ignora query e, **acima de 1.000 lançamentos, responde 422** `CONSULTA_MUITO_AMPLA` até a
+  migração; a rota, o teto e o teste de 1.000 saem na F1-T10 depois das duas partes.
+- **F1-T06 — N+1 do lote (F1-T08):** a validação carrega 1 lançamento por item (até 100 SELECTs). Aceitável no
+  volume pessoal; avaliar `findByIdInAndEspacoId(ids, espacoId)` (uma consulta + mapa por id) quando o dashboard
+  medir o p95.
+- **F1-T06 — aceitos na revisão:** busca textual full scan sem rate limit de leitura (F1-T10; risco documentado);
+  cursor forjável só devolve o próprio espaço (sem vazamento) e ids globais do histórico a rever na F4; XFF
+  herdado segue o R5; `--postgres`/CA13 é condição de merge no CI.
 - **F1-T06 — busca/índice e `pagoEm` (baixos):** a busca é `locate(lower(...))` full scan do espaço, sem
   `pg_trgm`/`unaccent` e sem fold de acento; medir na F1-T08/F1-T10 antes de uma migration de índice. O período
   filtra a competência (`data`); um filtro por data de pagamento (`pagoEm`) exige decisão de UX/índice própria.
@@ -1117,17 +1136,23 @@ _Última atualização: 2026-11-30_
   persiste `data`/`incluirArquivadas` até a F1-T06 (D176). `formatarValor` exige moeda de escala 2 e mostra `—`
   para JPY (D177). **334 Karma** no gate full.
 - F1-T06-api concluída em 2026-11-30 (modo autônomo): spec `docs/specs/F1-T06-lista-de-lancamentos.md` (§8 contrato,
-  §12 entrega), decisões D178–D190. Arquivos novos: `financas/dominio/{CursorLancamentos,StatusLancamento,
+  §12 entrega), decisões D178–D195. Arquivos novos: `financas/dominio/{CursorLancamentos,LimitesConsulta,
+  StatusLancamento,
   ConsultaMuitoAmplaException,MuitasRequisicoesException}`,
   `financas/repository/LancamentoFinanceiroConsultaRepository`, DTOs `LancamentosConsultaResponse`/`Historico*`/
   `AcaoLote*`, `financas/service/{FiltrosConsultaLancamentos,LancamentosConsultaMapper,HistoricoLancamentoService,
   LancamentoFinanceiroLoteService}`; alterados `LancamentoFinanceiroController` (rotas `/consulta`,
   `/{id}/historico`, `/acoes-em-lote`), `LancamentoFinanceiroService` (`consultar` + teto 1.000),
-  `LancamentoFinanceiroRepository` (`countByEspacoId`), `CategoriaFinanceiraRepository` (`idsFilhas`),
-  `LimiteEscritasFinancas` (`registrar(n)`) e `ErrosFinancasApi` (`Retry-After`). **495 H2 verdes** no gate
+  `LancamentoFinanceiroRepository` (sobrecarga paginada `findByEspacoIdOrderByDataDescIdDesc(espacoId, Pageable)`
+  para 1.001 linhas, sem `COUNT`), `CategoriaFinanceiraRepository` (`idsFilhas`),
+  `LimiteEscritasFinancas` (`registrar(n)`) e `ErrosFinancasApi` (`Retry-After`). **501 H2 verdes** no gate
   `--backend`; sem migration/entidade/dependência e Tarefas/Admin intactos. O cursor é `base64url(data:id)`;
   `categoriaId` de raiz inclui as filhas; o histórico não seleciona IP/UA; o lote é atômico com `versao` por item e
-  recusa transferência em par. `--postgres`/CA13 pendente no CI (`web-postgres`).
+  recusa transferência em par. `--postgres`/CA13 pendente no CI (`web-postgres`). Correções da revisão (rodada 1):
+  `itens:[null]` → 400 `DADOS_INVALIDOS` (`errors[itens[i]]`) + guarda no serviço; contrato de erro do lote fixado
+  (`DADOS_INVALIDOS` × `VALOR_INVALIDO`); histórico valida entrada antes do 404 e `ocorridoEm` ISO-8601; caminho
+  literal do lote em `GET/PUT/DELETE` → 405; `LimitesConsulta` (50/100); rota legada com `Deprecation: true` e
+  query ignorada; corrida real do `@Version` provada com `TransactionTemplate`; D187/spec §9 sem `COUNT`.
 - F1-T06-web deve trocar `LancamentoFinanceiroService.listar()` para `/consulta` (o array legado continua válido
   até 1.000, mas o novo contrato é `{itens, proximoCursor, temMais}`); os filtros e o "carregar mais" usam o cursor
   devolvido como veio. A tela de contas (F1-T05-web) só deve persistir `data`/`incluirArquivadas` na URL junto da

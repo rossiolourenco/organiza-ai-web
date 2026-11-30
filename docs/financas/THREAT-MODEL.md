@@ -215,6 +215,8 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R16 | IP/user-agent guardados em `sessoes`, `auditoria_admin` e `tentativas_login` sem prazo de expurgo | Baixo | Sim (aceito até a F3-T07) | O expurgo desta fase cobre só a PII da `auditoria_financeira` (DD-03); as tabelas do núcleo guardam IP/UA para segurança/sessão e entram na retenção completa (F3-T07) junto da trilha financeira. Não há rota que leia essas colunas no módulo | F3-T07 (retenção/expurgo de PII e da trilha) |
 | R17 | Stack trace de um 500 pode conter a linha SQL com valores em `PSQLException` (ex.: um INSERT/UPDATE que falhe de forma inesperada) | Baixo | Sim (aceito; log global do núcleo não muda nesta tarefa) | O log completo fica no servidor (não vai ao cliente: `server.error.include-stacktrace=never`, Problem Details sem detalhe) e o caminho é raro/induzido; o guarda de log cobre as chamadas explícitas, não a mensagem de exceção do driver. Desligar/sanitizar o stack trace global é mudança de diagnóstico do núcleo e será avaliada com o dono | F1-T10 / dono do produto (revisar no checklist de release 4.0, 2026-12) |
 | R18 | Estrutura legada de `@RequestParam Long usuarioId` em Tarefas/Hábitos/Categorias: o usuário ainda é aceito do cliente, não derivado da sessão; a segurança depende da borda (query × corpo) e de futuros carve-outs | Médio | Não — mitigado pela allowlist JSON; dívida estrutural registrada | A allowlist JSON do `AutorizacaoFilter` recusa form/multipart/mídia inválida em escrita com corpo, e a query divergente é 403; porém um carve-out futuro (ex.: importação multipart) ou uma rota nova que leia `getParameter` pode reabrir a impersonação. Trocar os controllers/serviços para `request.getAttribute("usuarioAutenticado")` (e ajustar o contrato com Web/Mobile) remove a dependência da borda | **F1-T10 ou tarefa própria de segurança** (registrada em `DECISOES-F1` D107 e na spec F1-T03 §11) |
+| R19 | Busca textual da F1-T06 é full scan do espaço e a leitura não tem rate limit | Baixo | Sim (aceito) | A consulta é limitada a 100 linhas por página e o volume é pessoal; não há índice de texto nesta fase. Medir o custo e decidir `pg_trgm`/`unaccent`/limite de leitura na F1-T10 | F1-T08/F1-T10 (medição; D195) |
+| R20 | Cursor de paginação e ids do histórico são forjáveis/globais | Baixo | Sim (aceito) | O cursor é opaco mas construído de `data:id`; forjá-lo só devolve linhas do **próprio espaço** (sem vazamento). Os ids de `auditoria_financeira` são globais e o histórico os expõe; não há conteúdo de outro espaço. Rever a numeração/escopo na F4 (espaço compartilhado) | F4 (espaço compartilhado; D195) |
 
 ## 6. Itens que dependem de decisão do dono
 
@@ -362,10 +364,12 @@ decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10;
   e propriedade de 200 rodadas), `transferencia.service.spec.ts` (método/URL/`Idempotency-Key` e JSON — evita 415)
   e `financas.routes.spec.ts` (as três telas, flag on/off).
 - [x] **F1-T06 (API):** consulta paginada/filtrada com cursor e busca, histórico sem PII e ações em lote atômicas —
-  `LancamentosConsultaApiTests` (6: cursor/paginação, filtros, validação por campo, histórico sem `ip`/`userAgent`,
-  volume de 1.001 com teto legado e leitura sem efeito), `LancamentosLoteApiTests` (7: pago/pendente, categoria,
-  atomicidade/409/404, exclusão, recusa de transferência, validação e 401), `LancamentosLoteCotaApiTests` (cota por
-  item), `CursorLancamentosTests` (5), `LimiteEscritasFinancasTests` (+3) e o cenário PG
+  `LancamentosConsultaApiTests` (7: cursor/paginação, última página cheia, filtros/acento, validação por campo,
+  histórico sem `ip`/`userAgent`, volume de 1.001 com teto legado/`Deprecation` e leitura sem efeito),
+  `LancamentosLoteApiTests` (8: pago/pendente, categoria, atomicidade/409/404, exclusão, recusa de transferência,
+  validação com item nulo, 405 e 401), `LancamentosLoteCotaApiTests` (2: cota por item e item nulo),
+  `LancamentosLoteConcorrenciaTests` (corrida real do `@Version` no flush), `LancamentoFinanceiroLoteServiceTests`
+  (defesa do serviço), `CursorLancamentosTests` (5), `LimiteEscritasFinancasTests` (+3) e o cenário PG
   `consultaFiltradaHistoricoELoteNoPostgreSQL`.
 
 ### 9.2 Faltantes — derivados deste threat model
@@ -401,9 +405,10 @@ decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10;
   F2-T04, quando o parcelamento existir (não há campo/endpoint nesta tarefa).
 - [x] **F1-T06 (API):** consulta paginada/filtrada com isolamento (`contaId`/`categoriaId` de outro espaço → 404,
   B não vê A), teto de 1.000 na rota legada sem truncamento, histórico sem IP/UA e exigindo o lançamento no espaço,
-  ação em lote atômica com `versao` por item e **cota por item** (429 + `Retry-After`) — `LancamentosConsultaApiTests`,
-  `LancamentosLoteApiTests`, `LancamentosLoteCotaApiTests`, `CursorLancamentosTests` e o cenário PG; a remoção da
-  rota legada/migração dos clientes é F1-T06-web/-mobile/F1-T10.
+  ação em lote atômica com `versao` por item e **cota por item** (429 + `Retry-After`), item nulo recusado antes do
+  controller — `LancamentosConsultaApiTests`, `LancamentosLoteApiTests`, `LancamentosLoteCotaApiTests`,
+  `LancamentosLoteConcorrenciaTests`, `LancamentoFinanceiroLoteServiceTests`, `CursorLancamentosTests` e o cenário
+  PG; a remoção da rota legada/migração dos clientes é F1-T06-web/-mobile/F1-T10.
 - [x] **F1-T01/F1-T03 (API):** guarda estática que reprove log de valor/descrição/e-mail/senha/token/IP/UA (além
   do `show-sql=false`) — `LogFinanceiroGuardaTests`.
 - [x] **F1-T01 (API):** tabelas novas entram automaticamente na guarda `RlsCoberturaMigracoesTests` e no teste de

@@ -61,14 +61,14 @@ dependência nova.
 | RF-01 | `GET /api/financas/lancamentos/consulta` lista o espaço em `data desc`/`id desc`, com paginação por cursor; `limite` padrão 50, máximo 100 | Must |
 | RF-02 | Filtros opcionais combináveis: `de`/`ate` (`data`, inclusivos), `contaId`, `categoriaId` (raiz inclui as filhas), `status` (`PAGO`/`PENDENTE`), `tipo` (`RECEITA`/`DESPESA`/`TRANSFERENCIA`), `texto` (descrição e observação) | Must |
 | RF-03 | A resposta é `{itens, proximoCursor, temMais}`, com `itens` no mesmo DTO da F1-T03; `proximoCursor` é opaco e volta como veio; `temMais` é calculado por `limite + 1` (sem `COUNT`) | Must |
-| RF-04 | A rota legada `GET /api/financas/lancamentos` continua devolvendo o array, agora limitada a **1.000** itens; acima disso responde 422 `CONSULTA_MUITO_AMPLA` (nunca truncar em silêncio). Marca a rota como compatibilidade/depreciada | Must |
+| RF-04 | A rota legada `GET /api/financas/lancamentos` continua devolvendo o array, agora limitada a **1.000** itens; acima disso responde 422 `CONSULTA_MUITO_AMPLA` (nunca truncar em silêncio). Marca a rota como compatibilidade/depreciada (`Deprecation: true`) e **ignora qualquer query** (`limite`, `status`, ...) | Must |
 | RF-05 | `GET /api/financas/lancamentos/{id}/historico` lê `auditoria_financeira` (`entidade = LANCAMENTO_FINANCEIRO`, `entidade_id = id`, mesmo espaço) em `id desc`, com `limite` (padrão 50, máximo 100) e cursor; 404 se o lançamento não existe/é de outro espaço | Must |
 | RF-06 | O histórico devolve `id`, `ocorridoEm`, `autorUsuarioId` (nulo quando o ator foi anulado), `operacao`, `antes` e `depois` (JSON) — **nunca** `ip`, `user_agent`, `espacoId` ou dado interno | Must |
 | RF-07 | `POST /api/financas/lancamentos/acoes-em-lote` executa `MARCAR_PAGO` (com `pagoEm`), `MARCAR_PENDENTE`, `MUDAR_CATEGORIA` (com `categoriaId`) e `EXCLUIR` em 1..100 itens `{id, versao}`; a operação é atômica (tudo ou nada) e devolve 200 `{afetados}` | Must |
 | RF-08 | Versão vencida em qualquer item → 409 `CONFLITO_CONCORRENCIA` sem efeito; item inexistente/de outro espaço → 404 sem efeito; perna de transferência → 422 `TRANSFERENCIA_EM_PAR` (a transferência é editada/excluída em par pela rota própria) | Must |
 | RF-09 | `MUDAR_CATEGORIA` exige categoria **ativa**, do espaço e com a natureza do tipo de **cada** lançamento; arquivada → 409 `CATEGORIA_ARQUIVADA`; natureza divergente → 422 `NATUREZA_INCOMPATIVEL` com `errors[].campo = categoriaId` | Must |
 | RF-10 | Cada ação em lote grava uma linha `ALTERAR`/`EXCLUIR` por lançamento na mesma transação, com antes/depois (ADR-0008); a exclusão grava `antes` e `depois` nulo | Must |
-| RF-11 | Valores de filtro/parâmetro inválidos (data, `de > ate`, id não positivo, `status`/`tipo`/`acao` desconhecidos, `texto` > 100, `limite` fora de 1..100, cursor inválido) → 400 `VALOR_INVALIDO` com `errors[].campo`; nada é gravado | Must |
+| RF-11 | Valores de filtro/parâmetro inválidos (data, `de > ate`, `contaId`/`categoriaId` não positivos, `status`/`tipo` desconhecidos, `texto` > 100, `limite` fora de 1..100, cursor inválido, `pagoEm`/`categoriaId` ausentes, ids repetidos) → 400 `VALOR_INVALIDO` com `errors[].campo`; erros de bean validation do corpo do lote (`acao` desconhecida, `id`/`versao` ausentes ou inválidos, item nulo, lista vazia/maior) → 400 `DADOS_INVALIDOS`, como nas demais rotas com `@Valid`; nada é gravado | Must |
 | RF-12 | Conta/categoria de filtro inexistente ou de outro espaço → 404 (`Conta não encontrada.`/`Categoria não encontrada.`), sem revelar existência | Must |
 | RF-13 | A busca usa parâmetro vinculado (`locate`, sem concatenar SQL), é *case-insensitive*, cobre descrição e observação, aceita `%`/`_` como literais e não faz *fold* de acento (documentado) | Must |
 | RF-14 | Cada item de uma ação em lote consome uma escrita da cota de 60/min (DD-02): a requisição conta 1 no interceptor e os `n − 1` itens restantes são registrados no serviço/controller; acima da cota → 429 `MUITAS_REQUISICOES` + `Retry-After`, sem efeito | Must |
@@ -100,10 +100,11 @@ dependência nova.
 - **Paginação:** chave `(data, id)` decrescente, a mesma do índice `idx_lancamentos_espaco_data`; o cursor é
   `base64url(data + ":" + id)` e vale para o **mesmo conjunto de filtros** (documentado). Não há `total` nem
   `offset`; `temMais` vem de `limite + 1`. Inserir um lançamento novo com data mais recente não desloca uma
-  página já carregada (keyset).
-- **Legado:** a rota antiga não pagina e não aceita filtros; devolve no máximo 1.000 itens. Acima disso, 422
-  `CONSULTA_MUITO_AMPLA` para não truncar em silêncio nem manter leitura ilimitada. A remoção da rota legada fica
-  para quando Web/Mobile migrarem (gatilho F1-T10).
+  página já carregada (keyset). **Limite:** editar a `data` de um lançamento ou excluir um item entre páginas
+  pode pular/duplicar linhas; depois de editar/excluir, o cliente recarrega a primeira página (sem cursor).
+- **Legado:** a rota antiga não pagina e **ignora qualquer query**; devolve no máximo 1.000 itens e responde
+  `Deprecation: true`. Acima de 1.000, 422 `CONSULTA_MUITO_AMPLA` para não truncar em silêncio nem manter leitura
+  ilimitada — esse 422 permanece até Web/Mobile migrarem. A remoção da rota legada fica para a F1-T10.
 - **Ação em lote:** 1..100 itens; sem ids repetidos; um item de transferência recusa o lote inteiro (422), porque
   a unidade é o par. `MARCAR_PAGO` exige `pagoEm` (ano 0001–9999); `MARCAR_PENDENTE` desfaz o pagamento;
   `MUDAR_CATEGORIA` não muda tipo/valor/data; `EXCLUIR` remove os lançamentos e grava a trilha antes.
@@ -135,8 +136,9 @@ dependência nova.
   e de filha é exato, `status=PAGO/PENDENTE`, `tipo=RECEITA/DESPESA/TRANSFERENCIA`, `texto` acha descrição e
   observação sem diferenciar caixa, trata `%`/`_` literais e não faz fold de acento.
 - [x] **CA3** — parâmetros inválidos (`de` impossível, `de > ate`, `contaId=0`, `status=X`, `tipo=X`, `texto` >
-  100, `limite=0/101`, cursor adulterado, `acao=X`, `pagoEm` ausente no `MARCAR_PAGO`, `categoriaId` ausente no
-  `MUDAR_CATEGORIA`, item repetido/vazio) → 400 `VALOR_INVALIDO` com o campo, sem gravar.
+  100, `limite=0/101`, cursor adulterado, `pagoEm` ausente no `MARCAR_PAGO`, `categoriaId` ausente no
+  `MUDAR_CATEGORIA`, item repetido) → 400 `VALOR_INVALIDO` com o campo; bean validation do lote (`acao=X`, lista
+  vazia/maior, item nulo, `id`/`versao` ausentes ou inválidos) → 400 `DADOS_INVALIDOS` com o campo; nada é gravado.
 - [x] **CA4** — conta/categoria de filtro de outro espaço/inexistente → 404 `NAO_ENCONTRADO`; B não vê nenhum
   lançamento de A em `/consulta` e o histórico de A responde 404 para B.
 - [x] **CA5** — histórico: após criar + editar + (excluir não acessível), a rota devolve `CRIAR`/`ALTERAR` em
@@ -189,15 +191,17 @@ dependência nova.
 
 | Método | Rota | Request | Response | Erros (`code`, status) |
 |---|---|---|---|---|
-| GET | `/api/financas/lancamentos` | — (legado) | 200 array de lançamentos (máx. 1.000) | 401; 404 flag; 422 `CONSULTA_MUITO_AMPLA` (> 1.000) |
+| GET | `/api/financas/lancamentos` | — (legado; query ignorada) | 200 array de lançamentos (máx. 1.000) + `Deprecation: true` | 401; 404 flag; 422 `CONSULTA_MUITO_AMPLA` (> 1.000) |
 | GET | `/api/financas/lancamentos/consulta` | query `de`, `ate`, `contaId`, `categoriaId`, `status`, `tipo`, `texto`, `limite`, `cursor` (todos opcionais) | 200 `{itens, proximoCursor, temMais}` | 400 `VALOR_INVALIDO`; 401; 404 `NAO_ENCONTRADO` (flag/conta/categoria); 429 não se aplica (GET) |
-| GET | `/api/financas/lancamentos/{id}/historico` | query `limite`, `cursor` (opcionais) | 200 `{itens, proximoCursor, temMais}` | 400 `VALOR_INVALIDO`; 401; 404 `NAO_ENCONTRADO` |
-| POST | `/api/financas/lancamentos/acoes-em-lote` | JSON `{acao, pagoEm?, categoriaId?, itens:[{id, versao}]}` | 200 `{afetados}` | 400 `VALOR_INVALIDO`; 401; 404; 409 `CONFLITO_CONCORRENCIA`/`CATEGORIA_ARQUIVADA`; 413; 415; 422 `TRANSFERENCIA_EM_PAR`/`NATUREZA_INCOMPATIVEL`; 429 `MUITAS_REQUISICOES` |
+| GET | `/api/financas/lancamentos/{id}/historico` | query `limite`, `cursor` (opcionais) | 200 `{itens, proximoCursor, temMais}` | 400 `VALOR_INVALIDO` (antes do 404); 401; 404 `NAO_ENCONTRADO` |
+| POST | `/api/financas/lancamentos/acoes-em-lote` | JSON `{acao, pagoEm?, categoriaId?, itens:[{id, versao}]}` | 200 `{afetados}` | 400 `DADOS_INVALIDOS` (bean validation) / `VALOR_INVALIDO` (regra do serviço); 401; 404; 409 `CONFLITO_CONCORRENCIA`/`CATEGORIA_ARQUIVADA`; 413; 415; 422 `TRANSFERENCIA_EM_PAR`/`NATUREZA_INCOMPATIVEL`; 429 `MUITAS_REQUISICOES` |
 
 `Content-Type` de sucesso: `application/json`; erros `application/problem+json`. Sem `espacoId`/`usuarioId` em
 query, corpo ou path (exceto o id do lançamento, `contaId`/`categoriaId` de filtro e os ids dos itens do lote).
-O `GET` não consome a cota de escrita (DD-02). A rota antiga é **compatibilidade/depreciada**: os clientes novos
-usam `/consulta`; a remoção fica para quando Web/Mobile migrarem (gatilho F1-T10).
+O `GET` não consome a cota de escrita (DD-02). A rota antiga é **compatibilidade/depreciada**: responde
+`Deprecation: true`, ignora qualquer query (`limite`, `status`, ...) e os clientes novos usam `/consulta`; acima
+de 1.000 lançamentos ela responde 422 `CONSULTA_MUITO_AMPLA` até Web/Mobile migrarem (F1-T10), quando a rota e o
+teto saem.
 
 ### 8.2 Consulta paginada
 
@@ -237,7 +241,9 @@ Regras do contrato:
 - `texto` tem até 100 caracteres, é NFC/`strip`, busca na descrição **ou** observação sem diferenciar caixa;
   `%`/`_` são literais; sem fold de acento.
 - `limite` 1..100 (padrão 50); `cursor` é opaco (devolva o `proximoCursor` como veio) e vale para os mesmos
-  filtros; sem cursor = primeira página.
+  filtros; sem cursor = primeira página. Inserir um lançamento mais recente não desloca a página, mas **editar a
+  `data` ou excluir um item entre páginas pode pular/duplicar linhas**: depois de editar/excluir, recarregue a
+  primeira página (sem `cursor`).
 - `temMais=true` significa que há pelo menos mais uma linha depois das devolvidas; `proximoCursor` é nulo quando
   `temMais=false`. Não há `total` (sem `COUNT` por página).
 - Ordem fixa: `data desc`, `id desc`. O item é o mesmo DTO da F1-T03 (sem `espacoId`/dono).
@@ -302,10 +308,11 @@ Regras do contrato:
 ```
 
 - `acao`: `MARCAR_PAGO` (exige `pagoEm`), `MARCAR_PENDENTE`, `MUDAR_CATEGORIA` (exige `categoriaId`) ou `EXCLUIR`.
-- `itens`: 1..100, sem ids repetidos; cada item exige `id` positivo e `versao` atual (lida na consulta). A
-  operação é atômica: um item inválido/vencido/inexistente/de outro espaço/transferência desfaz tudo, sem trilha
-  parcial. Erros de bean validation de um item chegam em `errors[].campo` como `itens[i].campo` (ex.:
-  `itens[0].id`, `itens[0].versao`); o campo repetido no serviço é `itens`.
+- `itens`: 1..100, sem ids repetidos e sem elemento nulo; cada item exige `id` positivo e `versao` atual (lida
+  na consulta). A operação é atômica: um item inválido/vencido/inexistente/de outro espaço/transferência desfaz
+  tudo, sem trilha parcial. Erros de bean validation de um item chegam em `errors[].campo` como `itens[i].campo`
+  (ex.: `itens[0].id`, `itens[0].versao`, `itens[0]` para item nulo) com 400 `DADOS_INVALIDOS`; o campo repetido
+  no serviço é `itens` com 400 `VALOR_INVALIDO`.
 - `MARCAR_PAGO`/`MARCAR_PENDENTE` não mudam valor/data/conta/categoria; `MUDAR_CATEGORIA` não muda tipo/valor/data;
   `EXCLUIR` remove e grava a trilha. A resposta não devolve os lançamentos: o cliente recarrega a consulta.
 - `429` com `Retry-After` quando a cota de escritas não cobre `n` itens; `409` de versão/categoria arquivada;
@@ -347,11 +354,14 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
 
 - **API**
   - `financas/dominio/CursorLancamentos` (novo): codifica/decodifica `data:id` em base64url; falha com
-    `ValorInvalidoException` (`campo=cursor`). `StatusLancamento` (novo: `PAGO`/`PENDENTE`),
-    `ConsultaMuitoAmplaException` (422) e `MuitasRequisicoesException` (429 + `Retry-After`).
+    `ValorInvalidoException` (`campo=cursor`). `LimitesConsulta` (novo: padrão 50/teto 100, usado pela consulta,
+    histórico e repositório), `StatusLancamento` (novo: `PAGO`/`PENDENTE`), `ConsultaMuitoAmplaException` (422) e
+    `MuitasRequisicoesException` (429 + `Retry-After`).
   - `financas/repository/LancamentoFinanceiroConsultaRepository` (novo, `EntityManager`): JPQL dinâmico por
     filtros, cursor e `setMaxResults(limite + 1)`; sem SQL concatenado. `CategoriaFinanceiraRepository` ganha as
-    filhas de uma raiz; `LancamentoFinanceiroRepository` ganha `countByEspacoId` (teto legado).
+    filhas de uma raiz; `LancamentoFinanceiroRepository` ganha a sobrecarga paginada
+    `findByEspacoIdOrderByDataDescIdDesc(espacoId, Pageable)` para buscar 1.001 e detectar o teto legado (sem
+    `COUNT`).
   - `financas/dto` (novos): `LancamentosConsultaResponse`, `HistoricoLancamentoResponse` +
     `EventoHistoricoLancamentoResponse`, `AcaoLoteLancamentoRequest`/`ItemAcaoLoteRequest`,
     `AcaoLoteLancamentoResponse`; o `LancamentoFinanceiroResponse` da F1-T03 é reutilizado.
@@ -359,7 +369,9 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
     `HistoricoLancamentoService` (JdbcTemplate na trilha, sem IP/UA) e `LancamentoFinanceiroLoteService` (lote
     atômico + trilha por item). `LancamentoFinanceiroService` ganha `consultar` e o teto da lista legada.
   - `financas/controller/LancamentoFinanceiroController`: `/consulta`, `/{id}/historico` e `/acoes-em-lote`;
-    validação de query com `VALOR_INVALIDO` por campo; a rota antiga fica documentada como compatibilidade.
+    validação de query com `VALOR_INVALIDO` por campo; `GET/PUT/DELETE /{id:\d+}` para o caminho literal do lote
+    cair no 405 (e não no 400 de conversão de `/{id}`); a rota antiga fica documentada como compatibilidade com
+    `Deprecation: true` e query ignorada.
   - `financas/config/LimiteEscritasFinancas` ganha `registrar(usuarioId, n)` (n créditos na mesma janela);
     `ErrosFinancasApi` acrescenta `Retry-After` no 429 de `MuitasRequisicoesException`. Ordem/flag/limite de
     corpo atuais cobrem as rotas novas automaticamente.
@@ -381,14 +393,17 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
 |---|---|---|---|
 | Consulta: 3 lançamentos, `limite=2` → 2 + `temMais` + cursor; próxima página → 1, sem repetir/`temMais=false` | API | HTTP H2 | RF-01/03, CA1 |
 | Ordem `data desc`/`id desc` com datas iguais e diferentes; filtros `de`/`ate` nas bordas | API | HTTP H2 | RF-01/02, CA1/CA2 |
-| Filtros `contaId`, `categoriaId` (raiz inclui filha; filha exata), `status`, `tipo`, `texto` (descrição/observação, caixa, `%`/`_`, acento) | API | HTTP H2 | RF-02/13, CA2 |
-| Parâmetros inválidos → 400 com `errors[].campo`, sem gravar | API | HTTP H2 | RF-11, CA3 |
+| Filtros `contaId`, `categoriaId` (raiz inclui filha; filha exata), `status`, `tipo`, `texto` (descrição/observação, caixa, `%`/`_`, acento negativo `almoco` × `Almoço`) | API | HTTP H2 | RF-02/13, CA2 |
+| Parâmetros inválidos → 400 `VALOR_INVALIDO`/`DADOS_INVALIDOS` com `errors[].campo`, sem gravar; entrada inválida do histórico é 400 antes do 404 | API | HTTP H2 | RF-11, CA3 |
 | Conta/categoria de filtro de outro espaço/inexistente → 404; B não vê A | API | HTTP H2 | RF-12/15, CA4 |
-| Histórico: CRIAR + ALTERAR em `id desc`, `antes`/`depois`, autor, sem `ip`/`userAgent`/`espacoId`; `limite`/cursor; 404 alheio; leitura não grava | API | HTTP H2 | RF-05/06, RN-112, CA5 |
+| Histórico: CRIAR + ALTERAR em `id desc`, `antes`/`depois`, autor, `ocorridoEm` ISO-8601, sem `ip`/`userAgent`/`espacoId`; `limite`/cursor; 404 alheio; leitura não grava | API | HTTP H2 | RF-05/06, RN-112, CA5 |
+| Última página exatamente cheia (`linhas == limite`) → `temMais=false`/`proximoCursor` nulo | API | HTTP H2 | RF-03, CA1 |
+| Lote: `[null]` e nulo no meio → 400 `DADOS_INVALIDOS` (`itens[i]`), nada gravado e cota só da requisição | API | HTTP H2 | RF-07/14, CA3/CA10 |
 | Lote marcar pago/pendente e mudar categoria: 200, versões, trilha, consulta reflete | API | HTTP H2 | RF-07/10, CA6 |
 | Lote atômico: versão vencida 409, id alheio 404, transferência 422, categoria arquivada 409, natureza 422, sem efeito parcial | API | HTTP H2 | RF-07/08/09, RN-103, CA7 |
+| Corrida real do `@Version` no flush (`TransactionTemplate` + transação que muda a versão entre load e flush) → 409 e nenhum efeito/trilha | API | Serviço H2 | RN-103, CA7 |
 | Lote excluir: 200, some da consulta, trilha `EXCLUIR`; repetir 404 | API | HTTP H2 | RF-07/10, CA8 |
-| Volume: 1.001 linhas; legado 422 `CONSULTA_MUITO_AMPLA`; `/consulta?limite=100` percorre 11 páginas sem repetir | API | HTTP H2 | RF-04/D94, CA9 |
+| Volume: 1.001 linhas; legado 422 `CONSULTA_MUITO_AMPLA`; 1.000 com `Deprecation: true` e query ignorada; `/consulta?limite=100` percorre 11 páginas sem repetir | API | HTTP H2 | RF-04/D94, CA9 |
 | Rate limit: limite 2, lote de 2 consome 2, segundo lote 429 + `Retry-After`, nada alterado; lote de 1 consome 1 | API | HTTP H2 | RF-14/DD-02, CA10 |
 | Flag desligada: rotas novas, 405 e sem token → 404/401; nada criado | API | HTTP H2 | RF-15, CA11 |
 | `GET` livre; consulta/histórico não gravam trilha; sem `espacoId` | API | HTTP H2 | RF-06/12, CA12 |
@@ -396,13 +411,13 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
 | Cursor: round-trip, lixo, id/data fora da faixa, tamanho; erros de domínio novos | Domínio | JUnit | RF-11/14 |
 | Guarda de log, RLS/isolamento da trilha/lançamentos e suíte existente | Repo/API | JUnit/HTTP | RF-16, CA-tarefas |
 
-Execução em 2026-11-30: gate `bash scripts/verify-premium.sh` completo verde na árvore da entrega (backend H2 +
-frontend/Admin); `--postgres` **pendente de CI/Docker** (Ryuk/Colima), como nas tarefas anteriores. A parte
-`-api` tem a execução no §12.
+Execução em 2026-11-30: gate `bash scripts/verify-premium.sh` completo verde na árvore da entrega (backend
+**501 H2** + frontend/Admin); `--postgres` **pendente de CI/Docker** (Ryuk/Colima), como nas tarefas anteriores. A
+parte `-api` tem a execução no §12.
 
 ## 11. Questões em aberto
 
-Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D190 em `docs/auto/DECISOES-F1.md`.
+Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195 em `docs/auto/DECISOES-F1.md`.
 
 **Pendências registradas (sem código nesta parte):**
 
@@ -410,9 +425,18 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D190
   PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); o teste PG está escrito e
   é **condição de merge**.
 - **Clientes:** `F1-T06-web` troca a lista para `/consulta` (filtros, "carregar mais", lote, histórico e URL) e
-  `F1-T06-mobile` implementa o mesmo contrato; até lá a rota legada atende a tela atual (limite 1.000).
+  `F1-T06-mobile` implementa o mesmo contrato; até lá a rota legada atende a tela atual, mas **acima de 1.000
+  lançamentos ela responde 422** `CONSULTA_MUITO_AMPLA` (não há plano B antes da migração).
 - **Remoção da rota legada:** quando Web/Mobile migrarem, remover `GET /api/financas/lancamentos` (array) em
-  tarefa de limpeza/F1-T10, junto do teto e do teste de 1.000. Hoje ela é compatibilidade explícita.
+  tarefa de limpeza/F1-T10, junto do teto, do header `Deprecation` e do teste de 1.000. Hoje ela é compatibilidade
+  explícita e ignora qualquer query.
+- **N+1 do lote (F1-T08):** a validação carrega um lançamento por item (até 100 SELECTs por lote). Aceitável no
+  volume pessoal; na F1-T08 avaliar `findByIdInAndEspacoId(ids, espacoId)` (uma consulta + mapa por id) quando o
+  dashboard medir o p95.
+- **Aceitos na revisão da F1-T06-api:** busca textual é full scan do espaço sem rate limit de leitura (risco
+  documentado; medir na F1-T08/F1-T10); o cursor é forjável mas só devolve o próprio espaço (sem vazamento) e os
+  ids globais do histórico devem ser revistos na F4 (espaço compartilhado); o XFF herdado segue o R5 (F1-T10);
+  `--postgres`/CA13 é condição de merge no CI.
 - **Busca sem índice de texto:** full scan do espaço por página; sem *fold* de acento. Medir com volume na
   F1-T08/F1-T10 e decidir `pg_trgm`/`unaccent` em migration própria se necessário.
 - **Filtro por `pagoEm`:** fora desta tarefa; período é a competência (`data`). Um filtro por data de pagamento
@@ -428,21 +452,25 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D190
   filtros de período/conta/categoria (raiz inclui filhas)/status/tipo/texto e resposta
   `{itens, proximoCursor, temMais}`; sem `COUNT`, sem `espacoId` e sem carregar o espaço inteiro.
 - **Histórico:** `GET /api/financas/lancamentos/{id}/historico` lê `auditoria_financeira` via `JdbcTemplate`, em
-  `id desc`, com cursor/limite, `antes`/`depois` em JSON e **sem IP/UA**; 404 para lançamento alheio.
+  `id desc`, com cursor/limite, `antes`/`depois` em JSON e **sem IP/UA**; 404 para lançamento alheio e **400 de
+  `limite`/`cursor` antes do 404**.
 - **Lote:** `POST /api/financas/lancamentos/acoes-em-lote` atômico (marcar pago/pendente, mudar categoria,
   excluir), `versao` por item, recusa de transferência em par, trilha por item e 429 com `Retry-After` quando a
-  cota por item não cobre o lote.
+  cota por item não cobre o lote; item nulo/lista inválida → 400 `DADOS_INVALIDOS` (`errors[itens[i]]`) e regra de
+  campo do serviço → 400 `VALOR_INVALIDO`.
 - **Compatibilidade:** `GET /api/financas/lancamentos` continua array, limitado a 1.000 (422
-  `CONSULTA_MUITO_AMPLA` acima); será removido quando Web/Mobile migrarem (F1-T10).
+  `CONSULTA_MUITO_AMPLA` acima), com `Deprecation: true` e query ignorada; será removido quando Web/Mobile
+  migrarem (F1-T10).
 - **Sem migration/entidade/dependência:** a V011/V012 e seus índices cobrem a consulta; a busca textual é
   full scan do espaço (documentada). Nenhum arquivo de Tarefas/Admin.
 - **Testes:** `LancamentosConsultaApiTests`, `LancamentosLoteApiTests`, `CursorLancamentosTests`,
   `LimiteEscritasFinancasTests` (n créditos), `LancamentosFinanceirosFlagDesligadaTests` (rotas novas),
-  `LancamentosLoteCotaApiTests`, `PostgresIntegrationTests` (consulta/histórico/lote no PG) e
-  `ErrosFinancasDominioTests` (códigos novos).
-- **Execução (2026-11-30):** gate `bash scripts/verify-premium.sh --backend` **verde com 495 testes H2**
-  (472 + 23 novos), 0 falhas/erros/skips; o **gate completo** (`bash scripts/verify-premium.sh`) também ficou
-  verde (backend 495 H2 + frontend/Admin; Karma inalterado em 334). `--postgres` **pendente de CI/Docker**
-  (Ryuk/Colima): o cenário PG está escrito e é condição de merge.
+  `LancamentosLoteCotaApiTests`, `LancamentosLoteConcorrenciaTests` (corrida do `@Version`),
+  `LancamentoFinanceiroLoteServiceTests` (defesa do serviço), `PostgresIntegrationTests` (consulta/histórico/lote
+  no PG) e `ErrosFinancasDominioTests` (códigos novos).
+- **Execução (2026-11-30):** gate `bash scripts/verify-premium.sh --backend` **verde com 501 testes H2**
+  (472 + 29 novos: 23 da entrega + 6 da revisão), 0 falhas/erros/skips; o **gate completo**
+  (`bash scripts/verify-premium.sh`) também ficou verde (backend 501 H2 + frontend/Admin; Karma inalterado em 334).
+  `--postgres` **pendente de CI/Docker** (Ryuk/Colima): o cenário PG está escrito e é condição de merge.
 - **Nenhum teste enfraquecido:** os testes da F1-T03/F1-T04/F1-T05 continuam verdes; a rota legada segue devolvendo
   o array (até 1.000) e os cenários de flag/415/rate limit existentes foram ampliados para as rotas novas.

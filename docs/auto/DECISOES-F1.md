@@ -2384,7 +2384,8 @@
   histórico usa `(espaco_id, entidade, entidade_id)` da V008; o lote escreve as mesmas colunas da V011.
 - **Escolha:** nenhuma migration, entidade, coluna, índice ou dependência nova. A busca textual é full scan do
   espaço, limitada pela página; um índice de texto (`pg_trgm`/`unaccent`) fica para tarefa futura se a medição
-  justificar. A rota legada ganha `COUNT` por espaço (barato) para o teto de 1.000.
+  justificar. A rota legada usa `PageRequest(0, 1001)` na sobrecarga paginada do repositório: carrega no máximo
+  1.001 linhas e responde 422 se a última vier — **sem `COUNT`** separado.
 - **Motivo:** o schema atual cobre leitura/escrita; uma migration de índice sem medição seria otimização
   especulativa, e a de texto exigiria extensão/`CREATE INDEX` com decisão de produto. A regra "migration aditiva
   com tarefa dona" continua valendo.
@@ -2419,3 +2420,54 @@
   CA13 fica pendente. Nenhum teste existente é enfraquecido.
 - **Motivo:** rodar `--postgres` sem Docker produziria "tudo ignorado" e falsa evidência; o CI já está configurado
   (`STACK.md`) e é o lugar correto. A paridade `ddl-auto=validate` não muda (sem migration).
+
+### D191 — Item nulo no lote: `@NotNull` no elemento e guarda no serviço
+- **Contexto:** `@Valid` sozinho não valida um elemento nulo de `itens`; `[null]` chegava ao controller e virava
+  500 no `findByIdAndEspacoId(null, ...)`, em vez de 400.
+- **Opções:** (a) validar no controller com `if`; (b) `List<@NotNull @Valid ItemAcaoLoteRequest>` no DTO **e**
+  guarda `item == null` no serviço (defesa em profundidade); (c) confiar só no serviço.
+- **Escolha:** (b). O DTO produz `errors[itens[i]]` com 400 `DADOS_INVALIDOS`; o serviço, chamado direto, também
+  responde 400 `VALOR_INVALIDO` (`errors[itens]`) para item nulo, lista nula/vazia e lista acima de 100, nunca NPE.
+- **Motivo:** a borda precisa recusar antes de qualquer efeito, e o serviço não pode depender de o chamador ter
+  passado pelo MVC. A cota continua consumindo só a requisição (o bean validation roda antes do controller).
+
+### D192 — Código de erro do lote: `DADOS_INVALIDOS` (bean validation) × `VALOR_INVALIDO` (serviço)
+- **Contexto:** o bean validation do lote saía `DADOS_INVALIDOS`, mas a spec/CA diziam `VALOR_INVALIDO` e o teste
+  aceitava os dois; a F1-T03 já usa `DADOS_INVALIDOS` para `@Valid`.
+- **Escolha:** alinhar o contrato à F1-T03: falha de bean validation do corpo → 400 `DADOS_INVALIDOS` com o campo
+  (`itens[0].id`, `itens[0].versao`, `itens[0]`, `itens`, `acao`, `pagoEm` malformado); regra de campo do serviço
+  (`pagoEm` ausente no `MARCAR_PAGO`, `categoriaId` ausente no `MUDAR_CATEGORIA`, ids repetidos) → 400
+  `VALOR_INVALIDO` com o campo. Spec §3/CA3/§8.1/§8.4 e o teste passaram a fixar um único código por caso.
+- **Motivo:** um contrato só, coerente com as rotas de criação/edição; o cliente trata os dois 400 pelo `errors[]`,
+  mas os testes deixam de aceitar ambiguidade.
+
+### D193 — Cursor: estabilidade real é keyset, não snapshot
+- **Contexto:** o Javadoc prometia que edição não duplicava item, mas uma edição que muda a `data` (ou uma
+  exclusão) pode mover a linha para antes/depois do cursor entre páginas.
+- **Escolha:** documentar o limite no Javadoc e na spec §4/§8.2: inserir um lançamento mais recente não desloca a
+  página; editar a `data` ou excluir entre páginas pode pular/duplicar, e o cliente recarrega a primeira página
+  (sem cursor) depois de editar/excluir.
+- **Motivo:** keyset não é snapshot; prometer mais que isso seria contrato falso. A recarga é a operação que o
+  cliente já faz após escrita (o lote devolve só `afetados`).
+
+### D194 — Rota legada: `Deprecation`, query ignorada e 422 até a migração
+- **Contexto:** a rota antiga continua em array até `F1-T06-web`/`-mobile`; sem header, um cliente novo pode
+  continuar usando a rota sem saber, e filtros enviados por engano eram silenciosamente ignorados.
+- **Escolha:** a resposta 200 traz `Deprecation: true`; a rota **ignora qualquer query** (`limite`, `status`, ...)
+  e a spec/controller dizem isso explicitamente. Acima de 1.000 lançamentos ela responde 422
+  `CONSULTA_MUITO_AMPLA` até a migração dos clientes; a remoção fica com a F1-T10.
+- **Motivo:** é um header observável e barato, sem mudar o corpo/contrato do array; o teto continua sendo a
+  resposta honesta para não truncar. Filtros na rota antiga não podem parecer suportados.
+
+### D195 — Aceitos e dívidas registrados na revisão da F1-T06-api
+- **Contexto:** a revisão/auditoria da rodada 1 deixou itens informativos e riscos aceitos que não mudam código
+  agora.
+- **Escolha/registro:** (a) **N+1 do lote** — 1 SELECT por item (≤100) é aceitável; dívida da **F1-T08** avaliar
+  `findByIdInAndEspacoId(ids, espacoId)`; (b) busca textual full scan do espaço **sem rate limit de leitura** —
+  risco documentado, medir na F1-T10; (c) cursor forjável **sem vazamento** (só o próprio espaço) e ids globais do
+  histórico a rever na **F4** (espaço compartilhado); (d) XFF herdado segue o **R5** (F1-T10); (e)
+  `--postgres`/CA13 segue **condição de merge** no CI (D190); (f) o teto 100 e o padrão 50 **da paginação** foram
+  unificados em `LimitesConsulta` e o `LIMITE_PADRAO` morto do histórico saiu; o teto de 100 **itens do lote** é
+  outro contrato (DTO/serviço) e permanece separado.
+- **Motivo:** registrar a dívida evita que ela vire surpresa de performance/segurança e mantém a rodada sem
+  mudança de escopo; a constante única elimina divergência entre consulta, histórico e repositório.

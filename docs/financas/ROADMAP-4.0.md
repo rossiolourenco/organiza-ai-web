@@ -249,11 +249,13 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > não seguro e W4. **325 testes Karma verdes** (313 + 12: 3 do serviço e 9 do componente) e gate **full verde**;
 > sem backend/migration/dependência/rota nova. `-mobile` pendente; a tarefa fica 🟨. Spec §13; decisões D166–D173.
 
-> **F1-T08 (dashboard) — pendências herdadas da F1-T05:** (a) decidir a apresentação do total quando uma
+> **F1-T08 (dashboard) — pendências herdadas da F1-T05/F1-T06:** (a) decidir a apresentação do total quando uma
 > transferência tem uma perna em conta arquivada e a consulta usa `incluirArquivadas=false` — hoje o total (soma das
 > contas devolvidas, D153/D164) varia pelo valor da transferência; opções: total de todas as contas, arquivadas em
 > bloco separado ou exclusão do par inteiro; (b) medir p95 incluindo o fator **nº de contas × 2–3 consultas por
-> conta** antes de avaliar consulta única por `join`/índice novo (D155/D164).
+> conta** antes de avaliar consulta única por `join`/índice novo (D155/D164); (c) medir o **N+1 do lote** da
+> F1-T06 (1 SELECT por item, até 100) e avaliar `findByIdInAndEspacoId(ids, espacoId)` (uma consulta + mapa por
+> id) antes de otimizar (D195).
 
 > **F1-T06 (`-api`)** concluída em 2026-11-30 (modo autônomo) — a lista ganhou
 > `GET /api/financas/lancamentos/consulta` (cursor keyset `(data, id)`, `limite` padrão 50/máx. 100, filtros de
@@ -264,7 +266,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `versao` por item (1..100), recusa de transferência em par (422) e uma trilha por item. A cota de escritas do
 > DD-02 passou a ser consumida **por item** do lote (429 + `Retry-After`). A rota antiga
 > `GET /api/financas/lancamentos` continua como array de compatibilidade, agora limitada a 1.000 (acima →
-> 422 `CONSULTA_MUITO_AMPLA`); será removida quando Web/Mobile migrarem (F1-T10). **495 testes H2 verdes** no gate
+> 422 `CONSULTA_MUITO_AMPLA`); será removida quando Web/Mobile migrarem (F1-T10). **501 testes H2 verdes** no gate
 > `--backend`, sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 (consulta, histórico
 > em `jsonb` e lote) fica pendente no CI/Docker (job `web-postgres`) e é condição de merge. Spec
 > `docs/specs/F1-T06-lista-de-lancamentos.md`; decisões D178–D190. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
