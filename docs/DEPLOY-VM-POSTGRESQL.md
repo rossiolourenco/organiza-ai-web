@@ -197,20 +197,21 @@ Resultado: **21 tabelas** em `public` após a V012 (nenhuma tabela nova desde a 
 ### 3.1 Ordem obrigatória da janela da 4.0 (RLS)
 
 A V007 liga `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`. Aplicá-la com o backend antigo (conectando
-como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009/V010/V011 são
-aditivas e precisam estar aplicadas **antes** do jar 4.0 (senão o `ddl-auto=validate` não deixa o backend subir).
-Sequência:
+como dono, sem contexto) quebraria `GET /api/financas/espaco` e a exclusão de conta. As V006/V008/V009/V010/V011/V012
+são aditivas e precisam estar aplicadas **antes** do jar 4.0 (senão o `ddl-auto=validate` não deixa o backend
+subir); a V012 depois da V011. Sequência:
 
 1. Criar a role `organiza_ai_app` e conceder os privilégios do §2.1.
 2. Aplicar a V006, se ainda não estiver aplicada: o backend valida o schema com `ddl-auto=validate` e **não sobe**
    sem `espacos`/`espaco_membros`.
-3. Aplicar a **V008**, a **V009**, a **V010** e a **V011** (aditivas: `auditoria_financeira`,
-   `chaves_idempotencia`, `contas_financeiras`, `categorias_financeiras` e `lancamentos`, todas com RLS e `GRANT`
-   próprio; a V011 também cria a exceção de expurgo de PII), **antes do jar 4.0**. Nenhuma delas exige o backend
+3. Aplicar a **V008**, a **V009**, a **V010**, a **V011** e a **V012** (aditivas: `auditoria_financeira`,
+   `chaves_idempotencia`, `contas_financeiras`, `categorias_financeiras`, `lancamentos` e as colunas de
+   transferência, todas com RLS e `GRANT` próprio — a V012 não cria tabela e herda a RLS/`GRANT` de `lancamentos`;
+   a V011 também cria a exceção de expurgo de PII), **antes do jar 4.0**. Nenhuma delas exige o backend
    novo; os `GRANT` só entram se a role do passo 1 existir (senão, repita o bloco idempotente do §2.1). Podem
-   entrar junto da V006; a V011 depois da V009/V010.
+   entrar junto da V006; a V011 depois da V009/V010 e a V012 depois da V011.
 4. Publicar o backend 4.0 com `DB_USERNAME=organiza_ai_app` e `DB_PASSWORD=<segredo-da-aplicacao>` (as
-   V006/V008/V009/V010/V011 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem
+   V006/V008/V009/V010/V011/V012 já estão no lugar; a aplicação define o contexto de RLS). **`DB_USERNAME` não tem
    default**:
    sem a variável o backend não sobe — é proposital, para nunca cair em `postgres` e deixar a RLS decorativa.
    A verificação `app.rls.exigir-usuario-restrito` (padrão `true`) falha o startup se o usuário for superusuário,
@@ -219,13 +220,14 @@ Sequência:
 5. Aplicar a **V007** como `organiza_ai`, **depois** do backend novo no ar (a única migration que fica para o fim da
    janela; liga o `FORCE` em `espacos`/`espaco_membros`).
 6. Smoke test (com `MODULOS_FINANCAS_HABILITADO=true` no ensaio):
-   - **antes da V007** (backend novo + V006/V008/V009/V010/V011): `GET /api/financas/espaco` → 200 com as 36
-     categorias padrão; `POST /api/financas/contas`, `POST /api/financas/categorias` e
-     `POST /api/financas/lancamentos` com `Idempotency-Key` → 201 + `Location`; `GET` das listas → 200;
-     exclusão de conta → 204; a rotina de expurgo de PII inicia 1 h após o start (flag ligada) e pode ser
+   - **antes da V007** (backend novo + V006/V008/V009/V010/V011/V012): `GET /api/financas/espaco` → 200 com as 36
+     categorias padrão; `POST /api/financas/contas`, `POST /api/financas/categorias`,
+     `POST /api/financas/lancamentos` e `POST /api/financas/transferencias` com `Idempotency-Key` → 201 + `Location`
+     (nos três primeiros; a transferência não tem `Location` e o replay devolve o mesmo 201/corpo); `GET` das listas
+     → 200; exclusão de conta → 204; a rotina de expurgo de PII inicia 1 h após o start (flag ligada) e pode ser
      conferida no log pela contagem;
-   - **depois da V007**: repetir `GET /api/financas/espaco`, o CRUD de conta/categoria/lançamento e a exclusão de
-     conta; Tarefas intactas.
+   - **depois da V007**: repetir `GET /api/financas/espaco`, o CRUD de conta/categoria/lançamento, a transferência
+     (201/replay) e a exclusão de conta; Tarefas intactas.
 
 Reversão: voltar o backend **exige um backend que defina o contexto** (`ContextoEspacoRls`) e a role
 `organiza_ai_app` — as políticas permanecem e não atrapalham. Reverter para um backend anterior à F0-T06 com a

@@ -127,12 +127,33 @@ class TransferenciasBaseTests {
         assertTrue(v011 >= 0, "o initdb aplica a V011");
         assertTrue(v012 > v011, "a V012 vem depois da V011 (a tabela precisa existir)");
         assertTrue(privilegios > v012, "os privilégios do role vêm depois de todas as migrations financeiras");
+        assertTrue(initdb.contains("12-v012.sql"), "o initdb monta a V012 como 12-v012.sql");
 
         assertTrue(ler(README).contains("V012__financas_transferencias.sql"),
             "o runbook de migrations cita a V012");
-        assertTrue(ler(DEPLOY).contains("V012__financas_transferencias.sql"),
-            "o guia de deploy cita a V012");
-        assertTrue(ler(DEPLOY).contains("21 tabelas"),
+
+        String deploy = ler(DEPLOY);
+        int inicio31 = deploy.indexOf("### 3.1 Ordem obrigatória");
+        int fim31 = deploy.indexOf("Reversão:", inicio31);
+        assertTrue(inicio31 >= 0 && fim31 > inicio31, "a §3.1 da janela de deploy existe");
+        String janela = deploy.substring(inicio31, fim31);
+        int passo3 = janela.indexOf("3. Aplicar");
+        int passo4 = janela.indexOf("4. Publicar o backend 4.0");
+        assertTrue(passo3 >= 0 && passo4 > passo3, "os passos 3 e 4 da janela existem");
+
+        // O bloco do passo 3 precisa listar a V011 antes da V012 e as duas antes do jar 4.0 (ordem do servidor).
+        String bloco3 = janela.substring(passo3, passo4);
+        int ordemV011 = bloco3.indexOf("V011");
+        int ordemV012 = bloco3.indexOf("V012");
+        int ordemJar = bloco3.indexOf("jar 4.0");
+        assertTrue(ordemV011 >= 0, "o passo 3 cita a V011");
+        assertTrue(ordemV012 > ordemV011, "a V012 vem depois da V011 no passo 3");
+        assertTrue(ordemJar > ordemV012, "a V011 e a V012 são aplicadas antes do jar 4.0");
+        assertTrue(janela.substring(passo4).contains("V012"), "o passo 4 lista a V012");
+        assertTrue(janela.contains("POST /api/financas/transferencias"),
+            "o smoke test da janela cobre a transferência");
+        assertTrue(janela.contains("replay"), "o smoke test confere o replay da transferência");
+        assertTrue(deploy.contains("21 tabelas"),
             "a V012 não cria tabela: o total do deploy continua 21");
     }
 }
