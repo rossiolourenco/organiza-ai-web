@@ -1721,7 +1721,8 @@
   (`IllegalStateException`/500) como o resto do par; (c) escolher a versão da perna `SAIDA`.
 - **Escolha:** (b). `TransferenciaResponse.de` exige as duas versões não nulas e iguais; divergência lança
   `IllegalStateException` ("as duas pernas precisam ter a mesma versão"). No `PUT`, `exigirVersao` roda logo
-  depois de `carregarPar`, antes de resolver/validar conta, moeda, valor, data e arquivamento. Testes:
+  depois de `carregarPar`, antes de resolver/validar conta, moeda, valor, data e arquivamento (a validação de forma
+  do DTO continua na borda: payload malformado é 400 independentemente da versão). Testes:
   `TransferenciaResponseTests` (par válido, divergente e sem versão) e, no HTTP, versão vencida com mesma conta
   (antes 422) e conta inexistente (antes 404) → 409 `CONFLITO_CONCORRENCIA`, sem alterar o par.
 - **Motivo:** é o único caminho que não esconde estado inconsistente nem gera 409 eterno; a versão vencida é o

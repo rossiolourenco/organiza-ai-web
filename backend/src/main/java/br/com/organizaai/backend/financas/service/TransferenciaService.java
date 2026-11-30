@@ -270,8 +270,9 @@ public class TransferenciaService {
 
     /**
      * A versão enviada precisa ser a das duas pernas (atualizadas juntas). É conferida logo depois de carregar o
-     * par: uma sessão velha recebe 409 antes de validação de conta/moeda/valor/data/arquivamento, que poderia
-     * devolver um 400/422/409 enganoso para um estado desatualizado.
+     * par: uma sessão velha recebe 409 antes das validações de conta/moeda/arquivamento e da defesa de
+     * valor/data/descrição do serviço, que poderiam devolver um 404/422/409 enganoso para um estado desatualizado.
+     * A validação de forma do DTO continua na borda (payload malformado é 400 independentemente da versão).
      */
     private static void exigirVersao(Integer versao, LancamentoFinanceiro saida, LancamentoFinanceiro entrada) {
         if (!Objects.equals(versao, saida.getVersao()) || !Objects.equals(versao, entrada.getVersao())) {
