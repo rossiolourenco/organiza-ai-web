@@ -46,8 +46,9 @@ Dono do espaço pessoal (único papel até a F4-T01). Como Ana, percebo que esqu
 - **RN-001/RN-005** centavos inteiros (`long`), moeda da conta, uma moeda por espaço até a F4-T03; nenhum
   `float`/`double`. O ajuste não arredonda nada: guarda a magnitude exata e o saldo é soma/subtração exata
   (ADR-0003/0009).
-- **RN-100/RN-101** criação com `Idempotency-Key` obrigatória (replay idêntico, mesmo conteúdo com chave diferente →
-  422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`), chave única por espaço, guardada ≥ 24 h.
+- **RN-100/RN-101** criação com `Idempotency-Key` obrigatória: **mesma chave + mesmo conteúdo → replay idêntico**;
+  **mesma chave + conteúdo diferente → 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA`**; **chave diferente → nova criação**.
+  Chave única por espaço, guardada ≥ 24 h.
 - **RN-103** edição com `versao` obrigatória; divergência/corrida → 409 `CONFLITO_CONCORRENCIA`.
 - **RN-110/RN-112/ADR-0008** o ajuste é um lançamento digitado pelo usuário: editável/excluível, com uma linha
   `auditoria_financeira` (entidade `LANCAMENTO_FINANCEIRO`) por criação/edição/exclusão, com antes/depois e sem
@@ -72,8 +73,9 @@ Dono do espaço pessoal (único papel até a F4-T01). Como Ana, percebo que esqu
   lançamento `tipo=AJUSTE`, `direcaoAjuste=POSITIVO`, `valorCentavos=5000`, sem categoria, com uma linha na trilha.
 - [ ] **CA2** — `POST` com direção `NEGATIVO` cria saída; `GET /saldos` reflete +R$ 50,00 (positivo) e −R$ 50,00
   (negativo) no realizado quando pago; pendente entra só no previsto (RN-010/011/012).
-- [ ] **CA3** — edição (`PUT`) e exclusão (`DELETE`) pela rota própria, com `versao`/409 e trilha `ALTERAR`/`EXCLUIR`;
-  a rota individual de lançamento recusa o ajuste (422), como a transferência.
+- [ ] **CA3** — edição (`PUT`) pela rota própria com `versao`/409 e exclusão (`DELETE`) sem corpo (409 só pela
+  corrida do `@Version`), ambas com trilha `ALTERAR`/`EXCLUIR`; a rota individual de lançamento recusa o ajuste
+  (422), como a transferência.
 - [ ] **CA4** — idempotência: replay devolve o mesmo 201/corpo/`Location`; mesma chave com conteúdo diferente → 422.
 - [ ] **CA-limite** — `valorCentavos` decimal/string/zero/negativo/fora do `long`/acima do teto → 400; direção
   inválida → 400; `data` fora de 0001–9999 → 400; conta inexistente/de outro espaço → 404; conta arquivada → 409;
@@ -254,9 +256,9 @@ como quiser. O `GET /api/financas/lancamentos/{id}` individual também devolve o
 
 - `bash scripts/verify-premium.sh --backend` **verde** (`OK: backend compilado e testado` + `OK: gate Web/Admin
   concluído (backend)`). Suíte H2 (`./mvnw test -Dspring.profiles.active=local -Dtest='!PostgresIntegrationTests'`):
-  **526 testes, 0 falhas, 0 erros, 0 ignorados** (502 anteriores + 24 novos: 10 de `AjustesSaldoApiTests`, 2 de
+  **526 testes, 0 falhas, 0 erros, 0 ignorados** (501 anteriores + 25 novos: 10 de `AjustesSaldoApiTests`, 2 de
   `AjustesSaldoFlagDesligadaTests`, 4 de `AjustesSaldoBaseTests`, 5 de `AjusteSaldoServiceTests`, 2 de
-  `AjusteSaldoPropriedadesTests` e 1 em `SaldoFinanceiroServiceTests`).
+  `AjusteSaldoPropriedadesTests`, 1 em `SaldoFinanceiroServiceTests` e 1 em `SinalLancamentoTests`).
 - `bash scripts/verify-premium.sh --postgres` executou os **43 testes PostgreSQL** (41 anteriores + 2 novos do
   ajuste) e todos ficaram **ignorados** pelo ambiente: o Ryuk não sobe no Colima
   (`error while creating mount source path ... operation not supported`) e o gate falha no check `skipped="0"`.
@@ -277,3 +279,64 @@ sinal e no agrupamento do saldo (D220); 422 na rota individual e no lote (D221);
 - **`--postgres`/CA-isolamento:** condição de merge no CI (`web-postgres`), não executado neste ambiente.
 - **Teto do saldo inicial (`> 2^53-1`)** continua com a F1-T10/owner (D165); o ajuste usa o teto de valor de
   lançamento (R$ 100 bi), dentro do inteiro seguro do JavaScript.
+
+## 13. Correções da revisão/auditoria (rodada 1, 2026-11-30)
+
+> `reviewer`: **APROVADO COM RESSALVAS** (2 médios + baixos). `security-auditor`: **SEM ACHADO BLOQUEANTE/ALTO**
+> (1 baixo de replay cross-space). Nenhum teste foi enfraquecido; nenhum contrato de sucesso mudou. Os únicos
+> comportamentos novos são a ordem da checagem de `versao` no `PUT` (409 antes de conta/moeda) e a extração de
+> `observacao` para `CamposLancamento` (comportamento idêntico).
+
+### 13.1 O que mudou
+
+- **Leitura (médio #1):** novo teste `leituraDevolveAjuste` prova que `GET /lancamentos` (legada),
+  `GET /lancamentos/consulta?tipo=AJUSTE` e `GET /lancamentos/{id}` devolvem `tipo=AJUSTE`/`direcaoAjuste`/
+  `valorCentavos`/`moeda`; o filtro `tipo=AJUSTE` é aceito e a rota individual recusa `PUT`/`DELETE` com 422
+  `AJUSTE_EM_ROTA_PROPRIA` (já coberto por `rotaIndividualDeLancamentoRecusaAjuste`).
+- **Lote (médio #2):** novo teste `loteRecusaAjuste` — `MARCAR_PAGO`, `EXCLUIR` e `MUDAR_CATEGORIA` sobre um ajuste
+  respondem 422 `AJUSTE_EM_ROTA_PROPRIA`, o ajuste permanece intacto (tipo/direção/valor) e nenhuma trilha parcial
+  (`ALTERAR`/`EXCLUIR`) é gravada.
+- **RLS PG (baixo #3):** `ajustesPorEspaco` captura a conta do espaço B e a usa no insert do ajuste de B — a FK
+  composta `(espaco_id, conta_id)` fica satisfeita e só a política de RLS pode recusar (`42501`).
+- **Bordas HTTP (baixo #4):** novo teste `bordasDeValorEContaDeOutroEspaco` — conta de outro espaço → 404; `1`,
+  ímpar e `TETO_CENTAVOS` aceitos; `TETO+1` e `Long.MAX_VALUE` → 400 `DADOS_INVALIDOS` com `errors[valorCentavos]`.
+- **Edição em conta arquivada (baixo #5):** novo teste `edicaoEmContaArquivada` — `PUT` mantendo a conta arquivada →
+  200; trocando para outra arquivada → 409 `CONTA_ARQUIVADA` (D77).
+- **Ordem da `versao` (baixo #6):** `AjusteSaldoService.atualizar` compara a `versao` logo após `carregar`, antes de
+  conta/moeda/arquivamento (como `TransferenciaService`, D128); novo teste `versaoVencidaVenceOutrosErros` prova
+  `409 CONFLITO_CONCORRENCIA` antes de `CONTA_ARQUIVADA`/`MOEDA_INCOMPATIVEL`.
+- **Texto (baixos #7/#8/#10):** §4 corrige RN-100/RN-101 (mesma chave+conteúdo igual → replay; chave+conteúdo
+  diferente → 422; chave diferente → criação); CA3 esclarece que o `DELETE` não tem corpo (409 só pela corrida do
+  `@Version`); §12.3 passa a `501 anteriores + 25 novos` (inclui `SinalLancamentoTests`).
+- **Javadocs (baixo #9):** `MODELO-DE-DADOS.md` (`categoria_id` nulo também em ajuste), `LancamentoFinanceiro`
+  (sinal do tipo **e** da direção; parágrafo do ajuste), `RetratoLancamento` (F1-T07) e `CamposLancamento` (ajuste).
+- **Duplicação (info #11):** `observacao`/`OBSERVACAO_INVALIDA` movidos para `CamposLancamento.observacao`
+  (comportamento idêntico); `LancamentoFinanceiroService` e `AjusteSaldoService` passam a delegar.
+- **Replay cross-space (segurança baixo #12):** cenário PG — B com a mesma chave K de A não recebe o id/resposta de
+  A (mesmo corpo com a conta de A → 404; corpo próprio → 201 com id próprio), provando a chave única por espaço.
+- **Compatibilidade do Web (médio #13, só documentação):** registrado em D231/spec §12.5/§13.4, PROGRESS e roadmap
+  que a flag **não pode ser ligada** antes de `F1-T07-web`/`-mobile` tratarem `AJUSTE`/`direcaoAjuste` (sinal,
+  edição/exclusão por `/ajustes`, filtros e lote) — a correção funcional fica na `F1-T07-web`.
+- **Lock dos `ADD CONSTRAINT` (operacional baixo #14, só documentação):** nota no `database/migrations/README.md` e
+  no `docs/DEPLOY-VM-POSTGRESQL.md` sobre a janela curta de lock dos `ADD CONSTRAINT ... CHECK` da V013 (se o volume
+  crescer, `NOT VALID` + `VALIDATE CONSTRAINT` com `lock_timeout`), sem alterar a migration já revisada.
+
+### 13.2 Execução real da rodada (2026-11-30)
+
+- `bash scripts/verify-premium.sh --backend` **verde**: suíte H2 **531 testes, 0 falhas, 0 erros, 0 ignorados**
+  (526 da entrega + 5 novos de `AjustesSaldoApiTests`: leitura, lote, bordas, conta arquivada e ordem da versão).
+- `--postgres` continua **bloqueado no ambiente** (Ryuk/Colima): os **43 testes** (com os cenários de ajuste
+  ampliados — RLS com conta do espaço B e replay cross-space) ficam ignorados; **condição de merge** no CI
+  (`web-postgres`).
+
+### 13.3 Decisões da rodada
+
+`docs/auto/DECISOES-F1.md` D225–D232: ordem da `versao` no `PUT` (D225); `observacao` em `CamposLancamento` (D226);
+testes de leitura/lote/bordas/conta arquivada (D227–D230); compatibilidade do Web — flag só após `-web`/`-mobile`
+(D231); lock dos `ADD CONSTRAINT` da V013 (D232).
+
+### 13.4 Pendências após a rodada
+
+- **`-web`/`-mobile`** continuam pendentes; até lá a flag deve permanecer desligada em produção (D231).
+- **`--postgres`/CA-isolamento:** condição de merge no CI.
+- **Teto do saldo inicial (`> 2^53-1`)** segue com F1-T10/owner (D165).

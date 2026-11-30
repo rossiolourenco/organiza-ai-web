@@ -2706,6 +2706,9 @@
   demais tipos). `descricao`/`observacao` com a mesma defesa do lançamento; `moeda` opcional (igual à conta).
 - **Motivo:** não duplica o contrato da lista; o `LancamentoFinanceiroResponse` já é a forma serializada do
   lançamento e ganhar um campo nulo é aditivo para os clientes existentes.
+- **Nota de compatibilidade (D231):** `tipo=AJUSTE` **não** é aditivo para os clientes — a lista/consulta passam a
+  devolver `AJUSTE`/`direcaoAjuste` e o web/app da F1-T03/T06 não sabem exibi-lo/editar/excluir/filtrar nem tirá-lo
+  do lote. A flag **não** pode ser ligada em produção antes de `F1-T07-web`/`-mobile`.
 
 ### D219 — `pagoEm` opcional (nulo = pendente), como a transferência
 - **Contexto:** RN-010/011 tratam pago e pendente; um ajuste pode ser imediato (pago) ou projetado (pendente).
@@ -2767,3 +2770,72 @@
   scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
 - **Teto do saldo inicial (`> 2^53-1`)** continua com a F1-T10/owner (D165); o ajuste usa o teto de valor de
   lançamento (R$ 100 bi) já existente, dentro do inteiro seguro do JavaScript.
+
+## Correções da revisão/auditoria da F1-T07-api (rodada 1, 2026-11-30)
+
+> `reviewer`: **APROVADO COM RESSALVAS** (2 médios + baixos). `security-auditor`: **SEM ACHADO BLOQUEANTE/ALTO**
+> (1 baixo de replay cross-space). Nenhum teste foi enfraquecido; nenhum contrato de sucesso mudou.
+
+### D225 — Ordem da `versao` no `PUT`: conferida logo após carregar o ajuste
+- **Contexto:** o `PUT` validava conta/moeda/arquivamento antes da `versao`; uma sessão velha podia receber
+  `404`/`422`/`409` enganoso em vez do `CONFLITO_CONCORRENCIA` (mesma ressalva da `TransferenciaService`, D128).
+- **Escolha:** `AjusteSaldoService.atualizar` compara a `versao` logo depois de `carregar`, antes de direção/conta/
+  moeda/arquivamento. Novo teste `versaoVencidaVenceOutrosErros` prova 409 `CONFLITO_CONCORRENCIA` antes de
+  `CONTA_ARQUIVADA` e de `MOEDA_INCOMPATIVEL`.
+- **Motivo:** a versão vencida é o erro mais acionável (recarregar) e não deve ser mascarada por uma validação de
+  entrada posterior; a validação de forma do DTO continua na borda (payload malformado é 400).
+
+### D226 — `observacao` extraída para `CamposLancamento` (sem duplicação)
+- **Contexto:** `LancamentoFinanceiroService` e `AjusteSaldoService` repetiam a mesma defesa de observação
+  (`OBSERVACAO_INVALIDA` + normalização NFC + limite 2000).
+- **Escolha:** `CamposLancamento.observacao(String)` concentra a regra (comportamento idêntico); os dois serviços
+  delegam. `CamposLancamento` já era o helper compartilhado de descrição/centavos/data (D127).
+- **Motivo:** uma única fonte para o texto devolvido cru aos clientes, sem divergência de mensagem/limite; nenhuma
+  mensagem ou teste existente mudou.
+
+### D227 — Testes de leitura (contrato): lista legada, consulta por tipo e GET individual
+- **Contexto:** a leitura do ajuste não tinha teste de contrato.
+- **Escolha:** `leituraDevolveAjuste` prova `GET /lancamentos`, `GET /lancamentos/consulta?tipo=AJUSTE` (filtro
+  aceito) e `GET /lancamentos/{id}`, com `tipo=AJUSTE`/`direcaoAjuste`/`valorCentavos`/`moeda`.
+- **Motivo:** fecha o contrato de leitura aditivo (`direcaoAjuste`) sem depender só da criação.
+
+### D228 — Teste do lote: ajuste recusado sem efeito nem trilha parcial
+- **Contexto:** o lote recusa o ajuste (D221), mas não havia prova.
+- **Escolha:** `loteRecusaAjuste` envia `MARCAR_PAGO`, `EXCLUIR` e `MUDAR_CATEGORIA` sobre um ajuste → 422
+  `AJUSTE_EM_ROTA_PROPRIA`, ajuste intacto (tipo/direção/valor) e nenhuma trilha `ALTERAR`/`EXCLUIR` gravada.
+- **Motivo:** o lote é atômico (D185); o ajuste, como a transferência, é editado/excluído só pela rota própria.
+
+### D229 — Teste PG: RLS com a conta do próprio espaço e replay cross-space
+- **Contexto:** (baixo #3) o teste de RLS usava a conta do espaço A no insert do espaço B — a FK composta podia
+  recusar antes da política, ambíguo; (baixo #12) a chave única por espaço não tinha prova de replay cross-space.
+- **Escolha:** `ajustesPorEspaco` captura a conta do espaço B e a usa no insert — só a política (`42501`) pode
+  recusar. No fluxo PG, B com a mesma chave K de A não recebe o id/resposta de A (mesmo corpo com a conta de A →
+  404; corpo próprio → 201 com id próprio).
+- **Motivo:** prova isolada de cada camada (FK satisfeita → só RLS) e que a idempotência não vaza resposta entre
+  espaços (RN-100).
+
+### D230 — Testes de bordas HTTP e edição em conta arquivada
+- **Contexto:** bordas do ajuste sem teste HTTP e a regra D77 (conta arquivada editável) sem prova no ajuste.
+- **Escolha:** `bordasDeValorEContaDeOutroEspaco` (conta de outro espaço → 404; `1`, ímpar e `TETO_CENTAVOS` aceitos;
+  `TETO+1` e `Long.MAX_VALUE` → 400 `DADOS_INVALIDOS` com `errors[valorCentavos]`) e `edicaoEmContaArquivada` (`PUT`
+  mantendo a conta arquivada → 200; trocando para outra arquivada → 409 `CONTA_ARQUIVADA`).
+- **Motivo:** fecha os limites de representação e o contrato de arquivamento sem mudar o comportamento.
+
+### D231 — Compatibilidade do Web: a flag não pode ser ligada antes de `-web`/`-mobile`
+- **Contexto:** `tipo=AJUSTE`/`direcaoAjuste` **não** são aditivos para os clientes existentes: a lista/consulta
+  passam a devolver `tipo=AJUSTE` e `direcaoAjuste`, e o web/app da F1-T03/T06 não sabem exibir o sinal, editar/
+  excluir pela rota própria, filtrar `tipo=AJUSTE` nem excluí-lo do lote.
+- **Escolha:** **não** ligar `MODULOS_FINANCAS_HABILITADO` em produção até a `F1-T07-web` (e a `-mobile`) tratarem
+  `AJUSTE`/`direcaoAjuste`. Registrado em D218 (nota), spec §12.5/§13.4, PROGRESS e roadmap. A correção funcional é
+  da `F1-T07-web`, próxima parte.
+- **Motivo:** a parte `-api` é uma sub-tarefa; habilitar a flag sem o cliente correspondente quebraria a exibição/
+  edição dos ajustes que a própria API passa a entregar.
+
+### D232 — Lock dos `ADD CONSTRAINT ... CHECK` da V013 (documentação operacional)
+- **Contexto:** os três `ADD CONSTRAINT ... CHECK` da V013 (mais o `DROP`/`ADD` do CHECK do tipo) fazem varredura
+  da tabela sob lock exclusivo — janela curta hoje (MVP), mas proporcional ao volume de `lancamentos`.
+- **Escolha:** **manter** a migration já revisada (sem `NOT VALID`) e registrar no `database/migrations/README.md`
+  e no `docs/DEPLOY-VM-POSTGRESQL.md` que, se o volume crescer, aplicar `NOT VALID` + `VALIDATE CONSTRAINT` com
+  `lock_timeout` em janela própria. Não é alteração da V013 agora.
+- **Motivo:** para o volume pessoal do MVP a validação imediata é mais simples e já garante a invariante; o guia
+  fica pronto para quando a tabela crescer, sem reescrever migration publicada.

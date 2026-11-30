@@ -428,6 +428,15 @@ _Última atualização: 2026-11-30_
   ajuste escritos (fluxo/constraints/isolamento), ignorados no ambiente (Ryuk/Colima) — condição de merge no CI
   (`web-postgres`). Spec `docs/specs/F1-T07-ajuste-de-saldo.md`; decisões D215+ em `docs/auto/DECISOES-F1.md`.
   `-web`/`-mobile` pendentes; a tarefa segue 🟨.
+- Correções da revisão/auditoria da **F1-T07-api** (rodada 1, 2026-11-30): testes de leitura (lista
+  legada/consulta `tipo=AJUSTE`/GET individual), de lote (422 sem efeito/trilha parcial), de bordas (`1`/ímpar/
+  `TETO` aceitos; `TETO+1`/`Long.MAX_VALUE` 400; conta de outro espaço 404), de edição em conta arquivada (D77) e
+  da ordem da `versao` (409 antes de conta/moeda — `AjusteSaldoService` compara logo após `carregar`); `observacao`
+  extraída para `CamposLancamento` (sem duplicação); `ajustesPorEspaco` usa a conta do próprio espaço B (só a RLS
+  recusa) e o fluxo PG ganhou o replay cross-space (chave única por espaço). **531 testes H2 verdes** (526 + 5).
+  **Atenção de produto (D231):** `tipo=AJUSTE` não é aditivo para os clientes — a flag **não** pode ser ligada em
+  produção antes de `F1-T07-web`/`-mobile` tratarem `AJUSTE`/`direcaoAjuste` (sinal, edição/exclusão por `/ajustes`,
+  filtros e lote). Spec §13; decisões D225–D232.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a

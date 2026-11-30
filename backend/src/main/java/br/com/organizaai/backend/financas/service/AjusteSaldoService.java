@@ -20,11 +20,9 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.Normalizer;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Casos de uso do ajuste de saldo (RF-014, RN-001/005/012/100/103/110/112; F1-T07).
@@ -40,14 +38,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class AjusteSaldoService {
-
-    /**
-     * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
-     * (formato/bidi, par substituto solto, uso privado) nem `<`/`>`: é devolvida crua para web/app (mesma defesa
-     * da descrição/observação do lançamento, D78).
-     */
-    private static final Pattern OBSERVACAO_INVALIDA =
-        Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]");
 
     private final LancamentoFinanceiroRepository lancamentos;
     private final ContaFinanceiraRepository contas;
@@ -94,15 +84,12 @@ public class AjusteSaldoService {
                                           AjusteSaldoAtualizacaoRequest dados) {
         definirContexto(usuarioId, espacoId);
         LancamentoFinanceiro ajuste = carregar(id, espacoId);
+        exigirVersao(dados.versao(), ajuste);
         DirecaoAjuste direcao = direcao(dados.direcao());
         ContaFinanceira conta = contaDoEspaco(espacoId, dados.contaId());
         validarMoeda(dados.moeda(), conta.getMoeda());
         if (conta.arquivada() && !Objects.equals(conta.getId(), ajuste.getContaId())) {
             throw new ContaArquivadaException("A conta está arquivada. Desarquive-a para usar.");
-        }
-        if (!Objects.equals(dados.versao(), ajuste.getVersao())) {
-            throw new ConflitoConcorrenciaException(
-                "O ajuste foi alterado por outra sessão. Recarregue e tente novamente.");
         }
 
         Map<String, Object> antes = RetratoLancamento.de(ajuste);
@@ -165,7 +152,7 @@ public class AjusteSaldoService {
         ajuste.setCategoriaId(null);
         ajuste.setGrupoTransferenciaId(null);
         ajuste.setDirecaoTransferencia(null);
-        ajuste.setObservacao(observacao(dados.observacao()));
+        ajuste.setObservacao(CamposLancamento.observacao(dados.observacao()));
     }
 
     private static void aplicar(LancamentoFinanceiro ajuste, AjusteSaldoAtualizacaoRequest dados,
@@ -178,7 +165,7 @@ public class AjusteSaldoService {
         ajuste.setPagoEm(CamposLancamento.dataOpcional(dados.pagoEm(), "pagoEm"));
         ajuste.setContaId(conta.getId());
         ajuste.setCategoriaId(null);
-        ajuste.setObservacao(observacao(dados.observacao()));
+        ajuste.setObservacao(CamposLancamento.observacao(dados.observacao()));
     }
 
     private LancamentoFinanceiro gravar(LancamentoFinanceiro ajuste) {
@@ -214,27 +201,19 @@ public class AjusteSaldoService {
         }
     }
 
+    /**
+     * A versão enviada precisa ser a atual (RN-103); é conferida logo depois de carregar o ajuste, antes de
+     * conta/moeda/arquivamento — uma sessão velha recebe 409 em vez de um 404/422/409 enganoso (D225).
+     */
+    private static void exigirVersao(Integer versao, LancamentoFinanceiro ajuste) {
+        if (!Objects.equals(versao, ajuste.getVersao())) {
+            throw new ConflitoConcorrenciaException(
+                "O ajuste foi alterado por outra sessão. Recarregue e tente novamente.");
+        }
+    }
+
     private void definirContexto(Long usuarioId, Long espacoId) {
         contextoRls.definirUsuario(usuarioId);
         contextoRls.definirEspaco(espacoId);
-    }
-
-    /** Observação com a mesma defesa do lançamento (opcional, até 2000, NFC, sem controle/invisíveis/`<`/`>`). */
-    private static String observacao(String observacao) {
-        if (observacao == null) {
-            return null;
-        }
-        String limpo = Normalizer.normalize(observacao, Normalizer.Form.NFC).strip();
-        if (limpo.isEmpty()) {
-            return null;
-        }
-        if (limpo.length() > 2000) {
-            throw CamposLancamento.valorInvalido("observacao", "Observação deve ter até 2000 caracteres.");
-        }
-        if (OBSERVACAO_INVALIDA.matcher(limpo).find()) {
-            throw CamposLancamento.valorInvalido("observacao",
-                "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.");
-        }
-        return limpo;
     }
 }

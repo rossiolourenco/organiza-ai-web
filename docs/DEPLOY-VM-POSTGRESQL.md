@@ -182,7 +182,9 @@ condicionais das migrations valerem:
 12. `V013__financas_ajustes.sql` — ajuste de saldo (F1-T07); aditiva (coluna `direcao_ajuste`, CHECK do tipo
     ampliado e três CHECKs da linha de ajuste em `lancamentos`), **antes do jar 4.0** (o `ddl-auto=validate` do
     `LancamentoFinanceiro` exige a coluna) e **depois da V011/V012**; não cria tabela nem concede privilégio novo
-    (o `GRANT` de tabela da V011 cobre a coluna)
+    (o `GRANT` de tabela da V011 cobre a coluna). Os `ADD CONSTRAINT ... CHECK` validam a tabela inteira sob lock
+    exclusivo (janela curta no MVP); se `lancamentos` crescer, usar `NOT VALID` + `VALIDATE CONSTRAINT` com
+    `lock_timeout` (D232)
 13. **`V007__financas_rls.sql`** — **somente depois** do backend 4.0 com `ContextoEspacoRls` no ar (a migration liga
     `FORCE ROW LEVEL SECURITY` em `espacos`/`espaco_membros`; ver §3.1)
 

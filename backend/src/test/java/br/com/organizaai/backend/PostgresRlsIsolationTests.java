@@ -987,11 +987,12 @@ abstract class PostgresRlsIsolationTests {
     void ajustesPorEspaco() throws Exception {
         Fixtures f = fixtures();
         long contaA;
+        long contaB;
         long ajusteA;
         try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
             contaA = inserirConta(admin, f.espacoA(), "Conta do ajuste A");
             ajusteA = inserirAjuste(admin, f.espacoA(), contaA, "POSITIVO", 5000);
-            inserirConta(admin, f.espacoB(), "Conta do ajuste B");
+            contaB = inserirConta(admin, f.espacoB(), "Conta do ajuste B");
         }
 
         emTransacao(app -> {
@@ -1014,8 +1015,10 @@ abstract class PostgresRlsIsolationTests {
             try {
                 definir(app, "app.usuario_id", f.usuarioA());
                 definir(app, "app.espaco_id", f.espacoA());
+                // Usa a conta do próprio espaço B: a FK composta (espaco_id, conta_id) está satisfeita, então
+                // só a política de RLS por app.espaco_id pode recusar (42501), sem ambiguidade com a FK.
                 SQLException alheio = assertThrows(SQLException.class,
-                    () -> inserirAjuste(app, f.espacoB(), contaA, "NEGATIVO", 100));
+                    () -> inserirAjuste(app, f.espacoB(), contaB, "NEGATIVO", 100));
                 assertTrue(alheio.getSQLState().startsWith("42501"),
                     "inserir ajuste em espaço alheio é violação de política: " + alheio.getSQLState());
             } finally {

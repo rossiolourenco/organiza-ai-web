@@ -24,23 +24,27 @@ import java.util.UUID;
  * <p>Pertence ao espaço ({@code espaco_id}), nunca ao usuário: a RLS da V011 filtra por {@code app.espaco_id} e
  * toda consulta do repositório recebe o espaço resolvido pelo servidor (ADR-0005, ADR-0006).</p>
  *
- * <p><b>Dinheiro:</b> {@link #valorCentavos} é {@code long} positivo (ADR-0003); o sinal vem de {@link #tipo}
- * (RN-012) e {@link #moeda} é a da conta. Nenhum cálculo de saldo acontece aqui — saldo realizado/previsto é a
- * F1-T05.</p>
+ * <p><b>Dinheiro:</b> {@link #valorCentavos} é {@code long} positivo (ADR-0003); o sinal vem do {@link #tipo} e da
+ * direção — transferência {@code SAIDA}/{@code ENTRADA}, ajuste {@code POSITIVO}/{@code NEGATIVO} — (RN-012) e
+ * {@link #moeda} é a da conta. Nenhum cálculo de saldo acontece aqui — saldo realizado/previsto é a F1-T05.</p>
  *
  * <p><b>Transferência</b> (RN-020..022, F1-T04): duas linhas com o mesmo {@link #grupoTransferenciaId} e
  * {@link #direcaoTransferencia} opostas, uma por conta, mesmo valor/moeda/data/descrição e sem categoria. As
  * colunas são nulas nos tipos receita/despesa (CHECK da V012, espelhado aqui).</p>
  *
+ * <p><b>Ajuste de saldo</b> (RF-014, F1-T07): uma linha {@link TipoLancamento#AJUSTE} com {@link #direcaoAjuste}
+ * {@code POSITIVO}/{@code NEGATIVO}, conta obrigatória e sem categoria (CHECK da V013, espelhado aqui).</p>
+ *
  * <p><b>Editável</b> (ADR-0008, RN-110): toda alteração passa pelo serviço com trilha em
  * {@code auditoria_financeira}. {@link #versao} é o controle otimista (RN-103) — a segunda gravação concorrente
  * recebe {@code CONFLITO_CONCORRENCIA} (409) e o cliente recarrega. A perna de transferência só é editada em par
- * pelo {@code TransferenciaService}; a rota individual de lançamento a recusa.</p>
+ * pelo {@code TransferenciaService} e o ajuste só pela rota própria ({@code AjusteSaldoService}); a rota individual
+ * de lançamento recusa os dois.</p>
  *
  * <p><b>Futuro:</b> {@code conta_id}/{@code categoria_id} são nulos no banco para a compra no cartão (F2); para os
- * tipos desta tarefa o CHECK e o serviço exigem conta (a transferência exige e não tem categoria). As FKs compostas
- * da V011 exigem o mesmo espaço ({@code ON DELETE RESTRICT}); os campos de cartão/parcelamento entram com suas
- * tarefas.</p>
+ * tipos desta tarefa o CHECK e o serviço exigem conta (a transferência e o ajuste exigem e não têm categoria). As
+ * FKs compostas da V011 exigem o mesmo espaço ({@code ON DELETE RESTRICT}); os campos de cartão/parcelamento
+ * entram com suas tarefas.</p>
  */
 @Entity
 @Table(name = "lancamentos")

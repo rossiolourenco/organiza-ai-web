@@ -6,11 +6,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Retrato de lançamento para a trilha {@code auditoria_financeira} (ADR-0008, F1-T03/F1-T04).
+ * Retrato de lançamento para a trilha {@code auditoria_financeira} (ADR-0008, F1-T03/F1-T04/F1-T07).
  *
  * <p>Só campos simples e serializáveis (sem entidade/associação); datas viram texto ISO para o snapshot não
- * depender do módulo de data do Jackson. Compartilhado pelo serviço de lançamentos e pelo de transferências para
- * que as duas pernas tenham exatamente o mesmo formato de antes/depois (D122).</p>
+ * depender do módulo de data do Jackson. Compartilhado pelos serviços de lançamentos, transferências e ajuste para
+ * que as duas pernas (e o ajuste) tenham exatamente o mesmo formato de antes/depois (D122).</p>
  */
 final class RetratoLancamento {
 

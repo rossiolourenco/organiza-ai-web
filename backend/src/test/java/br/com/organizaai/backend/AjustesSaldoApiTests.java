@@ -1,5 +1,6 @@
 package br.com.organizaai.backend;
 
+import br.com.organizaai.backend.financas.dominio.LimiteValorLancamento;
 import br.com.organizaai.backend.financas.service.JsonFinanceiro;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +24,7 @@ import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -453,5 +455,153 @@ class AjustesSaldoApiTests {
         var ajusteDeA = call("GET", "/financas/lancamentos/" + jdbc.queryForObject(
             "select id from lancamentos where espaco_id = ?", Long.class, espacoDe(a.id)), null, b.token);
         assertEquals(404, ajusteDeA.status, "ajuste de outro espaço é indistinguível de inexistente");
+    }
+
+    @Test
+    @DisplayName("Contrato §8 — a lista legada, a consulta por tipo e o GET individual devolvem o ajuste")
+    void leituraDevolveAjuste() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 0);
+        long id = criarAjuste(dono, dadosAjuste("POSITIVO", 5000, "2026-12-05", "2026-12-05", contaId))
+            .body.get("id").asLong();
+
+        var lista = call("GET", "/financas/lancamentos", null, dono.token);
+        assertEquals(200, lista.status);
+        assertEquals(1, lista.body.size());
+        JsonNode linha = lista.body.get(0);
+        assertEquals("AJUSTE", linha.get("tipo").asString());
+        assertEquals("POSITIVO", linha.get("direcaoAjuste").asString());
+        assertEquals(5000, linha.get("valorCentavos").asLong());
+        assertEquals("BRL", linha.get("moeda").asString());
+
+        var consulta = call("GET", "/financas/lancamentos/consulta?tipo=AJUSTE", null, dono.token);
+        assertEquals(200, consulta.status, String.valueOf(consulta.body));
+        assertEquals(1, consulta.body.get("itens").size(), "o filtro tipo=AJUSTE é aceito");
+        assertEquals(id, consulta.body.get("itens").get(0).get("id").asLong());
+        assertEquals("AJUSTE", consulta.body.get("itens").get(0).get("tipo").asString());
+        assertEquals("POSITIVO", consulta.body.get("itens").get(0).get("direcaoAjuste").asString());
+
+        var individual = call("GET", "/financas/lancamentos/" + id, null, dono.token);
+        assertEquals(200, individual.status);
+        assertEquals("AJUSTE", individual.body.get("tipo").asString());
+        assertEquals("POSITIVO", individual.body.get("direcaoAjuste").asString());
+        assertEquals(5000, individual.body.get("valorCentavos").asLong());
+        assertEquals("BRL", individual.body.get("moeda").asString());
+    }
+
+    @Test
+    @DisplayName("F1-T07 — o lote recusa o ajuste (422 AJUSTE_EM_ROTA_PROPRIA) sem efeito nem trilha parcial")
+    void loteRecusaAjuste() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 0);
+        long id = criarAjuste(dono, dadosAjuste("POSITIVO", 5000, "2026-12-05", "2026-12-05", contaId))
+            .body.get("id").asLong();
+        long espacoId = espacoDe(dono.id);
+        int trilhaAntes = trilha(espacoId, "ALTERAR") + trilha(espacoId, "EXCLUIR");
+
+        for (String acao : List.of("MARCAR_PAGO", "EXCLUIR", "MUDAR_CATEGORIA")) {
+            Map<String, Object> corpo = new HashMap<>();
+            corpo.put("acao", acao);
+            if ("MARCAR_PAGO".equals(acao)) {
+                corpo.put("pagoEm", "2026-12-06");
+            }
+            if ("MUDAR_CATEGORIA".equals(acao)) {
+                corpo.put("categoriaId", jdbc.queryForObject(
+                    "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                        + " and categoria_pai_id is null order by id limit 1", Long.class, espacoId));
+            }
+            corpo.put("itens", List.of(Map.of("id", id, "versao", 0)));
+            var resposta = call("POST", "/financas/lancamentos/acoes-em-lote", corpo, dono.token);
+            assertEquals(422, resposta.status, acao + " → " + resposta.body);
+            assertEquals("AJUSTE_EM_ROTA_PROPRIA", resposta.body.get("code").asString(), acao);
+        }
+
+        // O ajuste permanece intacto (tipo, direção e valor) e sem trilha ALTERAR/EXCLUIR.
+        assertEquals("AJUSTE", jdbc.queryForObject("select tipo from lancamentos where id = ?", String.class, id));
+        assertEquals("POSITIVO", jdbc.queryForObject(
+            "select direcao_ajuste from lancamentos where id = ?", String.class, id));
+        assertEquals(5000, jdbc.queryForObject("select valor_centavos from lancamentos where id = ?", Long.class, id));
+        assertEquals(trilhaAntes, trilha(espacoId, "ALTERAR") + trilha(espacoId, "EXCLUIR"),
+            "nenhuma trilha parcial é gravada");
+    }
+
+    @Test
+    @DisplayName("CA-limite — valor 1, ímpar e teto são aceitos; teto+1 e Long.MAX_VALUE são 400; conta de outro espaço 404")
+    void bordasDeValorEContaDeOutroEspaco() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 0);
+        Conta outro = conta();
+        criarConta(outro, "Do outro", 0);
+        long contaAlheia = jdbc.queryForObject("select id from contas_financeiras where espaco_id = ?",
+            Long.class, espacoDe(outro.id));
+
+        var alheia = criarAjuste(dono, dadosAjuste("POSITIVO", 100, "2026-12-05", "2026-12-05", contaAlheia));
+        assertEquals(404, alheia.status);
+        assertEquals("NAO_ENCONTRADO", alheia.body.get("code").asString());
+
+        assertEquals(201, criarAjuste(dono, dadosAjuste("POSITIVO", 1, "2026-12-05", "2026-12-05", contaId)).status);
+        assertEquals(201, criarAjuste(dono, dadosAjuste("NEGATIVO", 12345, "2026-12-05", "2026-12-05", contaId)).status);
+        assertEquals(201, criarAjuste(dono, dadosAjuste("POSITIVO", LimiteValorLancamento.TETO_CENTAVOS,
+            "2026-12-05", "2026-12-05", contaId)).status);
+
+        for (long invalido : new long[] {LimiteValorLancamento.TETO_CENTAVOS + 1, Long.MAX_VALUE}) {
+            Map<String, Object> dados = dadosAjuste("POSITIVO", 100, "2026-12-05", "2026-12-05", contaId);
+            dados.put("valorCentavos", invalido);
+            var resposta = call("POST", "/financas/ajustes", dados, dono.token, UUID.randomUUID().toString());
+            assertEquals(400, resposta.status, "valor " + invalido);
+            assertEquals("DADOS_INVALIDOS", resposta.body.get("code").asString(), "valor " + invalido);
+            assertTrue(temErro(resposta.body, "valorCentavos"), "valor " + invalido + " → " + resposta.body);
+        }
+    }
+
+    @Test
+    @DisplayName("D77 — editar mantendo a conta arquivada é permitido; trocar para outra arquivada é 409")
+    void edicaoEmContaArquivada() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 0);
+        long outra = criarConta(dono, "Outra", 0);
+        long id = criarAjuste(dono, dadosAjuste("POSITIVO", 5000, "2026-12-05", "2026-12-05", contaId))
+            .body.get("id").asLong();
+
+        assertEquals(200, call("POST", "/financas/contas/" + contaId + "/arquivar", null, dono.token).status);
+        assertEquals(200, call("POST", "/financas/contas/" + outra + "/arquivar", null, dono.token).status);
+
+        Map<String, Object> mantendo = dadosAjuste("POSITIVO", 6000, "2026-12-05", "2026-12-05", contaId);
+        mantendo.put("versao", 0);
+        var mantida = call("PUT", "/financas/ajustes/" + id, mantendo, dono.token);
+        assertEquals(200, mantida.status, String.valueOf(mantida.body));
+        assertEquals(6000, mantida.body.get("valorCentavos").asLong());
+
+        Map<String, Object> trocando = dadosAjuste("POSITIVO", 7000, "2026-12-05", "2026-12-05", outra);
+        trocando.put("versao", 1);
+        var trocada = call("PUT", "/financas/ajustes/" + id, trocando, dono.token);
+        assertEquals(409, trocada.status);
+        assertEquals("CONTA_ARQUIVADA", trocada.body.get("code").asString());
+    }
+
+    @Test
+    @DisplayName("D225 — versão vencida no PUT responde 409 antes de conta arquivada/moeda divergente")
+    void versaoVencidaVenceOutrosErros() throws Exception {
+        Conta dono = conta();
+        long contaId = criarConta(dono, "Corrente", 0);
+        long arquivada = criarConta(dono, "Arquivada", 0);
+        long id = criarAjuste(dono, dadosAjuste("POSITIVO", 5000, "2026-12-05", "2026-12-05", contaId))
+            .body.get("id").asLong();
+        assertEquals(200, call("POST", "/financas/contas/" + arquivada + "/arquivar", null, dono.token).status);
+
+        Map<String, Object> vencidaArquivada = dadosAjuste("POSITIVO", 6000, "2026-12-05", "2026-12-05", arquivada);
+        vencidaArquivada.put("versao", 99);
+        var r1 = call("PUT", "/financas/ajustes/" + id, vencidaArquivada, dono.token);
+        assertEquals(409, r1.status);
+        assertEquals("CONFLITO_CONCORRENCIA", r1.body.get("code").asString(),
+            "a versão vencida vence o 409 CONTA_ARQUIVADA");
+
+        Map<String, Object> vencidaMoeda = dadosAjuste("POSITIVO", 6000, "2026-12-05", "2026-12-05", contaId);
+        vencidaMoeda.put("moeda", "USD");
+        vencidaMoeda.put("versao", 99);
+        var r2 = call("PUT", "/financas/ajustes/" + id, vencidaMoeda, dono.token);
+        assertEquals(409, r2.status);
+        assertEquals("CONFLITO_CONCORRENCIA", r2.body.get("code").asString(),
+            "a versão vencida vence o 422 MOEDA_INCOMPATIVEL");
     }
 }

@@ -294,7 +294,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `SinalLancamento` e no agrupamento da consulta de saldo; a rota individual de lançamento o recusa (422
 > `AJUSTE_EM_ROTA_PROPRIA`). A lista de lançamentos expõe `direcaoAjuste` (aditivo). Spec
 > `docs/specs/F1-T07-ajuste-de-saldo.md`; decisões D215+ em `docs/auto/DECISOES-F1.md`. `-web`/`-mobile` pendentes;
-> a tarefa fica 🟨.
+> a tarefa fica 🟨. **Atenção (D231):** `tipo=AJUSTE` não é aditivo para os clientes — a flag
+> `app.modulos.financas.habilitado` **não** deve ser ligada em produção antes de `F1-T07-web`/`-mobile` tratarem
+> `AJUSTE`/`direcaoAjuste` (sinal, edição/exclusão por `/ajustes`, filtros e lote). A rodada 1 da revisão/auditoria
+> fechou os testes de leitura/lote/bordas/conta arquivada/ordem da `versao` e o replay cross-space (531 H2); spec §13,
+> decisões D225–D232.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

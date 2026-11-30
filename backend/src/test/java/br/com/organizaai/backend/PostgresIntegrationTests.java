@@ -933,6 +933,28 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, call("GET", "/financas/lancamentos", null, b.token).body.size(),
             "B não vê o ajuste de A");
 
+        // A chave de idempotência é única por espaço (RN-100): B com a mesma chave K de A não recebe o id/resposta
+        // de A — nem o replay do ajuste alheio.
+        long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, b.id);
+        var contaB = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta do ajuste B", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), b.token, UUID.randomUUID().toString());
+        assertEquals(201, contaB.status, contaB.body == null ? "" : contaB.body.toString());
+        long contaBId = contaB.body.get("id").asLong();
+        // Mesma chave + corpo de A (conta de A): B não vê a conta, então 404 — nunca o id de A.
+        var alheioComChave = criarComChave("/financas/ajustes", corpo, b.token, chave);
+        assertEquals(404, alheioComChave.status);
+        assertEquals("NAO_ENCONTRADO", alheioComChave.body.get("code").asString());
+        // Mesma chave + corpo próprio de B: B cria o próprio ajuste (201, id próprio), sem replay do ajuste de A.
+        var deB = criarComChave("/financas/ajustes", Map.of(
+            "direcao", "POSITIVO", "descricao", "Ajuste de B", "valorCentavos", 5000,
+            "data", "2026-12-05", "pagoEm", "2026-12-05", "contaId", contaBId), b.token, chave);
+        assertEquals(201, deB.status, deB.body == null ? "" : deB.body.toString());
+        assertNotEquals(ajusteOutro, deB.body.get("id").asLong(), "B nunca recebe o id do ajuste de A");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and tipo = 'AJUSTE'", Integer.class, espacoB));
+
         // As constraints da V013: sem direção, com categoria, direção inválida e direção em despesa.
         var semDirecao = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
             () -> jdbc.update("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos, moeda, data,"

@@ -92,7 +92,7 @@ não mudam no `PUT`.
 | pago_em | DATE NULL | `NULL` = pendente |
 | conta_id | BIGINT NULL → contas_financeiras | FK composta por espaço; `NULL` em compra no cartão |
 | cartao_id / fatura_id | BIGINT NULL | compra no cartão (F2; colunas entram naquela migration) |
-| categoria_id | BIGINT NULL → categorias_financeiras | FK composta por espaço; `NULL` em transferência |
+| categoria_id | BIGINT NULL → categorias_financeiras | FK composta por espaço; `NULL` em transferência e em ajuste |
 | grupo_transferencia_id | UUID NULL | liga as duas pernas (RN-020; F1-T04, V012) |
 | direcao_transferencia | VARCHAR(7) NULL | `SAIDA` / `ENTRADA` (F1-T04, V012) |
 | direcao_ajuste | VARCHAR(8) NULL | `POSITIVO` / `NEGATIVO` (F1-T07, V013; nula fora do tipo `AJUSTE`) |

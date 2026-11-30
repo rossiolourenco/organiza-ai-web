@@ -39,7 +39,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Casos de uso dos lançamentos de receita/despesa (RF-030/031/033, F1-T03).
@@ -70,22 +69,11 @@ import java.util.regex.Pattern;
 @Service
 public class LancamentoFinanceiroService {
 
-    /** Mesmo limite do DTO: a coluna é TEXT, o limite é de contrato/abuso. */
-    private static final int OBSERVACAO_MAXIMA = 2000;
-
     /** Teto da listagem legada (array): acima disso a resposta é 422, nunca truncada (F1-T06/D188). */
     public static final int LIMITE_LISTAGEM_LEGADA = 1000;
 
     /** Teto do filtro de texto: não é índice, é limite de entrada. */
     private static final int TEXTO_MAXIMO = 100;
-
-    /**
-     * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
-     * (formato/bidi, par substituto solto, uso privado) nem `<`/`>`: é devolvida crua para web/app e não pode
-     * virar HTML (mesma defesa da descrição).
-     */
-    private static final Pattern OBSERVACAO_INVALIDA =
-        Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]");
 
     private final LancamentoFinanceiroRepository lancamentos;
     private final LancamentoFinanceiroConsultaRepository consulta;
@@ -412,21 +400,7 @@ public class LancamentoFinanceiroService {
     }
 
     private static String observacao(String observacao) {
-        if (observacao == null) {
-            return null;
-        }
-        String limpo = Normalizer.normalize(observacao, Normalizer.Form.NFC).strip();
-        if (limpo.isEmpty()) {
-            return null;
-        }
-        if (limpo.length() > OBSERVACAO_MAXIMA) {
-            throw CamposLancamento.valorInvalido("observacao", "Observação deve ter até 2000 caracteres.");
-        }
-        if (OBSERVACAO_INVALIDA.matcher(limpo).find()) {
-            throw CamposLancamento.valorInvalido("observacao",
-                "Observação não pode conter caracteres de controle, invisíveis, '<' ou '>'.");
-        }
-        return limpo;
+        return CamposLancamento.observacao(observacao);
     }
 
     private static TipoLancamento tipo(String tipo) {

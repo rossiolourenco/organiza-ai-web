@@ -403,3 +403,7 @@ coordenados; não há script destrutivo de rollback de V004.
   lançamento recusa o ajuste (422 `AJUSTE_EM_ROTA_PROPRIA`), como a transferência.
 - **Exclusão de conta:** o ajuste sai junto do espaço/lançamentos (a exclusão de conta já remove `lancamentos`
   antes de categorias/contas e a cascata do espaço cobre o resto).
+- **Lock dos `ADD CONSTRAINT ... CHECK` (operacional):** os três `ADD CONSTRAINT ... CHECK` e o `DROP`/`ADD` do
+  `ck_lancamentos_tipo` validam a tabela inteira sob lock exclusivo — janela curta no volume pessoal do MVP. Se
+  `lancamentos` crescer, migre para `ADD CONSTRAINT ... NOT VALID` + `ALTER TABLE ... VALIDATE CONSTRAINT` com
+  `lock_timeout` em janela própria, sem reescrever esta migration (D232).
