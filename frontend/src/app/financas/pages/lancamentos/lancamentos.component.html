@@ -19,7 +19,7 @@
     <div class="card flash" role="status">{{ feedback }}</div>
   }
   @if (erro) {
-    <div class="card flash danger" role="alert">{{ erro }}</div>
+    <div #flashErro class="card flash danger" role="alert" tabindex="-1">{{ erro }}</div>
   }
 
     <section class="grid cols-2">
@@ -51,6 +51,7 @@
           <div class="field">
             <label for="lancamento-tipo">Tipo</label>
             <select
+              #campoTipo
               id="lancamento-tipo"
               class="input"
               formControlName="tipo"

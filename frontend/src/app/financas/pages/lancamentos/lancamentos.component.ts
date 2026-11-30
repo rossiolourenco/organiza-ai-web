@@ -128,6 +128,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   confirmandoExclusao: number | null = null;
   confirmandoExclusaoTransferencia: string | null = null;
 
+  @ViewChild("campoTipo") private campoTipo?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoDescricao") private campoDescricao?: ElementRef<HTMLInputElement>;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
   @ViewChild("campoData") private campoData?: CampoDataComponent;
@@ -138,6 +139,24 @@ export class LancamentosFinanceirosComponent implements OnInit {
   @ViewChild("campoObservacao") private campoObservacao?: ElementRef<HTMLTextAreaElement>;
   @ViewChild("tituloFormulario") private tituloFormulario?: ElementRef<HTMLElement>;
   @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
+
+  /**
+   * Aviso de erro focável (`tabindex="-1"`): quando o servidor não marca um campo que a tela conhece (429, 5xx,
+   * rede), o foco vai para ele depois de entrar no DOM, para o leitor de tela anunciar a mensagem (CA-web-9).
+   */
+  @ViewChild("flashErro")
+  private set flashErro(ref: ElementRef<HTMLElement> | undefined) {
+    this.avisoErro = ref;
+    if (!ref || !this.focoPendenteNoAviso) return;
+    this.focoPendenteNoAviso = false;
+    ref.nativeElement.focus();
+  }
+
+  /** Referência do aviso já montado (o `ViewChild` acima só recebe mudanças quando o bloco `@if` entra/sai). */
+  private avisoErro?: ElementRef<HTMLElement>;
+
+  /** Pedido de foco pendente no aviso de erro, consumido pelo setter do `ViewChild`. */
+  private focoPendenteNoAviso = false;
 
   /**
    * Foco no "Confirmar" da exclusão de lançamento assim que ele entra no DOM: o botão "Excluir" sai do lugar e o
@@ -950,6 +969,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
     const problema = traduzirErroApi(erro);
     this.erro = problema.mensagem;
     this.errosServidor = problema.campos;
+    // O servidor pode marcar um campo que a validação local não conhece (ex.: 422 do `contaOrigemId`/`contaDestinoId`):
+    // o foco vai para o campo marcado; sem campo reconhecido, para o aviso (CA-web-9/D139).
+    this.focarErroDaEscrita();
   }
 
   private tratarErroDeAcao(erro: HttpErrorResponse, lancamento: LancamentoFinanceiro): void {
@@ -1118,26 +1140,65 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return this.chavePendente.chave;
   }
 
-  /** Foco no primeiro campo com erro, na ordem visual: descrição → valor → data → pagamento → conta → categoria. */
-  private focarPrimeiroInvalido(): void {
+  /**
+   * Foco no primeiro campo com erro, na ordem da tela: tipo (só o servidor o marca) → descrição → valor → data →
+   * pagamento → conta → destino → categoria → observação. Considera os campos válidos localmente mas marcados pelo
+   * servidor (`errors[]`), que é o caso dos 422 da transferência (CA-web-9/D139).
+   *
+   * @returns `true` quando algum campo recebeu o foco (o aviso só é focado quando nenhum campo foi).
+   */
+  private focarPrimeiroInvalido(): boolean {
     const controles = this.form.controls;
-    if (controles.descricao.invalid) {
-      this.campoDescricao?.nativeElement.focus();
-    } else if (controles.valorCentavos.invalid) {
-      this.campoDinheiro?.focar();
-    } else if (controles.data.invalid) {
-      this.campoData?.focar();
-    } else if (controles.pago.value && controles.pagoEm.invalid) {
-      this.campoPagoEm?.focar();
-    } else if (controles.contaId.invalid) {
-      this.campoConta?.nativeElement.focus();
-    } else if (this.ehTransferencia && controles.contaDestinoId.invalid) {
-      this.campoContaDestino?.nativeElement.focus();
-    } else if (!this.ehTransferencia && controles.categoriaId.invalid) {
-      this.campoCategoria?.nativeElement.focus();
-    } else if (!this.ehTransferencia && controles.observacao.invalid) {
-      this.campoObservacao?.nativeElement.focus();
+    const marcado = (campo: string) => this.erroDoServidor(campo) !== null;
+
+    if (controles.tipo.invalid || marcado("tipo")) {
+      this.campoTipo?.nativeElement.focus();
+      return true;
     }
+    if (controles.descricao.invalid || marcado("descricao")) {
+      this.campoDescricao?.nativeElement.focus();
+      return true;
+    }
+    if (controles.valorCentavos.invalid || marcado("valorCentavos")) {
+      this.campoDinheiro?.focar();
+      return true;
+    }
+    if (controles.data.invalid || marcado("data")) {
+      this.campoData?.focar();
+      return true;
+    }
+    if ((controles.pago.value && controles.pagoEm.invalid) || marcado("pagoEm")) {
+      this.campoPagoEm?.focar();
+      return true;
+    }
+    if (controles.contaId.invalid || marcado("contaId") || (this.ehTransferencia && marcado("contaOrigemId"))) {
+      this.campoConta?.nativeElement.focus();
+      return true;
+    }
+    if (this.ehTransferencia && (controles.contaDestinoId.invalid || marcado("contaDestinoId"))) {
+      this.campoContaDestino?.nativeElement.focus();
+      return true;
+    }
+    if (!this.ehTransferencia && (controles.categoriaId.invalid || marcado("categoriaId"))) {
+      this.campoCategoria?.nativeElement.focus();
+      return true;
+    }
+    if (!this.ehTransferencia && (controles.observacao.invalid || marcado("observacao"))) {
+      this.campoObservacao?.nativeElement.focus();
+      return true;
+    }
+    return false;
+  }
+
+  /** Foca o campo marcado pelo servidor; sem campo reconhecido, o aviso de erro (quando já montado). */
+  private focarErroDaEscrita(): void {
+    if (this.focarPrimeiroInvalido()) return;
+    if (this.avisoErro) {
+      this.avisoErro.nativeElement.focus();
+      return;
+    }
+    // O aviso ainda não existe (primeiro erro da tela): o setter do `ViewChild` aplica o foco quando ele entra no DOM.
+    this.focoPendenteNoAviso = true;
   }
 
   private resetarFormulario(): void {

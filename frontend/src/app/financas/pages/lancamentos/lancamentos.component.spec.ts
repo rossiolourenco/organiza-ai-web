@@ -1452,6 +1452,45 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(componente.contaDestinoInvalida).toBeTrue();
       expect(componente.form.controls.contaDestinoId.value).toBe(15);
       expect(componente.form.controls.descricao.value).toBe("Para a poupança");
+      const destino = elemento().querySelector("#lancamento-conta-destino") as HTMLSelectElement;
+      expect(destino.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(destino);
+    });
+
+    it("foca a conta de origem quando o 422 do servidor marca o contaOrigemId (CA-web-9)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(
+        throwError(() =>
+          problema(422, {
+            code: "CONTA_ARQUIVADA",
+            message: "A conta de origem não está disponível.",
+            errors: [{ campo: "contaOrigemId", mensagem: "Escolha outra conta de origem." }],
+          }),
+        ),
+      );
+
+      enviar();
+
+      expect(texto()).toContain("Escolha outra conta de origem.");
+      expect(componente.erroConta).toBe("Escolha outra conta de origem.");
+      const origem = elemento().querySelector("#lancamento-conta") as HTMLSelectElement;
+      expect(origem.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(origem);
+    });
+
+    it("sem campo reconhecido, foca o aviso de erro para o leitor de tela (CA-web-9)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(throwError(() => problema(500)));
+
+      enviar();
+      fixture.detectChanges();
+
+      const aviso = elemento().querySelector(".flash.danger") as HTMLElement;
+      expect(aviso.getAttribute("role")).toBe("alert");
+      expect(aviso.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(aviso);
     });
 
     it("oferece só contas ativas para uma nova e mantém as arquivadas já usadas na edição (D137)", async () => {
