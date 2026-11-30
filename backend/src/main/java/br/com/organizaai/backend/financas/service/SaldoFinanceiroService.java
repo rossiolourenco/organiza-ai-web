@@ -5,6 +5,7 @@ import br.com.organizaai.backend.financas.dominio.CalculadoraSaldo;
 import br.com.organizaai.backend.financas.dominio.Dinheiro;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
 import br.com.organizaai.backend.financas.dominio.Moeda;
+import br.com.organizaai.backend.financas.dominio.MoedaInvalidaException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.model.ContaFinanceira;
 import br.com.organizaai.backend.financas.model.Espaco;
@@ -88,7 +89,7 @@ public class SaldoFinanceiroService {
         ZoneId fuso = fuso(espaco);
         LocalDate hoje = LocalDate.now(relogio.withZone(fuso));
         LocalDate referencia = data == null ? hoje : dataCalendario(data);
-        Moeda moeda = Moeda.de(espaco.getMoedaPadrao());
+        Moeda moeda = moeda(espaco.getMoedaPadrao(), "espaço " + espacoId);
 
         List<ContaFinanceira> doEspaco = incluirArquivadas
             ? contas.findByEspacoIdOrderByNomeAsc(espacoId)
@@ -112,7 +113,7 @@ public class SaldoFinanceiroService {
      */
     private CalculadoraSaldo.Saldo saldoDaConta(Long espacoId, ContaFinanceira conta, LocalDate hoje,
                                                 LocalDate referencia) {
-        Moeda moeda = Moeda.de(conta.getMoeda());
+        Moeda moeda = moeda(conta.getMoeda(), "conta " + conta.getId());
         Dinheiro pagosAteReferencia = pagos(espacoId, conta, referencia, moeda);
         Dinheiro pagosAteHoje = hoje.equals(referencia) ? pagosAteReferencia
             : pagos(espacoId, conta, hoje, moeda);
@@ -155,6 +156,15 @@ public class SaldoFinanceiroService {
         } catch (DateTimeException falha) {
             throw new IllegalStateException(
                 "Fuso inválido no espaço " + espaco.getId() + ": " + texto + ".", falha);
+        }
+    }
+
+    /** Moeda vinda do banco: código desconhecido é dado corrompido (500), nunca 400 de entrada. */
+    private static Moeda moeda(String codigo, String contexto) {
+        try {
+            return Moeda.de(codigo);
+        } catch (MoedaInvalidaException falha) {
+            throw new IllegalStateException("Moeda inválida no " + contexto + ": " + codigo + ".", falha);
         }
     }
 

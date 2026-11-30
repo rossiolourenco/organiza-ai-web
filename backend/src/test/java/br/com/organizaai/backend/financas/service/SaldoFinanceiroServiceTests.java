@@ -174,6 +174,25 @@ class SaldoFinanceiroServiceTests {
     }
 
     @Test
+    @DisplayName("RN-001 — moeda corrompida no banco falha alto (dado inválido), nunca vira 400 de entrada")
+    void moedaInvalidaFalhaAlto() {
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));
+        ContaFinanceira conta = conta(1L, "Corrente", 0, false);
+        conta.setMoeda("XPTO");
+        when(contas.findByEspacoIdAndArquivadoEmIsNullOrderByNomeAsc(ESPACO)).thenReturn(List.of(conta));
+
+        assertThrows(IllegalStateException.class,
+            () -> servico().calcular(USUARIO, ESPACO, null, false), "moeda da conta");
+
+        Espaco espacoComMoedaRuim = espaco(ESPACO, "UTC");
+        espacoComMoedaRuim.setMoedaPadrao("XPTO");
+        when(espacos.findById(ESPACO)).thenReturn(Optional.of(espacoComMoedaRuim));
+
+        assertThrows(IllegalStateException.class,
+            () -> servico().calcular(USUARIO, ESPACO, null, false), "moeda do espaço");
+    }
+
+    @Test
     @DisplayName("RN-010 — espaço sem conta devolve lista vazia e totais zero na moeda do espaço")
     void espacoSemConta() {
         when(espacos.findById(ESPACO)).thenReturn(Optional.of(espaco(ESPACO, "UTC")));

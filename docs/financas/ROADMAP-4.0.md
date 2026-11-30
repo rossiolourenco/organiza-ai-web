@@ -230,11 +230,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `financas.dominio` (`CalculadoraSaldo`/`MovimentoSaldo`, implementação de referência comparada com a consulta em
 > teste) e no serviço (`SinalLancamento` para a RN-012; no máximo 3 agregações indexadas por conta, sem carregar
 > lançamentos); âncora dupla do realizado (competência e `pagoEm` na data inicial, RN-014); sem migration, entidade,
-> dependência ou trilha. **463 testes H2 verdes** (423 + 40: 14 de domínio, 6 propriedades × 200 casos, 4 de sinal,
-> 7 do serviço, 7 HTTP e 2 de flag desligada) e gate **full verde** (Karma 313); `--postgres` executou os **40
+> dependência ou trilha. **464 testes H2 verdes** (423 + 41: 14 de domínio, 6 propriedades × 200 casos, 4 de sinal,
+> 8 do serviço, 7 HTTP e 2 de flag desligada) e gate **full verde** (Karma 313); `--postgres` executou os **40
 > testes** (2 novos: fluxo/isolamento e agregação sob RLS com o role restrito) e ficaram **ignorados no ambiente**
 > (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Spec
-> `docs/specs/F1-T05-saldos.md`; decisões D149–D159. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> `docs/specs/F1-T05-saldos.md`; decisões D149–D160. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

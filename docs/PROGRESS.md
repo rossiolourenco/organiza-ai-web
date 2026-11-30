@@ -341,11 +341,11 @@ _Última atualização: 2026-11-30_
   `compor` usado pelo serviço, comparados em teste); `SaldoFinanceiroService` aplica a RN-012 (`SinalLancamento`
   fechado, transferência por direção), a RN-014 (âncora dupla: competência e `pagoEm` na data inicial) e faz no
   máximo 3 agregações indexadas por conta, sem carregar lançamentos. Sem migration, entidade, trilha, idempotência
-  ou dependência; nenhum arquivo do núcleo/Tarefas/Admin/shell/frontend. **463 testes H2 verdes** (423 + 40: 14 de
-  domínio, 6 de propriedades com 200 casos cada, 4 do sinal, 7 do serviço, 7 HTTP e 2 de flag desligada) e **gate
+  ou dependência; nenhum arquivo do núcleo/Tarefas/Admin/shell/frontend. **464 testes H2 verdes** (423 + 41: 14 de
+  domínio, 6 de propriedades com 200 casos cada, 4 do sinal, 8 do serviço, 7 HTTP e 2 de flag desligada) e **gate
   full verde** (Karma 313); `--postgres` executou os **40 testes PG** (2 novos: fluxo/isolamento e agregação sob RLS
   com o role restrito) e ficaram **ignorados no ambiente** (Ryuk/Colima), condição de merge no CI (`web-postgres`)
-  junto do CA-isolamento. Spec `docs/specs/F1-T05-saldos.md`; decisões D149–D159 em `docs/auto/DECISOES-F1.md`.
+  junto do CA-isolamento. Spec `docs/specs/F1-T05-saldos.md`; decisões D149–D160 em `docs/auto/DECISOES-F1.md`.
   `-web`/`-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
@@ -487,7 +487,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-29 | F1-T04-web (revisão rodada 1): foco no campo marcado pelo servidor (`errors[]` de `contaOrigemId`/`contaDestinoId`) e aviso de erro focável; `parcial` × `divergente` na lista; nome acessível com contas + data; 409 do `DELETE`/422 `MOEDAS_DIFERENTES` cobertos; `Content-Type` JSON asserido; `readonly tipos` removido; gate full verde com **423 H2** e **313 Karma** (flake de `AdminApiTests` registrado) | reviewer/security-auditor, spec F1-T04 §12.6, DECISOES-F1 (D142–D148) |
 | 2026-11-30 | F1-T05-api: `GET /api/financas/saldos` (somente leitura) com realizado na data (RN-010) e previsto na mesma data ancorado no realizado de hoje (RN-011), `data`/`incluirArquivadas` e totais = contas devolvidas (RN-015); sem rota por conta, sem migration e sem trilha | spec F1-T05 §8, DECISOES-F1 (D149–D153) |
 | 2026-11-30 | F1-T05-api: "hoje" no fuso do espaço com `Clock` injetável (RN-080), sinal RN-012 no serviço (`SinalLancamento`) e agregação por tipo/direção no SQL; âncora dupla do realizado (competência + `pagoEm` na data inicial, RN-014); 2–3 consultas indexadas por conta | RN-012/RN-014/RN-080, DECISOES-F1 (D151/D152/D154/D155) |
-| 2026-11-30 | F1-T05-api: `data` como texto `AAAA-MM-DD` validado na borda (400 `VALOR_INVALIDO` + `errors[data]`; vazio = hoje); domínio `CalculadoraSaldo`/`MovimentoSaldo` como referência comparada com a consulta no teste; **463 H2** e gate full verde (Karma 313); **40 testes PG** ignorados no ambiente (condição de merge no CI) | skill `organiza-financas-dominio`, spec F1-T05 §12, DECISOES-F1 (D156–D159) |
+| 2026-11-30 | F1-T05-api: `data` como texto `AAAA-MM-DD` validado na borda (400 `VALOR_INVALIDO` + `errors[data]`; vazio = hoje); domínio `CalculadoraSaldo`/`MovimentoSaldo` como referência comparada com a consulta no teste; **464 H2** e gate full verde (Karma 313); **40 testes PG** ignorados no ambiente (condição de merge no CI) | skill `organiza-financas-dominio`, spec F1-T05 §12, DECISOES-F1 (D156–D160) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -1000,13 +1000,13 @@ _Última atualização: 2026-11-30_
   `errors[]` `contaOrigemId`/`contaDestinoId` marca o select certo; 409/404 na edição saem e recarregam; 401 reseta
   estado/chave. Sem backend, migration, dependência ou mudança fora de `financas/`; `--postgres` não se aplica.
 - F1-T05-api concluída em 2026-11-30 (modo autônomo): spec `docs/specs/F1-T05-saldos.md` (§8 contrato, §12 entrega),
-  decisões em `docs/auto/DECISOES-F1.md` (D149–D159). Arquivos novos: `financas/dominio/{MovimentoSaldo,
+  decisões em `docs/auto/DECISOES-F1.md` (D149–D160). Arquivos novos: `financas/dominio/{MovimentoSaldo,
   CalculadoraSaldo}`, `financas/service/{SaldoFinanceiroService,SinalLancamento,SaldosDoEspaco}`,
   `financas/controller/SaldoFinanceiroController`, `financas/dto/{SaldosResponse,ContaSaldoResponse}`; alterado
   `LancamentoFinanceiroRepository` (2 agregações); testes `CalculadoraSaldoTests`, `CalculadoraSaldoPropriedadesTests`,
   `SinalLancamentoTests`, `SaldoFinanceiroServiceTests`, `SaldosFinanceirosApiTests`,
   `SaldosFinanceirosFlagDesligadaTests` e 2 cenários PG (`PostgresIntegrationTests` e `PostgresRlsIsolationTests`).
-  **463 H2 verdes**, gate full verde (Karma 313); sem migration/tabela/índice/dependência e sem tocar no núcleo.
+  **464 H2 verdes**, gate full verde (Karma 313); sem migration/tabela/índice/dependência e sem tocar no núcleo.
 - F1-T05-api: a fórmula fica no domínio (`CalculadoraSaldo.compor`, usado pelo serviço; `calcular` é a referência
   comparada com a consulta no teste HTTP). O SQL agrega por tipo/direção e o sinal da RN-012 é aplicado em Java
   (`SinalLancamento`, fail closed); a âncora do realizado é dupla (competência ≥ data inicial e `pagoEm` ≥ data

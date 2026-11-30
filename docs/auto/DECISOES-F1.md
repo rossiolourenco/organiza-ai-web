@@ -2035,12 +2035,12 @@
 - **Motivo:** a fórmula fica num único lugar, o caminho de produção não carrega lançamentos e a consulta agregada tem
   uma implementação de referência independente comparada em teste HTTP (15 movimentos aleatórios com semente fixa).
 
-### D158 — Testes: 40 H2 novos, propriedades e cenários PostgreSQL
+### D158 — Testes: 41 H2 novos, propriedades e cenários PostgreSQL
 - **Contexto:** cálculo financeiro exige propriedades (AGENTS.md) e toda RN precisa de teste nomeado; a RLS/paridade
   depende de PostgreSQL.
 - **Escolha:** `CalculadoraSaldoTests` (14), `CalculadoraSaldoPropriedadesTests` (6 propriedades × 200 casos),
-  `SinalLancamentoTests` (4), `SaldoFinanceiroServiceTests` (7 — fuso, sinal/totais, RN-015, data, fuso inválido,
-  espaço vazio), `SaldosFinanceirosApiTests` (7 HTTP) e `SaldosFinanceirosFlagDesligadaTests` (2); cenário de saldos
+  `SinalLancamentoTests` (4), `SaldoFinanceiroServiceTests` (8 — fuso, sinal/totais, RN-015, data, fuso inválido,
+  moeda corrompida, espaço vazio), `SaldosFinanceirosApiTests` (7 HTTP) e `SaldosFinanceirosFlagDesligadaTests` (2); cenário de saldos
   no `PostgresIntegrationTests` (fluxo + isolamento) e `saldosAgregadosPorEspaco` no `PostgresRlsIsolationTests`
   (agregação sob RLS com o role restrito). `--postgres` fica como condição de merge no CI se o ambiente local não
   tiver Docker.
@@ -2055,3 +2055,13 @@
   decisões; **sem ADR** e sem tocar em `opencode.jsonc`/gate/CI.
 - **Motivo:** ADR é para decisão arquitetural relevante (AI-GUIDELINES §1.5); aqui as escolhas são de contrato e
   semântica de regra, já registradas na spec e nas decisões do modo autônomo (D150–D157).
+
+### D160 — Moeda corrompida no banco falha alto (500), não como 400 de entrada
+- **Contexto:** `Moeda.de` lança `MoedaInvalidaException` (400), o que faz sentido para entrada do cliente. No
+  cálculo de saldo, a moeda vem de `espacos.moeda_padrao`/`contas_financeiras.moeda` (dado gravado), não do request.
+- **Opções:** (a) deixar vazar o 400; (b) converter para `IllegalStateException` (500 genérico) com contexto.
+- **Escolha:** (b), num único helper `moeda(codigo, contexto)`; teste unitário cobre moeda inválida da conta e do
+  espaço (`moedaInvalidaFalhaAlto`).
+- **Motivo:** um 400 diria ao cliente "sua requisição está errada" quando o código inválido está no banco; falhar
+  alto em 500 sem detalhe é o comportamento fail closed do projeto. A validação de entrada continua 400/422 nas
+  escritas (D4).

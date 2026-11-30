@@ -214,7 +214,7 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 
 ## 11. Questões em aberto
 
-- Nenhuma. As escolhas foram fechadas no modo autônomo (D149–D159 em `docs/auto/DECISOES-F1.md`): escopo só
+- Nenhuma. As escolhas foram fechadas no modo autônomo (D149–D160 em `docs/auto/DECISOES-F1.md`): escopo só
   `-api`; `GET /api/financas/saldos` com `data`/`incluirArquivadas`; RN-010/011/014 literais com a âncora dupla do
   realizado; mapa de sinal RN-012 no serviço; `Clock` injetável para a RN-080; sem migration/índice; `--postgres`
   como condição de merge no CI.
@@ -238,7 +238,8 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 - **Borda:** `GET /api/financas/saldos` com `data` (texto `AAAA-MM-DD`, vazio/ausente = hoje) e
   `incluirArquivadas` (padrão `false`), DTOs `SaldosResponse`/`ContaSaldoResponse` (centavos + `moeda`, datas ISO)
   e `400 VALOR_INVALIDO` com `errors[data]` para data inválida. Rota somente leitura: sem `Idempotency-Key`,
-  `Location`, trilha ou lock; leituras não consomem o rate limit (DD-02).
+  `Location`, trilha ou lock; leituras não consomem o rate limit (DD-02). Moeda vinda do banco fora da lista
+  falha alto (500), nunca 400 de entrada (D160).
 - **Sem migration, entidade nova, dependência ou alteração no núcleo/Tarefas/Admin/shell/frontend.** Nenhuma
   linha de trilha é gravada (a leitura não tem efeito); a RLS da V009/V011 continua sendo a segunda camada.
 
@@ -272,10 +273,10 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 
 - `bash scripts/verify-premium.sh --backend` **verde** (`OK: backend compilado e testado`), com `package` OK.
   Suíte H2 medida em `./mvnw test -Dspring.profiles.active=local -Dtest='!PostgresIntegrationTests'`:
-  **463 testes, 0 falhas, 0 erros, 0 ignorados** (423 anteriores + 40 novos: 14 de `CalculadoraSaldoTests`, 6 de
-  `CalculadoraSaldoPropriedadesTests` — 200 casos cada —, 4 de `SinalLancamentoTests`, 7 de
+  **464 testes, 0 falhas, 0 erros, 0 ignorados** (423 anteriores + 41 novos: 14 de `CalculadoraSaldoTests`, 6 de
+  `CalculadoraSaldoPropriedadesTests` — 200 casos cada —, 4 de `SinalLancamentoTests`, 8 de
   `SaldoFinanceiroServiceTests`, 7 de `SaldosFinanceirosApiTests` e 2 de `SaldosFinanceirosFlagDesligadaTests`).
-- `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend 463 +
+- `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend 464 +
   `package` + `tsc`/build Angular + Karma (313, sem arquivo de frontend alterado).
 - `bash scripts/verify-premium.sh --postgres` executou os **40 testes PostgreSQL** (38 anteriores + 2 novos) e
   todos ficaram **ignorados** pelo ambiente: o Ryuk não sobe no Colima
@@ -287,12 +288,12 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 
 ### 12.4 Decisões da parte
 
-`docs/auto/DECISOES-F1.md` D149–D159: escopo só `-api` sem migration (D149); contrato `GET /saldos` com
+`docs/auto/DECISOES-F1.md` D149–D160: escopo só `-api` sem migration (D149); contrato `GET /saldos` com
 `data`/`incluirArquivadas` e sem rota por conta (D150); RN-010/011/014 literais com âncora dupla do realizado
 (D151); RN-012 no serviço e agregação por tipo/direção (D152); totais = contas devolvidas (D153); "hoje" no fuso do
 espaço com `Clock` injetável (D154); 2–3 consultas agregadas por conta, sem índice novo (D155); `data` como texto
 validado na borda (D156); domínio de referência × produção (D157); cobertura e `--postgres` (D158); documentação
-sem ADR (D159).
+sem ADR (D159); moeda corrompida no banco falha alto em vez de 400 (D160).
 
 ### 12.5 Pendências desta parte
 
