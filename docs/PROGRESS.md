@@ -20,7 +20,8 @@ _Última atualização: 2026-11-30_
   lançamento; a **tela `/financas/lancamentos` ganhou o modo transferência** na `F1-T04-web` e a parte `-mobile`
   fica pendente. A **F1-T05-api** entregou os saldos realizado/previsto por conta
   (`GET /api/financas/saldos`, RN-010..015) no backend, com o "hoje" no fuso do espaço, âncora da data do saldo
-  inicial, transferência no sinal e totais das contas devolvidas; as telas (`F1-T05-web`/`-mobile`) ficam pendentes.
+  inicial, transferência no sinal e totais das contas devolvidas; o **card de saldos na tela de contas** foi entregue
+  na `F1-T05-web` e a parte `-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -361,6 +362,14 @@ _Última atualização: 2026-11-30_
   agora coberto por HTTP). O teto do saldo inicial **não** foi aplicado: fica com **F1-T10/owner** (D165).
   `RelogioAjustavel` documenta que a suíte não pode rodar em paralelo e o campo virou `volatile`. Nenhum teste
   enfraquecido; Tarefas/Admin intactos.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T05-web** — o card **Saldos** em `/financas/contas` consome
+  `GET /api/financas/saldos` e mostra data de referência, "Ver saldo", "Hoje", `incluirArquivadas`, os totais
+  realizado/previsto **do servidor** e "Realizado · Previsto" em cada conta. A primeira carga omite `data` e o campo
+  recebe o `hoje` devolvido pelo servidor (RN-080); a data aplicada é separada da digitação e as recargas pós-escrita
+  usam a última data. Erro dos saldos independente da lista com retry, `errors[data]` no campo, `—` para valor não
+  seguro e nenhum valor em storage (W4). Sem backend/migration/dependência/rota nova. **325 testes Karma verdes**
+  (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente) e gate full verde. Spec §13; decisões D166–D173.
+  `-mobile` pendente; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -368,26 +377,24 @@ _Última atualização: 2026-11-30_
 - **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
 - **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
-- **F1-T05** — `-api` concluída em 2026-11-30; `-web` e `-mobile` pendentes (roadmap 🟨).
+- **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
-1. **F1-T05-web**: exibir saldo realizado/previsto por conta na tela de contas (ou resumo) consumindo
-   `GET /api/financas/saldos` — só formatar centavos/datas e usar o `hoje`/`data` do servidor; `incluirArquivadas`
-   para a visão com arquivadas. Sem soma no cliente.
-2. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
+1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
-3. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
+2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
-4. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
+3. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
    nome reservado por categoria arquivada.
-5. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
+4. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
    (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso), usando a tela web da
    §13 como referência de comportamento.
-6. **F1-T04-mobile**: aba de transferência e linha própria na lista sobre o contrato da API (`grupoId`, `versao`,
+5. **F1-T04-mobile**: aba de transferência e linha própria na lista sobre o contrato da API (`grupoId`, `versao`,
    edição/exclusão em par), usando a tela web da spec §12 como referência. `F1-T04-api` e `F1-T04-web` concluídas em
    2026-11-29.
-7. **F1-T05-mobile**: saldo por conta e previsto na data no app, consumindo o mesmo contrato.
-8. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
+6. **F1-T05-mobile**: saldo por conta e previsto na data no app, consumindo o mesmo contrato e usando a tela web da
+   spec F1-T05 §13 como referência (o `hoje`/`data` vêm do servidor; só formatar).
+7. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
    (job `web-postgres`) antes do merge — os 40 cenários ficaram ignorados no ambiente (Ryuk/Colima).
 
 ## Decisões recentes
@@ -504,6 +511,9 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T05-api: `data` como texto `AAAA-MM-DD` validado na borda (400 `VALOR_INVALIDO` + `errors[data]`; vazio = hoje); domínio `CalculadoraSaldo`/`MovimentoSaldo` como referência comparada com a consulta no teste; **469 H2** e gate full verde (Karma 313); **40 testes PG** ignorados no ambiente (condição de merge no CI) | skill `organiza-financas-dominio`, spec F1-T05 §12, DECISOES-F1 (D156–D163) |
 | 2026-11-30 | F1-T05-api (revisão rodada 1): `Clock` bean + `RelogioAjustavel` no H2/PG (previsto determinístico em 2025/2027), moeda divergente e `dataSaldoInicial` nulo falham alto antes da consulta, DTO montado no `SaldosResponseMapper` (teste de arquitetura), transferência na comparação agregada; borda de conta arquivada e fator contas × consultas na F1-T08 | reviewer/security-auditor, spec F1-T05 §12.6, DECISOES-F1 (D161–D164) |
 | 2026-11-30 | F1-T05-api (verificação final): estouro de dado gravado na leitura vira 500 `ERRO_INTERNO` com correlação (nunca 422) e o mesmo furo da moeda corrompida (D160) foi fechado — original como suprimido, porque o Spring casa handler pela cadeia de causas; `RelogioAjustavel` sem execução paralela e teto do saldo inicial com a F1-T10/owner | verificação final (orquestrador), spec F1-T05 §12.7, DECISOES-F1 (D165) |
+| 2026-11-30 | F1-T05-web: card **Saldos** em `/financas/contas` (sem rota nova) com data de referência, "Ver saldo", "Hoje" e "Incluir arquivadas"; o campo recebe o `hoje` do servidor e a data aplicada fica separada da digitação; recarga dos saldos após escrita de conta | spec F1-T05 §13, DECISOES-F1 (D166/D167/D169/D171) |
+| 2026-11-30 | F1-T05-web: valores e totais **literais** do servidor, sem soma no cliente; `incluirArquivadas` controla lista/total (RN-015), `errors[data]` marca o campo, erro dos saldos não esconde a lista e valor não seguro vira `—` (W4) | RN-001/RN-015/ADR-0003/ADR-0007, DECISOES-F1 (D168/D170) |
+| 2026-11-30 | F1-T05-web: **325 testes Karma verdes** no gate full (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T05 §13, DECISOES-F1 (D172/D173) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -788,8 +798,10 @@ _Última atualização: 2026-11-30_
 - **F1-T05 — RLS × JPQL (registrado):** o cenário `saldosAgregadosPorEspaco` usa SQL equivalente na conexão crua do
   role `organiza_ai_app`, não o JPQL do repositório; usar o mesmo JPQL exigiria segundo datasource/repositório no
   role restrito — fica para a F1-T10 (D163).
-- **F1-T05 — telas pendentes:** `-web`/`-mobile` precisam exibir os saldos consumindo o contrato §8 (só formatar
-  centavos/datas, nunca somar); sem isso a tarefa fica 🟨.
+- **F1-T05 — telas pendentes:** a `-web` foi entregue em 2026-11-30 (spec §13); a `-mobile` precisa exibir os saldos
+  consumindo o contrato §8 (só formatar centavos/datas, nunca somar) para a tarefa sair do 🟨.
+- **F1-T05-web — validação humana (baixo):** não há teste visual/E2E; falta conferir no navegador a digitação da data,
+  "Hoje", o checkbox de arquivadas, os totais em telas estreitas e o anúncio por leitor de tela.
 - **F1-T05 — teto do saldo inicial (produto, F1-T10/owner):** a API aceita qualquer `long` em
   `saldoInicialCentavos` (F1-T01), acima do que o JSON do cliente representa com exatidão (`> 2^53-1`; a web mostra
   `—` para valor não seguro, ver F1-T01-web). A leitura converte estouro de dado gravado em 500 (D165), mas o teto
@@ -1045,6 +1057,17 @@ _Última atualização: 2026-11-30_
 - F1-T05-api: `GET /api/financas/saldos?data=AAAA-MM-DD&incluirArquivadas=false`; `data` inválida vira 400
   `VALOR_INVALIDO` com `errors[data]`, vazio/ausente usa o hoje do espaço. Se `-web`/`-mobile` precisarem do saldo
   de uma data passada, o contrato já suporta — não recalcular no cliente.
+- F1-T05-web concluída em 2026-11-30 (modo autônomo): spec `docs/specs/F1-T05-saldos.md` §13, decisões D166–D173.
+  Arquivos novos: `financas/models/saldo-financeiro.ts`, `financas/services/saldo-financeiro.service.ts` (+ spec);
+  alterados `pages/contas/contas.component.{ts,html,css,spec.ts}` e o stub de `financas.routes.spec.ts`. **325 testes
+  frontend verdes** no gate full (313 + 12); sem backend/migration/dependência/rota nova.
+- F1-T05-web: o card vive na tela de contas e a primeira consulta omite `data`; o campo exibe o `hoje` devolvido pelo
+  servidor (nunca a data da máquina) e "Hoje" reconsulta sem `data`. "Ver saldo" aplica a data digitada; a última data
+  aplicada é usada nas recargas em segundo plano (Atualizar, checkbox de arquivadas e pós-escrita). Totais e linhas são
+  os valores exatos do servidor — o cliente não soma, nem para conferir. Arquivo fora do intervalo seguro vira `—`.
+- F1-T05-web: dois `app-campo-data` na mesma tela (saldo e saldo inicial) exigem `ViewChild` por template ref
+  (`#campoDataSaldo`/`#campoDataFormulario`); os specs passaram a selecionar o formulário de conta por `.grid form`
+  para não colidir com o formulário do card de saldos.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

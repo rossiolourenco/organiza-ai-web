@@ -2135,3 +2135,90 @@
 - **Motivo:** 422 numa leitura não descreve nada que o cliente possa corrigir e expõe um número interno; 500 mantém o
   fail closed sem mudar o contrato da F1-T01 no meio da fase. O teto mexe na criação (web/mobile) e exige decisão do
   dono do produto, por isso fica registrado com dono e **não** é aplicado aqui.
+
+## F1-T05-web (2026-11-30) — saldos realizado/previsto na tela de contas
+
+### D166 — Escopo só `-web`, na tela de contas, sem rota nova
+- **Contexto:** o roadmap marca F1-T05 com API ●, Web ● e Mobile ●; a regra é uma sub-tarefa por repositório. A spec
+  §9 diz "saldo por conta na tela de contas e/ou resumo" e a F1-T08 é a dona do dashboard (RF-060).
+- **Opções:** (a) tela nova `/financas/saldos` com item na sub-navegação; (b) card de saldos na tela `/financas/contas`
+  e valores nas linhas existentes; (c) um resumo só no topo, sem valor por conta.
+- **Escolha:** (b). A tela de contas já lista as contas do espaço (inclusive arquivadas) e o contrato devolve o saldo
+  por conta e os totais; o card novo no topo resume, e cada linha ganha realizado/previsto. Sem rota, sem item de
+  navegação e sem tela duplicada.
+- **Motivo:** é a opção que menos muda o que existe (D1/D26/D45), entrega o RF-012 junto da conta que o usuário já vê e
+  deixa o dashboard (agregação visual, tendências e p95) com a F1-T08. (a) criaria navegação para uma leitura que cabe
+  na tela de contas; (c) esconderia o saldo da conta que o usuário está olhando.
+
+### D167 — Data explícita com "Ver saldo"/"Hoje" e `hoje` do servidor no campo
+- **Contexto:** o contrato aceita `data` opcional (padrão = hoje no fuso do espaço, RN-080) e devolve `hoje` e
+  `data`; o navegador pode estar em outro fuso. `app-campo-data` emite `null` a cada tecla incompleta, então aplicar
+  por `valueChanges` dispararia consultas por tecla e poderia usar uma data parcial como "hoje".
+- **Opções:** (a) aplicar automaticamente a cada mudança válida (com debounce); (b) botão "Ver saldo" aplica a data
+  digitada e "Hoje" consulta sem `data`; a primeira carga também omite `data`; (c) inicializar o campo com
+  `dataHojeApi()` do navegador.
+- **Escolha:** (b). A primeira consulta não envia `data`; ao voltar, o campo exibe o `hoje` **devolvido pelo servidor**
+  (não a data da máquina). "Hoje" consulta de novo sem `data` e atualiza o campo com a resposta. A data aplicada é
+  guardada separada da digitação (D171).
+- **Motivo:** elimina requisição por tecla, mantém o fuso autoritativo no servidor e deixa o `?data=` vazio como caso
+  de "hoje" sem inventar uma data no cliente. O campo continua sendo o `app-campo-data` da F0-T08 (máscara e
+  "Data inválida."), e o botão "Hoje" dá o caminho de volta sem obrigar o usuário a digitar.
+
+### D168 — Totais e linhas exatamente como o servidor devolveu; zero soma no cliente
+- **Contexto:** o contrato devolve `totalRealizadoCentavos`/`totalPrevistoCentavos` como soma exata das contas
+  devolvidas (D153/RN-015), e a tela tem a tentação de conferir/somar as linhas.
+- **Escolha:** exibir os totais e os valores por conta **literalmente**; o cliente não soma, não subtrai e não
+  recalcula. `incluirArquivadas` é o único controle: desmarcado (padrão), a conta arquivada não recebe linha de saldo
+  e não entra no total; marcado, entra na lista e no total (RN-015). A dica do card explica que o total soma as contas
+  exibidas.
+- **Motivo:** ADR-0003 e a skill `organiza-financas-dominio` proíbem cálculo de regra no cliente; o servidor é a
+  fonte única. Assim o comportamento da borda de transferência com perna arquivada (D164) é o do contrato, sem a tela
+  "corrigir" o total por conta própria.
+
+### D169 — Saldos por conta na lista existente e resumo no topo
+- **Contexto:** a lista já mostra "Saldo inicial ... em ..." e separa ativas/arquivadas; o card de saldos precisa
+  conversar com essas linhas.
+- **Escolha:** o card "Saldos" mostra a data de referência, os dois totais e a dica de RN-015/RN-011; cada linha da
+  lista ganha "Realizado ... · Previsto ..." quando a conta está na resposta de saldos. Conta arquivada fora do saldo
+  por padrão mantém só a linha de saldo inicial. O texto do topo ("o saldo inicial é a base dos saldos que chegam nas
+  próximas versões") é atualizado para dizer que o cálculo já existe e é do servidor.
+- **Motivo:** evita um segundo bloco de nomes/valores repetindo a lista e deixa claro por que uma arquivada pode não
+  ter a linha de saldo. A data e os totais ficam no topo, onde o usuário escolhe o horizonte.
+
+### D170 — Erros dos saldos independentes da lista; `errors[data]` no campo
+- **Contexto:** a tela tem duas leituras (lista e saldos); uma falha de saldo não pode inutilizar a gestão de contas.
+- **Escolha:** estados separados (`saldosCarregando`, `erroSaldos`): erro de saldo mostra "Não foi possível carregar
+  os saldos" com "Tentar novamente os saldos" e mantém a lista; `400` com `errors[data]` marca o campo de data
+  (mensagem do servidor), e data vazia/inválida no submit não chama a API (mensagem local + foco). `401` continua
+  tratado pelo interceptor; nenhum valor/estado financeiro vai para storage (W4).
+- **Motivo:** segue os estados obrigatórios do frontend e o contrato de erro por campo da F0-T08/ADR-0007, sem
+  esconder a causa real nem esvaziar a tela por uma leitura secundária.
+
+### D171 — Data aplicada × digitação e recarga após escrita de conta
+- **Contexto:** criar/editar/arquivar/excluir conta muda os saldos; o botão "Atualizar" e as recargas pós-escrita
+  precisam consultar de novo. Ao mesmo tempo, a recarga em segundo plano não pode usar uma data que o usuário está
+  digitando (ainda inválida) nem sobrescrever o campo.
+- **Escolha:** `dataAplicada` guarda a `data` da última resposta e é o que as recargas em segundo plano (Atualizar,
+  pós-escrita, checkbox de arquivadas) enviam; o campo só é escrito pela primeira carga, por "Ver saldo" e por
+  "Hoje". O "Atualizar" da página recarrega lista e saldos; as ações de escrita da conta também.
+- **Motivo:** o saldo nunca fica defasado depois de uma escrita, e a digitação em andamento não vira consulta nem é
+  apagada por uma recarga. A `data` da resposta é sempre a fonte para o rótulo "Realizado/Previsto em ...".
+
+### D172 — Testes e evidência
+- **Contexto:** a parte não tem cálculo (o backend calcula); a regra da tela é apresentação/contrato.
+- **Escolha:** spec do serviço (GET, `data` omitida/enviada, `incluirArquivadas`, sem `Idempotency-Key`) e testes de
+  componente para RN-010/011/015/080: valores e totais do servidor em pt-BR, data aplicada e previsto, arquivadas sob
+  demanda, totais sem soma no cliente (`—` para valor não seguro), erro/retry sem esconder a lista, data
+  inválida/"Hoje", recarga após escrita, moeda por conta e W4. Nenhum teste existente é afrouxado; os testes atuais
+  só ganham o provider do serviço e fixtures de saldo.
+- **Motivo:** toda RN tocada tem teste nomeado e os limites de dinheiro já provados em `dinheiro`/F0-T08 continuam
+  valendo; a suíte nova cobre o que a tela acrescenta (parâmetros, estados e formatação) sem duplicar o teste da
+  fórmula no backend.
+
+### D173 — Documentação e sem ADR
+- **Contexto:** a entrega consome contrato aprovado e não muda dependência, schema ou arquitetura.
+- **Escolha:** spec §13 (entrega/critérios/decisões/pendências), roadmap com F1-T05 🟨 (`-mobile` pendente),
+  `PROGRESS.md`, `LOG-F1.md` e estas decisões; **sem ADR**, sem tocar no gate/CI/`opencode.jsonc`, com o
+  `--postgres` da F1-T05-api seguindo condição de merge no CI.
+- **Motivo:** AI-GUIDELINES §1.5 (ADR só para decisão arquitetural relevante); a parte é de UI sobre contrato já
+  documentado na spec §8.

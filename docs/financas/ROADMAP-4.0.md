@@ -241,6 +241,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > inicial acima de `2^53-1` (efeito nos clientes) fica como pendência de produto com a **F1-T10/owner** (D165). Spec
 > `docs/specs/F1-T05-saldos.md`; decisões D149–D165. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
+> **F1-T05 (`-web`)** concluída em 2026-11-30 (modo autônomo) — card de **Saldos** em `/financas/contas` com data de
+> referência (primeira carga **sem `data`**; o campo recebe o `hoje` do servidor, nunca a data do navegador; "Hoje"
+> reconsulta sem `data`), `incluirArquivadas` sob demanda, totais **exatamente** os do servidor e realizado/previsto
+> em cada linha — só formatação de centavos/datas, nenhuma soma no cliente (RN-015/D168); recarga dos saldos após
+> escrita de conta e em "Atualizar"; erro dos saldos independente da lista, `errors[data]` no campo, `—` para valor
+> não seguro e W4. **325 testes Karma verdes** (313 + 12: 3 do serviço e 9 do componente) e gate **full verde**;
+> sem backend/migration/dependência/rota nova. `-mobile` pendente; a tarefa fica 🟨. Spec §13; decisões D166–D173.
+
 > **F1-T08 (dashboard) — pendências herdadas da F1-T05:** (a) decidir a apresentação do total quando uma
 > transferência tem uma perna em conta arquivada e a consulta usa `incluirArquivadas=false` — hoje o total (soma das
 > contas devolvidas, D153/D164) varia pelo valor da transferência; opções: total de todas as contas, arquivadas em

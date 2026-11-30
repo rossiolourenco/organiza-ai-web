@@ -2,8 +2,8 @@
 
 > Modelo `docs/specs/_TEMPLATE.md`, no nível do exemplo `docs/specs/F1-T04-transferencias.md`.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-30 (entrega na §12); `-web` e
-  `-mobile` pendentes
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-30 (entrega na §12) · parte
+  `-web` concluída em 2026-11-30 (entrega na §13); `-mobile` pendente
 - **Data:** 2026-11-29 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T05 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-012 (RF-060 consome) · **Regras:** RN-001, RN-005, RN-010, RN-011, RN-012, RN-013, RN-014,
@@ -193,7 +193,9 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
   - `financas.controller.SaldoFinanceiroController` (`GET /api/financas/saldos`) e DTOs `SaldosResponse` /
     `ContaSaldoResponse`.
   - **Sem migration**, sem entidade nova, sem dependência, sem auditoria/idempotência (leitura).
-- **Web (`-web`, pendente):** saldo por conta na tela de contas e/ou resumo; só formata centavos.
+- **Web (`-web`, concluída em 2026-11-30):** card de saldos na tela de contas com data de referência, "Hoje",
+  `incluirArquivadas` e os totais do servidor; cada linha mostra realizado/previsto. Só formata centavos e datas —
+  nenhuma soma no cliente (§13, D166–D173).
 - **Mobile (`-mobile`, pendente):** idem no app.
 - **Skills:** `ds-financial` + `organiza-financas-dominio`; `ds-code-java` + `organiza-financas-backend`;
   `ds-testing`; `ds-frontend`/`organiza-financas-web` na parte `-web`.
@@ -307,8 +309,8 @@ vira 500 e teto do saldo inicial fica com a F1-T10/owner (D165).
 
 ### 12.5 Pendências desta parte
 
-- **`-web` e `-mobile`:** pendentes (o roadmap fica 🟨). A `-web` deve apenas formatar centavos (`R$ 1.234,56`) e
-  datas (`dd/mm/aaaa`, F0-T08) e nunca somar/ratear.
+- **`-mobile`:** pendente (a `-web` foi entregue na §13). A tela de contas da §13 e o contrato da §8 são a
+  referência de comportamento: mesma data/`hoje` do servidor, arquivadas sob demanda e nenhuma soma no cliente.
 - **`--postgres`/CA-isolamento:** condição de merge no CI (`web-postgres`), não executado neste ambiente.
 - **Performance:** medição de p95 e eventual consulta única por `join` (ou índice novo) ficam com F1-T08/F1-T10, com
   dados reais; hoje o endpoint faz no máximo 3 agregações indexadas por conta, e a medição da F1-T08 deve incluir o
@@ -371,3 +373,74 @@ vira 500 e teto do saldo inicial fica com a F1-T10/owner (D165).
   revisão + 3 desta verificação), 0 falhas/erros/skips + `package` + tsc/build + **313 Karma**, 0 falhas.
   `--postgres` segue ignorado no ambiente (Ryuk/Colima; **40 testes PG**), condição de merge no CI
   (`web-postgres`).
+
+## 13. Entrega da parte `-web` (F1-T05-web, 2026-11-30)
+
+### 13.1 O que foi entregue
+
+- **Card "Saldos" na tela `/financas/contas`:** data de referência (`app-campo-data` da F0-T08), botão **Ver saldo**,
+  botão **Hoje** e checkbox **Incluir contas arquivadas no saldo**; abaixo, os totais **realizado** e **previsto** da
+  data com a moeda do espaço. A dica do card lembra que o total soma as contas devolvidas e que as arquivadas ficam
+  fora por padrão (RN-015/D153); quando `data ≠ hoje`, uma segunda dica explica que o previsto parte do realizado de
+  hoje (RN-011). A tela só formata centavos (`R$ 1.234,56`) e datas (`dd/mm/aaaa`), nunca soma (D168).
+- **Valores por conta:** cada linha da lista (ativa ou arquivada devolvida pela consulta) ganhou
+  "Realizado R$ ... · Previsto R$ ..." com a moeda da própria conta. Conta arquivada fora do saldo por padrão mantém
+  só a linha de saldo inicial; ao marcar o checkbox ela entra na consulta, na lista de saldos e no total.
+- **Data e fuso (RN-080):** a primeira carga **omite `data`** e o campo recebe o `hoje` devolvido pelo servidor — a
+  data do navegador nunca é usada como "hoje". **Hoje** consulta de novo sem `data`; **Ver saldo** aplica a data
+  digitada. A **data aplicada** é guardada separada da digitação, então recargas em segundo plano não consultam uma
+  data parcial nem sobrescrevem o campo (D167/D171).
+- **Recarga:** o botão "Atualizar" e as escritas de conta (criar, editar, arquivar, desarquivar e excluir) relêem a
+  lista **e** os saldos com a última data aplicada (D171).
+- **Estados e erros (D170):** carregando, vazio (espaço sem conta → totais `R$ 0,00` e aviso "Nenhuma conta para
+  exibir saldo."), erro dos saldos independente da lista ("Não foi possível carregar os saldos." + "Tentar novamente
+  os saldos") e `400 VALOR_INVALIDO` com `errors[data]` marcando o campo. Valor fora do intervalo seguro de `number`
+  vira `—` (RN-001/D165). Nenhum valor/estado financeiro vai para `localStorage`/`sessionStorage` (W4).
+- **Sem backend, migration, dependência ou rota nova:** o contrato da §8 foi consumido como está; Tarefas, Admin,
+  shell e a navegação de Finanças não mudaram. O card está em `/financas/contas` (D166), sem item novo de menu.
+
+### 13.2 Critérios de aceite da parte `-web`
+
+- [x] **CA-web-1** — com a flag ligada, `/financas/contas` mostra o card de saldos e a lista; `/financas` continua
+  redirecionando para contas e a navegação não mudou.
+- [x] **CA-web-2** — primeira carga sem `data`; campo preenchido com o `hoje` do servidor; "Hoje" consulta sem `data`;
+  "Ver saldo" envia `data=AAAA-MM-DD`; data vazia ou parcial não chama a API, mostra mensagem e foca o campo.
+- [x] **CA-web-3** — realizado e previsto por conta e totais **exatamente** como o servidor devolveu (centavos +
+  moeda; totais divergentes da soma das linhas continuam sendo os do servidor), sem soma/arredondamento no cliente.
+- [x] **CA-web-4** — `incluirArquivadas` alterna a consulta: padrão, arquivada fora da lista de saldos e do total;
+  marcado, entra na chamada, na linha da conta e no total (RN-015).
+- [x] **CA-web-5** — o previsto usa o `hoje`/`data` do servidor e a dica de âncora aparece quando `data ≠ hoje`
+  (RN-011/RN-080).
+- [x] **CA-web-6** — erro dos saldos não esconde as contas, tem retry próprio e `errors[data]` marca o campo
+  (ADR-0007).
+- [x] **CA-web-7** — criar/editar/arquivar/desarquivar/excluir e "Atualizar" relêem os saldos com a última data
+  aplicada; a digitação em andamento não é usada nem apagada.
+- [x] **CA-web-8** — valor não seguro mostra `—`; nenhum valor/estado financeiro em storage (W4).
+- [x] **CA-web-9** — Tarefas/Admin/shell intactos; nenhuma dependência nova; gate completo verde.
+
+### 13.3 Execução real (2026-11-30)
+
+`bash scripts/verify-premium.sh` **full verde**: backend **472 H2**, 0 falhas/erros/skips + `package` + tsc/build
+Angular + **325 testes Karma**, 0 falhas (313 anteriores + 12 novos: 3 do `SaldoFinanceiroService` e 9 do
+componente). `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration); a condição de merge da
+`F1-T05-api` no CI (`web-postgres`) segue valendo. Nenhum teste existente foi enfraquecido — os specs de contas e o
+de rotas só ganharam o provider/fixture do serviço de saldos e helpers de seletor.
+
+Validação humana pendente: conferir no navegador a digitação da data, o botão "Hoje", o checkbox de arquivadas, os
+totais em telas estreitas e o anúncio das mudanças por leitor de tela; não há teste visual/E2E.
+
+### 13.4 Decisões da parte
+
+`docs/auto/DECISOES-F1.md` D166–D173: tela de contas sem rota nova (D166); data explícita com "Ver saldo"/"Hoje" e
+`hoje` do servidor (D167); totais/linhas literais do servidor, sem soma no cliente (D168); resumo no topo e valores
+nas linhas existentes (D169); erros independentes e `errors[data]` no campo (D170); data aplicada × digitação e
+recarga pós-escrita (D171); testes/evidência (D172); documentação sem ADR (D173).
+
+### 13.5 Pendências desta parte
+
+- **`-mobile`:** continua pendente no repositório `organiza-ai`; esta §13 e o contrato da §8 são a referência.
+- **F1-T08 (dashboard):** herda a decisão de apresentação do total quando uma transferência tem uma perna em conta
+  arquivada e `incluirArquivadas=false` (D153/D164) e a medição de p95 do endpoint; o card desta parte mostra o total
+  literal do contrato, sem corrigi-lo no cliente.
+- **Validação humana:** conferência visual/acessibilidade no navegador (não há E2E).
+- **`--postgres`/CA-isolamento:** segue condição de merge da API no CI (`web-postgres`), não tocada por esta parte.
