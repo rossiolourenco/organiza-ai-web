@@ -302,11 +302,15 @@ _Última atualização: 2026-11-29_
   A lista de lançamentos expõe os campos do grupo (aditivo) e a rota individual recusa perna de transferência com
   422 `TRANSFERENCIA_EM_PAR` (nunca perna órfã). Provas: duas pernas consistentes com soma assinada zero para 200
   valores aleatórios (**propriedades**), rollback da 2ª inserção com spy no repositório, dois `PUT` concorrentes
-  200/409, idempotência/replay, isolamento por espaço, flag desligada e guardas estáticas da V012. **420 testes H2
+  200/409, idempotência/replay, isolamento por espaço, flag desligada e guardas estáticas da V012. **423 testes H2
   verdes** no gate full (backend + **283 Karma** + Admin + `package`); `--postgres` pendente no ambiente
   (Ryuk/Colima) com os cenários de RLS/constraints escritos — condição de merge no CI (`web-postgres`). Spec
   `docs/specs/F1-T04-transferencias.md`; decisões D117–D126 em `docs/auto/DECISOES-F1.md`. `-web` e `-mobile`
-  pendentes; a tarefa segue 🟨.
+  pendentes; a tarefa segue 🟨. Na rodada 1 da revisão, a defesa de entrada foi extraída para `CamposLancamento`,
+  `TransferenciaResponse` exige a mesma versão nas duas pernas (sem `Math.max`), o `PUT` confere a versão antes das
+  demais validações (409 na sessão velha), a trilha é asserida por perna/direção, o replay não tem `Location`, o
+  CA-limite cobre `-1`/`-teto`, os Javadocs foram corrigidos e a §3.1 do deploy passou a listar a V012 com guarda
+  ordenada (D127–D132).
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -431,6 +435,7 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T03-web (revisão): aceitos registrados — A1 (fallback da chave sem Web Crypto, D37/W11), A2 (`message` de 4xx sanitizada, W1/W6), A5 (paginação F1-T06, D94), A6 (rate limit por instância, R6/D4) e A7 (logout entre abas, W10); nenhum teste enfraquecido | `security-auditor` A1–A7, THREAT-MODEL §7 |
 | 2026-11-29 | F1-T03-web (revisão): **283 testes Karma verdes** no gate completo (backend 394 H2 + package + tsc/build + 283 Karma); sem backend/migration/dependência | spec F1-T03 §13 |
 | 2026-11-29 | F1-T04-api: `V012` aditiva sobre `lancamentos` (grupo/direção, CHECK do tipo ampliado, CHECKs do par, índice único parcial) sem tabela/política/`GRANT` novo; par `SAIDA`/`ENTRADA` na mesma transação com `Idempotency-Key`, `versao` das duas pernas, 422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e edição/exclusão por `grupoId`; auditoria por perna e 422 `TRANSFERENCIA_EM_PAR` na rota individual; `pagoEm` (D75) e lista com os campos do grupo (aditivo) | spec F1-T04 §8, DECISOES-F1 (D117–D126) |
+| 2026-11-29 | F1-T04-api (revisão rodada 1): defesa de entrada em `CamposLancamento`; `TransferenciaResponse` exige a mesma versão nas pernas (fail closed) e o `PUT` confere a versão antes das validações (409 na sessão velha); trilha asserida por perna/direção; replay sem `Location`; `-1`/`-teto` no CA-limite; §3.1 do deploy com a V012 antes do jar e guarda ordenada; gate full verde com **423 H2** e **283 Karma** | reviewer/security-auditor, spec F1-T04 §10, DECISOES-F1 (D127–D132) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

@@ -1691,3 +1691,78 @@
   nome); `MODELO-DE-DADOS.md`/`ROADMAP-4.0.md`/`THREAT-MODEL.md`/`PROGRESS.md` ganham a seção da tarefa.
 - **Motivo:** o jar com as colunas novas não sobe sem a V012 (`ddl-auto=validate`); a numeração do initdb precisa
   manter privilégios depois de todas as migrations financeiras, inclusive a nova.
+
+## Correções da revisão/auditoria da F1-T04-api (rodada 1)
+
+> `reviewer`: **APROVADO COM RESSALVAS** (2 médios + baixos/info); `security-auditor`: **SEM ACHADO
+> BLOQUEANTE/ALTO** (1 baixo operacional na janela de deploy). Nenhum teste foi enfraquecido e nenhum contrato de
+> sucesso mudou; o único comportamento novo é a versão vencida responder 409 antes das validações de entrada.
+
+### D127 — Defesa de entrada compartilhada em `CamposLancamento`
+- **Contexto:** `LancamentoFinanceiroService` e `TransferenciaService` repetiam `DESCRICAO_MAXIMA`,
+  `TEXTO_UTIL`/`DESCRICAO_INVALIDA`, `descricao()`, `centavos()`, `data()`, `dataOpcional()`, `valorInvalido()` e o
+  teto. Qualquer ajuste de mensagem/limite precisaria ser feito em dois lugares — o risco de divergir o contrato
+  das pernas e do lançamento.
+- **Opções:** (a) manter a duplicação; (b) extrair um utilitário público; (c) extrair um helper
+  *package-private* no pacote `financas.service`, como `RetratoLancamento`.
+- **Escolha:** (c). `CamposLancamento` concentra descrição (200, NFC, sem controle/invisíveis/`<`/`>`, com letra ou
+  número), centavos (inteiro positivo até `LimiteValorLancamento.TETO_CENTAVOS`), data/dataOpcional
+  (0001–9999) e `valorInvalido(campo, mensagem)`; os dois serviços só chamam o helper e `observacao`/`tipo`
+  continuam no serviço de lançamento usando o mesmo `valorInvalido`. Mensagens e testes existentes não mudaram.
+- **Motivo:** é a menor mudança que remove a duplicação sem ampliar a API pública do módulo nem mexer no
+  `ErroCampo`/Problem Details; o padrão é o mesmo já usado para o retrato da trilha (D122).
+
+### D128 — Versão única no `TransferenciaResponse` e 409 antes das validações no `PUT`
+- **Contexto (médio):** a resposta da unidade usava `Math.max` das versões. Um par divergente (impossível pelo
+  serviço, mas possível por SQL/corrupção) era mascarado: a resposta devolvia a maior versão e o `PUT` seguinte
+  comparava com as duas pernas e respondia 409 para sempre. A checagem de versão também vinha **depois** de
+  contas/moeda/valor/data/arquivamento, então uma sessão velha podia receber 422/404/409 enganoso.
+- **Opções:** (a) manter `Math.max` e documentar a saída por exclusão; (b) exigir igualdade e falhar alto
+  (`IllegalStateException`/500) como o resto do par; (c) escolher a versão da perna `SAIDA`.
+- **Escolha:** (b). `TransferenciaResponse.de` exige as duas versões não nulas e iguais; divergência lança
+  `IllegalStateException` ("as duas pernas precisam ter a mesma versão"). No `PUT`, `exigirVersao` roda logo
+  depois de `carregarPar`, antes de resolver/validar conta, moeda, valor, data e arquivamento. Testes:
+  `TransferenciaResponseTests` (par válido, divergente e sem versão) e, no HTTP, versão vencida com mesma conta
+  (antes 422) e conta inexistente (antes 404) → 409 `CONFLITO_CONCORRENCIA`, sem alterar o par.
+- **Motivo:** é o único caminho que não esconde estado inconsistente nem gera 409 eterno; a versão vencida é o
+  erro mais acionável para o cliente (recarregar), e a regra já era "a versão das duas pernas" na spec/D121.
+
+### D129 — Provas de replay, auditoria e borda de valor
+- **Contexto (baixos):** o replay do `POST` não asseria a ausência de `Location`; a trilha era lida em duas
+  consultas e comparada por índice (frágil à ordem do banco); o CA-limite só testava `0`, decimal, string e
+  `teto+1`; o `update` de moeda no teste não filtrava o espaço.
+- **Escolha:** o replay assere `Location` ausente (D118); a trilha `ALTERAR` é lida por `JOIN` com `lancamentos`
+  ordenada por `entidade_id` e asserida por **perna/direção** (`SAIDA`/`ENTRADA`, antes 50000 → depois 30000,
+  direção presente nos dois snapshots); o CA-limite inclui `-1` e `-teto` no laço de 400; os `update
+  contas_financeiras` filtram `id` **e** `espaco_id`.
+- **Motivo:** a asserção por direção não depende de índice nem de ordem de retorno; o replay e os negativos são
+  o contrato documentado que faltava provar; o filtro por espaço evita que o teste de um usuário altere outro em
+  execução paralela/futura.
+
+### D130 — Javadoc do initdb e da idempotência
+- **Escolha:** `PostgresIntegrationTests` cita as migrations **V002–V012** e o initdb de `02-v002.sql` a
+  `12-v012.sql`; `IdempotenciaFinanceira` tem um único Javadoc para `validarChave` (antes do efeito) e outro para
+  `executar` (replay/corrida), sem dois comentários consecutivos.
+- **Motivo:** documentação precisava refletir o initdb atual (12/13) e o Javadoc duplicado tornava ambíguo qual
+  contrato pertencia a qual método; nenhuma linha de produção mudou.
+
+### D131 — Janela de deploy §3.1 com a V012 e guarda ordenada
+- **Contexto (baixo operacional do `security-auditor`):** a §3.1 listava V008–V011 nos passos 3/4 e o smoke test
+  não exercitava a transferência; a guarda estática só procurava o nome `V012` no arquivo, sem provar a ordem
+  exigida pelo `ddl-auto=validate`.
+- **Escolha:** o passo 3 aplica **V008, V009, V010, V011 e V012 antes do jar 4.0** (V012 depois da V011; a V012
+  herda RLS/`GRANT` de `lancamentos`); o passo 4 lista a V012 entre as migrations já no lugar; o smoke test
+  inclui `POST /api/financas/transferencias` com `Idempotency-Key` → **201 e replay idêntico sem `Location`**, antes
+  e depois da V007. `TransferenciasBaseTests` extrai o bloco da §3.1, localiza os passos 3 e 4 e assere
+  `V011 < V012 < jar 4.0` no passo 3, V012 no passo 4 e a transferência/replay no smoke test.
+- **Motivo:** a janela é a única evidência operacional da ordem que o `validate` exige; a guarda por posição
+  dentro do bloco impede regressão silenciosa (nome presente fora de ordem não passa).
+
+### D132 — Evidência da rodada e escopo
+- **Escolha:** `bash scripts/verify-premium.sh` completo verde na árvore das correções — backend **423 testes H2**
+  (420 + 3 de `TransferenciaResponseTests`), 0 falhas/erros/skips + `package` + tsc/build Angular + **283 Karma**,
+  0 falhas. `--postgres` **não** foi tentado (Ryuk/Colima segue bloqueado); CA-isolamento e `ddl-auto=validate` da
+  V012 continuam condição de merge no CI (`web-postgres`), como nas tarefas anteriores.
+- **Sem** dependência, migration, mudança de contrato de sucesso, alteração de Tarefas/Admin ou de
+  CI/gate/`AGENTS.md`/`opencode.jsonc`/`dev-standards`. Nenhum teste existente foi enfraquecido: os testes
+  alterados ganharam asserções; os 3 novos cobrem o par divergente/sem versão.

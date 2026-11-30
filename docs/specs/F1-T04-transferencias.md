@@ -130,6 +130,13 @@ requisição aceita somente os campos acima (DTO na borda; `espacoId`/`grupoId`/
 | Formulário marca `contaDestinoId` com Problem Details | Web | Jasmine | ADR-0007 |
 | Envio único com `Idempotency-Key` | Mobile | Jest | RN-100 |
 
+**Evidência da API (2026-11-29):** `bash scripts/verify-premium.sh` completo verde com **423 testes H2** (420 +
+3 de `TransferenciaResponseTests`), 0 falhas/erros/skips, `package` e tsc/build/Karma (283) verdes. Os cenários de
+RLS/constraints/`ddl-auto=validate` da V012 seguem **pendentes de CI** (`--postgres`, job `web-postgres`), condição
+de merge. Correções da revisão rodada 1 (D127–D132): defesa de entrada compartilhada (`CamposLancamento`), versão
+única nas duas pernas com 409 antes das demais validações, trilha por perna/direção, replay sem `Location`,
+CA-limite com `-1`/`-teto` e §3.1 do deploy com a V012 antes do jar.
+
 ## 11. Questões em aberto
 - Nenhuma. As escolhas do rascunho foram fechadas no modo autônomo (D117–D126 em `docs/auto/DECISOES-F1.md`):
   escopo só `-api`, `V012` aditiva, `pagoEm` em vez de `pago`, 404 `NAO_ENCONTRADO`, sem `GET` por grupo, auditoria
