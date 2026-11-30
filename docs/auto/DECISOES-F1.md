@@ -2222,3 +2222,50 @@
   `--postgres` da F1-T05-api seguindo condição de merge no CI.
 - **Motivo:** AI-GUIDELINES §1.5 (ADR só para decisão arquitetural relevante); a parte é de UI sobre contrato já
   documentado na spec §8.
+
+## F1-T05-web — correções da revisão/auditoria (rodada 1, 2026-11-30)
+
+### D174 — Data **pedida** no retry e nas recargas de fundo
+- **Contexto:** `dataAplicada` guardava a `data` da última resposta com sucesso. Um "Ver saldo" em voo para
+  31/12 podia ser substituído por uma recarga de fundo (checkbox de arquivadas, "Atualizar" ou pós-escrita) que
+  ainda usava a data antiga (29/11) e vencia a consulta explícita pela geração; se o "Ver saldo" falhasse, o retry
+  repetia a data antiga. A primeira carga também sobrescrevia a data digitada enquanto estava em voo.
+- **Opções:** (a) desabilitar campo/checkbox/"Atualizar" enquanto `saldosCarregando`; (b) guardar a **data pedida**
+  no início de cada consulta e usá-la no retry/recargas; a data da resposta fica só para o rótulo.
+- **Escolha:** (b). `dataSolicitada` recebe o argumento no início de `carregarSaldos` (inclusive `null` = "Hoje"),
+  é atualizada para a `data` efetiva após sucesso e é o que o checkbox, o "Atualizar", as recargas pós-escrita e o
+  "Tentar novamente" enviam. `dataAplicada` continua recebendo `saldos.data` e alimenta apenas o rótulo
+  "Realizado/Previsto em ...". A primeira resposta só preenche o campo quando ele está pristine.
+- **Motivo:** a opção (a) travava controles que são atalhos legítimos e não resolvia o retry; a (b) mantém a
+  consulta explícita no comando do card, não usa digitação parcial em segundo plano e preserva o que o usuário
+  digitou antes da primeira resposta (D171 revisada).
+
+### D175 — Resposta de saldos fora do contrato vira erro genérico com retry
+- **Contexto:** o TypeScript não valida runtime. Uma resposta truncada (`contas` nulo) ou com centavos em texto
+  estourava dentro do `next` ao montar o `Map`, e a exceção escapava com `saldosCarregando` preso em `true`.
+- **Opções:** (a) confiar no contrato e deixar o erro global; (b) validar o shape mínimo (§8.1) antes de usar a
+  resposta e cair no estado de erro do card.
+- **Escolha:** (b). `respostaDeSaldosValida` confere lista de contas, `hoje`/`data`/`moeda`, totais e os campos que
+  a tela lê (`contaId`, `moeda`, realizado e previsto como inteiros) e, se falhar, limpa `saldos`/mapa, encerra o
+  carregamento e mostra "A resposta do servidor veio em um formato inesperado." no card com "Tentar novamente".
+  O intervalo seguro continua com o `—` da F1-T01-web; nenhum detalhe interno é exibido.
+- **Motivo:** o usuário consegue tentar de novo sem recarregar a página e a lista de contas segue utilizável; o
+  contrato e o backend não mudam.
+
+### D176 — `data` e `incluirArquivadas` não são persistidos na URL (dono F1-T06)
+- **Contexto:** o card tem dois filtros locais; persistir em query string daria link compartilhável e sobreviveria
+  ao reload, mas a F1-T06 é a dona dos filtros/lista e ainda não definiu o formato da URL.
+- **Opções:** (a) adicionar `?data=`/`?incluirArquivadas=` agora; (b) manter o filtro só no estado do componente e
+  registrar a decisão para a F1-T06.
+- **Escolha:** (b). A URL de `/financas/contas` não muda; o card volta ao `hoje` do servidor a cada carga. A
+  decisão fica registrada aqui, na spec §13.5 e no `PROGRESS.md` com dono **F1-T06**.
+- **Motivo:** evita inventar contrato de URL que a tarefa de filtros terá de refazer e mantém a menor mudança
+  possível (D26/D45) até existir requisito de link/reload.
+
+### D177 — Moeda válida sem escala 2 exibe `—`, não BRL
+- **Contexto:** `normalizarMoeda` troca moeda fora da escala de 2 por `BRL` para o campo de valor não quebrar; usar
+  isso nos valores do servidor exibiria centavos de JPY/KWD como reais, um valor errado na tela.
+- **Escolha:** `formatarValor` passa a exigir `moedaValida` (ISO de 3 letras **e** escala 2); moeda de outra escala
+  (ex.: `JPY`) aparece como `—`, como já acontece com centavos fora do intervalo seguro.
+- **Motivo:** ADR-0003/RN-001 (valor sempre com moeda); multi-moeda e escala por moeda são da F4-T03, e até lá a
+  tela falha fechada em vez de converter/mostrar valor errado.

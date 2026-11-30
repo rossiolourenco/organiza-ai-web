@@ -370,6 +370,14 @@ _Última atualização: 2026-11-30_
   seguro e nenhum valor em storage (W4). Sem backend/migration/dependência/rota nova. **325 testes Karma verdes**
   (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente) e gate full verde. Spec §13; decisões D166–D173.
   `-mobile` pendente; a tarefa segue 🟨.
+- Correções da revisão/auditoria da **F1-T05-web** (rodada 1, 2026-11-30): **data pedida** (`dataSolicitada`) é
+  gravada no início de cada consulta e usada no retry, no checkbox de arquivadas, no "Atualizar" e nas recargas
+  pós-escrita; a data da resposta fica só no rótulo (D174). A primeira carga não apaga a data digitada (campo
+  pristine), a resposta de saldos passa por validação de shape e cai no erro genérico com retry (D175), os totais
+  ficam em região viva persistente com `aria-busy` na seção, a dica fala em contas **incluídas no saldo** e moeda
+  válida sem escala 2 (ex.: JPY) exibe `—` (D177). `data`/`incluirArquivadas` **não** foram para a URL: dono
+  F1-T06 (D176). **334 testes Karma verdes** (325 + 9 do componente); gate full verde; nenhum teste enfraquecido;
+  Tarefas/Admin intactos.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -514,6 +522,8 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T05-web: card **Saldos** em `/financas/contas` (sem rota nova) com data de referência, "Ver saldo", "Hoje" e "Incluir arquivadas"; o campo recebe o `hoje` do servidor e a data aplicada fica separada da digitação; recarga dos saldos após escrita de conta | spec F1-T05 §13, DECISOES-F1 (D166/D167/D169/D171) |
 | 2026-11-30 | F1-T05-web: valores e totais **literais** do servidor, sem soma no cliente; `incluirArquivadas` controla lista/total (RN-015), `errors[data]` marca o campo, erro dos saldos não esconde a lista e valor não seguro vira `—` (W4) | RN-001/RN-015/ADR-0003/ADR-0007, DECISOES-F1 (D168/D170) |
 | 2026-11-30 | F1-T05-web: **325 testes Karma verdes** no gate full (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T05 §13, DECISOES-F1 (D172/D173) |
+| 2026-11-30 | F1-T05-web (revisão rodada 1): data **pedida** no retry/recargas (a da resposta só no rótulo), primeira carga preserva digitação, shape da resposta vira erro genérico com retry, região viva persistente + `aria-busy`, copy "incluídas no saldo" e moeda sem escala 2 = `—`; `data`/`incluirArquivadas` fora da URL (dono F1-T06) | reviewer/security-auditor, spec F1-T05 §13.6, DECISOES-F1 (D174–D177) |
+| 2026-11-30 | F1-T05-web (revisão rodada 1): **334 testes Karma verdes** no gate full (325 + 9 do componente); nenhum teste enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T05 §13.6, DECISOES-F1 (D175/D177) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -801,7 +811,10 @@ _Última atualização: 2026-11-30_
 - **F1-T05 — telas pendentes:** a `-web` foi entregue em 2026-11-30 (spec §13); a `-mobile` precisa exibir os saldos
   consumindo o contrato §8 (só formatar centavos/datas, nunca somar) para a tarefa sair do 🟨.
 - **F1-T05-web — validação humana (baixo):** não há teste visual/E2E; falta conferir no navegador a digitação da data,
-  "Hoje", o checkbox de arquivadas, os totais em telas estreitas e o anúncio por leitor de tela.
+  "Hoje", o checkbox de arquivadas, os totais em telas estreitas, o anúncio pela região viva e o `aria-busy` da
+  seção durante a consulta.
+- **F1-T05-web — URL dos filtros (F1-T06):** `data` e `incluirArquivadas` do card ficam só no estado do componente;
+  persistir em query string, se necessário, entra na decisão de formato dos filtros/lista da F1-T06 (D176).
 - **F1-T05 — teto do saldo inicial (produto, F1-T10/owner):** a API aceita qualquer `long` em
   `saldoInicialCentavos` (F1-T01), acima do que o JSON do cliente representa com exatidão (`> 2^53-1`; a web mostra
   `—` para valor não seguro, ver F1-T01-web). A leitura converte estouro de dado gravado em 500 (D165), mas o teto
@@ -1068,6 +1081,13 @@ _Última atualização: 2026-11-30_
 - F1-T05-web: dois `app-campo-data` na mesma tela (saldo e saldo inicial) exigem `ViewChild` por template ref
   (`#campoDataSaldo`/`#campoDataFormulario`); os specs passaram a selecionar o formulário de conta por `.grid form`
   para não colidir com o formulário do card de saldos.
+- F1-T05-web (correções da rodada 1): `dataSolicitada` é o que o retry/recargas enviam — gravada no início da
+  consulta, atualizada para a `data` da resposta no sucesso — e `dataAplicada` só alimenta o rótulo (D174). A
+  primeira resposta não sobrescreve o campo quando ele está dirty; uma resposta fora do shape do contrato (§8.1)
+  vira erro genérico com retry em vez de exceção e "Carregando" eterno (D175). Os totais vivem em `dl` com
+  `aria-live="polite" aria-atomic="true"` persistente e a seção tem `aria-busy` durante a consulta. A URL não
+  persiste `data`/`incluirArquivadas` até a F1-T06 (D176). `formatarValor` exige moeda de escala 2 e mostra `—`
+  para JPY (D177). **334 Karma** no gate full.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

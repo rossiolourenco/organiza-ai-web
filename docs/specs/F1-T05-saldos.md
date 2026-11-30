@@ -3,7 +3,7 @@
 > Modelo `docs/specs/_TEMPLATE.md`, no nível do exemplo `docs/specs/F1-T04-transferencias.md`.
 
 - **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-30 (entrega na §12) · parte
-  `-web` concluída em 2026-11-30 (entrega na §13); `-mobile` pendente
+  `-web` concluída em 2026-11-30 (entrega na §13; correções da revisão na §13.6); `-mobile` pendente
 - **Data:** 2026-11-29 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T05 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-012 (RF-060 consome) · **Regras:** RN-001, RN-005, RN-010, RN-011, RN-012, RN-013, RN-014,
@@ -383,6 +383,8 @@ vira 500 e teto do saldo inicial fica com a F1-T10/owner (D165).
   data com a moeda do espaço. A dica do card lembra que o total soma as contas devolvidas e que as arquivadas ficam
   fora por padrão (RN-015/D153); quando `data ≠ hoje`, uma segunda dica explica que o previsto parte do realizado de
   hoje (RN-011). A tela só formata centavos (`R$ 1.234,56`) e datas (`dd/mm/aaaa`), nunca soma (D168).
+  Após a rodada 1, a dica diz que os totais somam as contas **incluídas no saldo** (não as "exibidas") e os totais
+  ficam em uma região viva persistente com `aria-busy` na seção enquanto a consulta corre (§13.6).
 - **Valores por conta:** cada linha da lista (ativa ou arquivada devolvida pela consulta) ganhou
   "Realizado R$ ... · Previsto R$ ..." com a moeda da própria conta. Conta arquivada fora do saldo por padrão mantém
   só a linha de saldo inicial; ao marcar o checkbox ela entra na consulta, na lista de saldos e no total.
@@ -431,10 +433,13 @@ totais em telas estreitas e o anúncio das mudanças por leitor de tela; não h�
 
 ### 13.4 Decisões da parte
 
-`docs/auto/DECISOES-F1.md` D166–D173: tela de contas sem rota nova (D166); data explícita com "Ver saldo"/"Hoje" e
+`docs/auto/DECISOES-F1.md` D166–D177: tela de contas sem rota nova (D166); data explícita com "Ver saldo"/"Hoje" e
 `hoje` do servidor (D167); totais/linhas literais do servidor, sem soma no cliente (D168); resumo no topo e valores
 nas linhas existentes (D169); erros independentes e `errors[data]` no campo (D170); data aplicada × digitação e
-recarga pós-escrita (D171); testes/evidência (D172); documentação sem ADR (D173).
+recarga pós-escrita (D171); testes/evidência (D172); documentação sem ADR (D173); **correções da rodada 1:** data
+pedida no retry/recargas e primeira carga sem apagar digitação (D174), shape da resposta fora do contrato vira erro
+com retry (D175), `data`/`incluirArquivadas` fora da URL com dono F1-T06 (D176) e moeda válida sem escala 2 exibe
+`—` (D177).
 
 ### 13.5 Pendências desta parte
 
@@ -442,5 +447,38 @@ recarga pós-escrita (D171); testes/evidência (D172); documentação sem ADR (D
 - **F1-T08 (dashboard):** herda a decisão de apresentação do total quando uma transferência tem uma perna em conta
   arquivada e `incluirArquivadas=false` (D153/D164) e a medição de p95 do endpoint; o card desta parte mostra o total
   literal do contrato, sem corrigi-lo no cliente.
-- **Validação humana:** conferência visual/acessibilidade no navegador (não há E2E).
+- **F1-T06 — filtros/lista:** `data` e `incluirArquivadas` do card vivem só no estado do componente (sem query
+  string); persistir na URL, se necessário, é decisão junto do formato dos filtros da lista (D176).
+- **Validação humana:** conferência visual/acessibilidade no navegador (não há E2E), incluindo o anúncio dos totais
+  pela região viva e o `aria-busy` da seção.
 - **`--postgres`/CA-isolamento:** segue condição de merge da API no CI (`web-postgres`), não tocada por esta parte.
+
+### 13.6 Correções da revisão/auditoria (rodada 1, 2026-11-30)
+
+- **Data pedida × data aplicada (D174):** `dataSolicitada` é gravada no início de toda consulta e é o que o retry
+  ("Tentar novamente"), o checkbox de arquivadas, o "Atualizar" e as recargas pós-escrita enviam; a data efetiva da
+  resposta (`dataAplicada = saldos.data`) alimenta só o rótulo "Realizado/Previsto em ...". Assim uma recarga de
+  fundo não descarta um "Ver saldo" em voo nem repete uma data antiga depois de falha. A primeira carga só preenche
+  o campo quando ele está pristine, preservando a data digitada enquanto a resposta não chega.
+- **Controles durante a consulta:** campo e checkbox seguem editáveis (o submit explícito continua bloqueado por
+  `saldosCarregando`), e a consulta em voo é substituída pela recarga mais nova pela geração.
+- **Resposta fora do contrato (D175):** `respostaDeSaldosValida` valida lista de contas, datas/moeda e centavos
+  inteiros antes de montar o `Map`; resposta malformada limpa os saldos, encerra o "Carregando" e mostra o erro
+  genérico com retry, sem detalhe interno.
+- **Acessibilidade:** a seção tem `aria-busy` enquanto `saldosCarregando` e os totais ficam em uma região viva
+  persistente (`aria-live="polite" aria-atomic="true"`), criada com o componente e não junto do conteúdo.
+- **Moeda (D177):** `formatarValor` só formata moeda ISO de escala 2; `JPY` (ou outra escala) exibe `—` em vez de
+  ser trocado por `BRL`.
+- **Copy:** a dica padrão passa a dizer que os totais vêm do servidor e somam as contas **incluídas no saldo**
+  (arquivadas ficam fora por padrão), sem sugerir soma no cliente.
+- **URL (D176):** `data`/`incluirArquivadas` não são persistidos em query string nesta parte; a decisão fica com a
+  F1-T06 (filtros/lista) e está registrada na §13.5.
+- **Testes (D172):** 9 testes novos no componente (primeira carga com `Subject`, retry com a data pedida, recarga
+  de fundo durante "Ver saldo", região viva/`aria-busy`, 3 respostas fora do contrato, recarga pós-escrita com data
+  aplicada, moeda fora da escala 2) e asserções de argumentos nas recargas existentes. Nenhum teste enfraquecido;
+  a suíte anterior continua com as mesmas asserções (a única troca de texto é a copy da dica, corrigida com o novo
+  conteúdo). Tarefas/Admin/shell e backend intactos.
+- **Gate (2026-11-30):** `bash scripts/verify-premium.sh` **full verde** — backend **472 H2**, 0
+  falhas/erros/skips + `package` + tsc/build Angular + **334 Karma**, 0 falhas (325 + 9 do componente).
+  `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration); a condição de merge da
+  `F1-T05-api` no CI (`web-postgres`) segue valendo.
