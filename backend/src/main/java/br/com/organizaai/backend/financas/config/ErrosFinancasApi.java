@@ -2,11 +2,13 @@ package br.com.organizaai.backend.financas.config;
 
 import br.com.organizaai.backend.config.ProblemasApi;
 import br.com.organizaai.backend.financas.dominio.ErroDominio;
+import br.com.organizaai.backend.financas.dominio.MuitasRequisicoesException;
 import br.com.organizaai.backend.security.RequisicaoInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -41,6 +43,13 @@ public class ErrosFinancasApi {
             .map(campo -> new ProblemasApi.CampoErro(campo.campo(), campo.mensagem()))
             .toList();
         ProblemasApi.adicionarCampos(problema, campos);
+        if (e instanceof MuitasRequisicoesException muitas) {
+            // O 429 da ação em lote nasce no controller (cota por item), não no interceptor: reproduz o header
+            // do rate limit para o cliente saber quando tentar de novo (DD-02).
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("Retry-After", Long.toString(muitas.retryAfterSegundos()));
+            return ProblemasApi.resposta(problema, headers);
+        }
         return ProblemasApi.resposta(problema);
     }
 

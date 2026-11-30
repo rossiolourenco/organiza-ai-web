@@ -4,8 +4,10 @@ import br.com.organizaai.backend.financas.config.ContextoEspacoRls;
 import br.com.organizaai.backend.financas.dominio.CategoriaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.CategoriaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
+import br.com.organizaai.backend.financas.dominio.ConsultaMuitoAmplaException;
 import br.com.organizaai.backend.financas.dominio.ContaArquivadaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
+import br.com.organizaai.backend.financas.dominio.CursorLancamentos;
 import br.com.organizaai.backend.financas.dominio.LancamentoNaoEncontradoException;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.NaturezaIncompativelException;
@@ -21,14 +23,17 @@ import br.com.organizaai.backend.financas.model.OperacaoAuditoria;
 import br.com.organizaai.backend.financas.model.TipoLancamento;
 import br.com.organizaai.backend.financas.repository.CategoriaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.ContaFinanceiraRepository;
+import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroConsultaRepository;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,6 +71,16 @@ public class LancamentoFinanceiroService {
     /** Mesmo limite do DTO: a coluna é TEXT, o limite é de contrato/abuso. */
     private static final int OBSERVACAO_MAXIMA = 2000;
 
+    /** Teto da listagem legada (array): acima disso a resposta é 422, nunca truncada (F1-T06/D188). */
+    public static final int LIMITE_LISTAGEM_LEGADA = 1000;
+
+    /** Teto do filtro de texto: não é índice, é limite de entrada. */
+    private static final int TEXTO_MAXIMO = 100;
+
+    /** Padrão e teto da página da consulta (F1-T06). */
+    public static final int LIMITE_CONSULTA_PADRAO = 50;
+    public static final int LIMITE_CONSULTA_MAXIMO = 100;
+
     /**
      * Observação aceita texto livre, mas não caracteres de controle (exceto \n, \t e \r), invisíveis
      * (formato/bidi, par substituto solto, uso privado) nem `<`/`>`: é devolvida crua para web/app e não pode
@@ -75,28 +90,86 @@ public class LancamentoFinanceiroService {
         Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\p{Cf}\\p{Cs}\\p{Co}<>]");
 
     private final LancamentoFinanceiroRepository lancamentos;
+    private final LancamentoFinanceiroConsultaRepository consulta;
     private final ContaFinanceiraRepository contas;
     private final CategoriaFinanceiraRepository categorias;
     private final ContextoEspacoRls contextoRls;
     private final AuditoriaFinanceiraService auditoria;
 
     public LancamentoFinanceiroService(LancamentoFinanceiroRepository lancamentos,
+                                       LancamentoFinanceiroConsultaRepository consulta,
                                        ContaFinanceiraRepository contas,
                                        CategoriaFinanceiraRepository categorias,
                                        ContextoEspacoRls contextoRls,
                                        AuditoriaFinanceiraService auditoria) {
         this.lancamentos = lancamentos;
+        this.consulta = consulta;
         this.contas = contas;
         this.categorias = categorias;
         this.contextoRls = contextoRls;
         this.auditoria = auditoria;
     }
 
-    /** Lista os lançamentos do espaço, mais recentes primeiro (data desc, id desc). */
+    /**
+     * Lista legada: todos os lançamentos do espaço em array, até {@value #LIMITE_LISTAGEM_LEGADA}.
+     *
+     * <p>Mantida para o cliente anterior à F1-T06. Acima do teto responde 422 {@link ConsultaMuitoAmplaException}
+     * em vez de carregar tudo/truncar; a consulta paginada é {@code /consulta} (D179/D188).</p>
+     */
     @Transactional(readOnly = true)
     public List<LancamentoFinanceiro> listar(Long usuarioId, Long espacoId) {
         definirContexto(usuarioId, espacoId);
-        return lancamentos.findByEspacoIdOrderByDataDescIdDesc(espacoId);
+        List<LancamentoFinanceiro> todos = lancamentos.findByEspacoIdOrderByDataDescIdDesc(espacoId,
+            PageRequest.of(0, LIMITE_LISTAGEM_LEGADA + 1));
+        if (todos.size() > LIMITE_LISTAGEM_LEGADA) {
+            throw new ConsultaMuitoAmplaException();
+        }
+        return todos;
+    }
+
+    /**
+     * Consulta filtrada e paginada (RF-032): período por competência, conta, categoria (raiz inclui filhas),
+     * status, tipo e texto na descrição/observação, com cursor keyset e no máximo 100 itens por página.
+     *
+     * <p>A conta/categoria do filtro precisa ser do espaço (404). Os valores de data/limite são revalidados aqui
+     * (defesa em profundidade da borda). O espaço/dono nunca vem do cliente.</p>
+     */
+    @Transactional(readOnly = true)
+    public LancamentosConsultaMapper.Consulta consultar(Long usuarioId, Long espacoId,
+                                                        FiltrosConsultaLancamentos filtros) {
+        definirContexto(usuarioId, espacoId);
+        if (filtros == null) {
+            throw new IllegalStateException("Filtros da consulta obrigatórios.");
+        }
+        LocalDate de = dataDeFiltro(filtros.de(), "de");
+        LocalDate ate = dataDeFiltro(filtros.ate(), "ate");
+        if (de != null && ate != null && de.isAfter(ate)) {
+            throw CamposLancamento.valorInvalido("ate", "Data final não pode ser anterior à inicial.");
+        }
+        int limite = filtros.limite();
+        if (limite < 1 || limite > LIMITE_CONSULTA_MAXIMO) {
+            throw CamposLancamento.valorInvalido("limite",
+                "Limite deve estar entre 1 e " + LIMITE_CONSULTA_MAXIMO + ".");
+        }
+        Long contaId = idDeFiltro(filtros.contaId(), "contaId");
+        if (contaId != null && contas.findByIdAndEspacoId(contaId, espacoId).isEmpty()) {
+            throw new ContaNaoEncontradaException();
+        }
+        List<Long> categoriaIds = categoriasDeFiltro(espacoId, filtros.categoriaId());
+        String texto = textoDeFiltro(filtros.texto());
+
+        CursorLancamentos cursor = filtros.cursor();
+        LocalDate cursorData = cursor == null ? LocalDate.of(9999, 12, 31) : cursor.data();
+        long cursorId = cursor == null ? Long.MAX_VALUE : cursor.id();
+        List<LancamentoFinanceiro> linhas = consulta.buscar(new LancamentoFinanceiroConsultaRepository.Filtro(
+            espacoId, de, ate, contaId, categoriaIds, filtros.status(), filtros.tipo(), texto,
+            cursorData, cursorId, limite));
+        boolean temMais = linhas.size() > limite;
+        List<LancamentoFinanceiro> pagina = temMais
+            ? new ArrayList<>(linhas.subList(0, limite)) : linhas;
+        String proximoCursor = temMais && !pagina.isEmpty()
+            ? CursorLancamentos.codificar(pagina.getLast().getData(), pagina.getLast().getId()) : null;
+        return new LancamentosConsultaMapper.Consulta(pagina, proximoCursor, temMais);
     }
 
     /** Lançamento do espaço ou 404 (inclusive para id de outro espaço). */
@@ -280,6 +353,64 @@ public class LancamentoFinanceiroService {
     private void definirContexto(Long usuarioId, Long espacoId) {
         contextoRls.definirUsuario(usuarioId);
         contextoRls.definirEspaco(espacoId);
+    }
+
+    /** Data de filtro opcional no calendário 0001–9999 (a borda valida o ISO; o serviço revalida). */
+    private static LocalDate dataDeFiltro(LocalDate data, String campo) {
+        if (data == null) {
+            return null;
+        }
+        if (data.getYear() < 1 || data.getYear() > 9999) {
+            throw CamposLancamento.valorInvalido(campo,
+                "Data inválida. Use AAAA-MM-DD entre 0001-01-01 e 9999-12-31.");
+        }
+        return data;
+    }
+
+    /** Id de filtro positivo opcional. */
+    private static Long idDeFiltro(Long id, String campo) {
+        if (id == null) {
+            return null;
+        }
+        if (id <= 0) {
+            throw CamposLancamento.valorInvalido(campo, "Identificador inválido.");
+        }
+        return id;
+    }
+
+    /**
+     * Ids da categoria do filtro: a própria e, quando ela é raiz, as filhas diretas (RN-070). Categoria de outro
+     * espaço/inexistente é 404; arquivada continua válida (o histórico dela existe).
+     */
+    private List<Long> categoriasDeFiltro(Long espacoId, Long categoriaId) {
+        Long id = idDeFiltro(categoriaId, "categoriaId");
+        if (id == null) {
+            return null;
+        }
+        CategoriaFinanceira categoria = categorias.findByIdAndEspacoId(id, espacoId)
+            .orElseThrow(CategoriaNaoEncontradaException::new);
+        List<Long> ids = new ArrayList<>();
+        ids.add(categoria.getId());
+        if (categoria.raiz()) {
+            ids.addAll(categorias.idsFilhas(espacoId, categoria.getId()));
+        }
+        return ids;
+    }
+
+    /** Texto de busca: NFC/strip, até 100, vazio = sem filtro. O repositório faz o lower e o locate. */
+    private static String textoDeFiltro(String texto) {
+        if (texto == null) {
+            return null;
+        }
+        String limpo = Normalizer.normalize(texto, Normalizer.Form.NFC).strip();
+        if (limpo.isEmpty()) {
+            return null;
+        }
+        if (limpo.length() > TEXTO_MAXIMO) {
+            throw CamposLancamento.valorInvalido("texto",
+                "Texto da busca deve ter até " + TEXTO_MAXIMO + " caracteres.");
+        }
+        return limpo;
     }
 
     private static String observacao(String observacao) {

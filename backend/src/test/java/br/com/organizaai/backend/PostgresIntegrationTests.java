@@ -1164,6 +1164,143 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     }
 
     @Test
+    @DisplayName("F1-T06 — consulta filtrada, histórico sem PII e ação em lote no PostgreSQL real")
+    void consultaFiltradaHistoricoELoteNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+
+        var contaResp = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta F1T06 PG", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, contaResp.status, contaResp.body == null ? "" : contaResp.body.toString());
+        long contaId = contaResp.body.get("id").asLong();
+        var raiz = criarComChave("/financas/categorias", Map.of(
+            "nome", "Alimentação F1T06 PG", "natureza", "DESPESA"), a.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, raiz.status, raiz.body == null ? "" : raiz.body.toString());
+        long raizId = raiz.body.get("id").asLong();
+        var filha = criarComChave("/financas/categorias", Map.of(
+            "nome", "Restaurante F1T06 PG", "natureza", "DESPESA", "categoriaPaiId", raizId), a.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, filha.status, filha.body == null ? "" : filha.body.toString());
+        long filhaId = filha.body.get("id").asLong();
+        var receita = criarComChave("/financas/categorias", Map.of(
+            "nome", "Salário F1T06 PG", "natureza", "RECEITA"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, receita.status, receita.body == null ? "" : receita.body.toString());
+        long receitaId = receita.body.get("id").asLong();
+
+        var almoco = criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Almoço F1T06", "valorCentavos", 4290,
+            "data", "2026-11-01", "pagoEm", "2026-11-01", "contaId", contaId,
+            "categoriaId", raizId, "observacao", "Restaurante"), a.token, UUID.randomUUID().toString());
+        var jantar = criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Jantar F1T06", "valorCentavos", 5990,
+            "data", "2026-11-02", "contaId", contaId, "categoriaId", filhaId,
+            "observacao", "Pizza"), a.token, UUID.randomUUID().toString());
+        var salario = criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "RECEITA", "descricao", "Pagamento F1T06", "valorCentavos", 500000,
+            "data", "2026-11-03", "contaId", contaId, "categoriaId", receitaId), a.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, almoco.status, almoco.body == null ? "" : almoco.body.toString());
+        assertEquals(201, jantar.status, jantar.body == null ? "" : jantar.body.toString());
+        assertEquals(201, salario.status, salario.body == null ? "" : salario.body.toString());
+        long almocoId = almoco.body.get("id").asLong();
+        long jantarId = jantar.body.get("id").asLong();
+        long salarioId = salario.body.get("id").asLong();
+
+        // Paginação keyset no PostgreSQL.
+        var primeira = call("GET", "/financas/lancamentos/consulta?limite=2", null, a.token);
+        assertEquals(200, primeira.status, primeira.body == null ? "" : primeira.body.toString());
+        assertEquals(2, primeira.body.get("itens").size());
+        assertTrue(primeira.body.get("temMais").asBoolean());
+        String cursor = primeira.body.get("proximoCursor").asString();
+        assertEquals(salarioId, primeira.body.get("itens").get(0).get("id").asLong());
+        assertEquals(jantarId, primeira.body.get("itens").get(1).get("id").asLong());
+        var segunda = call("GET", "/financas/lancamentos/consulta?limite=2&cursor=" + cursor, null, a.token);
+        assertEquals(200, segunda.status);
+        assertEquals(1, segunda.body.get("itens").size());
+        assertEquals(almocoId, segunda.body.get("itens").get(0).get("id").asLong());
+        assertEquals(false, segunda.body.get("temMais").asBoolean());
+
+        // Filtros: raiz inclui filha, texto na descrição/observação e status.
+        var porRaiz = call("GET", "/financas/lancamentos/consulta?categoriaId=" + raizId, null, a.token);
+        assertEquals(2, porRaiz.body.get("itens").size());
+        var porTexto = call("GET", "/financas/lancamentos/consulta?texto=almo", null, a.token);
+        assertEquals(almocoId, porTexto.body.get("itens").get(0).get("id").asLong());
+        var pendentes = call("GET", "/financas/lancamentos/consulta?status=PENDENTE", null, a.token);
+        assertEquals(2, pendentes.body.get("itens").size());
+
+        // Histórico: a edição grava ALTERAR; a leitura não devolve IP/UA e não grava trilha.
+        var edicao = call("PUT", "/financas/lancamentos/" + almocoId, Map.of(
+            "tipo", "DESPESA", "descricao", "Almoço F1T06 editado", "valorCentavos", 5990,
+            "data", "2026-11-01", "pagoEm", "2026-11-01", "contaId", contaId,
+            "categoriaId", raizId, "observacao", "Restaurante", "versao", 0), a.token);
+        assertEquals(200, edicao.status, edicao.body == null ? "" : edicao.body.toString());
+        int trilhaAntes = jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA);
+        var historico = call("GET", "/financas/lancamentos/" + almocoId + "/historico?limite=2",
+            null, a.token);
+        assertEquals(200, historico.status, historico.body == null ? "" : historico.body.toString());
+        assertEquals(2, historico.body.get("itens").size());
+        var alterar = historico.body.get("itens").get(0);
+        assertEquals("ALTERAR", alterar.get("operacao").asString());
+        assertEquals("Almoço F1T06", alterar.get("antes").get("descricao").asString());
+        assertEquals("Almoço F1T06 editado", alterar.get("depois").get("descricao").asString());
+        assertEquals(a.id, alterar.get("autorUsuarioId").asLong());
+        assertFalse(alterar.has("ip"), "IP nunca é exposto");
+        assertFalse(alterar.has("userAgent"), "user-agent nunca é exposto");
+        assertEquals("CRIAR", historico.body.get("itens").get(1).get("operacao").asString());
+        assertEquals(trilhaAntes, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira where espaco_id = ?", Integer.class, espacoA),
+            "a leitura do histórico não grava trilha");
+
+        // Ação em lote no PostgreSQL: duas pernas recebem pago_em e versão na mesma transação.
+        var lote = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", List.of(Map.of("id", jantarId, "versao", 0),
+                Map.of("id", salarioId, "versao", 0))), a.token);
+        assertEquals(200, lote.status, lote.body == null ? "" : lote.body.toString());
+        assertEquals(2, lote.body.get("afetados").asInt());
+        assertEquals(2, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
+            + " and id in (?, ?) and pago_em = DATE '2026-11-30' and versao = 1", Integer.class, espacoA,
+            jantarId, salarioId));
+        assertEquals(2, jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?"
+            + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'ALTERAR' and entidade_id in (?, ?)",
+            Integer.class, espacoA, jantarId, salarioId));
+
+        // B não vê A e o lote não toca em lançamento de outro espaço.
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, b.id);
+        var contaB = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta B F1T06", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), b.token, UUID.randomUUID().toString());
+        assertEquals(201, contaB.status, contaB.body == null ? "" : contaB.body.toString());
+        long contaBId = contaB.body.get("id").asLong();
+        long categoriaB = jdbc.queryForObject("select id from categorias_financeiras where espaco_id = ?"
+            + " and natureza = 'DESPESA' and categoria_pai_id is null order by id limit 1",
+            Long.class, espacoB);
+        var lancamentoB = criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Lançamento B F1T06", "valorCentavos", 1000,
+            "data", "2026-11-01", "contaId", contaBId, "categoriaId", categoriaB), b.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, lancamentoB.status);
+        long bId = lancamentoB.body.get("id").asLong();
+        var consultaB = call("GET", "/financas/lancamentos/consulta", null, b.token);
+        assertEquals(1, consultaB.body.get("itens").size(), "B vê só o próprio lançamento");
+        assertEquals(bId, consultaB.body.get("itens").get(0).get("id").asLong());
+        var loteAlheio = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", List.of(Map.of("id", bId, "versao", 0))), a.token);
+        assertEquals(404, loteAlheio.status);
+        assertNull(jdbc.queryForObject("select pago_em from lancamentos where id = ?", java.time.LocalDate.class,
+            bId), "o lançamento de B não foi pago pelo lote de A");
+    }
+
+    @Test
     void errosDeAutenticacaoPermissaoERotaSaoProblemDetailsNoPostgreSQL() throws Exception {
         var a = conta("Senha-teste-2026");
         var b = conta("Senha-teste-2026");

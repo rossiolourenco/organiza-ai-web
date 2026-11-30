@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -21,6 +22,9 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
 
     /** Lançamentos do espaço, mais recentes primeiro (data desc; empate pelo id desc). */
     List<LancamentoFinanceiro> findByEspacoIdOrderByDataDescIdDesc(Long espacoId);
+
+    /** Página da listagem legada: o serviço pede no máximo 1.001 para recusar acima de 1.000 (D188). */
+    List<LancamentoFinanceiro> findByEspacoIdOrderByDataDescIdDesc(Long espacoId, Pageable pageable);
 
     /** Busca por id **dentro** do espaço: lançamento de outro espaço é indistinguível de inexistente (404). */
     Optional<LancamentoFinanceiro> findByIdAndEspacoId(Long id, Long espacoId);

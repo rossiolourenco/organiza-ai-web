@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,6 +40,8 @@ class ErrosFinancasDominioTests {
         assertErro(new MoedasDiferentesException("Moedas diferentes."), "MOEDAS_DIFERENTES", 422);
         assertErro(new TransferenciaNaoEncontradaException(), "NAO_ENCONTRADO", 404);
         assertErro(new TransferenciaEmParException(), "TRANSFERENCIA_EM_PAR", 422);
+        assertErro(new ConsultaMuitoAmplaException(), "CONSULTA_MUITO_AMPLA", 422);
+        assertErro(new MuitasRequisicoesException(7), "MUITAS_REQUISICOES", 429);
     }
 
     @Test
@@ -62,5 +65,13 @@ class ErrosFinancasDominioTests {
         assertEquals("nome", erro.campos().getFirst().campo());
         assertEquals("Nome inválido.", erro.campos().getFirst().mensagem());
         assertTrue(new ValorInvalidoException("Sem campo.").campos().isEmpty());
+    }
+
+    @Test
+    @DisplayName("F1-T06/DD-02 — MuitasRequisicoesException carrega o Retry-After positivo")
+    void muitasRequisicoesComRetryAfter() {
+        assertEquals(7, new MuitasRequisicoesException(7).retryAfterSegundos());
+        assertThrows(IllegalStateException.class, () -> new MuitasRequisicoesException(0));
+        assertThrows(IllegalStateException.class, () -> new MuitasRequisicoesException(-1));
     }
 }

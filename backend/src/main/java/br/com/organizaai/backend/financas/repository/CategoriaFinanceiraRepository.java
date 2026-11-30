@@ -28,6 +28,13 @@ public interface CategoriaFinanceiraRepository extends JpaRepository<CategoriaFi
     Optional<CategoriaFinanceira> findByIdAndEspacoId(Long id, Long espacoId);
 
     /**
+     * Ids das filhas diretas de uma raiz no espaço (máximo dois níveis, RN-070). O filtro de lançamentos por
+     * categoria de raiz inclui as filhas; a consulta não filtra arquivadas (o histórico delas existe).
+     */
+    @Query("select c.id from CategoriaFinanceira c where c.espacoId = :espacoId and c.categoriaPaiId = :paiId")
+    List<Long> idsFilhas(@Param("espacoId") Long espacoId, @Param("paiId") Long paiId);
+
+    /**
      * Carrega a categoria com trava pessimista de escrita ({@code SELECT ... FOR UPDATE}) dentro do espaço.
      *
      * <p>Usada pelo arquivamento da raiz: a trava serializa com a criação de filha (que trava o pai com

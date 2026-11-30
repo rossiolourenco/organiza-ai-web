@@ -98,4 +98,39 @@ class LimiteEscritasFinancasTests {
     void semUsuarioFalha() {
         assertThrows(IllegalStateException.class, () -> limite(10).registrar(null));
     }
+
+    @Test
+    @DisplayName("F1-T06/DD-02 — a ação em lote consome n créditos na mesma janela")
+    void loteConsomeCreditosPorItem() {
+        LimiteEscritasFinancas limite = limite(3);
+
+        assertTrue(limite.registrar(1L).permitido(), "a requisição conta 1 no interceptor");
+        assertTrue(limite.registrar(1L, 2).permitido(), "os outros 2 itens do lote cabem");
+        LimiteEscritasFinancas.Decisao bloqueada = limite.registrar(1L, 1);
+        assertFalse(bloqueada.permitido(), "a 4ª escrita da janela é recusada");
+        assertEquals(60, bloqueada.retryAfterSegundos());
+
+        agora.addAndGet(60 * SEGUNDO);
+        assertTrue(limite.registrar(2L, 3).permitido(), "outra conta com a janela nova");
+    }
+
+    @Test
+    @DisplayName("F1-T06/DD-02 — lote maior que a cota inteira é recusado sem consumir além do teto")
+    void loteMaiorQueACotaEhRecusado() {
+        LimiteEscritasFinancas limite = limite(2);
+
+        LimiteEscritasFinancas.Decisao negada = limite.registrar(9L, 3);
+
+        assertFalse(negada.permitido());
+        assertTrue(negada.retryAfterSegundos() >= 1 && negada.retryAfterSegundos() <= 60);
+        agora.addAndGet(60 * SEGUNDO);
+        assertTrue(limite.registrar(9L, 2).permitido(), "a janela seguinte aceita a cota inteira");
+    }
+
+    @Test
+    @DisplayName("F1-T06 — quantidade não positiva é erro de programação")
+    void quantidadeInvalidaFalha() {
+        assertThrows(IllegalStateException.class, () -> limite(10).registrar(1L, 0));
+        assertThrows(IllegalStateException.class, () -> limite(10).registrar(1L, -1));
+    }
 }

@@ -72,17 +72,37 @@ public class LimiteEscritasFinancas {
      * @throws IllegalStateException usuário nulo (a escrita só chega aqui autenticada)
      */
     public Decisao registrar(Long usuarioId) {
+        return registrar(usuarioId, 1);
+    }
+
+    /**
+     * Registra {@code quantidade} escritas do usuário na mesma janela e diz se <b>todas</b> passam.
+     *
+     * <p>Usado pela ação em lote da F1-T06: a requisição conta 1 no interceptor e o controller consome as
+     * {@code n - 1} restantes. A janela soma os créditos atomicamente (o mapa é concorrente) e satura em
+     * {@code limite + 1}, sem crescer sem limite. Se qualquer crédito faltar, a decisão é negativa e nenhum
+     * lançamento é alterado.</p>
+     *
+     * @param quantidade créditos a consumir (≥ 1)
+     * @throws IllegalStateException usuário nulo ou quantidade não positiva (erro de programação)
+     */
+    public Decisao registrar(Long usuarioId, int quantidade) {
         if (usuarioId == null) {
             throw new IllegalStateException("Rate limit das escritas exige usuário autenticado.");
         }
+        if (quantidade < 1) {
+            throw new IllegalStateException("Rate limit exige quantidade positiva: " + quantidade);
+        }
         long agora = relogio.getAsLong();
         long janelaNanos = JANELA.toNanos();
+        long teto = (long) limite + 1;
         Janela atual = janelas.compute(usuarioId, (id, anterior) -> {
             if (anterior == null || agora - anterior.inicio() >= janelaNanos) {
-                return new Janela(agora, 1);
+                return new Janela(agora, (int) Math.min(quantidade, teto));
             }
             // Saturado no limite + 1: o contador não cresce sem limite com um cliente insistente.
-            return new Janela(anterior.inicio(), Math.min(anterior.contagem() + 1, limite + 1));
+            return new Janela(anterior.inicio(),
+                (int) Math.min((long) anterior.contagem() + quantidade, teto));
         });
         limparOportunisticamente(agora, janelaNanos);
         if (atual.contagem() <= limite) {

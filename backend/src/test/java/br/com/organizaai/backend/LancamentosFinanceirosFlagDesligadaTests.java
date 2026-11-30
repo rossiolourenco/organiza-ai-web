@@ -110,6 +110,16 @@ class LancamentosFinanceirosFlagDesligadaTests {
 
         assertNaoEncontrado(call("GET", "/financas/lancamentos", null, conta.token),
             "/api/financas/lancamentos", "GET");
+        assertNaoEncontrado(call("GET", "/financas/lancamentos/consulta", null, conta.token),
+            "/api/financas/lancamentos/consulta", "GET consulta");
+        assertNaoEncontrado(call("GET", "/financas/lancamentos/1/historico", null, conta.token),
+            "/api/financas/lancamentos/1/historico", "GET histórico");
+        assertNaoEncontrado(call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "MARCAR_PAGO", "pagoEm", "2026-11-30",
+            "itens", java.util.List.of(Map.of("id", 1, "versao", 0))), conta.token),
+            "/api/financas/lancamentos/acoes-em-lote", "POST lote");
+        assertNaoEncontrado(call("GET", "/financas/lancamentos/acoes-em-lote", null, conta.token),
+            "/api/financas/lancamentos/acoes-em-lote", "GET lote (método não suportado)");
         assertNaoEncontrado(chamar("POST", "/financas/lancamentos", corpo, "application/json", conta.token,
             UUID.randomUUID().toString()), "/api/financas/lancamentos", "POST");
         assertNaoEncontrado(call("PUT", "/financas/lancamentos/1", Map.of(
@@ -165,8 +175,15 @@ class LancamentosFinanceirosFlagDesligadaTests {
     @DisplayName("RC-06 — autenticação antes do guard: sem token é 401 mesmo com a flag desligada")
     void semTokenContinua401() throws Exception {
         var resultado = call("GET", "/financas/lancamentos", null, null);
+        var consulta = call("GET", "/financas/lancamentos/consulta", null, null);
+        var lote = call("POST", "/financas/lancamentos/acoes-em-lote", Map.of(
+            "acao", "EXCLUIR", "itens", java.util.List.of(Map.of("id", 1, "versao", 0))), null);
 
         assertEquals(401, resultado.status);
         assertEquals("NAO_AUTENTICADO", resultado.body.get("code").asString());
+        assertEquals(401, consulta.status);
+        assertEquals("NAO_AUTENTICADO", consulta.body.get("code").asString());
+        assertEquals(401, lote.status);
+        assertEquals("NAO_AUTENTICADO", lote.body.get("code").asString());
     }
 }
