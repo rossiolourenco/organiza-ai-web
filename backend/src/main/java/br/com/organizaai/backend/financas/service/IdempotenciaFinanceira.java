@@ -59,20 +59,6 @@ public class IdempotenciaFinanceira {
     }
 
     /**
-     * Executa (ou reaproveita) a criação idempotente.
-     *
-     * @param usuarioId usuário autenticado (resolvido pelo servidor)
-     * @param espacoId  espaço ativo (resolvido pelo servidor; chave é única por espaço)
-     * @param operacao  operação de criação (ex.: {@code "lancamentos.criar"}); entra no hash para a chave não
-     *                  ser reutilizada silenciosamente em outra rota
-     * @param chaveBruta valor do header {@code Idempotency-Key}
-     * @param requisicao corpo da requisição usado no hash canônico
-     * @param status    status HTTP de sucesso (2xx) da criação
-     * @param criacao   efeito a executar quando a chave é nova
-     * @throws br.com.organizaai.backend.financas.dominio.ChaveIdempotenciaInvalidaException chave inválida
-     * @throws ChaveIdempotenciaReutilizadaException mesma chave com conteúdo (ou operação) diferente
-     */
-    /**
      * Valida o formato do header **antes** de qualquer efeito da requisição.
      *
      * <p>O controller usa este método antes de resolver o espaço pessoal: uma criação sem chave (ou com chave
@@ -86,6 +72,20 @@ public class IdempotenciaFinanceira {
         return ChaveIdempotencia.de(chaveBruta).valor();
     }
 
+    /**
+     * Executa (ou reaproveita) a criação idempotente.
+     *
+     * @param usuarioId usuário autenticado (resolvido pelo servidor)
+     * @param espacoId  espaço ativo (resolvido pelo servidor; chave é única por espaço)
+     * @param operacao  operação de criação (ex.: {@code "lancamentos.criar"}); entra no hash para a chave não
+     *                  ser reutilizada silenciosamente em outra rota
+     * @param chaveBruta valor do header {@code Idempotency-Key}
+     * @param requisicao corpo da requisição usado no hash canônico
+     * @param status    status HTTP de sucesso (2xx) da criação
+     * @param criacao   efeito a executar quando a chave é nova
+     * @throws br.com.organizaai.backend.financas.dominio.ChaveIdempotenciaInvalidaException chave inválida
+     * @throws ChaveIdempotenciaReutilizadaException mesma chave com conteúdo (ou operação) diferente
+     */
     public Resposta executar(Long usuarioId, Long espacoId, String operacao, String chaveBruta,
                              Object requisicao, int status, Supplier<?> criacao) {
         return executar(usuarioId, espacoId, operacao, chaveBruta, requisicao, status, criacao,

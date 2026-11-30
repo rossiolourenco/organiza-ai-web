@@ -42,8 +42,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Homologação do backend contra PostgreSQL real (mesma major 17 usada em produção), incluindo o isolamento por
  * Row-Level Security herdado de {@link PostgresRlsIsolationTests}.
  *
- * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V011 e o script de papéis de teste
- * (para a V007/V008/V009/V010/V011 concederem os privilégios ao usuário da aplicação), exatamente como o runbook
+ * <p>O container é inicializado com `database/schema.sql`, as migrations V002–V012 (no initdb, de `02-v002.sql`
+ * a `12-v012.sql`) e o script de papéis de teste (para a V007/V008/V009/V010/V011/V012 concederem os privilégios
+ * ao usuário da aplicação), exatamente como o runbook
  * de produção. O
  * Hibernate sobe com `ddl-auto=validate`, portanto qualquer divergência entre entidade e schema real quebra o
  * teste. H2 continua sendo usado nos testes rápidos; este teste é a validação de paridade exigida para o
