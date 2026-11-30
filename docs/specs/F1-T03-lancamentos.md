@@ -326,6 +326,11 @@ query, corpo ou path (exceto o id do próprio lançamento, `contaId` e `categori
 (regra de toda a API), sem ler o corpo e sem virar `@RequestParam` (CA-form). A importação multipart futura
 (F3-T04) terá carve-out próprio na rota, com `consumes` explícito e sem `@RequestParam` de usuário.
 
+> **F1-T06 (lista):** a consulta filtrada/paginada é `GET /api/financas/lancamentos/consulta` (contrato na spec
+> `F1-T06-lista-de-lancamentos.md` §8). A rota `GET /api/financas/lancamentos` desta spec continua como **array de
+> compatibilidade**, agora limitada a 1.000 (acima → 422 `CONSULTA_MUITO_AMPLA`); o CRUD, o `Location` e os erros
+> desta spec não mudam.
+
 ### 8.2 Corpos
 
 **Criação** (`POST`, `application/json`):

@@ -2269,3 +2269,153 @@
   (ex.: `JPY`) aparece como `—`, como já acontece com centavos fora do intervalo seguro.
 - **Motivo:** ADR-0003/RN-001 (valor sempre com moeda); multi-moeda e escala por moeda são da F4-T03, e até lá a
   tela falha fechada em vez de converter/mostrar valor errado.
+
+## F1-T06-api (2026-11-30) — consulta paginada, histórico e ações em lote
+
+### D178 — Escopo: só a parte `-api`
+- **Contexto:** o roadmap marca `F1-T06` com API ●, Web ● e Mobile ●; a regra é uma sub-tarefa por repositório e a
+  spec cobre os três clientes.
+- **Opções:** (a) entregar só a API; (b) adiantar a tela Angular; (c) tentar compartilhar com o app.
+- **Escolha:** (a). `F1-T06-web`/`-mobile` ficam pendentes e consomem o contrato da spec §8; nenhuma rota/DTO de
+  Tarefas/Admin muda.
+- **Motivo:** mesma regra das F1-T01..T05; adiantar cliente sem a spec da parte criaria tela sem critério e
+  ampliaria o diff; o app vive no `organiza-ai`.
+
+### D179 — Rota nova `/consulta` em vez de quebrar a lista existente
+- **Contexto:** `GET /api/financas/lancamentos` devolve um **array** e é consumido pela tela F1-T03-web; trocar a
+  resposta para um envelope quebraria o contrato antes de a `F1-T06-web` existir. A D94 deixou a lista sem teto
+  como risco aceito com dono F1-T06.
+- **Opções:** (a) mudar a rota existente para o envelope e deixar a tela quebrada até a parte `-web`; (b) criar
+  `GET /api/financas/lancamentos/consulta` com filtros/paginação e manter a antiga como compatibilidade; (c)
+  acrescentar um parâmetro `pagina=true` que muda o formato da resposta.
+- **Escolha:** (b), **com teto explícito de 1.000** na rota antiga (422 `CONSULTA_MUITO_AMPLA` acima; nunca
+  truncar). A rota nova é a recomendada e a antiga fica documentada como depreciada, com remoção quando Web/Mobile
+  migrarem (F1-T10).
+- **Motivo:** preserva o contrato em uso (regra 3 do `AGENTS.md`) e, ao mesmo tempo, fecha o risco de leitura
+  ilimitada da D94 com um erro honesto; (a) transformaria o desenvolvimento da fase numa janela de regressão da
+  tela; (c) faz o formato depender de um parâmetro, o que é pior de documentar/testar que uma rota própria.
+
+### D180 — Paginação por cursor `(data, id)`, sem `offset`/`total`
+- **Contexto:** RF-032 pede paginação; a ordem da lista é `data desc, id desc` e o índice da V011 é exatamente
+  `(espaco_id, data DESC, id DESC)`. O volume é pessoal, mas a lista de lançamentos cresce com o tempo e a tela
+  quer "carregar mais".
+- **Opções:** (a) `page`/`size` com `offset`; (b) cursor keyset com a última `data`+`id`, `limite` 1..100 e
+  `temMais` por `limite + 1`; (c) cursor + `COUNT` para `total`.
+- **Escolha:** (b). `limite` padrão 50, máximo 100; o cursor é `base64url("AAAA-MM-DD:id")`, opaco e devolvido
+  como veio; `proximoCursor` só existe com `temMais=true`. Sem `COUNT` e sem `total`.
+- **Motivo:** o keyset usa o índice existente, não pula/duplica com inserção/edição entre páginas e não paga uma
+  contagem por página; `offset` fica mais caro quanto maior a página e a contagem não é requisito da RF-032. O
+  cursor é opaco para o cliente não depender do formato se a ordenação mudar. Um cursor de página anterior vale
+  para o mesmo conjunto de filtros (documentado).
+
+### D181 — Filtros: período por `data`, categoria raiz inclui filhas e tags fora
+- **Contexto:** RF-032 lista período, conta, categoria, status, tipo, texto e tags; a RN-070 diz que orçamento
+  inclui subcategorias, mas a lista não define o mesmo para filtro; tags/centros de custo são F2-T11/F3-T06.
+- **Opções:** (a) filtro de categoria exato; (b) id de raiz inclui as filhas diretas e id de filha é exato;
+  (c) implementar tags junto.
+- **Escolha:** (b). `de`/`ate` filtram a competência (`data`, inclusivos; `pagoEm` separado fica para tarefa
+  futura), `status` = `PAGO`/`PENDENTE`, `tipo` = os valores de `TipoLancamento` e `texto` = descrição **ou**
+  observação. Tags não entram (F2-T11).
+- **Motivo:** selecionar "Alimentação" e não ver "Restaurante" seria uma surpresa ruim; a hierarquia máxima é 2
+  níveis, então resolver as filhas é uma consulta barata. O filtro de status por `pagoEm` é o que a tela já usa
+  (RF-031) e não duplica a data de competência. Tags não existem no modelo até F2-T11.
+
+### D182 — Busca por `locate(lower(...))`, sem índice de texto e sem fold de acento
+- **Contexto:** o `texto` pode conter `%`/`_` (curingas de `LIKE`) e acentos; a descrição é NFC e não aceita
+  invisíveis; a observação aceita quebras de linha. O volume é pessoal, mas uma busca sem limite de página pode
+  varrer tudo.
+- **Opções:** (a) `LIKE '%texto%'` com escape manual; (b) `locate(:texto, lower(campo)) > 0` na descrição **ou**
+  observação, com o texto normalizado/em minúsculas em Java; (c) `pg_trgm`/`unaccent` com migration.
+- **Escolha:** (b). `texto` é NFC/`strip`, até 100 caracteres, vazio = sem filtro; `%`/`_` são literais; não faz
+  *fold* de acento (`almoco` não acha `Almoço`, `almo` acha). Sem índice de texto nesta tarefa.
+- **Motivo:** `locate` elimina a superfície de escape de `LIKE` e é JPQL padrão (H2/PG); a página é limitada, e o
+  volume pessoal não justifica uma migration/índice de extensão antes de medir. O fold de acento seria uma regra
+  nova de busca (e de dados) sem requisito; documentado para o cliente não prometer o que não faz.
+
+### D183 — Erros de filtro com campo e 404 para conta/categoria alheia
+- **Contexto:** o `ErrosApi` do núcleo transforma tipo inválido em 400 genérico; o usuário precisa saber qual
+  filtro corrigir, e a resposta não pode revelar recurso de outro espaço.
+- **Escolha:** a borda lê os filtros como texto e valida cada um com `ValorInvalidoException` +
+  `errors[].campo` (`de`, `ate`, `contaId`, `categoriaId`, `status`, `tipo`, `texto`, `limite`, `cursor`); conta ou
+  categoria inexistente/de outro espaço → 404 `NAO_ENCONTRADO` com a mensagem padrão, como no CRUD.
+- **Motivo:** mantém o contrato do módulo (ADR-0007) e a indistinguibilidade do 404; um id de filtro de outro
+  espaço não vira lista vazia (o cliente saberia que o id não existe no espaço) nem 500.
+
+### D184 — Histórico lê a trilha sem IP/UA e só do lançamento existente
+- **Contexto:** a RN-112 manda o usuário ver o histórico; a trilha guarda `antes`/`depois`, ator e IP/UA (DD-03).
+  A leitura expondo IP/UA ampliaria PII sem necessidade; o lançamento excluído não tem mais `GET /{id}`.
+- **Opções:** (a) devolver a linha inteira da trilha; (b) devolver só `id`, `ocorridoEm`, `autorUsuarioId`,
+  `operacao`, `antes`/`depois`, filtrando `entidade = LANCAMENTO_FINANCEIRO`/`entidade_id`/espaço; (c) criar uma
+  tabela de histórico própria.
+- **Escolha:** (b), via `JdbcTemplate` (a trilha não é entidade JPA), em `id desc`, com `limite` 1..100 e cursor.
+  Exige que o lançamento exista no espaço (404 para alheio/excluído); a leitura não grava trilha.
+- **Motivo:** atende "quem, quando, antes/depois" sem ampliar PII; a trilha continua append-only e a retenção/IP
+  seguem a F3-T07/DD-03. Após a exclusão do lançamento não há caminho de leitura — a trilha permanece no banco
+  para auditoria/retenção. (c) duplicaria a fonte da verdade da ADR-0008.
+
+### D185 — Ações em lote atômicas com `versao` por item e transferência recusada
+- **Contexto:** RF-033 pede marcar pago, excluir e mudar categoria em lote; a RN-103 exige `versao`; a
+  transferência é uma unidade de duas pernas (RN-021) e a rota individual já a recusa (422).
+- **Opções:** (a) lote item a item com resposta parcial; (b) lote atômico com `{id, versao}` por item e recusa de
+  transferência; (c) lote só para marcar pago, deixando o resto para a UI.
+- **Escolha:** (b). `POST /acoes-em-lote` com `MARCAR_PAGO` (exige `pagoEm`), `MARCAR_PENDENTE`,
+  `MUDAR_CATEGORIA` (exige `categoriaId` ativa/da natureza) e `EXCLUIR`; 1..100 itens, sem repetição; qualquer
+  versão vencida/404/409/422 desfaz tudo; a resposta é `200 {afetados}` e o cliente recarrega. Transferência em
+  qualquer item → `TRANSFERENCIA_EM_PAR` (422), com o caminho da rota própria.
+- **Motivo:** (a) deixaria parte da seleção alterada e exigiria um contrato de resultados parciais/triagem no
+  cliente; (c) não atende a RF-033. A versão por item preserva a RN-103 mesmo em lote; a atomicidade é o
+  comportamento mais simples de explicar/testar (uma transação, uma trilha por item na mesma transação). A
+  transferência continua sendo uma unidade e não é "meia editada" por um lote.
+
+### D186 — Cota por item na ação em lote (sem furar o DD-02)
+- **Contexto:** o DD-02 limita 60 **escritas** por minuto; a ação em lote pode alterar 100 lançamentos numa única
+  requisição. Contar só a requisição multiplicaria a capacidade em até 100×.
+- **Opções:** (a) contar 1 por requisição e aceitar o furo; (b) `LimiteEscritasFinancas.registrar(usuarioId, n)`
+  e o controller consumir `n − 1` (o interceptor já consumiu 1), com 429 `Retry-After` antes de qualquer efeito;
+  (c) limitar o lote a 1 item.
+- **Escolha:** (b). A janela fixa soma `n` créditos na mesma chave; `MuitasRequisicoesException` (429, novo
+  `ErroDominio` com `retryAfterSegundos`) é tratada pelo `ErrosFinancasApi`, que agora acrescenta `Retry-After`.
+- **Motivo:** mantém a decisão do dono (60 escritas/min) fiel ao número de linhas alteradas, sem um segundo
+  contador e sem depender de ler o corpo antes do controller; (a) deixaria a ação em lote como um caminho de
+  amplificação; (c) anularia a RF-033. O contador continua em memória/por instância (R6).
+
+### D187 — Sem migration, sem índice novo e sem dependência
+- **Contexto:** a consulta usa `(espaco_id, data DESC, id DESC)` e os índices de conta/categoria da V011; o
+  histórico usa `(espaco_id, entidade, entidade_id)` da V008; o lote escreve as mesmas colunas da V011.
+- **Escolha:** nenhuma migration, entidade, coluna, índice ou dependência nova. A busca textual é full scan do
+  espaço, limitada pela página; um índice de texto (`pg_trgm`/`unaccent`) fica para tarefa futura se a medição
+  justificar. A rota legada ganha `COUNT` por espaço (barato) para o teto de 1.000.
+- **Motivo:** o schema atual cobre leitura/escrita; uma migration de índice sem medição seria otimização
+  especulativa, e a de texto exigiria extensão/`CREATE INDEX` com decisão de produto. A regra "migration aditiva
+  com tarefa dona" continua valendo.
+
+### D188 — Teto da lista legada: 1.000 e 422 explícito
+- **Contexto:** a D94 aceitou a lista sem paginação com dono F1-T06; manter a rota antiga ilimitada deixaria o
+  risco aberto mesmo com a rota nova. Truncar em silêncio seria pior (o cliente perderia linhas sem saber).
+- **Opções:** (a) manter ilimitada; (b) limitar a 1.000 e devolver 422 `CONSULTA_MUITO_AMPLA` acima, apontando
+  `/consulta`; (c) retornar 413.
+- **Escolha:** (b). O limite é uma constante do serviço (`LIMITE_LISTAGEM_LEGADA = 1.000`); a consulta legada
+  carrega no máximo 1.001 linhas (o `PageRequest` limita o fetch) e responde 422 se houver mais — sem `COUNT`
+  separado e sem corrida entre contar e carregar.
+- **Motivo:** fecha o risco com resposta honesta e payload limitado (~1 MB), sem quebrar o cliente atual no
+  volume normal do MVP; a rota nova atende qualquer volume. 413 é sobre corpo de requisição, não resposta; (a)
+  mantém o risco que a tarefa deveria encerrar.
+
+### D189 — Sem `Idempotency-Key` no lote; a versão é a barreira
+- **Contexto:** a criação financeira usa `Idempotency-Key` (RN-100), mas o lote é edição/exclusão, como o `PUT` e
+  o `DELETE`; a RN-103 já exige a versão lida.
+- **Opções:** (a) exigir `Idempotency-Key` e reusar o envelope (o replay devolveria `afetados` sem reaplicar);
+  (b) `versao` por item, sem chave, e documentar que a retentativa vira 409/404 após um sucesso.
+- **Escolha:** (b). Um reenvio com as versões antigas é recusado (409) e não aplica de novo; um reenvio de
+  exclusão é 404. O cliente recarrega após sucesso (a resposta não devolve os itens).
+- **Motivo:** o mecanismo da F0-T07 foi desenhado para criações (chave única por espaço, hash do corpo e resposta
+  original) e não acrescenta garantia a uma edição protegida por versão; exigir a chave aumentaria o contrato e o
+  estado do cliente sem necessidade. A barreira da RN-103 é a mesma do `PUT`.
+
+### D190 — Evidência e pendências de CI
+- **Contexto:** o ambiente do modo Desktop não roda Testcontainers (Ryuk/Colima), como nas tarefas anteriores.
+- **Escolha:** a suíte H2 e o gate completo são a evidência local; o teste PG novo (consulta/histórico/lote) fica
+  escrito e é executado no job `web-postgres` do CI. `--postgres` é **condição de merge**, não critério concluído;
+  CA13 fica pendente. Nenhum teste existente é enfraquecido.
+- **Motivo:** rodar `--postgres` sem Docker produziria "tudo ignorado" e falsa evidência; o CI já está configurado
+  (`STACK.md`) e é o lugar correto. A paridade `ddl-auto=validate` não muda (sem migration).

@@ -21,7 +21,10 @@ _Última atualização: 2026-11-30_
   fica pendente. A **F1-T05-api** entregou os saldos realizado/previsto por conta
   (`GET /api/financas/saldos`, RN-010..015) no backend, com o "hoje" no fuso do espaço, âncora da data do saldo
   inicial, transferência no sinal e totais das contas devolvidas; o **card de saldos na tela de contas** foi entregue
-  na `F1-T05-web` e a parte `-mobile` fica pendente.
+  na `F1-T05-web` e a parte `-mobile` fica pendente. A **F1-T06-api** entregou a consulta paginada/filtrada da lista
+  (`/consulta`, cursor keyset + busca), o histórico de alterações lido da trilha sem IP/UA e as ações em lote
+  atômicas (marcar pago/pendente, mudar categoria, excluir), com teto explícito de 1.000 na lista legada; as partes
+  `-web`/`-mobile` ficam pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -386,6 +389,7 @@ _Última atualização: 2026-11-30_
 - **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
+- **F1-T06** — `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -404,6 +408,13 @@ _Última atualização: 2026-11-30_
    spec F1-T05 §13 como referência (o `hoje`/`data` vêm do servidor; só formatar).
 7. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
    (job `web-postgres`) antes do merge — os 40 cenários ficaram ignorados no ambiente (Ryuk/Colima).
+8. **F1-T06-web** (`organiza-ai-web`): trocar a lista para `/financas/lancamentos/consulta` (filtros de
+   período/conta/categoria/status/tipo/texto, "carregar mais" com o cursor), seleção múltipla com as ações em lote,
+   histórico de alterações, 409/422/429 e persistência dos filtros na URL (D176); usar a spec F1-T06 §8 como fonte.
+9. **F1-T06-mobile** (`organiza-ai`): a mesma consulta (pull to refresh + carregar mais), filtros em bottom sheet,
+   ações em lote na seleção e histórico em tela própria.
+10. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
+    `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
 
 ## Decisões recentes
 
@@ -524,6 +535,10 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T05-web: **325 testes Karma verdes** no gate full (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T05 §13, DECISOES-F1 (D172/D173) |
 | 2026-11-30 | F1-T05-web (revisão rodada 1): data **pedida** no retry/recargas (a da resposta só no rótulo), primeira carga preserva digitação, shape da resposta vira erro genérico com retry, região viva persistente + `aria-busy`, copy "incluídas no saldo" e moeda sem escala 2 = `—`; `data`/`incluirArquivadas` fora da URL (dono F1-T06) | reviewer/security-auditor, spec F1-T05 §13.6, DECISOES-F1 (D174–D177) |
 | 2026-11-30 | F1-T05-web (revisão rodada 1): **334 testes Karma verdes** no gate full (325 + 9 do componente); nenhum teste enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T05 §13.6, DECISOES-F1 (D175/D177) |
+| 2026-11-30 | F1-T06-api: consulta `/financas/lancamentos/consulta` com cursor keyset `(data,id)`, `limite` 50/100, filtros de período/conta/categoria (raiz inclui filhas)/status/tipo/texto e `temMais` sem `COUNT`; rota antiga mantida em array com teto de 1.000 e 422 `CONSULTA_MUITO_AMPLA` acima | RF-032, D94, DECISOES-F1 (D179–D182/D188) |
+| 2026-11-30 | F1-T06-api: histórico de alterações lido da `auditoria_financeira` em `id desc`, com antes/depois e autor, **sem IP/UA/espacoId**; lançamento alheio/excluído é 404 e a leitura não grava trilha | RF-033/RN-112, ADR-0008/DD-03, DECISOES-F1 (D184) |
+| 2026-11-30 | F1-T06-api: ações em lote atômicas (`MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR`) com `versao` por item, 1..100, transferência recusada em par e uma trilha por item; a cota do DD-02 é consumida **por item** | RN-021/RN-103/RN-112, DD-02, DECISOES-F1 (D185/D186) |
+| 2026-11-30 | F1-T06-api: gate **full verde** (backend **495 H2** = 472 + 23 de cursor/erros/limite, consulta, histórico, lote e cota; frontend/Admin inalterados, Karma 334); sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 pendente de CI | spec F1-T06 §12, DECISOES-F1 (D178–D190) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -569,10 +584,11 @@ _Última atualização: 2026-11-30_
   categoria é F1-T06; a lista não pagina (**risco aceito**, dono F1-T06, ver abaixo); a retenção completa da
   trilha/espaço compartilhado e a PII das tabelas do núcleo (`sessoes`/`auditoria_admin`/`tentativas_login`,
   R16) são F3-T07/F4-T01. A tela `-web` foi entregue na `F1-T03-web`; a `-mobile` continua pendente.
-- **F1-T03 — lista sem paginação (risco aceito, D94):** a API devolve todos os lançamentos do espaço, sem
-  `limit`, e as leituras ficam fora do rate limit; o único freio atual é o **`60 escritas/min`** (DD-02). Gatilho
-  **F1-T06** (dona de filtros/paginação), que deve entrar com teste de volume. Um `limit` defensivo opcional
-  não foi adicionado para não fixar contrato antes da tarefa dona.
+- **F1-T03 — lista sem paginação (resolvida na F1-T06-api):** a rota antiga (`GET /api/financas/lancamentos`,
+  array) continua por compatibilidade, agora limitada a **1.000** (acima → 422 `CONSULTA_MUITO_AMPLA`); a consulta
+  paginada/filtrada é `/api/financas/lancamentos/consulta` (cursor keyset, sem `COUNT`). A remoção da rota antiga
+  fica para a **F1-T10**, quando Web/Mobile migrarem. A busca textual é full scan do espaço (sem índice de
+  texto/fold de acento) e o filtro por `pagoEm` ficou fora (período é a competência).
 - F0-T03: documentar `MODULOS_FINANCAS_HABILITADO` nos guias de deploy (`docs/ADMIN-DEPLOYMENT.md`,
   `docs/DEPLOY-VM-INSTALLATION.md`) antes do primeiro deploy da 4.0 — hoje o padrão `false` mantém o
   comportamento atual e não exige variável.
@@ -815,6 +831,18 @@ _Última atualização: 2026-11-30_
   seção durante a consulta.
 - **F1-T05-web — URL dos filtros (F1-T06):** `data` e `incluirArquivadas` do card ficam só no estado do componente;
   persistir em query string, se necessário, entra na decisão de formato dos filtros/lista da F1-T06 (D176).
+- **F1-T06-api — `--postgres`/CA13 pendente (condição de merge):** o teste PG novo (consulta JPQL com cursor/texto,
+  histórico em `jsonb` e ação em lote) está escrito e roda no job `web-postgres`; no ambiente local os testes PG
+  ficam ignorados (Ryuk/Colima), como nas tarefas anteriores.
+- **F1-T06 — clientes:** a tela web atual ainda usa o array legado até a `F1-T06-web` trocar para `/consulta`
+  (filtros, carregar mais, lote e histórico); a `F1-T06-mobile` implementa o mesmo contrato. A rota legada e o teto
+  de 1.000 podem ser removidos na F1-T10 depois das duas partes.
+- **F1-T06 — busca/índice e `pagoEm` (baixos):** a busca é `locate(lower(...))` full scan do espaço, sem
+  `pg_trgm`/`unaccent` e sem fold de acento; medir na F1-T08/F1-T10 antes de uma migration de índice. O período
+  filtra a competência (`data`); um filtro por data de pagamento (`pagoEm`) exige decisão de UX/índice própria.
+- **F1-T06 — W12 (cliente):** a chave de idempotência em memória segue como decisão de cliente
+  (`F1-T06-web`/`-mobile`/F1-T10); a API não muda a criação nem exige chave no lote (a versão por item é a
+  barreira).
 - **F1-T05 — teto do saldo inicial (produto, F1-T10/owner):** a API aceita qualquer `long` em
   `saldoInicialCentavos` (F1-T01), acima do que o JSON do cliente representa com exatidão (`> 2^53-1`; a web mostra
   `—` para valor não seguro, ver F1-T01-web). A leitura converte estouro de dado gravado em 500 (D165), mas o teto
@@ -1088,6 +1116,22 @@ _Última atualização: 2026-11-30_
   `aria-live="polite" aria-atomic="true"` persistente e a seção tem `aria-busy` durante a consulta. A URL não
   persiste `data`/`incluirArquivadas` até a F1-T06 (D176). `formatarValor` exige moeda de escala 2 e mostra `—`
   para JPY (D177). **334 Karma** no gate full.
+- F1-T06-api concluída em 2026-11-30 (modo autônomo): spec `docs/specs/F1-T06-lista-de-lancamentos.md` (§8 contrato,
+  §12 entrega), decisões D178–D190. Arquivos novos: `financas/dominio/{CursorLancamentos,StatusLancamento,
+  ConsultaMuitoAmplaException,MuitasRequisicoesException}`,
+  `financas/repository/LancamentoFinanceiroConsultaRepository`, DTOs `LancamentosConsultaResponse`/`Historico*`/
+  `AcaoLote*`, `financas/service/{FiltrosConsultaLancamentos,LancamentosConsultaMapper,HistoricoLancamentoService,
+  LancamentoFinanceiroLoteService}`; alterados `LancamentoFinanceiroController` (rotas `/consulta`,
+  `/{id}/historico`, `/acoes-em-lote`), `LancamentoFinanceiroService` (`consultar` + teto 1.000),
+  `LancamentoFinanceiroRepository` (`countByEspacoId`), `CategoriaFinanceiraRepository` (`idsFilhas`),
+  `LimiteEscritasFinancas` (`registrar(n)`) e `ErrosFinancasApi` (`Retry-After`). **495 H2 verdes** no gate
+  `--backend`; sem migration/entidade/dependência e Tarefas/Admin intactos. O cursor é `base64url(data:id)`;
+  `categoriaId` de raiz inclui as filhas; o histórico não seleciona IP/UA; o lote é atômico com `versao` por item e
+  recusa transferência em par. `--postgres`/CA13 pendente no CI (`web-postgres`).
+- F1-T06-web deve trocar `LancamentoFinanceiroService.listar()` para `/consulta` (o array legado continua válido
+  até 1.000, mas o novo contrato é `{itens, proximoCursor, temMais}`); os filtros e o "carregar mais" usam o cursor
+  devolvido como veio. A tela de contas (F1-T05-web) só deve persistir `data`/`incluirArquivadas` na URL junto da
+  decisão de filtros da F1-T06-web (D176).
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

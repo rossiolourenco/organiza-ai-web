@@ -448,7 +448,9 @@ com retry (D175), `data`/`incluirArquivadas` fora da URL com dono F1-T06 (D176) 
   arquivada e `incluirArquivadas=false` (D153/D164) e a medição de p95 do endpoint; o card desta parte mostra o total
   literal do contrato, sem corrigi-lo no cliente.
 - **F1-T06 — filtros/lista:** `data` e `incluirArquivadas` do card vivem só no estado do componente (sem query
-  string); persistir na URL, se necessário, é decisão junto do formato dos filtros da lista (D176).
+  string); persistir na URL, se necessário, é decisão junto do formato dos filtros da lista (D176). A `F1-T06-api`
+  (2026-11-30) entregou a consulta paginada e o histórico; o contrato de saldos desta spec não muda e a URL do card
+  continua com a `F1-T06-web`.
 - **Validação humana:** conferência visual/acessibilidade no navegador (não há E2E), incluindo o anúncio dos totais
   pela região viva e o `aria-busy` da seção.
 - **`--postgres`/CA-isolamento:** segue condição de merge da API no CI (`web-postgres`), não tocada por esta parte.

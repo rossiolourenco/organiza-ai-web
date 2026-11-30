@@ -163,7 +163,7 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 |---|---|---|---|---|
 | D1 | Dá para esgotar recurso? | Corpo/valor gigante, quantidade enorme de parcelas ou lista de rateio grande | Dinheiro em `long` com estouro de domínio e **teto de negócio de R$ 100 bi** (`LimiteValorLancamento`, 400 acima); limite de corpo de 64 KB no declarado (`Content-Length` → 413 `CORPO_MUITO_GRANDE`) **e no chunked** (filtro drena 64 KB + 1 e responde o mesmo 413); o 413 consulta a cota das escritas e, com a cota esgotada, responde 429 `MUITAS_REQUISICOES` + `Retry-After` (sem contar duas vezes), então não há flood grátis; o `FormContentFilter` está desligado e a **allowlist JSON recusa form, multipart, texto, mídia ausente/malformada em escrita com corpo** com 415 pelos cabeçalhos, sem ler o corpo (além do IDOR, evita o parse de form/multipart antes do 401/limite); PUT/PATCH de formulário sem token é 401 **sem** drenar o corpo (DoS pré-auth); descrição/observação limitadas (200/2000, sem `<>`); o teto de parcelas entra com a F2-T04 (ainda não há parcelamento) | Mitigado (F1-T03) — `LancamentosFinanceirosApiTests.corpoAcimaDoLimiteEh413`/`corpoChunkedAcimaDoLimiteEh413`/`limitesDeTextoEDatas`/`valorCentavosNosLimites`, `LancamentoValorPropriedadesTests` (teto), `LimiteEscritasFinanceirasApiTests.corpoGrandeConsomeCota`/`formDeclaradoAutenticadoEh415`/`formChunkedAutenticadoEh415`, `LimiteCorpoFinancasFiltroTests`/`LimiteCorpoChunkedCotaTests`, `AutorizacaoFilterSegurancaTests.formSemTokenNaoDrenaOCorpo`; teto de parcelas em F2-T04 |
 | D2 | Dá para esgotar recurso? | Importação gigante (OFX/CSV) | Futuro: limite de tamanho/linhas, processamento em lote assíncrono, lote desfazível | Futuro (F3-T04) |
-| D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Futuro: índices começando por `espaco_id`, paginação e limites de período/agregação | Futuro (F1-T06/F3) |
+| D3 | Dá para esgotar recurso? | Busca/relatório caro sem paginação | Consulta paginada por cursor `(data,id)` com `limite` 50/100 e busca limitada à página (`Locate` full scan do espaço); a rota legada sem filtros tem teto de 1.000 (422 acima) e não carrega além disso; índices começam por `espaco_id` (V011/V008) | Mitigado parcialmente (F1-T06) — `/consulta` + teto legado (`LancamentosConsultaApiTests.volumeDaLista`); a remoção da rota legada e a medição de busca/relatórios ficam com F1-T10/F3 |
 | D4 | Dá para esgotar recurso? | Rajada de escritas financeiras sem limite por conta/IP | Rate limit em memória de 60 escritas/min por conta (DD-02) em `/api/financas/**`, 429 `MUITAS_REQUISICOES` + `Retry-After`; leituras fora; a PK de idempotência limita o efeito | Mitigado — `LimiteEscritasFinancasTests`, `LimiteEscritasFinanceirasApiTests` (429, `Retry-After`, GET fora, cota por conta); multi-instância é decisão futura (R6) |
 | D5 | Dá para esgotar recurso? | Flood na mesma `Idempotency-Key` segurando conexões | Transação curta (efeito + 1 `INSERT`); PK decide; perdedora faz rollback; corrida de 6 threads testada | Parcial (F1-T01) — **R6**; `IdempotenciaFinanceiraApiTests.corridaComMesmaChaveExecutaUmaVez` |
 | D6 | Dá para esgotar recurso? | Job/importação segurando transação e esgotando o pool | Futuro: jobs idempotentes, lotes pequenos, ADR de trava distribuída antes da F2-T05 | Futuro (F2-T05/F3-T04) |
@@ -257,13 +257,14 @@ ambiente sem Web Crypto (A1).
 | W9 | Extensão/malware no dispositivo lê `localStorage` | Fora do controle da aplicação; R1 e orientação de uso | Aceito (R1) |
 | W10 | Logout/expiração em uma aba não encerra a sessão já carregada nas outras abas | Aceito (baixo, **A7**): `SessionService.limpar`/`authInterceptor` removem o token do storage e a próxima requisição de outra aba vai sem Bearer → 401 → `/login`; o guard barra navegação nova. O que resta é o dado já renderizado na aba aberta (memória) até navegar/recarregar, e o `no-store` impede cache. Sem listener de `storage`/`BroadcastChannel` hoje; **revisar na tarefa de sessão do núcleo/F1-T10** | `app-shell.component.spec.ts` (logout limpa estado) |
 | W11 | Chave `Idempotency-Key` previsível em ambiente sem Web Crypto (A1) | Aceito (baixo): `randomUUID` → `getRandomValues` (16 bytes/32 hex) e, só sem Web Crypto nenhuma, tempo + contador local; a chave não é segredo, a API a vincula a usuário/espaço + hash do payload e conteúdo divergente com a mesma chave → 422 (não duplica); **revisar no checklist da F1-T10** ou se a matriz de navegadores suportados deixar de ter Web Crypto (hoje nenhum) | `idempotencia.spec.ts` |
-| W12 | Chave de idempotência da transferência só em memória: fechar/recarregar a aba depois de uma queda (sem resposta) e reenviar pode criar a transferência duas vezes (A2) | Aceito (baixo): a chave é guardada só no componente, reusada na retentativa do **mesmo** payload e descartada no sucesso/401; não vai para `localStorage`/`sessionStorage` (W4) e recarregar preserva a lista como fonte da verdade. Persistir a chave em `sessionStorage` com TTL é decisão da **F1-T06/F1-T10** (herdada de D29/D111); o usuário deve conferir a lista antes de reenviar | `lancamentos.component.spec.ts` (reuso e renovação da chave; nenhuma escrita em storage) |
+| W12 | Chave de idempotência da transferência só em memória: fechar/recarregar a aba depois de uma queda (sem resposta) e reenviar pode criar a transferência duas vezes (A2) | Aceito (baixo): a chave é guardada só no componente, reusada na retentativa do **mesmo** payload e descartada no sucesso/401; não vai para `localStorage`/`sessionStorage` (W4) e recarregar preserva a lista como fonte da verdade. Persistir a chave em `sessionStorage` com TTL é decisão da **F1-T06-web/-mobile/F1-T10** (herdada de D29/D111); o usuário deve conferir a lista antes de reenviar | `lancamentos.component.spec.ts` (reuso e renovação da chave; nenhuma escrita em storage) |
+| W13 | Histórico de lançamento expõe PII da trilha (IP/UA) ou dado de outro espaço | A rota `GET /{id}/historico` só lê `LANCAMENTO_FINANCEIRO`/`entidade_id`/`espaco_id` em contexto, **não seleciona** `ip`/`user_agent` e exige o lançamento existente (404 para alheio/excluído); a leitura não grava trilha. `antes`/`depois` são dados do próprio espaço | `LancamentosConsultaApiTests.historicoDoLancamento` (sem `ip`/`userAgent`/`espacoId`; 404 alheio), cenário PG equivalente |
 
 **Auditoria da F1-T04-web (A1–A5, sem achado bloqueante/alto):** **A1** (fallback da chave sem Web Crypto) é o W11,
-já registrado; **A2** (chave só em memória) é o W12, aceito com dono F1-T06/F1-T10; **A3/A5** são baixos/informativos
-da rodada, sem ação de código nesta parte — ficam cobertos pelos controles W4/W6/W11 e pela decisão de filtros/
-paginação da F1-T06, para revisão no checklist da F1-T10; **A4** foi fechado com a asserção do `Content-Type` JSON
-(`detectContentTypeHeader`) nos specs de escrita de transferência e de lançamento.
+já registrado; **A2** (chave só em memória) é o W12, aceito com dono F1-T06-web/-mobile/F1-T10; **A3/A5** são
+baixos/informativos da rodada, sem ação de código nesta parte — ficam cobertos pelos controles W4/W6/W11 e pela
+decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10; **A4** foi fechado com a asserção do
+`Content-Type` JSON (`detectContentTypeHeader`) nos specs de escrita de transferência e de lançamento.
 
 ## 8. Mobile (`organiza-ai`) — revisada e assinada na F0-T09-mobile
 
@@ -360,6 +361,12 @@ paginação da F1-T06, para revisão no checklist da F1-T10; **A4** foi fechado 
   422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e foco no campo marcado), `transferencias.spec.ts` (consolidação
   e propriedade de 200 rodadas), `transferencia.service.spec.ts` (método/URL/`Idempotency-Key` e JSON — evita 415)
   e `financas.routes.spec.ts` (as três telas, flag on/off).
+- [x] **F1-T06 (API):** consulta paginada/filtrada com cursor e busca, histórico sem PII e ações em lote atômicas —
+  `LancamentosConsultaApiTests` (6: cursor/paginação, filtros, validação por campo, histórico sem `ip`/`userAgent`,
+  volume de 1.001 com teto legado e leitura sem efeito), `LancamentosLoteApiTests` (7: pago/pendente, categoria,
+  atomicidade/409/404, exclusão, recusa de transferência, validação e 401), `LancamentosLoteCotaApiTests` (cota por
+  item), `CursorLancamentosTests` (5), `LimiteEscritasFinancasTests` (+3) e o cenário PG
+  `consultaFiltradaHistoricoELoteNoPostgreSQL`.
 
 ### 9.2 Faltantes — derivados deste threat model
 
@@ -392,6 +399,11 @@ paginação da F1-T06, para revisão no checklist da F1-T10; **A4** foi fechado 
   espaço intacto.
 - [x] **F1-T03 (API):** limite de tamanho do corpo/descrição (R6/D1) com teste; o teto de parcelas fica com a
   F2-T04, quando o parcelamento existir (não há campo/endpoint nesta tarefa).
+- [x] **F1-T06 (API):** consulta paginada/filtrada com isolamento (`contaId`/`categoriaId` de outro espaço → 404,
+  B não vê A), teto de 1.000 na rota legada sem truncamento, histórico sem IP/UA e exigindo o lançamento no espaço,
+  ação em lote atômica com `versao` por item e **cota por item** (429 + `Retry-After`) — `LancamentosConsultaApiTests`,
+  `LancamentosLoteApiTests`, `LancamentosLoteCotaApiTests`, `CursorLancamentosTests` e o cenário PG; a remoção da
+  rota legada/migração dos clientes é F1-T06-web/-mobile/F1-T10.
 - [x] **F1-T01/F1-T03 (API):** guarda estática que reprove log de valor/descrição/e-mail/senha/token/IP/UA (além
   do `show-sql=false`) — `LogFinanceiroGuardaTests`.
 - [x] **F1-T01 (API):** tabelas novas entram automaticamente na guarda `RlsCoberturaMigracoesTests` e no teste de

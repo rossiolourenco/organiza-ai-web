@@ -114,7 +114,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | 🟨 |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | 🟨 |
 | F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | 🟨 |
-| F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
+| F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | 🟨 |
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
@@ -254,6 +254,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > contas devolvidas, D153/D164) varia pelo valor da transferência; opções: total de todas as contas, arquivadas em
 > bloco separado ou exclusão do par inteiro; (b) medir p95 incluindo o fator **nº de contas × 2–3 consultas por
 > conta** antes de avaliar consulta única por `join`/índice novo (D155/D164).
+
+> **F1-T06 (`-api`)** concluída em 2026-11-30 (modo autônomo) — a lista ganhou
+> `GET /api/financas/lancamentos/consulta` (cursor keyset `(data, id)`, `limite` padrão 50/máx. 100, filtros de
+> período por competência, conta, categoria — raiz inclui as filhas —, status `PAGO`/`PENDENTE`, tipo e busca em
+> descrição/observação, sem `COUNT`), o histórico `GET /api/financas/lancamentos/{id}/historico` lido da
+> `auditoria_financeira` em `id desc`, com antes/depois e autor e **sem IP/UA**, e as ações em lote
+> `POST /api/financas/lancamentos/acoes-em-lote` (marcar pago/pendente, mudar categoria, excluir) atômicas, com
+> `versao` por item (1..100), recusa de transferência em par (422) e uma trilha por item. A cota de escritas do
+> DD-02 passou a ser consumida **por item** do lote (429 + `Retry-After`). A rota antiga
+> `GET /api/financas/lancamentos` continua como array de compatibilidade, agora limitada a 1.000 (acima →
+> 422 `CONSULTA_MUITO_AMPLA`); será removida quando Web/Mobile migrarem (F1-T10). **495 testes H2 verdes** no gate
+> `--backend`, sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 (consulta, histórico
+> em `jsonb` e lote) fica pendente no CI/Docker (job `web-postgres`) e é condição de merge. Spec
+> `docs/specs/F1-T06-lista-de-lancamentos.md`; decisões D178–D190. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
