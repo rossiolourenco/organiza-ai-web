@@ -488,8 +488,12 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195
   avisa).
 - **URL:** só os filtros estruturados (`de`, `ate`, `contaId`, `categoriaId`, `status`, `tipo`) são persistidos,
   com os mesmos nomes da API. O `texto` fica em memória (D196/W4): descrição/observação não vai para histórico do
-  navegador/log de acesso. Valores inválidos da URL são ignorados, `de > ate` descarta o período e o
-  voltar/avançar do navegador aplica a URL sem recarregar duas vezes no eco da própria navegação.
+  navegador, bookmarks ou links compartilhados. **A consulta à API ainda usa `?texto=` e o Nginx pode registrá-la
+  no access log — risco aceito R21, dono infraestrutura/F1-T10 (`log_format` sem query ou busca por POST); o
+  contrato não mudou nesta tarefa (D204).** Valores inválidos da URL são ignorados, `de > ate` descarta o período,
+  a abertura normaliza a URL uma vez com `replaceUrl` (removendo inválidos/`texto`) e o voltar/avançar do navegador
+  aplica a URL preservando o texto em memória, sem recarregar duas vezes no eco da própria navegação. Um 404 com
+  `contaId`/`categoriaId` do link descarta o recorte, recarrega uma vez e avisa qual filtro veio da URL (D206/D207).
 - **Ações em lote:** checkbox por lançamento simples (transferência não entra; par parcial permanece visível com
   aviso, D134/D198), "Selecionar todos" com teto de 100, "Marcar pago" com data, "Marcar pendente", "Mudar
   categoria" (só com uma natureza na seleção, categorias ativas) e "Excluir selecionados" com confirmação. O
@@ -499,18 +503,22 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195
   segundos do `Retry-After`; 422 de natureza/categoria marca `categoriaId` e foca o select; 400/5xx usam o aviso
   focável. Nenhum item é reaplicado com versão velha (D199/D200).
 - **Histórico:** botão por lançamento e por transferência (abre a perna de saída e permite trocar quando as duas
-  estão carregadas). Diálogo `role="dialog"`/`aria-modal` com título focável, `Escape`, trap de Tab, retorno de foco
-  ao gatilho, `antes`/`depois` dos campos conhecidos, autor ("Você"/`Usuário #id`/"Autor não disponível") e
-  `ocorridoEm` no fuso do aparelho; `ip`/`user_agent`/campos desconhecidos do JSON nunca são renderizados. A
-  paginação usa o cursor do histórico e a leitura não grava trilha (D201).
+  estão carregadas); a perna sem `grupoId` fica com o botão desabilitado e nome acessível próprio (D208). Diálogo
+  `role="dialog"`/`aria-modal` com título focável, `Escape`, trap de Tab (título e foco externo contam como antes
+  do primeiro), retorno de foco ao gatilho, `antes`/`depois` dos campos conhecidos, autor ("Você"/`Usuário #id`/
+  "Autor não disponível") e `ocorridoEm` no fuso do aparelho; `ip`/`user_agent`/campos desconhecidos do JSON nunca
+  são renderizados. A paginação usa o cursor do histórico e a leitura não grava trilha (D201).
 - **Sem backend/migration/dependência:** nenhuma rota, DTO, tabela ou biblioteca nova. `listar()` saiu do serviço
   do web (a rota legada continua na API para o app até a F1-T10, D202). Nenhum arquivo de Tarefas/Admin/shell.
-- **Testes (2026-11-30):** **365 Karma verdes** (334 + 31): 15 do componente (URL/voltar-avançar, aplicar/limpar
-  filtros, período inválido, cursor/dedupe, vazio de filtro, seleção/teto, marcar pago, naturezas mistas, 422, 409 ×
-  429, exclusão em lote, histórico com PII ignorada/Escape/cursor, perna de transferência), 3 do
+- **Testes (2026-11-30):** **365 Karma verdes** (334 + 31) na entrega: 15 do componente (URL/voltar-avançar,
+  aplicar/limpar filtros, período inválido, cursor/dedupe, vazio de filtro, seleção/teto, marcar pago, naturezas
+  mistas, 422, 409 × 429, exclusão em lote, histórico com PII ignorada/Escape/cursor, perna de transferência), 3 do
   `LancamentoFinanceiroService` (consulta/histórico/lote), 6 do domínio de filtros, 5 do domínio de histórico, 2 de
-  `formatarDataHoraApi` e a migração dos testes de `listar` para `consultar` sem perda de asserção. Nenhum teste
-  existente enfraquecido; W4 (sem storage) continua provado.
+  `formatarDataHoraApi` e a migração dos testes de `listar` para `consultar` sem perda de asserção. A **rodada 1 da
+  revisão** acrescentou 11 e fechou em **376 Karma verdes** (365 + 11: trap de Tab/título, texto preservado no
+  back/forward, URL canônica e inválida, 404 de filtro morto, histórico sem grupo, `errors[categoriaId]` no 409,
+  `Retry-After` limitado e 401 na lista/histórico). Nenhum teste existente enfraquecido; W4 (sem storage) continua
+  provado.
 - **Execução (2026-11-30):** gate completo `bash scripts/verify-premium.sh` verde (backend 501 H2 + `package` +
   `tsc`/build Angular + Karma 365); `--postgres` não se aplica (sem backend/banco). Build mantém o WARNING de
   budget já conhecido.

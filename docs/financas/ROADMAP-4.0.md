@@ -280,8 +280,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > recarrega), 429 (mantém + `Retry-After`), 422 (`categoriaId`) e 400/5xx com foco. Diálogo de histórico por
 > lançamento/perna de transferência, com antes/depois, autor, sem IP/UA, `Escape`/trap de Tab/retorno de foco.
 > O `listar()` legado saiu do serviço do web; sem backend/migration/dependência e Tarefas/Admin intactos.
-> **365 testes Karma verdes** (334 + 31) e gate full verde; `--postgres` não se aplica. Spec §13; decisões
-> D196–D203. `-mobile` pendente; a tarefa fica 🟨.
+> **365 testes Karma verdes** (334 + 31) na entrega. A **rodada 1** corrigiu o trap de Tab do diálogo, preservou o
+> texto no back/forward, canonicalizou a URL (replaceUrl), tratou 404 de filtro morto, desabilitou histórico sem
+> `grupoId`, preservou `errors[]` de 409 do lote, reduziu chamadas do histórico (`@let`), limpou dados no 401 de
+> leitura e limitou o `Retry-After`; o `?texto=` no access log virou **risco aceito R21** (infra/F1-T10) —
+> **376 Karma verdes** (365 + 11). Spec §13; decisões D196–D203 e D204–D214. `-mobile` pendente; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

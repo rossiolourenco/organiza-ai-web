@@ -2488,6 +2488,10 @@
 - **Motivo:** (a) expõe a busca em log/histórico sem necessidade — a URL ainda compartilha o recorte
   período/conta/categoria/status/tipo; (c) contraria o W4. O recorte estruturado é o que dá link útil e
   reproduzível; a busca é transitória e o usuário a redigita. Registrado na spec §13 e no `THREAT-MODEL` (W4).
+- **Correção da rodada 1 (A1):** o texto **não** vai para a URL/histórico do navegador, mas a chamada
+  `GET /lancamentos/consulta?texto=...` continua sendo registrada pelo access log do Nginx. O contrato não muda
+  nesta tarefa; o risco fica **aceito (R21)**, com dono de infraestrutura/F1-T10 para `log_format` sem query ou
+  busca por POST (D204).
 
 ### D197 — "Carregar mais" keyset, sem total; recarga da primeira página depois de escrita
 - **Contexto:** a consulta devolve `{itens, proximoCursor, temMais}` e a D193 já documenta que editar a `data`
@@ -2558,3 +2562,110 @@
   O gate completo e o build são a evidência da entrega; `--postgres` não se aplica (sem backend/banco).
 - **Motivo:** cada comportamento novo tem teste nomeado e nenhum teste existente foi enfraquecido; os cenários de
   moeda, RN-014, transferência, foco, 401/W4 e Problem Details continuam verdes.
+
+## Correções da revisão/auditoria da F1-T06-web (rodada 1)
+
+> Achados do `reviewer` (1 médio de trap de Tab + baixos 2–6) e do `security-auditor` (sem bloqueante/alto; A1
+> médio de privacidade e A3/A4 baixos). A F1-T06-web é UI sobre contrato aprovado; nenhum arquivo de backend,
+> migration, dependência, Tarefas ou Admin foi tocado.
+
+### D204 — Texto de busca no access log: redação honesta e risco aceito (A1)
+- **Contexto:** D196/W4 prometiam que a busca não iria para "log de acesso", mas a consulta usa
+  `GET /api/financas/lancamentos/consulta?texto=...`; o Nginx registra a query string no `access.log`. Não há como
+  mascarar no cliente sem mudar o contrato (o filtro é resolvido no servidor) e a tarefa não pode alterar a API.
+- **Opções:** (a) mudar a busca para POST (contrato novo, fora do escopo); (b) sanitizar o `log_format` do Nginx
+  agora (infra, fora do repositório); (c) manter o contrato, corrigir a redação e registrar o risco com dono.
+- **Escolha:** (c). O texto continua fora da URL/bookmark/histórico do navegador, mas a consulta à API pode aparecer
+  no access log. `THREAT-MODEL` ganha **R21** (baixo, dono infraestrutura/F1-T10: `log_format` sem query ou busca
+  por POST) e D196, spec §13 e o comentário de `filtros-lancamentos.ts` passam a dizer isso.
+- **Motivo:** documentação não pode afirmar uma mitigação que não existe; alterar o contrato ou o Nginx nesta
+  sub-tarefa seria mudança de API/infra proibida pelo modo autônomo. O dado já é do próprio espaço e o log fica no
+  servidor; a correção definitiva é a tarefa dona.
+
+### D205 — Trap de Tab do histórico trata título e foco externo como "antes do primeiro"
+- **Contexto:** o `<h2 tabindex="-1">` não entra em `focaveis`; `Shift+Tab` a partir dele escapava para a lista
+  atrás. Se o foco caísse no `body`, o handler da `<section>` nem recebia o evento.
+- **Escolha:** `aoTeclarHistorico` considera `ativo === título` **ou** `!dialogo.contains(ativo)` como "antes do
+  primeiro": `Shift+Tab` vai ao último focável e `Tab` ao primeiro; o caso "no último" continua voltando ao
+  primeiro. Um `@HostListener("document:keydown")` chama o mesmo handler quando o foco está fora do diálogo
+  (evento não passa pela section). Sem `inert` para não quebrar o foco de retorno ao gatilho antes da detecção de
+  mudanças.
+- **Motivo:** menor mudança que fecha as duas portas (título e body) sem alterar markup/CSS. Teste novo usa
+  `Shift+Tab` no título e `Tab` no último, com "Carregar mais eventos" no fim.
+
+### D206 — Voltar/avançar preserva o texto em memória e a URL inválida é canonicalizada uma vez
+- **Contexto:** `aplicarFiltrosAoFormulario(daUrl)` resetava o campo `texto` para vazio; uma URL com valor inválido
+  ou `texto` permanecia no endereço, contrariando D196/W4.
+- **Escolha:** o evento de `queryParamMap` faz `{ ...daUrl, texto: this.filtros.texto }` antes de aplicar ao
+  formulário. `urlForaDaCanonica(params, filtros)` (domínio, testado) compara as chaves/valores brutos com
+  `filtrosParaUrl`; só na abertura, se divergir, a tela chama `router.navigate` com `replaceUrl: true` uma vez,
+  sem criar entrada no histórico nem recarregar em dobro (a chave já fica normalizada).
+- **Motivo:** o texto é transitório e em memória; recarregar a lista por back/forward não é motivo para apagá-lo.
+  A canonicalização remove `texto`, valores inválidos e chaves desconhecidas do link.
+
+### D207 — 404 com conta/categoria do link: descarta o recorte e recarrega uma única vez
+- **Contexto:** um link salvo com `contaId`/`categoriaId` de registro excluído (ou de outro espaço) devolvia 404 e
+  deixava a tela presa no erro, sem explicar que o recorte veio da URL.
+- **Escolha:** em 404 **da consulta** com `contaId`/`categoriaId`, o componente zera os dois, aplica ao formulário,
+  atualiza a URL com `replaceUrl: true`, avisa qual recorte ("conta", "categoria" ou ambos) e chama
+  `carregar(true, false)` — a recarga interna não tenta descartar de novo, então um segundo 404 é erro real. A
+  mensagem da escrita que motivou uma recarga é preservada e o aviso é acrescentado.
+- **Motivo:** o 404 só pode vir de filtro/conta/categoria/flag nessa rota; descartar os ids resolve o caso comum sem
+  esconder erros reais nem criar laço. `status`/`tipo`/período continuam no link.
+
+### D208 — Histórico de transferência sem `grupoId` fica desabilitado e com nome acessível próprio
+- **Contexto:** uma perna `TRANSFERENCIA` sem `grupoTransferenciaId` vira linha parcial, mas o botão "Histórico"
+  ficava vivo e `abrirHistoricoDaTransferencia` retornava sem efeito.
+- **Escolha:** `podeVerHistoricoDaTransferencia` exige `grupoId` e ao menos uma perna carregada; o botão usa
+  `[disabled]` e `rotuloHistoricoDaTransferencia`, que vira "Histórico indisponível: transferência sem grupo"
+  quando não há grupo. Teste confere `disabled`, o `aria-label` e que nenhuma chamada ao histórico acontece.
+- **Motivo:** um controle que não faz nada é falha de acessibilidade/estado; ocultar seria possível, mas o rótulo
+  desabilitado explica o porquê sem sumir com a ação em caso de dado legado.
+
+### D209 — `errosLote` é gravado depois da recarga que o zerava
+- **Contexto:** em 409/404 do lote, `this.errosLote = problema.campos` vinha antes de `carregar(true)`, que zera
+  `errosLote`; o `errors[categoriaId]` sumia antes da decisão de foco.
+- **Escolha:** a recarga vem primeiro e o mapa é atribuído depois, mantendo o campo disponível para o foco e para
+  o componente. O teste usa um 409 com `errors[categoriaId]` e confere `componente.errosLote` e a mensagem.
+- **Motivo:** cumpre D200 sem mudar a ordem "recarrega e depois avisa"; a seleção continua sendo limpa em 409/404.
+
+### D210 — `camposDoHistorico` calculado uma vez por evento na renderização
+- **Contexto:** o template chamava `camposDoHistorico(evento)` para o `length` e de novo no `@for`, e
+  `moedaDoEvento(evento)` duas vezes por campo.
+- **Escolha:** `@let campos = camposDoHistorico(evento);` e `@let moedaDoEventoAtual = moedaDoEvento(evento);` no
+  bloco do evento; o `@for` usa `campos` e as duas colunas usam a moeda já resolvida.
+- **Motivo:** mesma saída com metade das chamadas por evento/CD; nenhum comportamento/contrato muda. A cobertura
+  existente de antes/depois continua provando o conteúdo renderizado.
+
+### D211 — 401 em leitura descarta lista, filtros, seleção e histórico e fecha o diálogo (A3)
+- **Contexto:** o 401 das escritas já limpava formulário/chave, mas uma leitura 401 deixava listas, seleção e o
+  diálogo de histórico montados até o interceptor navegar.
+- **Escolha:** `tratarNaoAutenticado` incrementa as gerações, zera `lancamentos`/`contas`/`categorias`/
+  `selecionados`/`historicoItens`/`historicoLancamento`, fecha o diálogo, cancela carregamentos e reseta
+  formulário/chave; é chamado nos erros de `carregar`, `carregarMais` e `carregarHistorico`. Dois testes cobrem a
+  consulta com o diálogo aberto e o próprio histórico.
+- **Motivo:** defesa em profundidade do W4, independente da navegação do interceptor; nenhum dado financeiro fica
+  em memória/tela depois do 401.
+
+### D212 — `Retry-After` numérico, finito e limitado a 0–3600 antes de exibir (A4)
+- **Contexto:** o header era interpolado cru; um valor não numérico/negativo/gigante virava texto arbitrário.
+- **Escolha:** `Number`, `Number.isFinite` e `Math.trunc` com `clamp(0, 3600)`; não numérico não acrescenta o
+  sufixo de segundos. Teste cobre `999999` → 3600, `-5` → 0, `12.9` → 12 e `abc` → texto padrão sem segundos.
+- **Motivo:** o header é entrada externa e a tela só precisa de um número curto e estável; o servidor continua
+  decidindo o bloqueio.
+
+### D213 — Ids globais do histórico seguem para a F4 (A2/F4)
+- **Contexto:** o histórico expõe `autorUsuarioId`/ids globais da trilha; na Fase 4 o espaço compartilhado exige
+  nome/apelido do autor e revisão do escopo.
+- **Escolha:** manter o comportamento atual (`Você`/`Usuário #id`/"Autor não disponível") e registrar a pendência
+  em R20/spec/PROGRESS para a F4, sem mudar contrato agora.
+- **Motivo:** resolver nomes exigiria junção com a tabela de usuários/privacidade e contrato novo; é decisão da F4
+  (espaço compartilhado), fora desta correção.
+
+### D214 — Evidência da rodada 1
+- **Contexto:** a entrega tinha **365 Karma**; esta rodada acrescentou 11 testes de comportamento.
+- **Escolha:** **376 testes Karma verdes** (365 + 11: trap de Tab, texto em back/forward, canonicalização válida e
+  inválida, filtro morto, histórico sem grupo, `errosLote` no 409, `Retry-After`, 401 na lista e no histórico e a
+  comparação de URL no domínio), sem alterar nenhum teste existente para baixo. Gate completo
+  `bash scripts/verify-premium.sh` no HEAD desta rodada.
+- **Motivo:** cada achado tem teste nomeado; o gate é a evidência, não uma afirmação.

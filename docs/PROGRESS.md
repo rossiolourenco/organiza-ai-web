@@ -406,6 +406,15 @@ _Última atualização: 2026-11-30_
   para o app até F1-T10) e nenhum arquivo de backend/migration/Tarefas/Admin foi tocado. **365 testes Karma
   verdes** (334 + 31) e gate full verde; `--postgres` não se aplica. Spec §13; decisões D196–D203. A parte
   `-mobile` continua pendente; a tarefa segue 🟨.
+- Correções da revisão/auditoria da **F1-T06-web** (rodada 1, 2026-11-30): trap de Tab do histórico agora trata
+  título/foco externo como "antes do primeiro" (e escuta no documento); voltar/avançar preserva o texto em memória
+  e a URL inválida é canonicalizada uma vez com `replaceUrl`; 404 com conta/categoria do link descarta o recorte,
+  recarrega uma vez e avisa; histórico de perna sem `grupoId` fica desabilitado com nome acessível; `errors[]` de
+  409 do lote sobrevive à recarga; `camposDoHistorico`/moeda calculados uma vez por evento (`@let`); 401 em leitura
+  limpa listas/seleção/histórico e fecha o diálogo; `Retry-After` é numérico e limitado a 0–3600. O texto de busca
+  continua fora da URL, mas a consulta `?texto=` pode ir ao access log: **risco aceito R21** (D204), dono
+  infraestrutura/F1-T10. **376 testes Karma verdes** (365 + 11) e gate full; nenhum teste enfraquecido, Tarefas/Admin
+  intactos. Spec §13; decisões D204–D214.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -562,6 +571,9 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-api: ações em lote atômicas (`MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR`) com `versao` por item, 1..100, transferência recusada em par e uma trilha por item; a cota do DD-02 é consumida **por item** | RN-021/RN-103/RN-112, DD-02, DECISOES-F1 (D185/D186) |
 | 2026-11-30 | F1-T06-api: gate **full verde** (backend **501 H2** = 472 + 29 de cursor/erros/limite, consulta, histórico, lote, cota, item nulo e corrida; frontend/Admin inalterados, Karma 334); sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 pendente de CI | spec F1-T06 §12, DECISOES-F1 (D178–D195) |
 | 2026-11-30 | F1-T06-api (revisão rodada 1): `itens:[null]` → 400 `DADOS_INVALIDOS` (`errors[itens[i]]`) + guarda no serviço, sem cota por item; contrato de erro do lote fixado (`DADOS_INVALIDOS` × `VALOR_INVALIDO`); histórico valida `limite`/`cursor` antes do 404 e `ocorridoEm` ISO-8601; `GET/PUT/DELETE` no caminho literal do lote → 405; última página cheia/acento negativo/corrida real do `@Version` (`TransactionTemplate`, 409 sem efeito) cobertos; `LimitesConsulta` (50/100) e `Deprecation: true` na rota legada; D187/spec §9 sem `COUNT` | reviewer/security-auditor, spec F1-T06 §12, DECISOES-F1 (D191–D195) |
+| 2026-11-30 | F1-T06-web: lista migrada para `/consulta` (cursor keyset, filtros de período/conta/categoria/status/tipo/texto, "carregar mais" sem repetir), seleção múltipla com lote atômico, diálogo de histórico por perna e filtros estruturados na URL (texto em memória); **365 Karma** no gate full e nenhum arquivo de backend/migration/Tarefas/Admin | spec F1-T06 §13, DECISOES-F1 (D196–D203) |
+| 2026-11-30 | F1-T06-web (revisão rodada 1): trap de Tab trata título/foco externo como antes do primeiro; back/forward preserva o texto e a URL inválida é canonicalizada com `replaceUrl`; 404 de conta/categoria do link descarta o recorte e recarrega uma vez; histórico sem `grupoId` desabilitado; `errors[categoriaId]` do 409 do lote preservado; `@let` nos campos do histórico; 401 em leitura limpa listas/seleção e fecha o diálogo; `Retry-After` limitado a 0–3600; **risco aceito R21** para `?texto=` no access log (dono infra/F1-T10) | reviewer/security-auditor, spec F1-T06 §13, DECISOES-F1 (D204–D213) |
+| 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
