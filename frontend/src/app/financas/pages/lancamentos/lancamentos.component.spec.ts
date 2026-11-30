@@ -1418,6 +1418,50 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(listar).toHaveBeenCalledTimes(2);
     });
 
+    it("em 409 ao excluir a transferência mostra a mensagem, fecha a confirmação e recarrega (D136)", async () => {
+      await montar({ lancamentos: [pernaEntrada, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+      excluirTransferencia.and.returnValue(
+        throwError(() =>
+          problema(409, {
+            code: "CONFLITO_CONCORRENCIA",
+            message: "A transferência foi alterada por outra sessão. Recarregue e tente novamente.",
+          }),
+        ),
+      );
+
+      clicar("Excluir");
+      clicar("Confirmar");
+
+      expect(texto()).toContain("A transferência foi alterada por outra sessão. Recarregue e tente novamente.");
+      expect(componente.confirmandoExclusaoTransferencia).toBeNull();
+      expect(componente.ocupado).toBeFalse();
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+      expect(listar).toHaveBeenCalledTimes(2);
+    });
+
+    it("mostra o 422 MOEDAS_DIFERENTES no contaDestinoId e foca o select (RN-005)", async () => {
+      await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
+      preencherTransferenciaNova();
+      criarTransferencia.and.returnValue(
+        throwError(() =>
+          problema(422, {
+            code: "MOEDAS_DIFERENTES",
+            message: "As contas da transferência precisam usar a mesma moeda.",
+            errors: [{ campo: "contaDestinoId", mensagem: "Escolha uma conta com a mesma moeda da origem." }],
+          }),
+        ),
+      );
+
+      enviar();
+
+      expect(texto()).toContain("Escolha uma conta com a mesma moeda da origem.");
+      expect(componente.erroContaDestino).toBe("Escolha uma conta com a mesma moeda da origem.");
+      const destino = elemento().querySelector("#lancamento-conta-destino") as HTMLSelectElement;
+      expect(destino.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(destino);
+      expect(componente.form.controls.contaDestinoId.value).toBe(15);
+    });
+
     it("recusa origem igual ao destino sem chamar a API e foca a conta de destino (RN-022)", async () => {
       await montar({ lancamentos: [], contas: [contaCorrente, contaPoupanca] });
       preencherTransferenciaNova();
