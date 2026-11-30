@@ -2065,3 +2065,49 @@
 - **Motivo:** um 400 diria ao cliente "sua requisição está errada" quando o código inválido está no banco; falhar
   alto em 500 sem detalhe é o comportamento fail closed do projeto. A validação de entrada continua 400/422 nas
   escritas (D4).
+
+### D161 — Moeda da conta ≠ moeda do espaço e data inicial nula falham alto antes da consulta
+- **Contexto:** a soma de `Dinheiro` de moedas diferentes lança `MoedaIncompativelException` (422 de entrada), mas a
+  moeda vem do banco; e o JPQL com `pagoEm >= :dataSaldoInicial` nulo devolve vazio, fazendo o saldo cair no inicial
+  em silêncio. A referência (`CalculadoraSaldo.calcular`) lança nesses dois cenários.
+- **Opções:** (a) deixar a soma/consulta decidirem; (b) validar no início de `saldoDaConta` e lançar
+  `IllegalStateException` com contexto.
+- **Escolha:** (b): a moeda da conta precisa ser igual à do espaço e `dataSaldoInicial` não pode ser nula; as duas
+  guardas rodam **antes** de qualquer consulta a lançamentos. Unitários provam `verifyNoInteractions(lancamentos)` e
+  um teste H2 corrompe `contas_financeiras.moeda` e confere 500 `ERRO_INTERNO` sem detalhe.
+- **Motivo:** dado corrompido é falha de servidor (500), nunca 422 que culpa a requisição; e saldo silenciosamente
+  errado contraria o fail closed do módulo (D160).
+
+### D162 — DTO de saldo montado no serviço (`SaldosResponseMapper`)
+- **Contexto:** `SaldosResponse`/`ContaSaldoResponse` importavam `SaldosDoEspaco` (pacote `service`), invertendo a
+  direção `dto → service`.
+- **Escolha:** os records ficam só com primitivos/`model`; a montagem vai para `SaldosResponseMapper`, público no
+  pacote `service`, chamado pelo controller. `ArquiteturaModulosTests.dtoNaoDependeDoServico` proíbe o import
+  `financas.service` em `dto`.
+- **Motivo:** mantém a borda dependente de contrato, não de implementação, e impede regressão por teste de
+  arquitetura; sem mudança no JSON.
+
+### D163 — Relógio fixo no HTTP/PG, comparação com transferência e RLS em SQL equivalente
+- **Contexto:** os valores de `previsto` embutem `realizado(hoje)`; a suíte dependia da data da máquina e um pendente
+  em 2099 viraria bomba-relógio. A comparação agregada × função pura não exercitava o sinal de `TRANSFERENCIA`.
+- **Escolha:** `Clock` virou bean (`RelogioConfig`), injetado no serviço; H2 e PG substituem por `RelogioAjustavel`
+  (`@TestConfiguration` + `@Primary`) com o dia fixo 29/11/2026. O teste
+  `previstoIndependenteDoRelogioDaMaquina` roda o endpoint com relógio em **2025** e **2027** e calcula o esperado com
+  `CalculadoraSaldo.calcular` a partir do `hoje` devolvido. A comparação agregada ganhou uma transferência paga (uma
+  perna por conta) e mapeia o sinal de `TRANSFERENCIA` de forma independente no teste. O cenário de RLS continua em
+  SQL equivalente na conexão crua do role `organiza_ai_app` — usar o mesmo JPQL exigiria segundo
+  datasource/repositório; registrado para a F1-T10.
+- **Motivo:** testes determinísticos em qualquer data (passado/futuro), cobertura do sinal que a RN-012 acrescentou
+  e registro explícito do que o teste de RLS prova (política no banco) versus o JPQL (filtro de espaço na aplicação).
+
+### D164 — Borda do total com conta arquivada e fator de medição vão para a F1-T08
+- **Contexto:** o total é a soma exatamente das contas devolvidas (D153). Com `incluirArquivadas=false`, uma
+  transferência com uma perna em conta arquivada entra só pela perna ativa, então o total varia pelo valor da
+  transferência mesmo sem criação/destruição de dinheiro (CA3 vale para as contas visíveis). A medição de p95 também
+  precisa do custo real do endpoint.
+- **Escolha:** não mudar o contrato agora; documentar a borda na spec §8.2/§12.5, no PROGRESS e no roadmap como item
+  da **F1-T08**, junto da decisão de produto (total de todas as contas, arquivadas em bloco separado ou exclusão do
+  par). A medição da F1-T08 passa a incluir o fator **nº de contas × 2–3 consultas por conta**; D155 confirmada
+  (GET fora do rate limit de escritas, sem índice/migration novo).
+- **Motivo:** o comportamento atual é o literal de D153/RN-015 e mudá-lo sem produto seria uma decisão nova; registrar
+  a borda evita que o dashboard a descubra em produção.

@@ -108,8 +108,9 @@ Dono do espaço pessoal (único papel até a F4-T01). Como Ana, abro Finanças e
   rate limit de escritas (DD-02).
 - **Dados pessoais:** só nome/tipo de conta e valores; nada de PII nova e nenhum valor financeiro em log.
 - **Performance:** consultas **agregadas** por conta/tipo/direção (não carrega lançamentos na memória); 2–3
-  consultas por conta, cobertas pelo índice `(espaco_id, conta_id, data)`. Medição de p95 e otimização conjunta
-  (consulta única por join) ficam com F1-T08/F1-T10 se a medição pedir.
+  consultas por conta, cobertas pelo índice `(espaco_id, conta_id, data)`. O custo cresce com **nº de contas ×
+  consultas por conta** (D155); a medição de p95 da F1-T08 deve medir esse fator e só então avaliar a consulta
+  única por `join`/índice novo. O `GET` continua **fora** do rate limit de escritas (DD-02).
 - **Acessibilidade/UX dos clientes:** formatação pt-BR (`R$ 1.234,56`, `-R$ 1.234,56`) e `dd/mm/aaaa`, como F0-T08;
   é `-web`/`-mobile`.
 
@@ -167,6 +168,12 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
   `VALOR_INVALIDO`/`errors[data]`, que o web já traduz por campo (F0-T08); `?data=` vazio = padrão.
 - **Totais = soma exatamente das contas devolvidas.** `incluirArquivadas=false` (padrão) realiza a RN-015 (arquivada
   fora do total); `true` inclui a arquivada na lista e no total, porque foi pedido explicitamente.
+- **Borda RN-015 × transferência arquivada (decisão de produto da F1-T08):** como o total é a soma das contas
+  devolvidas (D153), com `incluirArquivadas=false` uma transferência com **uma perna em conta arquivada** entra
+  só pela perna da conta ativa. O total pode então **aumentar ou diminuir** pelo valor da transferência, embora a
+  operação não crie nem destrua dinheiro no espaço (CA3 vale para as duas contas visíveis). O dashboard (F1-T08)
+  decide a apresentação: total de todas as contas, bloco separado de arquivadas ou exclusão do par inteiro —
+  registrado em D164 e na pendência da F1-T08.
 - **`moeda` no topo e em cada conta:** RN-001/RN-005 (valor sempre com moeda); uma moeda por espaço até a F4-T03.
 - **Sem `versao` e sem `Location`:** leitura pura, sem controle otimista nem criação.
 - **Nome dos campos em português sem acento** (ADR-0004): `saldoRealizadoCentavos`, `saldoPrevistoCentavos`,
@@ -238,8 +245,8 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 - **Borda:** `GET /api/financas/saldos` com `data` (texto `AAAA-MM-DD`, vazio/ausente = hoje) e
   `incluirArquivadas` (padrão `false`), DTOs `SaldosResponse`/`ContaSaldoResponse` (centavos + `moeda`, datas ISO)
   e `400 VALOR_INVALIDO` com `errors[data]` para data inválida. Rota somente leitura: sem `Idempotency-Key`,
-  `Location`, trilha ou lock; leituras não consomem o rate limit (DD-02). Moeda vinda do banco fora da lista
-  falha alto (500), nunca 400 de entrada (D160).
+  `Location`, trilha ou lock; leituras não consomem o rate limit (DD-02). Moeda vinda do banco fora da lista ou
+  conta em moeda divergente da do espaço falha alto (500), nunca 400/422 de entrada (D160/D161).
 - **Sem migration, entidade nova, dependência ou alteração no núcleo/Tarefas/Admin/shell/frontend.** Nenhuma
   linha de trilha é gravada (a leitura não tem efeito); a RLS da V009/V011 continua sendo a segunda camada.
 
@@ -273,10 +280,10 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 
 - `bash scripts/verify-premium.sh --backend` **verde** (`OK: backend compilado e testado`), com `package` OK.
   Suíte H2 medida em `./mvnw test -Dspring.profiles.active=local -Dtest='!PostgresIntegrationTests'`:
-  **464 testes, 0 falhas, 0 erros, 0 ignorados** (423 anteriores + 41 novos: 14 de `CalculadoraSaldoTests`, 6 de
-  `CalculadoraSaldoPropriedadesTests` — 200 casos cada —, 4 de `SinalLancamentoTests`, 8 de
-  `SaldoFinanceiroServiceTests`, 7 de `SaldosFinanceirosApiTests` e 2 de `SaldosFinanceirosFlagDesligadaTests`).
-- `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend 464 +
+  **469 testes, 0 falhas, 0 erros, 0 ignorados** (464 da entrega + 5 correções da rodada 1: 1 HTTP de relógio
+  fixo no passado/futuro, 1 HTTP de moeda divergente no banco, 2 unitários de dado corrompido e 1 de arquitetura
+  do DTO). `SaldosFinanceirosApiTests` 9, `SaldoFinanceiroServiceTests` 10 e `ArquiteturaModulosTests` 4.
+- `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend 469 +
   `package` + `tsc`/build Angular + Karma (313, sem arquivo de frontend alterado).
 - `bash scripts/verify-premium.sh --postgres` executou os **40 testes PostgreSQL** (38 anteriores + 2 novos) e
   todos ficaram **ignorados** pelo ambiente: o Ryuk não sobe no Colima
@@ -288,12 +295,14 @@ Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente e
 
 ### 12.4 Decisões da parte
 
-`docs/auto/DECISOES-F1.md` D149–D160: escopo só `-api` sem migration (D149); contrato `GET /saldos` com
+`docs/auto/DECISOES-F1.md` D149–D164: escopo só `-api` sem migration (D149); contrato `GET /saldos` com
 `data`/`incluirArquivadas` e sem rota por conta (D150); RN-010/011/014 literais com âncora dupla do realizado
 (D151); RN-012 no serviço e agregação por tipo/direção (D152); totais = contas devolvidas (D153); "hoje" no fuso do
 espaço com `Clock` injetável (D154); 2–3 consultas agregadas por conta, sem índice novo (D155); `data` como texto
 validado na borda (D156); domínio de referência × produção (D157); cobertura e `--postgres` (D158); documentação
-sem ADR (D159); moeda corrompida no banco falha alto em vez de 400 (D160).
+sem ADR (D159); moeda corrompida no banco falha alto em vez de 400 (D160); moeda divergente/data inicial nula falham
+alto antes da consulta (D161); DTO montado no mapper do serviço (D162); relógio fixo no HTTP/PG e teste passado/futuro
+(D163); borda do total com perna arquivada e fator de medição da F1-T08 (D164).
 
 ### 12.5 Pendências desta parte
 
@@ -301,8 +310,36 @@ sem ADR (D159); moeda corrompida no banco falha alto em vez de 400 (D160).
   datas (`dd/mm/aaaa`, F0-T08) e nunca somar/ratear.
 - **`--postgres`/CA-isolamento:** condição de merge no CI (`web-postgres`), não executado neste ambiente.
 - **Performance:** medição de p95 e eventual consulta única por `join` (ou índice novo) ficam com F1-T08/F1-T10, com
-  dados reais; hoje o endpoint faz no máximo 3 agregações indexadas por conta. A leitura em `READ COMMITTED` não
-  garante foto única do total sob escrita concorrente entre duas consultas (cada conta é consistente); se o
-  dashboard exigir foto, avaliar `REPEATABLE READ` nessa leitura (D155).
+  dados reais; hoje o endpoint faz no máximo 3 agregações indexadas por conta, e a medição da F1-T08 deve incluir o
+  fator **nº de contas × consultas por conta** (D155/D164). O `GET` segue fora do rate limit de escritas (DD-02).
+  A leitura em `READ COMMITTED` não garante foto única do total sob escrita concorrente entre duas consultas (cada
+  conta é consistente); se o dashboard exigir foto, avaliar `REPEATABLE READ` nessa leitura (D155).
+- **F1-T08 — borda do total com conta arquivada:** com `incluirArquivadas=false`, uma transferência com uma perna em
+  conta arquivada entra só pela perna ativa e faz o total variar pelo valor da transferência (D153/D164). O dashboard
+  decide a apresentação de produto (total de todas as contas, arquivadas em bloco separado ou exclusão do par).
+- **RLS × JPQL:** o cenário `saldosAgregadosPorEspaco` usa SQL equivalente em conexão crua do role `organiza_ai_app`
+  (transação e `SET LOCAL` próprios), não a consulta JPQL do repositório. Ligar o mesmo JPQL exigiria um segundo
+  datasource/repositório no role restrito — não é barato; fica registrado para a F1-T10 (D163).
 - **F1-T06:** filtros/paginação da lista não mudam este contrato; se a lista passar a ser paginada, o saldo continua
   sendo do espaço inteiro (não da página).
+
+### 12.6 Correções da revisão/auditoria (rodada 1, 2026-11-30)
+
+- **Determinismo do `previsto`:** o bean `Clock` do módulo passou a ser injetado no serviço; H2 e PostgreSQL
+  substituem por `RelogioAjustavel` (`@TestConfiguration`/`@Primary`) e o teste
+  `previstoIndependenteDoRelogioDaMaquina` roda com relógio fixo em **2025** e **2027**, calculando o esperado por
+  `CalculadoraSaldo.calcular` a partir do `hoje` devolvido (sem constante acoplada à máquina). O `hoje` fixo
+  (29/11/2026) é asserido no H2 e no PG (D163).
+- **Moeda da conta ≠ moeda do espaço:** validada no início de `saldoDaConta`; falha `IllegalStateException` → 500
+  genérico, nunca 422 de entrada (D160/D161). Teste H2 corrompe a coluna no banco e confere o 500/`ERRO_INTERNO`
+  sem detalhe interno.
+- **`dataSaldoInicial` nulo:** guarda antes da consulta (`IllegalStateException`), com teste unitário que verifica
+  que o repositório de lançamentos não é chamado (D161).
+- **`dto` → `service`:** a montagem foi para `SaldosResponseMapper` (pacote `service`); `dto` só importa primitivos e
+  `model`, e o teste de arquitetura proíbe `import ...financas.service` em `dto` (D162).
+- **Comparação agregada:** o fixture agora tem uma transferência paga (uma perna por conta), e a comparação roda
+  nas duas contas com o sinal de `TRANSFERENCIA` calculado de forma independente no teste; os totais são a soma das
+  contas (D163).
+- **Medição/custo:** D155 confirmada (2–3 consultas por conta, `GET` fora do rate limit); o fator
+  **contas × consultas** entrou na medição da F1-T08 (D164).
+- **Borda de arquivada:** registrada na §8.2, na §12.5 e no roadmap como item de produto da F1-T08 (D153/D164).

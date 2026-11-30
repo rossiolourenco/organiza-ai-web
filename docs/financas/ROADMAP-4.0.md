@@ -230,11 +230,19 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `financas.dominio` (`CalculadoraSaldo`/`MovimentoSaldo`, implementação de referência comparada com a consulta em
 > teste) e no serviço (`SinalLancamento` para a RN-012; no máximo 3 agregações indexadas por conta, sem carregar
 > lançamentos); âncora dupla do realizado (competência e `pagoEm` na data inicial, RN-014); sem migration, entidade,
-> dependência ou trilha. **464 testes H2 verdes** (423 + 41: 14 de domínio, 6 propriedades × 200 casos, 4 de sinal,
-> 8 do serviço, 7 HTTP e 2 de flag desligada) e gate **full verde** (Karma 313); `--postgres` executou os **40
+> dependência ou trilha. A rodada 1 da revisão fixou o relógio dos testes HTTP/PG (previsto determinístico, testado
+> em 2025/2027), fez moeda divergente e `dataSaldoInicial` nulo falharem alto antes da consulta, moveu a montagem do
+> DTO para o serviço e incluiu transferência na comparação agregada. **469 testes H2 verdes** (464 da entrega + 5
+> correções) e gate **full verde** (Karma 313); `--postgres` executou os **40
 > testes** (2 novos: fluxo/isolamento e agregação sob RLS com o role restrito) e ficaram **ignorados no ambiente**
 > (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Spec
-> `docs/specs/F1-T05-saldos.md`; decisões D149–D160. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> `docs/specs/F1-T05-saldos.md`; decisões D149–D164. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+
+> **F1-T08 (dashboard) — pendências herdadas da F1-T05:** (a) decidir a apresentação do total quando uma
+> transferência tem uma perna em conta arquivada e a consulta usa `incluirArquivadas=false` — hoje o total (soma das
+> contas devolvidas, D153/D164) varia pelo valor da transferência; opções: total de todas as contas, arquivadas em
+> bloco separado ou exclusão do par inteiro; (b) medir p95 incluindo o fator **nº de contas × 2–3 consultas por
+> conta** antes de avaliar consulta única por `join`/índice novo (D155/D164).
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
