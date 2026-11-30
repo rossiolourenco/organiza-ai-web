@@ -5,13 +5,13 @@
 > de alterações que a trilha da ADR-0008 já grava. A parte `-api` entrega o contrato; `-web` e `-mobile` ficam
 > para as respectivas sub-tarefas.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-30) · parte `-api` concluída em 2026-11-30
+- **Status:** Aprovada (modo autônomo, 2026-11-30) · partes `-api` e `-web` concluídas em 2026-11-30
 - **Data:** 2026-11-30 · **Aprovada em:** 2026-11-30 (modo autônomo) · **Responsável:** dono do produto
 - **Tarefa:** F1-T06 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-030, RF-031, RF-032, RF-033, RF-001 (espaço), RNF-16 (isolamento) ·
   **Regras:** RN-001, RN-005, RN-012, RN-014, RN-015 (leitura de contas arquivadas), RN-070/071, RN-103,
   RN-110, RN-112 · **ADRs:** 0002, 0003, 0004, 0005, 0006, 0007, 0008, 0012
-- **Sub-tarefas:** `F1-T06-api` (organiza-ai-web, **concluída**) · `F1-T06-web` (organiza-ai-web, pendente) ·
+- **Sub-tarefas:** `F1-T06-api` (organiza-ai-web, **concluída**) · `F1-T06-web` (organiza-ai-web, **concluída**) ·
   `F1-T06-mobile` (organiza-ai, pendente)
 - **Depende de:** F1-T03 ✅ (lançamentos, trilha, listas), F1-T04 ✅ (transferências em par), F1-T05 ✅ (saldos e
   `Clock` do fuso), F0-T05 ✅ (espaço), F0-T06 ✅ (RLS), F0-T07 ✅ (erros, idempotência, trilha), DD-02 (rate
@@ -376,10 +376,9 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
     `ErrosFinancasApi` acrescenta `Retry-After` no 429 de `MuitasRequisicoesException`. Ordem/flag/limite de
     corpo atuais cobrem as rotas novas automaticamente.
   - **Sem migration/entidade nova**; sem dependência. Nenhum arquivo de Tarefas/Admin.
-- **Web (F1-T06-web, pendente):** trocar a lista para `/consulta`, barra de filtros/período/conta/categoria/
+- **Web (F1-T06-web, concluída):** a lista usa `/consulta`, barra de filtros/período/conta/categoria/
   status/tipo/texto, "carregar mais" com o cursor, seleção múltipla com as ações em lote, diálogo de histórico,
-  erros 409/422/429 e persistência de filtros na URL (D176). O teto de 1.000 da rota antiga deixa de importar
-  quando a tela migrar.
+  erros 409/422/429 e persistência dos filtros estruturados na URL (D176/D196; o texto de busca fica em memória).
 - **Mobile (F1-T06-mobile, pendente):** a mesma consulta com *pull to refresh* + "carregar mais", filtros em
   *bottom sheet*, ações em lote na seleção e histórico em tela própria; o contrato da §8 é a fonte.
 - **Skills:** `ds-code-java`, `ds-api`, `ds-database`, `organiza-financas-backend`, `ds-financial` +
@@ -413,20 +412,22 @@ interno. O 409/422/404 usam os corpos já existentes das F1-T03/F1-T04.
 
 Execução em 2026-11-30: gate `bash scripts/verify-premium.sh` completo verde na árvore da entrega (backend
 **501 H2** + frontend/Admin); `--postgres` **pendente de CI/Docker** (Ryuk/Colima), como nas tarefas anteriores. A
-parte `-api` tem a execução no §12.
+parte `-api` tem a execução no §12 e a `-web` no §13.
 
 ## 11. Questões em aberto
 
-Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195 em `docs/auto/DECISOES-F1.md`.
+Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195 (API) e D196–D203 (Web) em
+`docs/auto/DECISOES-F1.md`.
 
 **Pendências registradas (sem código nesta parte):**
 
 - **`--postgres`/CA13:** a consulta JPQL (`locate`, cursor), o histórico em `jsonb` e o lote só ficam provados no
   PostgreSQL 17 real (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); o teste PG está escrito e
   é **condição de merge**.
-- **Clientes:** `F1-T06-web` troca a lista para `/consulta` (filtros, "carregar mais", lote, histórico e URL) e
-  `F1-T06-mobile` implementa o mesmo contrato; até lá a rota legada atende a tela atual, mas **acima de 1.000
-  lançamentos ela responde 422** `CONSULTA_MUITO_AMPLA` (não há plano B antes da migração).
+- **Clientes:** `F1-T06-web` **concluída** em 2026-11-30 (a tela usa `/consulta`, filtros, "carregar mais",
+  lote, histórico e URL); `F1-T06-mobile` implementa o mesmo contrato. A rota legada continua só para o app até a
+  migração; **acima de 1.000 lançamentos ela responde 422** `CONSULTA_MUITO_AMPLA` (não há plano B antes da
+  migração).
 - **Remoção da rota legada:** quando Web/Mobile migrarem, remover `GET /api/financas/lancamentos` (array) em
   tarefa de limpeza/F1-T10, junto do teto, do header `Deprecation` e do teste de 1.000. Hoje ela é compatibilidade
   explícita e ignora qualquer query.
@@ -441,8 +442,8 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195
   F1-T08/F1-T10 e decidir `pg_trgm`/`unaccent` em migration própria se necessário.
 - **Filtro por `pagoEm`:** fora desta tarefa; período é a competência (`data`). Um filtro por data de pagamento
   exige decisão de UX e índice próprio.
-- **W12 (chave de idempotência em memória):** a API não muda a criação; persistir em `sessionStorage` com TTL é
-  decisão de cliente (F1-T06-web/-mobile/F1-T10).
+- **W12 (chave de idempotência em memória):** a API não muda a criação; no web a decisão é **manter em memória**
+  (D202), porque o W4 proíbe dado financeiro em storage. O mobile e a F1-T10 avaliam a própria política.
 - **Rate limit da ação em lote:** a cota é consumida por item; o contador continua em memória/por instância (R6).
   Um lote de 100 itens com cota de 60 é recusado antes do efeito.
 
@@ -474,3 +475,42 @@ Nenhuma. Spec **aprovada em 2026-11-30 (modo autônomo)**; decisões D178–D195
   `--postgres` **pendente de CI/Docker** (Ryuk/Colima): o cenário PG está escrito e é condição de merge.
 - **Nenhum teste enfraquecido:** os testes da F1-T03/F1-T04/F1-T05 continuam verdes; a rota legada segue devolvendo
   o array (até 1.000) e os cenários de flag/415/rate limit existentes foram ampliados para as rotas novas.
+
+## 13. Entrega da parte `-web` (F1-T06-web)
+
+- **Consulta na tela:** `/financas/lancamentos` passou a carregar `GET /api/financas/lancamentos/consulta` com
+  `limite=50`, cursor keyset e os filtros aplicados; a rota legada não é mais chamada pelo web. "Carregar mais"
+  envia o `proximoCursor` como veio e anexa sem repetir id; qualquer escrita recarrega a primeira página sem cursor
+  (D193/D197).
+- **Filtros:** barra de período (`de`/`ate`), conta, categoria, status, tipo e texto; aplicação explícita com
+  validação local espelhando a borda (data, `de <= ate`, `texto` até 100) e erros por campo do Problem Details. A
+  busca é NFC/`strip` no cliente e a API continua sendo a autoridade; não há *fold* de acento (a dica da tela
+  avisa).
+- **URL:** só os filtros estruturados (`de`, `ate`, `contaId`, `categoriaId`, `status`, `tipo`) são persistidos,
+  com os mesmos nomes da API. O `texto` fica em memória (D196/W4): descrição/observação não vai para histórico do
+  navegador/log de acesso. Valores inválidos da URL são ignorados, `de > ate` descarta o período e o
+  voltar/avançar do navegador aplica a URL sem recarregar duas vezes no eco da própria navegação.
+- **Ações em lote:** checkbox por lançamento simples (transferência não entra; par parcial permanece visível com
+  aviso, D134/D198), "Selecionar todos" com teto de 100, "Marcar pago" com data, "Marcar pendente", "Mudar
+  categoria" (só com uma natureza na seleção, categorias ativas) e "Excluir selecionados" com confirmação. O
+  corpo envia `{acao, pagoEm?/categoriaId?, itens:[{id, versao}]}` sem `Idempotency-Key` (D189) e o sucesso mostra
+  `afetados`, limpa a seleção, recarrega e devolve o foco ao título.
+- **Erros do lote:** 409/404 limpam a seleção e recarregam preservando a mensagem; 429 mantém a seleção e mostra os
+  segundos do `Retry-After`; 422 de natureza/categoria marca `categoriaId` e foca o select; 400/5xx usam o aviso
+  focável. Nenhum item é reaplicado com versão velha (D199/D200).
+- **Histórico:** botão por lançamento e por transferência (abre a perna de saída e permite trocar quando as duas
+  estão carregadas). Diálogo `role="dialog"`/`aria-modal` com título focável, `Escape`, trap de Tab, retorno de foco
+  ao gatilho, `antes`/`depois` dos campos conhecidos, autor ("Você"/`Usuário #id`/"Autor não disponível") e
+  `ocorridoEm` no fuso do aparelho; `ip`/`user_agent`/campos desconhecidos do JSON nunca são renderizados. A
+  paginação usa o cursor do histórico e a leitura não grava trilha (D201).
+- **Sem backend/migration/dependência:** nenhuma rota, DTO, tabela ou biblioteca nova. `listar()` saiu do serviço
+  do web (a rota legada continua na API para o app até a F1-T10, D202). Nenhum arquivo de Tarefas/Admin/shell.
+- **Testes (2026-11-30):** **365 Karma verdes** (334 + 31): 15 do componente (URL/voltar-avançar, aplicar/limpar
+  filtros, período inválido, cursor/dedupe, vazio de filtro, seleção/teto, marcar pago, naturezas mistas, 422, 409 ×
+  429, exclusão em lote, histórico com PII ignorada/Escape/cursor, perna de transferência), 3 do
+  `LancamentoFinanceiroService` (consulta/histórico/lote), 6 do domínio de filtros, 5 do domínio de histórico, 2 de
+  `formatarDataHoraApi` e a migração dos testes de `listar` para `consultar` sem perda de asserção. Nenhum teste
+  existente enfraquecido; W4 (sem storage) continua provado.
+- **Execução (2026-11-30):** gate completo `bash scripts/verify-premium.sh` verde (backend 501 H2 + `package` +
+  `tsc`/build Angular + Karma 365); `--postgres` não se aplica (sem backend/banco). Build mantém o WARNING de
+  budget já conhecido.

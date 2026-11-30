@@ -66,7 +66,7 @@ describe("rotas de Finanças", () => {
         },
         {
           provide: LancamentoFinanceiroService,
-          useValue: { listar: () => of([]) },
+          useValue: { consultar: () => of({ itens: [], proximoCursor: null, temMais: false }) },
         },
         {
           provide: TransferenciaService,

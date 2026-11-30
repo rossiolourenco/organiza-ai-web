@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from "@angular/common
 import { TestBed } from "@angular/core/testing";
 
 import { API_BASE } from "../../services/api.config";
+import { FILTROS_VAZIOS } from "../models/consulta-lancamentos";
 import {
   LancamentoFinanceiro,
   LancamentoFinanceiroAtualizacao,
@@ -43,13 +44,76 @@ describe("LancamentoFinanceiroService", () => {
     http.verify();
   });
 
-  it("lista os lançamentos do espaço sem parâmetro de espaço/usuário (RF-03, CA-isolamento)", () => {
-    service.listar().subscribe((lancamentos) => expect(lancamentos).toEqual([lancamento]));
-    const requisicao = http.expectOne((pedido) => pedido.url === url);
+  it("consulta a primeira página com os filtros, limite e sem parâmetro de espaço/usuário (RF-032, CA-isolamento)", () => {
+    service
+      .consultar(
+        {
+          de: "2026-11-01",
+          ate: "2026-11-30",
+          contaId: 12,
+          categoriaId: 34,
+          status: "PENDENTE",
+          tipo: "DESPESA",
+          texto: "mercado",
+        },
+        100,
+      )
+      .subscribe((pagina) => expect(pagina.itens).toEqual([lancamento]));
+
+    const requisicao = http.expectOne((pedido) => pedido.url === `${url}/consulta`);
 
     expect(requisicao.request.method).toBe("GET");
-    expect(requisicao.request.params.keys()).toEqual([]);
-    requisicao.flush([lancamento]);
+    expect(requisicao.request.params.get("limite")).toBe("100");
+    expect(requisicao.request.params.get("de")).toBe("2026-11-01");
+    expect(requisicao.request.params.get("ate")).toBe("2026-11-30");
+    expect(requisicao.request.params.get("contaId")).toBe("12");
+    expect(requisicao.request.params.get("categoriaId")).toBe("34");
+    expect(requisicao.request.params.get("status")).toBe("PENDENTE");
+    expect(requisicao.request.params.get("tipo")).toBe("DESPESA");
+    expect(requisicao.request.params.get("texto")).toBe("mercado");
+    expect(requisicao.request.params.has("cursor")).toBeFalse();
+    expect(requisicao.request.params.has("espacoId")).toBeFalse();
+    requisicao.flush({ itens: [lancamento], proximoCursor: null, temMais: false });
+  });
+
+  it("envia o cursor opaco como veio e não manda filtros vazios (RF-03/D193)", () => {
+    service.consultar(FILTROS_VAZIOS, 50, "MjAyNi0xMS0yOTo3MQ").subscribe();
+
+    const requisicao = http.expectOne((pedido) => pedido.url === `${url}/consulta`);
+    expect(requisicao.request.params.get("limite")).toBe("50");
+    expect(requisicao.request.params.get("cursor")).toBe("MjAyNi0xMS0yOTo3MQ");
+    expect(requisicao.request.params.keys().sort()).toEqual(["cursor", "limite"]);
+    requisicao.flush({ itens: [], proximoCursor: null, temMais: false });
+  });
+
+  it("lê o histórico por id com limite/cursor e sem IP/UA no contrato (RF-05/RN-112)", () => {
+    service.historico(71, 20, "901").subscribe();
+
+    const requisicao = http.expectOne((pedido) => pedido.url === `${url}/71/historico`);
+    expect(requisicao.request.method).toBe("GET");
+    expect(requisicao.request.params.get("limite")).toBe("20");
+    expect(requisicao.request.params.get("cursor")).toBe("901");
+    requisicao.flush({ itens: [], proximoCursor: null, temMais: false });
+  });
+
+  it("executa a ação em lote sem Idempotency-Key, com a versão de cada item (RF-07/RN-103/D189)", () => {
+    const corpo = {
+      acao: "MARCAR_PAGO" as const,
+      pagoEm: "2026-11-30",
+      itens: [
+        { id: 71, versao: 0 },
+        { id: 72, versao: 3 },
+      ],
+    };
+
+    service.acoesEmLote(corpo).subscribe((resposta) => expect(resposta.afetados).toBe(2));
+
+    const requisicao = http.expectOne(`${url}/acoes-em-lote`);
+    expect(requisicao.request.method).toBe("POST");
+    expect(requisicao.request.body).toEqual(corpo);
+    expect(requisicao.request.headers.has("Idempotency-Key")).toBeFalse();
+    expect(requisicao.request.detectContentTypeHeader()).toBe("application/json");
+    requisicao.flush({ afetados: 2 });
   });
 
   it("cria com o corpo do contrato e o Idempotency-Key do envio (RF-04, RN-100)", () => {

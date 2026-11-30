@@ -1,17 +1,25 @@
-import { HttpErrorResponse } from "@angular/common/http";
+import { HttpErrorResponse, HttpHeaders } from "@angular/common/http";
 import { ComponentFixture, TestBed } from "@angular/core/testing";
-import { provideRouter } from "@angular/router";
-import { Subject, of, throwError } from "rxjs";
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from "@angular/router";
+import { BehaviorSubject, Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
 import { TransferenciaConsolidada } from "../../dominio/transferencias";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
+import {
+  ConsultaLancamentosResponse,
+  EventoHistoricoLancamento,
+  FiltrosLancamentos,
+  FILTROS_VAZIOS,
+  HistoricoLancamentoResponse,
+} from "../../models/consulta-lancamentos";
 import { ContaFinanceira } from "../../models/conta-financeira";
 import { LancamentoFinanceiro } from "../../models/lancamento-financeiro";
 import { Transferencia } from "../../models/transferencia";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "../../services/lancamento-financeiro.service";
+import { SessionService } from "../../../services/session.service";
 import { TransferenciaService } from "../../services/transferencia.service";
 import { LancamentosFinanceirosComponent } from "./lancamentos.component";
 
@@ -206,6 +214,59 @@ const transferenciaApi: Transferencia = {
   versao: 3,
 };
 
+const eventoAlteracao: EventoHistoricoLancamento = {
+  id: 902,
+  ocorridoEm: "2026-11-30T12:00:00Z",
+  autorUsuarioId: 7,
+  operacao: "ALTERAR",
+  antes: {
+    descricao: "Almoço",
+    valorCentavos: 4290,
+    moeda: "BRL",
+    data: "2026-11-29",
+    pagoEm: null,
+    contaId: 12,
+    categoriaId: 34,
+    observacao: "Restaurante",
+  },
+  depois: {
+    descricao: "Almoço de equipe",
+    valorCentavos: 5990,
+    moeda: "BRL",
+    data: "2026-11-29",
+    pagoEm: null,
+    contaId: 12,
+    categoriaId: 34,
+    observacao: "Restaurante",
+  },
+};
+
+function pagina(
+  itens: LancamentoFinanceiro[],
+  proximoCursor: string | null = null,
+  temMais = false,
+): ConsultaLancamentosResponse {
+  return { itens, proximoCursor, temMais };
+}
+
+function paginaHistorico(
+  itens: EventoHistoricoLancamento[],
+  proximoCursor: string | null = null,
+  temMais = false,
+): HistoricoLancamentoResponse {
+  return { itens, proximoCursor, temMais };
+}
+
+/** `ActivatedRoute` falso para provar leitura da URL e voltar/avançar do navegador sem Router real. */
+function rotaFalsa(iniciais: Record<string, string> = {}) {
+  const params = new BehaviorSubject(convertToParamMap(iniciais));
+  return {
+    snapshot: { queryParamMap: convertToParamMap(iniciais) },
+    queryParamMap: params.asObservable(),
+    emitir: (novos: Record<string, string>) => params.next(convertToParamMap(novos)),
+  };
+}
+
 function problema(status: number, corpo: Record<string, unknown> = {}): HttpErrorResponse {
   return new HttpErrorResponse({ status, error: corpo, statusText: String(status) });
 }
@@ -233,17 +294,24 @@ interface DadosDaTela {
 describe("LancamentosFinanceirosComponent", () => {
   let fixture: ComponentFixture<LancamentosFinanceirosComponent>;
   let componente: LancamentosFinanceirosComponent;
-  let listar: jasmine.Spy;
+  let consultar: jasmine.Spy;
   let listarContas: jasmine.Spy;
   let listarCategorias: jasmine.Spy;
+  let historico: jasmine.Spy;
+  let acoesEmLote: jasmine.Spy;
   let criar: jasmine.Spy;
   let atualizar: jasmine.Spy;
   let excluir: jasmine.Spy;
   let criarTransferencia: jasmine.Spy;
   let atualizarTransferencia: jasmine.Spy;
   let excluirTransferencia: jasmine.Spy;
+  let rota: ReturnType<typeof rotaFalsa>;
 
-  async function montar(dados: DadosDaTela = {}, falharCarga = false): Promise<void> {
+  async function montar(
+    dados: DadosDaTela = {},
+    falharCarga = false,
+    paramsUrl: Record<string, string> = {},
+  ): Promise<void> {
     const lancamentos = dados.lancamentos ?? [almoco, salario];
     const contas = dados.contas ?? [contaCorrente, contaArquivada, contaArquivadaNaoUsada];
     const categorias =
@@ -251,25 +319,34 @@ describe("LancamentosFinanceirosComponent", () => {
       [categoriaDespesa, categoriaDespesaFilha, categoriaReceita, categoriaReceitaArquivada, categoriaReceitaArquivadaNaoUsada];
 
     const falha = problema(500);
-    listar = jasmine.createSpy("listar").and.returnValue(falharCarga ? throwError(() => falha) : of(lancamentos));
+    consultar = jasmine
+      .createSpy("consultar")
+      .and.returnValue(falharCarga ? throwError(() => falha) : of(pagina(lancamentos)));
     listarContas = jasmine.createSpy("listarContas").and.returnValue(falharCarga ? throwError(() => falha) : of(contas));
     listarCategorias = jasmine
       .createSpy("listarCategorias")
       .and.returnValue(falharCarga ? throwError(() => falha) : of(categorias));
+    historico = jasmine.createSpy("historico").and.returnValue(of(paginaHistorico([])));
+    acoesEmLote = jasmine
+      .createSpy("acoesEmLote")
+      .and.callFake((corpo: { itens: unknown[] }) => of({ afetados: corpo.itens.length }));
     criar = jasmine.createSpy("criar").and.returnValue(of(almoco));
     atualizar = jasmine.createSpy("atualizar").and.returnValue(of(almoco));
     excluir = jasmine.createSpy("excluir").and.returnValue(of(undefined));
     criarTransferencia = jasmine.createSpy("criarTransferencia").and.returnValue(of(transferenciaApi));
     atualizarTransferencia = jasmine.createSpy("atualizarTransferencia").and.returnValue(of(transferenciaApi));
     excluirTransferencia = jasmine.createSpy("excluirTransferencia").and.returnValue(of(undefined));
+    rota = rotaFalsa(paramsUrl);
 
     await TestBed.configureTestingModule({
       imports: [LancamentosFinanceirosComponent],
       providers: [
         provideRouter([]),
+        { provide: ActivatedRoute, useValue: rota },
+        { provide: SessionService, useValue: { usuario: () => ({ id: 7 }) } },
         {
           provide: LancamentoFinanceiroService,
-          useValue: { listar, criar, atualizar, excluir },
+          useValue: { consultar, historico, acoesEmLote, criar, atualizar, excluir },
         },
         { provide: TransferenciaService, useValue: { criar: criarTransferencia, atualizar: atualizarTransferencia, excluir: excluirTransferencia } },
         { provide: ContaFinanceiraService, useValue: { listar: listarContas } },
@@ -308,12 +385,50 @@ describe("LancamentosFinanceirosComponent", () => {
   }
 
   function enviar(): void {
-    (elemento().querySelector("form") as HTMLFormElement).dispatchEvent(new Event("submit"));
+    (elemento().querySelector("form.form-grid") as HTMLFormElement).dispatchEvent(new Event("submit"));
     fixture.detectChanges();
   }
 
   function preencher(valores: ValoresFormulario): void {
     componente.form.patchValue(valores);
+    fixture.detectChanges();
+  }
+
+  function preencherFiltros(valores: {
+    de?: string | null;
+    ate?: string | null;
+    contaId?: number | null;
+    categoriaId?: number | null;
+    status?: "PAGO" | "PENDENTE" | null;
+    tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA" | null;
+    texto?: string;
+  }): void {
+    componente.filtrosForm.patchValue(valores);
+    fixture.detectChanges();
+  }
+
+  function aplicarFiltros(): void {
+    componente.aplicarFiltros();
+    fixture.detectChanges();
+  }
+
+  function caixaSelecao(descricao: string): HTMLInputElement {
+    const caixa = elemento().querySelector(`input[aria-label="Selecionar lançamento ${descricao}"]`);
+    if (!caixa) throw new Error(`Checkbox de "${descricao}" não encontrado.`);
+    return caixa as HTMLInputElement;
+  }
+
+  function botaoLote(rotulo: string): HTMLButtonElement {
+    const lote = elemento().querySelector('section[aria-label="Ações em lote"]');
+    const encontrado = Array.from(lote?.querySelectorAll("button") ?? []).find(
+      (item) => (item.textContent ?? "").trim() === rotulo,
+    );
+    if (!encontrado) throw new Error(`Botão de lote "${rotulo}" não encontrado.`);
+    return encontrado as HTMLButtonElement;
+  }
+
+  function clicarLote(rotulo: string): void {
+    botaoLote(rotulo).click();
     fixture.detectChanges();
   }
 
@@ -371,7 +486,7 @@ describe("LancamentosFinanceirosComponent", () => {
   it("lista os lançamentos na ordem do servidor com valor assinado, data, conta, categoria e status (RF-03/RN-012)", async () => {
     await montar();
 
-    expect(listar).toHaveBeenCalledTimes(1);
+    expect(consultar).toHaveBeenCalledTimes(1);
     expect(listarContas).toHaveBeenCalledOnceWith(true);
     expect(listarCategorias).toHaveBeenCalledOnceWith(true);
     expect(texto()).toContain("Almoço");
@@ -385,7 +500,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(texto()).toContain("Salário");
     expect(texto()).toContain("Pago em 29/11/2026");
     expect(texto()).toContain("Pendente");
-    expect(texto()).toContain("2 lançamentos · 1 pago · 1 pendente");
+    expect(texto()).toContain("2 lançamentos carregados · 1 pago · 1 pendente");
     expect(texto().indexOf("Almoço")).toBeLessThan(texto().indexOf("Salário", texto().indexOf("Almoço")));
   });
 
@@ -393,7 +508,7 @@ describe("LancamentosFinanceirosComponent", () => {
     await montar({ lancamentos: [] });
 
     expect(texto()).toContain("Nenhum lançamento ainda");
-    expect(texto()).toContain("0 lançamentos · 0 pagos · 0 pendentes");
+    expect(texto()).toContain("0 lançamentos carregados · 0 pagos · 0 pendentes");
   });
 
   it("orienta a criar/desarquivar conta e categoria quando não há opções ativas", async () => {
@@ -408,7 +523,7 @@ describe("LancamentosFinanceirosComponent", () => {
   it("desliga o autofill do formulário e da descrição para reduzir retenção no dispositivo (A4)", async () => {
     await montar();
 
-    const formulario = elemento().querySelector("form") as HTMLFormElement;
+    const formulario = elemento().querySelector("form.form-grid") as HTMLFormElement;
     const descricao = elemento().querySelector("#lancamento-descricao") as HTMLInputElement;
     expect(formulario.getAttribute("autocomplete")).toBe("off");
     expect(descricao.getAttribute("autocomplete")).toBe("off");
@@ -446,7 +561,7 @@ describe("LancamentosFinanceirosComponent", () => {
   it("mostra erro de carga e recarrega as três listas ao tentar novamente", async () => {
     await montar();
     const falha = problema(500);
-    listar.and.returnValue(throwError(() => falha));
+    consultar.and.returnValue(throwError(() => falha));
     listarContas.and.returnValue(throwError(() => falha));
     listarCategorias.and.returnValue(throwError(() => falha));
 
@@ -456,7 +571,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(texto()).toContain("Não foi possível carregar os lançamentos.");
     expect(texto()).toContain("Não foi possível concluir a ação");
 
-    listar.and.returnValue(of([]));
+    consultar.and.returnValue(of(pagina([])));
     listarContas.and.returnValue(of([contaCorrente]));
     listarCategorias.and.returnValue(of([categoriaDespesa]));
     const tentar = Array.from(elemento().querySelectorAll("button")).find(
@@ -466,7 +581,7 @@ describe("LancamentosFinanceirosComponent", () => {
     fixture.detectChanges();
 
     expect(texto()).toContain("Nenhum lançamento ainda");
-    expect(listar).toHaveBeenCalledTimes(3);
+    expect(consultar).toHaveBeenCalledTimes(3);
     expect(listarContas).toHaveBeenCalledTimes(3);
     expect(listarCategorias).toHaveBeenCalledTimes(3);
   });
@@ -512,17 +627,17 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(componente.form.controls.pagoEm.value).toBeNull();
     expect(componente.form.controls.contaId.value).toBeNull();
     expect(componente.form.controls.categoriaId.value).toBeNull();
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
     expect(listarContas).toHaveBeenCalledTimes(2);
     expect(listarCategorias).toHaveBeenCalledTimes(2);
   });
 
   it("devolve o foco ao título do formulário após salvar mesmo com a recarga assíncrona (WCAG 2.4.3)", async () => {
     await montar();
-    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const lancamentos = new Subject<ConsultaLancamentosResponse>();
     const contas = new Subject<ContaFinanceira[]>();
     const categorias = new Subject<CategoriaFinanceira[]>();
-    listar.and.returnValue(lancamentos.asObservable());
+    consultar.and.returnValue(lancamentos.asObservable());
     listarContas.and.returnValue(contas.asObservable());
     listarCategorias.and.returnValue(categorias.asObservable());
     preencherLancamentoNovo();
@@ -533,7 +648,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(componente.carregando).toBeTrue();
     expect(elemento().querySelector("#titulo-form-lancamento")).not.toBeNull();
 
-    lancamentos.next([almoco]);
+    lancamentos.next(pagina([almoco]));
     lancamentos.complete();
     contas.next([contaCorrente]);
     contas.complete();
@@ -549,10 +664,10 @@ describe("LancamentosFinanceirosComponent", () => {
 
   it("devolve o foco ao título do formulário quando a recarga pós-salvamento falha (WCAG 2.4.3)", async () => {
     await montar();
-    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const lancamentos = new Subject<ConsultaLancamentosResponse>();
     const contas = new Subject<ContaFinanceira[]>();
     const categorias = new Subject<CategoriaFinanceira[]>();
-    listar.and.returnValue(lancamentos.asObservable());
+    consultar.and.returnValue(lancamentos.asObservable());
     listarContas.and.returnValue(contas.asObservable());
     listarCategorias.and.returnValue(categorias.asObservable());
     preencherLancamentoNovo();
@@ -693,7 +808,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(dados.moeda).toBeUndefined();
     expect(texto()).toContain("Lançamento atualizado.");
     expect(texto()).toContain("Novo lançamento");
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
   });
 
   it("ao editar um lançamento pendente, desliga a data do pagamento e mantém o estado do anterior (D109)", async () => {
@@ -912,7 +1027,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(componente.lancamentoEditando).toBeNull();
     expect(componente.form.controls.descricao.value).toBe("");
     expect(texto()).toContain("Novo lançamento");
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
   });
 
   it("sai da edição e recarrega quando o lançamento não existe mais (404)", async () => {
@@ -927,7 +1042,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(texto()).toContain("Lançamento não encontrado.");
     expect(componente.lancamentoEditando).toBeNull();
     expect(componente.form.controls.descricao.value).toBe("");
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
   });
 
   for (const status of [404, 409] as const) {
@@ -950,7 +1065,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(componente.form.controls.valorCentavos.value).toBe(4290);
       expect(componente.form.controls.contaId.value).toBe(12);
       expect(componente.lancamentoEditando).toBeNull();
-      expect(listar).toHaveBeenCalledTimes(1);
+      expect(consultar).toHaveBeenCalledTimes(1);
 
       criar.and.returnValue(of(almoco));
       enviar();
@@ -1013,16 +1128,16 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(excluir).toHaveBeenCalledOnceWith(71);
     expect(texto()).toContain("Lançamento excluído.");
     expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
   });
 
   it("mantém o foco no título da lista após excluir mesmo com a recarga assíncrona (WCAG 2.4.3)", async () => {
     await montar();
     clicar("Excluir");
-    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const lancamentos = new Subject<ConsultaLancamentosResponse>();
     const contas = new Subject<ContaFinanceira[]>();
     const categorias = new Subject<CategoriaFinanceira[]>();
-    listar.and.returnValue(lancamentos.asObservable());
+    consultar.and.returnValue(lancamentos.asObservable());
     listarContas.and.returnValue(contas.asObservable());
     listarCategorias.and.returnValue(categorias.asObservable());
 
@@ -1034,7 +1149,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(elemento().querySelector("#titulo-lista-lancamentos")).not.toBeNull();
     expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
 
-    lancamentos.next([]);
+    lancamentos.next(pagina([]));
     lancamentos.complete();
     contas.next([contaCorrente]);
     contas.complete();
@@ -1077,7 +1192,7 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(componente.confirmandoExclusao).toBeNull();
     expect(componente.ocupado).toBeFalse();
     expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
-    expect(listar).toHaveBeenCalledTimes(2);
+    expect(consultar).toHaveBeenCalledTimes(2);
   });
 
   it("desabilita editar, excluir, atualizar e envio enquanto uma ação está em voo (D38)", async () => {
@@ -1127,10 +1242,10 @@ describe("LancamentosFinanceirosComponent", () => {
 
   it("bloqueia as ações e o envio enquanto as listas recarregam, evitando editar com versão velha (D42)", async () => {
     await montar();
-    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const lancamentos = new Subject<ConsultaLancamentosResponse>();
     const contas = new Subject<ContaFinanceira[]>();
     const categorias = new Subject<CategoriaFinanceira[]>();
-    listar.and.returnValue(lancamentos.asObservable());
+    consultar.and.returnValue(lancamentos.asObservable());
     listarContas.and.returnValue(contas.asObservable());
     listarCategorias.and.returnValue(categorias.asObservable());
 
@@ -1147,7 +1262,7 @@ describe("LancamentosFinanceirosComponent", () => {
     componente.salvar();
     expect(criar).not.toHaveBeenCalled();
 
-    lancamentos.next([almoco]);
+    lancamentos.next(pagina([almoco]));
     lancamentos.complete();
     contas.next([contaCorrente]);
     contas.complete();
@@ -1173,10 +1288,10 @@ describe("LancamentosFinanceirosComponent", () => {
         }),
       ),
     );
-    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const lancamentos = new Subject<ConsultaLancamentosResponse>();
     const contas = new Subject<ContaFinanceira[]>();
     const categorias = new Subject<CategoriaFinanceira[]>();
-    listar.and.returnValue(lancamentos.asObservable());
+    consultar.and.returnValue(lancamentos.asObservable());
     listarContas.and.returnValue(contas.asObservable());
     listarCategorias.and.returnValue(categorias.asObservable());
 
@@ -1250,7 +1365,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(texto()).toContain("R$ 500,00");
       expect(texto()).not.toContain("- R$ 500,00");
       expect(texto()).toContain("Transferência");
-      expect(texto()).toContain("2 lançamentos · 2 pagos · 0 pendentes");
+      expect(texto()).toContain("2 lançamentos carregados · 2 pagos · 0 pendentes");
       expect(elemento().querySelectorAll(".lancamento-item.transferencia").length).toBe(1);
     });
 
@@ -1342,7 +1457,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(texto()).toContain("Transferência criada.");
       expect(componente.form.controls.tipo.value).toBe("DESPESA");
       expect(componente.form.controls.contaDestinoId.value).toBeNull();
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("reusa a chave na retentativa e renova após sucesso ou payload alterado na transferência (D135)", async () => {
@@ -1405,7 +1520,7 @@ describe("LancamentosFinanceirosComponent", () => {
       });
       expect(texto()).toContain("Transferência atualizada.");
       expect(texto()).toContain("Novo lançamento");
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("em 409 na edição da transferência mostra a mensagem, sai da edição e recarrega (D136)", async () => {
@@ -1426,7 +1541,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(componente.transferenciaEditando).toBeNull();
       expect(componente.form.controls.contaDestinoId.value).toBeNull();
       expect(texto()).toContain("Novo lançamento");
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("exclui a transferência em unidade, com confirmação, foco e recarga (RF-02/D139)", async () => {
@@ -1448,7 +1563,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(excluirTransferencia).toHaveBeenCalledOnceWith(grupoTransferencia);
       expect(texto()).toContain("Transferência excluída.");
       expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("em 404 ao excluir a transferência mostra a mensagem e recarrega (D136)", async () => {
@@ -1464,7 +1579,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(componente.confirmandoExclusaoTransferencia).toBeNull();
       expect(componente.ocupado).toBeFalse();
       expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("em 409 ao excluir a transferência mostra a mensagem, fecha a confirmação e recarrega (D136)", async () => {
@@ -1485,7 +1600,7 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(componente.confirmandoExclusaoTransferencia).toBeNull();
       expect(componente.ocupado).toBeFalse();
       expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
-      expect(listar).toHaveBeenCalledTimes(2);
+      expect(consultar).toHaveBeenCalledTimes(2);
     });
 
     it("mostra o 422 MOEDAS_DIFERENTES no contaDestinoId e foca o select (RN-005)", async () => {
@@ -1671,6 +1786,377 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(gravar).not.toHaveBeenCalled();
       expect(localStorage.length).toBe(0);
       expect(sessionStorage.length).toBe(0);
+    });
+  });
+
+  describe("consulta, filtros e carregar mais (F1-T06-web)", () => {
+    it("lê os filtros estruturados da URL e ignora o texto — a URL não carrega busca (D196/W4)", async () => {
+      await montar({}, false, {
+        de: "2026-11-01",
+        ate: "2026-11-30",
+        contaId: "12",
+        categoriaId: "34",
+        status: "PENDENTE",
+        tipo: "DESPESA",
+        texto: "mercado",
+      });
+
+      const filtros = consultar.calls.first().args[0] as FiltrosLancamentos;
+      expect(filtros).toEqual({
+        de: "2026-11-01",
+        ate: "2026-11-30",
+        contaId: 12,
+        categoriaId: 34,
+        status: "PENDENTE",
+        tipo: "DESPESA",
+        texto: null,
+      });
+      expect(componente.filtrosForm.controls.de.value).toBe("2026-11-01");
+      expect(componente.filtrosForm.controls.texto.value).toBe("");
+    });
+
+    it("acompanha o voltar/avançar do navegador sem recarregar no eco da própria URL (D196)", async () => {
+      await montar();
+
+      rota.emitir({ status: "PENDENTE" });
+      fixture.detectChanges();
+      expect((consultar.calls.mostRecent().args[0] as FiltrosLancamentos).status).toBe("PENDENTE");
+      expect(componente.filtrosForm.controls.status.value).toBe("PENDENTE");
+      expect(consultar.calls.count()).toBe(2);
+
+      rota.emitir({ status: "PENDENTE" });
+      fixture.detectChanges();
+      expect(consultar.calls.count()).toBe(2);
+    });
+
+    it("aplica os filtros, atualiza a URL sem o texto e recarrega a primeira página (RF-032/D176)", async () => {
+      await montar();
+      const router = TestBed.inject(Router);
+      const navigate = spyOn(router, "navigate").and.resolveTo(true);
+
+      preencherFiltros({
+        de: "2026-11-01",
+        ate: "2026-11-30",
+        contaId: 12,
+        categoriaId: 34,
+        status: "PENDENTE",
+        tipo: "DESPESA",
+        texto: "  Almoço  ",
+      });
+      aplicarFiltros();
+
+      expect(navigate).toHaveBeenCalledTimes(1);
+      const opcoes = navigate.calls.mostRecent().args[1] as {
+        queryParams: Record<string, string>;
+        relativeTo: unknown;
+      };
+      expect(opcoes.queryParams).toEqual({
+        de: "2026-11-01",
+        ate: "2026-11-30",
+        contaId: "12",
+        categoriaId: "34",
+        status: "PENDENTE",
+        tipo: "DESPESA",
+      });
+      expect(opcoes.relativeTo).toBe(rota);
+
+      const filtros = consultar.calls.mostRecent().args[0] as FiltrosLancamentos;
+      expect(filtros.texto).toBe("Almoço");
+      expect(consultar.calls.mostRecent().args[1]).toBe(50);
+      expect(consultar.calls.count()).toBe(2);
+    });
+
+    it("não consulta com período invertido e foca a data final (RF-011/CA3)", async () => {
+      await montar();
+      const antes = consultar.calls.count();
+
+      preencherFiltros({ de: "2026-12-01", ate: "2026-11-01" });
+      aplicarFiltros();
+
+      expect(consultar.calls.count()).toBe(antes);
+      expect(texto()).toContain("A data final deve ser igual ou posterior à inicial.");
+      expect(document.activeElement).toBe(elemento().querySelector("#filtro-ate") as HTMLInputElement);
+    });
+
+    it("carrega mais com o cursor, anexa sem repetir ids e encerra a paginação (RF-03/CA1)", async () => {
+      await montar({ lancamentos: [almoco] });
+      consultar.and.returnValue(of(pagina([almoco, salario], "cursor-1", true)));
+      componente.carregar();
+      fixture.detectChanges();
+
+      expect(texto()).toContain("Carregar mais");
+      expect(consultar.calls.mostRecent().args[2]).toBeUndefined();
+
+      consultar.and.returnValue(of(pagina([almoco, lancamentoAntigo], null, false)));
+      const botaoMais = Array.from(elemento().querySelectorAll("button")).find(
+        (item) => (item.textContent ?? "").trim() === "Carregar mais",
+      ) as HTMLButtonElement;
+      botaoMais.click();
+      fixture.detectChanges();
+
+      expect(consultar.calls.mostRecent().args[2]).toBe("cursor-1");
+      expect(componente.lancamentos.map((lancamento) => lancamento.id)).toEqual([almoco.id, salario.id, lancamentoAntigo.id]);
+      expect(texto()).not.toContain("Carregar mais");
+    });
+
+    it("mostra o vazio de filtro e limpa a barra e a URL ao limpar (RF-032)", async () => {
+      await montar({ lancamentos: [] });
+      const router = TestBed.inject(Router);
+      const navigate = spyOn(router, "navigate").and.resolveTo(true);
+
+      preencherFiltros({ status: "PAGO" });
+      aplicarFiltros();
+      expect(texto()).toContain("Nenhum lançamento encontrado com os filtros.");
+
+      componente.limparFiltros();
+      fixture.detectChanges();
+
+      expect(componente.filtros).toEqual(FILTROS_VAZIOS);
+      expect(navigate).toHaveBeenCalledWith([], jasmine.objectContaining({ queryParams: {} }));
+      expect(texto()).toContain("Nenhum lançamento ainda.");
+    });
+
+    it("seleciona só lançamentos simples: a transferência é uma unidade em par (RF-033/D185)", async () => {
+      await montar({ lancamentos: [almoco, salario, pernaSaida], contas: [contaCorrente, contaPoupanca] });
+
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+      expect(componente.quantidadeSelecionada).toBe(1);
+      expect(elemento().querySelector('input[aria-label*="Para a poupança"]')).toBeNull();
+
+      const todos = elemento().querySelector(".selecionar-todos input") as HTMLInputElement;
+      todos.click();
+      fixture.detectChanges();
+
+      expect(componente.quantidadeSelecionada).toBe(2);
+      expect(componente.itensSelecionados()).toEqual([
+        { id: almoco.id, versao: almoco.versao },
+        { id: salario.id, versao: salario.versao },
+      ]);
+    });
+
+    it("limita a seleção a 100 itens, o teto do contrato (RF-07)", async () => {
+      const muitos = Array.from({ length: 101 }, (_, indice) => ({
+        ...almoco,
+        id: 1000 + indice,
+        descricao: `Lançamento ${indice}`,
+        data: "2026-11-01",
+      }));
+      await montar({ lancamentos: muitos });
+
+      const todos = elemento().querySelector(".selecionar-todos input") as HTMLInputElement;
+      todos.click();
+      fixture.detectChanges();
+
+      expect(componente.quantidadeSelecionada).toBe(100);
+      expect(texto()).toContain("Limite de 100 lançamentos por ação em lote.");
+    });
+  });
+
+  describe("ações em lote (F1-T06-web)", () => {
+    it("marca pago com a versão de cada item, recarrega e limpa a seleção (RF-07/RN-103/CA6)", async () => {
+      await montar();
+      (elemento().querySelector(".selecionar-todos input") as HTMLInputElement).click();
+      fixture.detectChanges();
+      componente.loteForm.controls.pagoEm.setValue("2026-11-30");
+
+      clicarLote("Marcar pago");
+
+      expect(acoesEmLote).toHaveBeenCalledOnceWith({
+        acao: "MARCAR_PAGO",
+        pagoEm: "2026-11-30",
+        itens: [
+          { id: almoco.id, versao: almoco.versao },
+          { id: salario.id, versao: salario.versao },
+        ],
+      });
+      expect(texto()).toContain("2 lançamentos marcados como pagos.");
+      expect(componente.quantidadeSelecionada).toBe(0);
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("bloqueia mudar categoria com naturezas mistas e oferece só a categoria da natureza única (RF-09/RN-071)", async () => {
+      await montar();
+      (elemento().querySelector(".selecionar-todos input") as HTMLInputElement).click();
+      fixture.detectChanges();
+
+      expect(componente.podeMudarCategoriaEmLote).toBeFalse();
+      expect((elemento().querySelector("#lote-categoria") as HTMLSelectElement).disabled).toBeTrue();
+      expect(texto()).toContain("mesma natureza");
+
+      caixaSelecao("Salário").click();
+      fixture.detectChanges();
+
+      expect(componente.podeMudarCategoriaEmLote).toBeTrue();
+      const opcoes = Array.from(
+        elemento().querySelectorAll("#lote-categoria option") as NodeListOf<HTMLOptionElement>,
+      ).map((opcao) => opcao.textContent?.trim());
+      expect(opcoes).toContain("Alimentação");
+      expect(opcoes).not.toContain("Salário");
+    });
+
+    it("mostra o 422 de natureza no campo categoria e mantém a seleção (RF-09/CA7)", async () => {
+      await montar();
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+      componente.loteForm.controls.categoriaId.setValue(34);
+      acoesEmLote.and.returnValue(
+        throwError(() =>
+          problema(422, {
+            code: "NATUREZA_INCOMPATIVEL",
+            message: "Natureza incompatível.",
+            errors: [{ campo: "categoriaId", mensagem: "A categoria não aceita este tipo." }],
+          }),
+        ),
+      );
+
+      clicarLote("Mudar categoria");
+
+      expect(texto()).toContain("A categoria não aceita este tipo.");
+      expect(componente.quantidadeSelecionada).toBe(1);
+      expect(document.activeElement).toBe(elemento().querySelector("#lote-categoria") as HTMLSelectElement);
+      expect(consultar).toHaveBeenCalledTimes(1);
+    });
+
+    it("em 409 limpa a seleção e recarrega; em 429 preserva para retentar (RF-08/RF-14)", async () => {
+      await montar();
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+      acoesEmLote.and.returnValue(
+        throwError(() => problema(409, { code: "CONFLITO_CONCORRENCIA", message: "O lançamento foi alterado." })),
+      );
+
+      clicarLote("Marcar pendente");
+      expect(componente.quantidadeSelecionada).toBe(0);
+      expect(consultar).toHaveBeenCalledTimes(2);
+      expect(texto()).toContain("O lançamento foi alterado.");
+
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+      acoesEmLote.and.returnValue(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 429,
+              headers: new HttpHeaders({ "Retry-After": "30" }),
+              error: { code: "MUITAS_REQUISICOES" },
+            }),
+        ),
+      );
+
+      clicarLote("Marcar pendente");
+      expect(componente.quantidadeSelecionada).toBe(1);
+      expect(texto()).toContain("Aguarde 30 segundo(s).");
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("exclui em lote só depois da confirmação, com foco no Confirmar e recarga (RF-07/CA8)", async () => {
+      await montar();
+      caixaSelecao("Almoço").click();
+      fixture.detectChanges();
+
+      clicarLote("Excluir selecionados");
+      expect(componente.confirmandoExclusaoLote).toBeTrue();
+      const confirmar = botaoLote("Confirmar exclusão");
+      expect(document.activeElement).toBe(confirmar);
+
+      clicarLote("Confirmar exclusão");
+
+      expect(acoesEmLote).toHaveBeenCalledOnceWith({
+        acao: "EXCLUIR",
+        itens: [{ id: almoco.id, versao: almoco.versao }],
+      });
+      expect(texto()).toContain("Lançamento excluído.");
+      expect(componente.quantidadeSelecionada).toBe(0);
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+    });
+  });
+
+  describe("histórico de alterações (F1-T06-web)", () => {
+    it("abre o histórico, mostra antes/depois e não expõe IP/UA da trilha (RF-05/RN-112)", async () => {
+      await montar({ lancamentos: [almoco] });
+      historico.and.returnValue(
+        of(
+          paginaHistorico(
+            [
+              {
+                ...eventoAlteracao,
+                antes: { ...eventoAlteracao.antes, ip: "198.51.100.7", userAgent: "agente" },
+                depois: { ...eventoAlteracao.depois, ip: "198.51.100.7", userAgent: "agente" },
+              },
+            ],
+            "901",
+            true,
+          ),
+        ),
+      );
+
+      const abrir = elemento().querySelector('button[aria-label="Ver histórico de Almoço"]') as HTMLButtonElement;
+      abrir.focus();
+      abrir.click();
+      fixture.detectChanges();
+
+      expect(historico).toHaveBeenCalledWith(almoco.id, undefined, null);
+      expect(texto()).toContain("Alterado");
+      expect(texto()).toContain("Almoço de equipe");
+      expect(texto()).toContain("R$ 59,90");
+      expect(texto()).toContain("Você");
+      expect(texto()).not.toContain("198.51.100.7");
+      expect(texto()).not.toContain("agente");
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-historico") as HTMLElement);
+
+      historico.and.returnValue(
+        of(
+          paginaHistorico(
+            [
+              {
+                ...eventoAlteracao,
+                id: 901,
+                operacao: "CRIAR",
+                antes: null,
+                depois: { ...eventoAlteracao.depois },
+              },
+            ],
+            null,
+            false,
+          ),
+        ),
+      );
+      const mais = Array.from(elemento().querySelectorAll("button")).find(
+        (item) => (item.textContent ?? "").trim() === "Carregar mais eventos",
+      ) as HTMLButtonElement;
+      mais.click();
+      fixture.detectChanges();
+
+      expect(historico.calls.mostRecent().args).toEqual([almoco.id, undefined, "901"]);
+      expect(texto()).toContain("Criado");
+
+      const dialogo = elemento().querySelector('[role="dialog"]') as HTMLElement;
+      dialogo.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      fixture.detectChanges();
+
+      expect(componente.historicoAberto).toBeFalse();
+      expect(document.activeElement).toBe(abrir);
+    });
+
+    it("abre o histórico da transferência pela perna de saída e permite trocar de perna (F1-T04)", async () => {
+      await montar({ lancamentos: [pernaSaida, pernaEntrada], contas: [contaCorrente, contaPoupanca] });
+      historico.and.returnValue(of(paginaHistorico([])));
+
+      componente.abrirHistoricoDaTransferencia(transferenciaExibida());
+      fixture.detectChanges();
+
+      expect(componente.historicoLancamento?.id).toBe(pernaSaida.id);
+      expect(componente.pernasDoHistorico.map((perna) => perna.id)).toEqual([pernaSaida.id, pernaEntrada.id]);
+
+      const seletor = elemento().querySelector("#historico-perna") as HTMLSelectElement;
+      expect(seletor).not.toBeNull();
+      seletor.value = String(pernaEntrada.id);
+      seletor.dispatchEvent(new Event("change"));
+      fixture.detectChanges();
+
+      expect(componente.historicoLancamento?.id).toBe(pernaEntrada.id);
+      expect(historico).toHaveBeenCalledWith(pernaEntrada.id, undefined, null);
     });
   });
 });

@@ -9,14 +9,24 @@ import {
   ValidationErrors,
   Validators,
 } from "@angular/forms";
-import { RouterLink } from "@angular/router";
+import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { Observable, forkJoin } from "rxjs";
 
 import { CampoDataComponent } from "../../components/campo-data/campo-data.component";
 import { CampoDinheiroComponent } from "../../components/campo-dinheiro/campo-dinheiro.component";
 import { FinancasNavComponent } from "../../components/financas-nav/financas-nav.component";
-import { dataApiValida, dataHojeApi, formatarDataApi } from "../../dominio/data";
+import { dataApiValida, dataHojeApi, formatarDataApi, formatarDataHoraApi } from "../../dominio/data";
 import { formatarCentavos, normalizarMoeda } from "../../dominio/dinheiro";
+import {
+  MAX_TEXTO_BUSCA,
+  chaveDaUrl,
+  filtrosAtivos,
+  filtrosDoFormulario,
+  filtrosParaFormulario,
+  filtrosParaUrl,
+  lerFiltrosDaUrl,
+} from "../../dominio/filtros-lancamentos";
+import { CampoHistorico, camposDoEvento, rotuloOperacao } from "../../dominio/historico-lancamento";
 import { chaveIdempotencia } from "../../dominio/idempotencia";
 import { traduzirErroApi } from "../../dominio/problema-api";
 import {
@@ -25,6 +35,14 @@ import {
   agruparLancamentos,
 } from "../../dominio/transferencias";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
+import {
+  AcaoLoteLancamento,
+  AcaoLoteLancamentoRequest,
+  EventoHistoricoLancamento,
+  FILTROS_VAZIOS,
+  FiltrosLancamentos,
+  StatusLancamento,
+} from "../../models/consulta-lancamentos";
 import { ContaFinanceira } from "../../models/conta-financeira";
 import {
   LancamentoFinanceiro,
@@ -35,9 +53,13 @@ import {
   TipoLancamentoFinanceiro,
 } from "../../models/lancamento-financeiro";
 import { TransferenciaCriacao, TransferenciaAtualizacao } from "../../models/transferencia";
+import { SessionService } from "../../../services/session.service";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
-import { LancamentoFinanceiroService } from "../../services/lancamento-financeiro.service";
+import {
+  LIMITE_CONSULTA_LANCAMENTOS,
+  LancamentoFinanceiroService,
+} from "../../services/lancamento-financeiro.service";
 import { TransferenciaService } from "../../services/transferencia.service";
 
 /** Limites do contrato (RC-05/§8.2); a autoridade continua no servidor. */
@@ -89,15 +111,35 @@ interface FormularioLancamento {
   observacao: FormControl<string>;
 }
 
+/** Formulário da barra de filtros (o texto fica em memória; os demais podem ir para a URL). */
+interface FormularioFiltros {
+  de: FormControl<string | null>;
+  ate: FormControl<string | null>;
+  contaId: FormControl<number | null>;
+  categoriaId: FormControl<number | null>;
+  status: FormControl<StatusLancamento | null>;
+  tipo: FormControl<TipoLancamentoFinanceiro | null>;
+  texto: FormControl<string>;
+}
+
+/** Campos da barra de lote que dependem da ação escolhida. */
+interface FormularioLote {
+  pagoEm: FormControl<string | null>;
+  categoriaId: FormControl<number | null>;
+}
+
 /**
- * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web; transferências na F1-T04-web).
+ * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web; transferências na F1-T04-web; consulta,
+ * lote e histórico na F1-T06-web).
  *
- * Lista receitas/despesas e transferências do espaço na ordem do servidor (`data desc`, `id desc`) e cria/edita com
- * o contrato da spec §8: `Idempotency-Key` por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status
- * (nulo = pendente). A transferência é uma **unidade** de duas pernas: a tela envia origem/destino e edita/exclui
- * pelo `grupoId`, exibindo as duas pernas como uma única linha (RF-03/D124). O espaço vem da sessão no servidor —
- * nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de centavos + moeda: a tela só coleta e formata; o
- * sinal vem do tipo (RN-012), a transferência não recebe sinal e nenhum saldo/total é calculado aqui (F1-T05).
+ * A lista usa `GET /lancamentos/consulta` (cursor keyset, filtros e limite), com "carregar mais" sem perder o
+ * que já foi lido. Filtros estruturados ficam na URL (o texto de busca fica só em memória); a seleção múltipla
+ * aplica as ações em lote da RF-033 somente a lançamentos simples — transferência é uma unidade de duas pernas e
+ * é editada/excluída em par. O histórico lê a trilha sem IP/UA (RN-112). O formulário de criação/edição mantém o
+ * contrato da F1-T03/F1-T04: `Idempotency-Key` por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como
+ * status (nulo = pendente). O espaço vem da sessão no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é
+ * inteiro de centavos + moeda: a tela só coleta e formata; o sinal vem do tipo (RN-012), a transferência não recebe
+ * sinal e nenhum saldo/total é calculado aqui (F1-T05).
  */
 @Component({
   selector: "app-lancamentos-financeiros",
@@ -117,16 +159,45 @@ export class LancamentosFinanceirosComponent implements OnInit {
   contas: ContaFinanceira[] = [];
   categorias: CategoriaFinanceira[] = [];
   carregando = true;
+  carregandoMais = false;
   salvando = false;
   ocupado = false;
   erro: string | null = null;
   erroDeCarga = false;
+  erroCarregarMais: string | null = null;
   feedback: string | null = null;
   errosServidor: Record<string, string> = {};
+  errosLote: Record<string, string> = {};
+  errosFiltros: Record<string, string> = {};
   lancamentoEditando: LancamentoFinanceiro | null = null;
   transferenciaEditando: TransferenciaConsolidada | null = null;
   confirmandoExclusao: number | null = null;
   confirmandoExclusaoTransferencia: string | null = null;
+
+  /** Filtros aplicados (podem diferir do formulário enquanto o usuário digita). */
+  filtros: FiltrosLancamentos = FILTROS_VAZIOS;
+  /** Cursor da próxima página; `null` quando não há mais (ou antes da primeira carga). */
+  proximoCursor: string | null = null;
+  /** A API calcula por `limite + 1`; a tela nunca inventa um total. */
+  temMais = false;
+
+  /** Seleção por id, limitada aos lançamentos simples carregados; limpa em qualquer recarga. */
+  selecionados = new Set<number>();
+  confirmandoExclusaoLote = false;
+
+  /** Diálogo de histórico da perna/lançamento escolhido. */
+  historicoAberto = false;
+  historicoLancamento: LancamentoFinanceiro | null = null;
+  historicoItens: EventoHistoricoLancamento[] = [];
+  historicoCursor: string | null = null;
+  historicoTemMais = false;
+  historicoCarregando = false;
+  historicoCarregandoMais = false;
+  historicoErro: string | null = null;
+  historicoErroCarregarMais: string | null = null;
+
+  /** Autor atual para exibir "Você" no histórico (o id é o único dado de sessão lido). */
+  readonly usuarioId: number | null;
 
   @ViewChild("campoTipo") private campoTipo?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoDescricao") private campoDescricao?: ElementRef<HTMLInputElement>;
@@ -139,6 +210,13 @@ export class LancamentosFinanceirosComponent implements OnInit {
   @ViewChild("campoObservacao") private campoObservacao?: ElementRef<HTMLTextAreaElement>;
   @ViewChild("tituloFormulario") private tituloFormulario?: ElementRef<HTMLElement>;
   @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
+
+  @ViewChild("filtroDe") private filtroDe?: CampoDataComponent;
+  @ViewChild("filtroAte") private filtroAte?: CampoDataComponent;
+  @ViewChild("filtroTexto") private filtroTexto?: ElementRef<HTMLInputElement>;
+  @ViewChild("lotePagoEm") private lotePagoEm?: CampoDataComponent;
+  @ViewChild("loteCategoria") private loteCategoria?: ElementRef<HTMLSelectElement>;
+  @ViewChild("dialogoHistorico") private dialogoHistorico?: ElementRef<HTMLElement>;
 
   /**
    * Aviso de erro focável (`tabindex="-1"`): quando o servidor não marca um campo que a tela conhece (429, 5xx,
@@ -203,6 +281,30 @@ export class LancamentosFinanceirosComponent implements OnInit {
     alvo.nativeElement.focus();
   }
 
+  /** Foco no "Confirmar" da exclusão em lote quando ele entra no DOM (WCAG 2.4.3). */
+  @ViewChild("confirmarExclusaoLote")
+  private set confirmarExclusaoLote(ref: ElementRef<HTMLButtonElement> | undefined) {
+    if (!ref || !this.focoPendenteNaConfirmacaoLote) return;
+    this.focoPendenteNaConfirmacaoLote = false;
+    ref.nativeElement.focus();
+  }
+
+  /** Devolve o foco ao botão "Excluir selecionados" quando a confirmação do lote é cancelada/recusada. */
+  @ViewChild("excluirLote")
+  private set botaoExcluirLote(ref: ElementRef<HTMLButtonElement> | undefined) {
+    if (!ref || !this.focoPendenteNoExcluirLote) return;
+    this.focoPendenteNoExcluirLote = false;
+    ref.nativeElement.focus();
+  }
+
+  /** Foco no título do diálogo de histórico quando ele entra no DOM. */
+  @ViewChild("tituloHistorico")
+  private set tituloHistorico(ref: ElementRef<HTMLElement> | undefined) {
+    if (!ref || !this.focoPendenteNoHistorico) return;
+    this.focoPendenteNoHistorico = false;
+    ref.nativeElement.focus();
+  }
+
   readonly form = new FormGroup<FormularioLancamento>({
     tipo: new FormControl<TipoLancamentoFinanceiro>("DESPESA", {
       nonNullable: true,
@@ -230,6 +332,23 @@ export class LancamentosFinanceirosComponent implements OnInit {
     }),
   });
 
+  /** Barra de filtros; `de`/`ate` validam o calendário e o par é conferido no `aplicarFiltros`. */
+  readonly filtrosForm = new FormGroup<FormularioFiltros>({
+    de: new FormControl<string | null>(null, { validators: [dataCalendario] }),
+    ate: new FormControl<string | null>(null, { validators: [dataCalendario] }),
+    contaId: new FormControl<number | null>(null),
+    categoriaId: new FormControl<number | null>(null),
+    status: new FormControl<StatusLancamento | null>(null),
+    tipo: new FormControl<TipoLancamentoFinanceiro | null>(null),
+    texto: new FormControl("", { nonNullable: true, validators: [Validators.maxLength(MAX_TEXTO_BUSCA)] }),
+  });
+
+  /** Campos da ação em lote que dependem da ação escolhida. */
+  readonly loteForm = new FormGroup<FormularioLote>({
+    pagoEm: new FormControl<string | null>(dataHojeApi(), { validators: [dataCalendario] }),
+    categoriaId: new FormControl<number | null>(null),
+  });
+
   /** Chave pendente do envio: reusa em retentativa do mesmo payload e renova quando os dados mudam (D29/D111). */
   private chavePendente: { chave: string; impressao: string } | null = null;
 
@@ -254,6 +373,19 @@ export class LancamentosFinanceirosComponent implements OnInit {
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
 
+  /** Descarta resposta do histórico de uma perna quando outra perna foi escolhida ou o diálogo fechou. */
+  private geracaoHistorico = 0;
+
+  /** Última URL de filtros aplicada pela própria tela (evita recarregar duas vezes no eco do Router). */
+  private urlAtual = "";
+
+  /** Botão que abriu o histórico, para devolver o foco ao fechar o diálogo. */
+  private historicoGatilho: HTMLElement | null = null;
+
+  private focoPendenteNaConfirmacaoLote = false;
+  private focoPendenteNoExcluirLote = false;
+  private focoPendenteNoHistorico = false;
+
   private readonly destroyRef = inject(DestroyRef);
 
   constructor(
@@ -261,11 +393,26 @@ export class LancamentosFinanceirosComponent implements OnInit {
     private transferenciaService: TransferenciaService,
     private contaService: ContaFinanceiraService,
     private categoriaService: CategoriaFinanceiraService,
+    private route: ActivatedRoute,
+    private router: Router,
+    session: SessionService,
   ) {
+    this.usuarioId = session.usuario()?.id ?? null;
+
     // Erro do servidor/exibição some assim que o usuário mexe no formulário.
     this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.errosServidor = {};
       this.erro = null;
+    });
+
+    // Erro do filtro some quando o usuário corrige a barra; o `erro` do lote continua visível até a próxima ação.
+    this.filtrosForm.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.errosFiltros = {};
+    });
+
+    // Erro de campo do lote some quando a data/categoria escolhida muda.
+    this.loteForm.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.errosLote = {};
     });
 
     // A categoria pertence a uma natureza e a transferência não tem categoria: trocar o tipo ajusta validadores e
@@ -292,9 +439,28 @@ export class LancamentosFinanceirosComponent implements OnInit {
     });
 
     this.aplicarTipo(this.form.controls.tipo.value);
+    this.atualizarEstadoCategoriaLote();
   }
 
   ngOnInit(): void {
+    const iniciais = lerFiltrosDaUrl(this.route.snapshot.queryParamMap);
+    this.filtros = iniciais;
+    this.aplicarFiltrosAoFormulario(iniciais);
+    this.urlAtual = chaveDaUrl(iniciais);
+
+    // Voltar/avançar do navegador: a URL é a fonte dos filtros estruturados. O eco da própria navegação é
+    // ignorado pela chave (o texto, que não vive na URL, continua na memória).
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const daUrl = lerFiltrosDaUrl(params);
+      const chave = chaveDaUrl(daUrl);
+      if (chave === this.urlAtual) return;
+      this.urlAtual = chave;
+      this.filtros = daUrl;
+      this.errosFiltros = {};
+      this.aplicarFiltrosAoFormulario(daUrl);
+      this.carregar();
+    });
+
     this.carregar();
   }
 
@@ -314,15 +480,134 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return this.form.controls.tipo.value === "TRANSFERENCIA";
   }
 
-  /** Linhas na ordem do servidor (`data desc`, `id desc`); transferência conta como uma linha (D134). */
+  /**
+   * Resumo do que está carregado (a API não devolve total) na ordem do servidor; transferência conta como uma
+   * linha (D134). Com `temMais`, o texto deixa claro que há mais páginas — nunca sugere um total que não foi lido.
+   */
   get resumoLancamentos(): string {
     const linhas = this.linhas;
     const total = linhas.length;
     const pagos = linhas.filter((linha) => this.estaPago(linha)).length;
     const pendentes = total - pagos;
-    return `${total} ${total === 1 ? "lançamento" : "lançamentos"} · ${pagos} ${
-      pagos === 1 ? "pago" : "pagos"
-    } · ${pendentes} ${pendentes === 1 ? "pendente" : "pendentes"}`;
+    const rotuloTotal = total === 1 ? "lançamento carregado" : "lançamentos carregados";
+    return `${total} ${rotuloTotal} · ${pagos} ${pagos === 1 ? "pago" : "pagos"} · ${pendentes} ${
+      pendentes === 1 ? "pendente" : "pendentes"
+    }`;
+  }
+
+  /** `true` quando a barra tem filtros aplicados (inclusive o texto em memória). */
+  get temFiltrosAtivos(): boolean {
+    return filtrosAtivos(this.filtros);
+  }
+
+  /** Erro do par de datas: o campo `ate` explica e o envio é bloqueado antes da API. */
+  get periodoInvalido(): boolean {
+    const de = this.filtrosForm.controls.de.value;
+    const ate = this.filtrosForm.controls.ate.value;
+    return de !== null && ate !== null && dataApiValida(de) && dataApiValida(ate) && de > ate;
+  }
+
+  get erroFiltroDe(): string | null {
+    const servidor = this.erroDoFiltro("de");
+    if (servidor) return servidor;
+    const controle = this.filtrosForm.controls.de;
+    if (!controle.touched || !controle.invalid) return null;
+    return "Data inválida.";
+  }
+
+  get erroFiltroAte(): string | null {
+    const servidor = this.erroDoFiltro("ate");
+    if (servidor) return servidor;
+    if (this.periodoInvalido) return "A data final deve ser igual ou posterior à inicial.";
+    const controle = this.filtrosForm.controls.ate;
+    if (!controle.touched || !controle.invalid) return null;
+    return "Data inválida.";
+  }
+
+  get erroFiltroTexto(): string | null {
+    const servidor = this.erroDoFiltro("texto");
+    if (servidor) return servidor;
+    const controle = this.filtrosForm.controls.texto;
+    return controle.touched && controle.hasError("maxlength")
+      ? `A busca deve ter até ${MAX_TEXTO_BUSCA} caracteres.`
+      : null;
+  }
+
+  get filtroDeInvalido(): boolean {
+    const controle = this.filtrosForm.controls.de;
+    return (controle.invalid && controle.touched) || !!this.erroDoFiltro("de");
+  }
+
+  get filtroAteInvalido(): boolean {
+    const controle = this.filtrosForm.controls.ate;
+    return (controle.invalid && controle.touched) || this.periodoInvalido || !!this.erroDoFiltro("ate");
+  }
+
+  get filtroTextoInvalido(): boolean {
+    const controle = this.filtrosForm.controls.texto;
+    return (controle.invalid && controle.touched) || !!this.erroDoFiltro("texto");
+  }
+
+  /** Lançamentos simples carregados que podem entrar no lote (transferência é uma unidade em par). */
+  get lancamentosSelecionaveis(): LancamentoFinanceiro[] {
+    return this.lancamentos.filter((lancamento) => lancamento.tipo !== "TRANSFERENCIA");
+  }
+
+  get quantidadeSelecionada(): number {
+    return this.selecionados.size;
+  }
+
+  get todosSelecionados(): boolean {
+    const elegiveis = this.lancamentosSelecionaveis;
+    return elegiveis.length > 0 && elegiveis.every((lancamento) => this.selecionados.has(lancamento.id));
+  }
+
+  get selecaoParcial(): boolean {
+    return this.quantidadeSelecionada > 0 && !this.todosSelecionados;
+  }
+
+  /** Teto do contrato: uma ação em lote aceita 1..100 itens. */
+  get limiteSelecaoAtingido(): boolean {
+    return this.quantidadeSelecionada >= 100;
+  }
+
+  /** Naturezas presentes na seleção; a mudança de categoria exige uma só (RF-09/RN-071). */
+  get naturezasSelecionadas(): readonly ("RECEITA" | "DESPESA")[] {
+    const naturezas = new Set<"RECEITA" | "DESPESA">();
+    for (const lancamento of this.lancamentos) {
+      if (this.selecionados.has(lancamento.id) && (lancamento.tipo === "RECEITA" || lancamento.tipo === "DESPESA")) {
+        naturezas.add(lancamento.tipo);
+      }
+    }
+    return Array.from(naturezas);
+  }
+
+  get podeMudarCategoriaEmLote(): boolean {
+    return this.quantidadeSelecionada > 0 && this.naturezasSelecionadas.length === 1;
+  }
+
+  /** Categorias ativas da natureza da seleção (o servidor ainda valida a de cada lançamento). */
+  get categoriasParaLote(): CategoriaFinanceira[] {
+    const naturezas = this.naturezasSelecionadas;
+    if (naturezas.length !== 1) return [];
+    return this.categorias.filter((categoria) => !categoria.arquivada && categoria.natureza === naturezas[0]);
+  }
+
+  get erroPagoEmLote(): string | null {
+    const servidor = this.errosLote["pagoEm"];
+    if (servidor) return servidor;
+    const controle = this.loteForm.controls.pagoEm;
+    if (!controle.touched || !controle.invalid) return null;
+    return "Data do pagamento inválida.";
+  }
+
+  get pagoEmLoteInvalida(): boolean {
+    const controle = this.loteForm.controls.pagoEm;
+    return (controle.invalid && controle.touched) || !!this.errosLote["pagoEm"];
+  }
+
+  get erroCategoriaLote(): string | null {
+    return this.errosLote["categoriaId"] ?? null;
   }
 
   /** Operação em voo (salvamento ou ação da lista): todas as escritas e o envio ficam bloqueados (D38). */
@@ -660,22 +945,535 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return transferencia.estado === "completa" && transferencia.grupoId !== null;
   }
 
+  // ------------------------------------------------------------------ filtros
+
+  /** Aplica a barra de filtros, atualiza a URL (sem o texto) e recarrega a primeira página. */
+  aplicarFiltros(): void {
+    if (this.acoesBloqueadas) return;
+
+    this.filtrosForm.markAllAsTouched();
+    if (this.filtrosForm.invalid || this.periodoInvalido) {
+      this.erro = "Confira os filtros destacados.";
+      this.focarPrimeiroFiltroInvalido();
+      return;
+    }
+
+    const filtros = filtrosDoFormulario(this.filtrosForm.getRawValue());
+    this.erro = null;
+    this.feedback = null;
+    this.errosFiltros = {};
+    this.selecionados.clear();
+    this.confirmandoExclusaoLote = false;
+    this.filtros = filtros;
+
+    const chave = chaveDaUrl(filtros);
+    if (chave !== this.urlAtual) {
+      this.urlAtual = chave;
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: filtrosParaUrl(filtros),
+      });
+    }
+    this.carregar();
+  }
+
+  /** Limpa a barra, a URL e volta à primeira página sem filtros. */
+  limparFiltros(): void {
+    if (this.acoesBloqueadas) return;
+
+    this.filtros = FILTROS_VAZIOS;
+    this.aplicarFiltrosAoFormulario(FILTROS_VAZIOS);
+    this.erro = null;
+    this.feedback = null;
+    this.errosFiltros = {};
+    this.selecionados.clear();
+    this.confirmandoExclusaoLote = false;
+
+    const chave = chaveDaUrl(FILTROS_VAZIOS);
+    if (chave !== this.urlAtual) {
+      this.urlAtual = chave;
+      void this.router.navigate([], { relativeTo: this.route, queryParams: {} });
+    }
+    this.carregar();
+  }
+
+  private aplicarFiltrosAoFormulario(filtros: FiltrosLancamentos): void {
+    this.filtrosForm.reset(filtrosParaFormulario(filtros), { emitEvent: false });
+  }
+
+  private focarPrimeiroFiltroInvalido(): void {
+    if (this.filtrosForm.controls.de.invalid) {
+      this.filtroDe?.focar();
+      return;
+    }
+    if (this.filtrosForm.controls.ate.invalid || this.periodoInvalido) {
+      this.filtroAte?.focar();
+      return;
+    }
+    if (this.filtrosForm.controls.texto.invalid) {
+      this.filtroTexto?.nativeElement.focus();
+    }
+  }
+
+  // ------------------------------------------------------------------ seleção e lote
+
+  estaSelecionado(lancamento: LancamentoFinanceiro): boolean {
+    return this.selecionados.has(lancamento.id);
+  }
+
+  /** Transferência não entra no lote (é uma unidade em par); o teto de 100 bloqueia novas seleções. */
+  selecaoDesabilitada(lancamento: LancamentoFinanceiro): boolean {
+    return (
+      this.acoesBloqueadas ||
+      lancamento.tipo === "TRANSFERENCIA" ||
+      (this.limiteSelecaoAtingido && !this.selecionados.has(lancamento.id))
+    );
+  }
+
+  alternarSelecao(lancamento: LancamentoFinanceiro): void {
+    if (this.selecaoDesabilitada(lancamento)) return;
+    if (this.selecionados.has(lancamento.id)) {
+      this.selecionados.delete(lancamento.id);
+    } else {
+      this.selecionados.add(lancamento.id);
+    }
+    this.atualizarEstadoCategoriaLote();
+  }
+
+  /** Seleciona no máximo 100 lançamentos simples e avisa quando a página tem mais do que o teto. */
+  alternarTodos(evento: Event): void {
+    if (this.acoesBloqueadas) return;
+    const marcar = (evento.target as HTMLInputElement).checked;
+    if (!marcar) {
+      this.selecionados.clear();
+      this.atualizarEstadoCategoriaLote();
+      return;
+    }
+
+    for (const lancamento of this.lancamentosSelecionaveis) {
+      if (this.selecionados.size >= 100) break;
+      this.selecionados.add(lancamento.id);
+    }
+    this.atualizarEstadoCategoriaLote();
+    if (this.lancamentosSelecionaveis.length > 100) {
+      this.erro = "Você pode selecionar até 100 lançamentos por ação em lote.";
+    }
+  }
+
+  limparSelecao(): void {
+    this.selecionados.clear();
+    this.confirmandoExclusaoLote = false;
+    this.atualizarEstadoCategoriaLote();
+  }
+
+  /**
+   * A mudança de categoria só é oferecida para uma natureza; com naturezas mistas (ou nenhuma seleção) o controle
+   * fica desabilitado e sem valor. Feito no `FormControl` — o atributo `disabled` do template brigaria com o
+   * `formControlName` (Angular reativa o controle).
+   */
+  private atualizarEstadoCategoriaLote(): void {
+    const controle = this.loteForm.controls.categoriaId;
+    if (this.podeMudarCategoriaEmLote) {
+      controle.enable({ emitEvent: false });
+      return;
+    }
+    if (controle.enabled) {
+      controle.setValue(null, { emitEvent: false });
+      controle.disable({ emitEvent: false });
+    }
+  }
+
+  itensSelecionados(): { id: number; versao: number }[] {
+    return this.lancamentos
+      .filter((lancamento) => lancamento.tipo !== "TRANSFERENCIA" && this.selecionados.has(lancamento.id))
+      .map((lancamento) => ({ id: lancamento.id, versao: lancamento.versao }));
+  }
+
+  marcarPagoEmLote(): void {
+    if (this.acoesBloqueadas || this.quantidadeSelecionada === 0) return;
+
+    const pagoEm = this.loteForm.controls.pagoEm.value;
+    this.loteForm.controls.pagoEm.markAsTouched();
+    if (pagoEm === null || !dataApiValida(pagoEm)) {
+      this.erro = "Informe uma data de pagamento válida.";
+      this.lotePagoEm?.focar();
+      return;
+    }
+
+    this.executarLote(
+      { acao: "MARCAR_PAGO", pagoEm, itens: this.itensSelecionados() },
+      (afetados) =>
+        `${afetados} ${afetados === 1 ? "lançamento marcado como pago" : "lançamentos marcados como pagos"}.`,
+    );
+  }
+
+  marcarPendenteEmLote(): void {
+    if (this.acoesBloqueadas || this.quantidadeSelecionada === 0) return;
+    this.executarLote(
+      { acao: "MARCAR_PENDENTE", itens: this.itensSelecionados() },
+      (afetados) =>
+        `${afetados} ${afetados === 1 ? "lançamento marcado como pendente" : "lançamentos marcados como pendentes"}.`,
+    );
+  }
+
+  mudarCategoriaEmLote(): void {
+    if (this.acoesBloqueadas || this.quantidadeSelecionada === 0) return;
+    if (!this.podeMudarCategoriaEmLote) {
+      this.erro = "Selecione lançamentos de uma única natureza para mudar a categoria.";
+      return;
+    }
+
+    const categoriaId = this.loteForm.controls.categoriaId.value;
+    this.loteForm.controls.categoriaId.markAsTouched();
+    if (categoriaId === null) {
+      this.errosLote = { categoriaId: "Escolha a categoria." };
+      this.loteCategoria?.nativeElement.focus();
+      return;
+    }
+
+    this.executarLote(
+      { acao: "MUDAR_CATEGORIA", categoriaId, itens: this.itensSelecionados() },
+      (afetados) =>
+        `${afetados} ${afetados === 1 ? "lançamento teve a categoria alterada" : "lançamentos tiveram a categoria alterada"}.`,
+    );
+  }
+
+  pedirExclusaoLote(): void {
+    if (this.acoesBloqueadas || this.quantidadeSelecionada === 0) return;
+    this.focoPendenteNaConfirmacaoLote = true;
+    this.confirmandoExclusaoLote = true;
+  }
+
+  cancelarExclusaoLote(): void {
+    this.confirmandoExclusaoLote = false;
+    this.focoPendenteNoExcluirLote = true;
+  }
+
+  excluirEmLote(): void {
+    if (this.acoesBloqueadas || !this.confirmandoExclusaoLote || this.quantidadeSelecionada === 0) return;
+    this.executarLote({ acao: "EXCLUIR", itens: this.itensSelecionados() }, (afetados) =>
+      afetados === 1 ? "Lançamento excluído." : `${afetados} lançamentos excluídos.`,
+    );
+  }
+
+  /**
+   * Executa a ação atômica e recarrega a primeira página: a resposta só traz `afetados`, e a versão de cada item
+   * muda (D189). Em 409/404 a seleção é descartada e a lista recarregada; em 429 a seleção é mantida para a
+   * retentativa.
+   */
+  private executarLote(dados: AcaoLoteLancamentoRequest, mensagem: (afetados: number) => string): void {
+    if (dados.itens.length === 0 || dados.itens.length > 100) return;
+
+    this.ocupado = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosLote = {};
+    this.errosServidor = {};
+
+    this.lancamentoService
+      .acoesEmLote(dados)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (resposta) => {
+          this.ocupado = false;
+          this.selecionados.clear();
+          this.confirmandoExclusaoLote = false;
+          this.errosLote = {};
+          this.feedback = mensagem(resposta.afetados);
+          this.tituloLista?.nativeElement.focus();
+          this.carregar();
+        },
+        error: (erro: HttpErrorResponse) => this.tratarErroDoLote(erro),
+      });
+  }
+
+  private tratarErroDoLote(erro: HttpErrorResponse): void {
+    this.ocupado = false;
+    this.confirmandoExclusaoLote = false;
+    this.focoPendenteNaConfirmacaoLote = false;
+
+    const problema = traduzirErroApi(erro);
+    this.erro = this.mensagemComRetry(erro, problema.mensagem);
+    this.errosLote = problema.campos;
+
+    if (erro.status === 409 || erro.status === 404) {
+      this.selecionados.clear();
+      this.carregar(true);
+    }
+
+    if (this.erroDoLote("categoriaId")) {
+      this.loteCategoria?.nativeElement.focus();
+      return;
+    }
+    if (this.erroDoLote("pagoEm")) {
+      this.lotePagoEm?.focar();
+      return;
+    }
+    this.focarAvisoDeErro();
+  }
+
+  /** 429 do módulo traz `Retry-After` exposto no CORS; mostrar os segundos ajuda a retentativa. */
+  private mensagemComRetry(erro: HttpErrorResponse, mensagem: string): string {
+    if (erro.status !== 429) return mensagem;
+    const retry = erro.headers?.get("Retry-After");
+    return retry ? `${mensagem} Aguarde ${retry} segundo(s).` : mensagem;
+  }
+
+  // ------------------------------------------------------------------ histórico
+
+  /** Pernas disponíveis no diálogo (transferência tem uma trilha por perna; a tela abre a de saída). */
+  get pernasDoHistorico(): LancamentoFinanceiro[] {
+    const atual = this.historicoLancamento;
+    if (!atual) return [];
+    if (atual.tipo !== "TRANSFERENCIA" || atual.grupoTransferenciaId === null) return [atual];
+    const pernas = this.lancamentos.filter(
+      (lancamento) => lancamento.grupoTransferenciaId === atual.grupoTransferenciaId,
+    );
+    return pernas.length > 0 ? pernas : [atual];
+  }
+
+  abrirHistorico(lancamento: LancamentoFinanceiro, evento?: Event): void {
+    if (this.acoesBloqueadas && !this.historicoAberto) return;
+    this.historicoGatilho =
+      evento?.currentTarget instanceof HTMLElement
+        ? evento.currentTarget
+        : document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    this.historicoAberto = true;
+    this.historicoLancamento = lancamento;
+    this.focoPendenteNoHistorico = true;
+    this.carregarHistorico(null);
+  }
+
+  /** Na linha consolidada, abre a perna de saída (ou a primeira disponível) e permite trocar no diálogo. */
+  abrirHistoricoDaTransferencia(transferencia: TransferenciaConsolidada, evento?: Event): void {
+    const pernas = transferencia.grupoId === null
+      ? []
+      : this.lancamentos.filter((lancamento) => lancamento.grupoTransferenciaId === transferencia.grupoId);
+    const perna = pernas.find((item) => item.direcaoTransferencia === "SAIDA") ?? pernas[0];
+    if (!perna) return;
+    this.abrirHistorico(perna, evento);
+  }
+
+  selecionarPernaHistorico(id: number): void {
+    const perna = this.pernasDoHistorico.find((item) => item.id === id);
+    if (!perna || perna.id === this.historicoLancamento?.id) return;
+    this.historicoLancamento = perna;
+    this.carregarHistorico(null);
+  }
+
+  trocarPernaHistorico(evento: Event): void {
+    const id = Number((evento.target as HTMLSelectElement).value);
+    if (Number.isSafeInteger(id)) this.selecionarPernaHistorico(id);
+  }
+
+  carregarHistorico(cursor: string | null): void {
+    const lancamento = this.historicoLancamento;
+    if (!lancamento) return;
+
+    const geracao = ++this.geracaoHistorico;
+    if (cursor === null) {
+      this.historicoItens = [];
+      this.historicoCursor = null;
+      this.historicoTemMais = false;
+      this.historicoCarregando = true;
+      this.historicoErro = null;
+    } else {
+      this.historicoCarregandoMais = true;
+      this.historicoErroCarregarMais = null;
+    }
+
+    this.lancamentoService
+      .historico(lancamento.id, undefined, cursor)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (pagina) => {
+          if (geracao !== this.geracaoHistorico) return;
+          this.historicoCarregando = false;
+          this.historicoCarregandoMais = false;
+          this.historicoItens =
+            cursor === null ? pagina.itens : this.mesclarEventos(this.historicoItens, pagina.itens);
+          this.historicoCursor = pagina.proximoCursor;
+          this.historicoTemMais = pagina.temMais;
+        },
+        error: (erro: HttpErrorResponse) => {
+          if (geracao !== this.geracaoHistorico) return;
+          this.historicoCarregando = false;
+          this.historicoCarregandoMais = false;
+          const mensagem = traduzirErroApi(erro).mensagem;
+          if (cursor === null) {
+            this.historicoErro = mensagem;
+          } else {
+            this.historicoErroCarregarMais = mensagem;
+          }
+        },
+      });
+  }
+
+  carregarMaisHistorico(): void {
+    if (this.historicoCarregando || this.historicoCarregandoMais || !this.historicoTemMais) return;
+    if (this.historicoCursor === null) return;
+    this.carregarHistorico(this.historicoCursor);
+  }
+
+  fecharHistorico(): void {
+    ++this.geracaoHistorico;
+    this.historicoAberto = false;
+    this.historicoLancamento = null;
+    this.historicoItens = [];
+    this.historicoCursor = null;
+    this.historicoTemMais = false;
+    this.historicoCarregando = false;
+    this.historicoCarregandoMais = false;
+    this.historicoErro = null;
+    this.historicoErroCarregarMais = null;
+
+    const gatilho = this.historicoGatilho;
+    this.historicoGatilho = null;
+    if (gatilho && gatilho.isConnected) {
+      gatilho.focus();
+    } else {
+      this.tituloLista?.nativeElement.focus();
+    }
+  }
+
+  /** `Escape` fecha e `Tab` circula dentro do diálogo (o foco não escapa para a tela de trás). */
+  aoTeclarHistorico(evento: KeyboardEvent): void {
+    if (evento.key === "Escape") {
+      evento.preventDefault();
+      this.fecharHistorico();
+      return;
+    }
+    if (evento.key !== "Tab") return;
+
+    const dialogo = this.dialogoHistorico?.nativeElement;
+    if (!dialogo) return;
+    const focaveis = Array.from(
+      dialogo.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focaveis.length === 0) return;
+
+    const primeiro = focaveis[0];
+    const ultimo = focaveis[focaveis.length - 1];
+    if (evento.shiftKey && document.activeElement === primeiro) {
+      evento.preventDefault();
+      ultimo.focus();
+    } else if (!evento.shiftKey && document.activeElement === ultimo) {
+      evento.preventDefault();
+      primeiro.focus();
+    }
+  }
+
+  rotuloDaOperacao(operacao: string): string {
+    return rotuloOperacao(operacao);
+  }
+
+  camposDoHistorico(evento: EventoHistoricoLancamento): CampoHistorico[] {
+    return camposDoEvento(evento);
+  }
+
+  formatarOcorridoEm(evento: EventoHistoricoLancamento): string {
+    return formatarDataHoraApi(evento.ocorridoEm) ?? evento.ocorridoEm;
+  }
+
+  rotuloDoAutor(evento: EventoHistoricoLancamento): string {
+    if (evento.autorUsuarioId === null) return "Autor não disponível";
+    if (this.usuarioId !== null && evento.autorUsuarioId === this.usuarioId) return "Você";
+    return `Usuário #${evento.autorUsuarioId}`;
+  }
+
+  /** Moeda usada para formatar o valor do snapshot (a mais próxima do evento). */
+  moedaDoEvento(evento: EventoHistoricoLancamento): string {
+    const moeda = evento.antes?.["moeda"] ?? evento.depois?.["moeda"] ?? this.historicoLancamento?.moeda;
+    if (typeof moeda !== "string") return "BRL";
+    const normalizada = moeda.trim().toUpperCase();
+    return /^[A-Z]{3}$/.test(normalizada) ? normalizada : "BRL";
+  }
+
+  /** Formata um valor cru do snapshot; campos desconhecidos viram texto e nenhum HTML é interpretado. */
+  formatarValorHistorico(campo: string, valor: unknown, moeda: string): string {
+    if (valor === null || valor === undefined || valor === "") return "—";
+
+    switch (campo) {
+      case "valorCentavos": {
+        const centavos = typeof valor === "number" ? valor : Number(valor);
+        if (!Number.isSafeInteger(centavos)) return String(valor);
+        try {
+          return formatarCentavos(centavos, moeda);
+        } catch {
+          return "—";
+        }
+      }
+      case "data":
+      case "pagoEm":
+        return typeof valor === "string" ? formatarDataApi(valor) ?? valor : String(valor);
+      case "contaId": {
+        const id = typeof valor === "number" ? valor : Number(valor);
+        const conta = this.contas.find((item) => item.id === id);
+        return conta?.nome ?? `Conta #${String(valor)}`;
+      }
+      case "categoriaId": {
+        const id = typeof valor === "number" ? valor : Number(valor);
+        const categoria = this.categorias.find((item) => item.id === id);
+        return categoria ? this.caminhoDaCategoria(categoria) : `Categoria #${String(valor)}`;
+      }
+      case "tipo":
+        return this.rotuloDoTipo(String(valor));
+      case "moeda":
+        return String(valor);
+      default:
+        return String(valor);
+    }
+  }
+
+  rotuloDaPerna(lancamento: LancamentoFinanceiro): string {
+    const direcao = lancamento.direcaoTransferencia === "SAIDA" ? "Saída" : "Entrada";
+    const conta = this.contas.find((item) => item.id === lancamento.contaId)?.nome ?? `Conta #${lancamento.contaId}`;
+    return `${direcao} · ${conta}`;
+  }
+
+  private mesclarEventos(
+    atuais: readonly EventoHistoricoLancamento[],
+    novos: readonly EventoHistoricoLancamento[],
+  ): EventoHistoricoLancamento[] {
+    const vistos = new Set(atuais.map((evento) => evento.id));
+    return [...atuais, ...novos.filter((evento) => !vistos.has(evento.id))];
+  }
+
+  // ------------------------------------------------------------------ carga
+
   carregar(preservarErro = false): void {
     const geracao = ++this.geracaoCarga;
     this.carregando = true;
+    this.carregandoMais = false;
     this.erroDeCarga = false;
-    if (!preservarErro) this.erro = null;
+    this.erroCarregarMais = null;
+    this.proximoCursor = null;
+    this.temMais = false;
+    this.selecionados.clear();
+    this.confirmandoExclusaoLote = false;
+    this.errosLote = {};
+    this.atualizarEstadoCategoriaLote();
+    if (!preservarErro) {
+      this.erro = null;
+      this.errosFiltros = {};
+    }
 
     forkJoin({
-      lancamentos: this.lancamentoService.listar(),
+      consulta: this.lancamentoService.consultar(this.filtros, LIMITE_CONSULTA_LANCAMENTOS),
       contas: this.contaService.listar(true),
       categorias: this.categoriaService.listar(true),
     })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ lancamentos, contas, categorias }) => {
+        next: ({ consulta, contas, categorias }) => {
           if (geracao !== this.geracaoCarga) return;
-          this.lancamentos = lancamentos;
+          this.lancamentos = consulta.itens;
+          this.proximoCursor = consulta.proximoCursor;
+          this.temMais = consulta.temMais;
           this.contas = contas;
           this.categorias = categorias;
           this.carregando = false;
@@ -685,6 +1483,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
           if (geracao !== this.geracaoCarga) return;
           this.carregando = false;
           this.erroDeCarga = true;
+          this.errosFiltros = traduzirErroApi(erro).campos;
           // A recarga que segue um 409/404 não pode sobrescrever a mensagem da escrita que a motivou (D42).
           if (!preservarErro || this.erro === null) this.erro = traduzirErroApi(erro).mensagem;
           // Formulário e título continuam montados mesmo sem listas novas: o foco pendente do salvamento não
@@ -692,6 +1491,42 @@ export class LancamentosFinanceirosComponent implements OnInit {
           this.aplicarFocoDoSalvamento();
         },
       });
+  }
+
+  /** Carrega a próxima página com o cursor e anexa sem repetir ids (keyset pode repetir após edição concorrente). */
+  carregarMais(): void {
+    if (this.carregando || this.carregandoMais || !this.temMais || this.proximoCursor === null) return;
+
+    const geracao = this.geracaoCarga;
+    const cursor = this.proximoCursor;
+    this.carregandoMais = true;
+    this.erroCarregarMais = null;
+
+    this.lancamentoService
+      .consultar(this.filtros, LIMITE_CONSULTA_LANCAMENTOS, cursor)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (pagina) => {
+          if (geracao !== this.geracaoCarga) return;
+          this.carregandoMais = false;
+          this.lancamentos = this.mesclarPaginas(this.lancamentos, pagina.itens);
+          this.proximoCursor = pagina.proximoCursor;
+          this.temMais = pagina.temMais;
+        },
+        error: (erro: HttpErrorResponse) => {
+          if (geracao !== this.geracaoCarga) return;
+          this.carregandoMais = false;
+          this.erroCarregarMais = traduzirErroApi(erro).mensagem;
+        },
+      });
+  }
+
+  private mesclarPaginas(
+    atuais: readonly LancamentoFinanceiro[],
+    novos: readonly LancamentoFinanceiro[],
+  ): LancamentoFinanceiro[] {
+    const vistos = new Set(atuais.map((lancamento) => lancamento.id));
+    return [...atuais, ...novos.filter((lancamento) => !vistos.has(lancamento.id))];
   }
 
   salvar(): void {
@@ -1204,11 +2039,15 @@ export class LancamentosFinanceirosComponent implements OnInit {
   /** Foca o campo marcado pelo servidor; sem campo reconhecido, o aviso de erro (quando já montado). */
   private focarErroDaEscrita(): void {
     if (this.focarPrimeiroInvalido()) return;
+    this.focarAvisoDeErro();
+  }
+
+  /** Foca o aviso de erro; se ele ainda não existe, o setter do `ViewChild` aplica o foco quando entra no DOM. */
+  private focarAvisoDeErro(): void {
     if (this.avisoErro) {
       this.avisoErro.nativeElement.focus();
       return;
     }
-    // O aviso ainda não existe (primeiro erro da tela): o setter do `ViewChild` aplica o foco quando ele entra no DOM.
     this.focoPendenteNoAviso = true;
   }
 
@@ -1304,5 +2143,13 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   private erroDoServidor(campo: string): string | null {
     return Object.prototype.hasOwnProperty.call(this.errosServidor, campo) ? this.errosServidor[campo] : null;
+  }
+
+  private erroDoLote(campo: string): string | null {
+    return Object.prototype.hasOwnProperty.call(this.errosLote, campo) ? this.errosLote[campo] : null;
+  }
+
+  private erroDoFiltro(campo: string): string | null {
+    return Object.prototype.hasOwnProperty.call(this.errosFiltros, campo) ? this.errosFiltros[campo] : null;
   }
 }

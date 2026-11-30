@@ -269,7 +269,19 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > 422 `CONSULTA_MUITO_AMPLA`); será removida quando Web/Mobile migrarem (F1-T10). **501 testes H2 verdes** no gate
 > `--backend`, sem migration/entidade/dependência e Tarefas/Admin intactos; `--postgres`/CA13 (consulta, histórico
 > em `jsonb` e lote) fica pendente no CI/Docker (job `web-postgres`) e é condição de merge. Spec
-> `docs/specs/F1-T06-lista-de-lancamentos.md`; decisões D178–D190. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> `docs/specs/F1-T06-lista-de-lancamentos.md`; decisões D178–D190. `-web` concluída em 2026-11-30 (nota abaixo);
+> `-mobile` pendente; a tarefa fica 🟨.
+
+> **F1-T06 (`-web`)** concluída em 2026-11-30 (modo autônomo) — a tela `/financas/lancamentos` migrou para
+> `/consulta` (limite 50 + cursor), com filtros de período/conta/categoria/status/tipo/texto, "Carregar mais" sem
+> repetir itens e recarga da primeira página após escrita; filtros estruturados na URL e texto de busca só em
+> memória (D196/W4). Seleção múltipla só de lançamentos simples (transferência é unidade em par), teto de 100,
+> marcar pago/pendente, mudar categoria com natureza única e excluir com confirmação; erros 409/404 (limpa e
+> recarrega), 429 (mantém + `Retry-After`), 422 (`categoriaId`) e 400/5xx com foco. Diálogo de histórico por
+> lançamento/perna de transferência, com antes/depois, autor, sem IP/UA, `Escape`/trap de Tab/retorno de foco.
+> O `listar()` legado saiu do serviço do web; sem backend/migration/dependência e Tarefas/Admin intactos.
+> **365 testes Karma verdes** (334 + 31) e gate full verde; `--postgres` não se aplica. Spec §13; decisões
+> D196–D203. `-mobile` pendente; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

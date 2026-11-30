@@ -2471,3 +2471,90 @@
   outro contrato (DTO/serviço) e permanece separado.
 - **Motivo:** registrar a dívida evita que ela vire surpresa de performance/segurança e mantém a rodada sem
   mudança de escopo; a constante única elimina divergência entre consulta, histórico e repositório.
+
+## F1-T06-web (2026-11-30) — tela migrada para a consulta, filtros, lote e histórico
+
+### D196 — Filtros na URL: só os estruturados; o texto de busca fica em memória
+- **Contexto:** a spec §9 manda persistir os filtros na URL (D176). O `texto` busca em descrição/observação e é
+  dado financeiro do usuário; uma URL com `?texto=almoço` entra no histórico do navegador, em bookmarks e no log
+  de acesso do Nginx (a rota é servida pelo mesmo host do SPA em reload/link direto). O W4 já proíbe dado
+  financeiro em `localStorage`/`sessionStorage`; a URL não é storage, mas tem o mesmo efeito de retenção.
+- **Opções:** (a) persistir todos os filtros, inclusive `texto`; (b) persistir só `de`/`ate`/`contaId`/
+  `categoriaId`/`status`/`tipo` e manter `texto` em memória; (c) persistir `texto` em `sessionStorage`.
+- **Escolha:** (b). A URL usa os mesmos nomes da API, só com os filtros aplicados; `texto` continua no formulário
+  e na consulta enquanto a tela está aberta, mas não é serializado. Valores inválidos de URL são ignorados e
+  `de > ate` descarta o período. Voltam/avançam do navegador aplicam a URL; a navegação feita pela própria tela
+  não recarrega duas vezes (chave normalizada).
+- **Motivo:** (a) expõe a busca em log/histórico sem necessidade — a URL ainda compartilha o recorte
+  período/conta/categoria/status/tipo; (c) contraria o W4. O recorte estruturado é o que dá link útil e
+  reproduzível; a busca é transitória e o usuário a redigita. Registrado na spec §13 e no `THREAT-MODEL` (W4).
+
+### D197 — "Carregar mais" keyset, sem total; recarga da primeira página depois de escrita
+- **Contexto:** a consulta devolve `{itens, proximoCursor, temMais}` e a D193 já documenta que editar a `data`
+  ou excluir entre páginas pode pular/duplicar. A tela anterior renderizava a lista inteira.
+- **Escolha:** a primeira carga usa `limite=50`; "Carregar mais" envia o `proximoCursor` como veio e **anexa**
+  os itens, deduplicando por id (defesa contra a repetição do keyset). `temMais=false`/`proximoCursor` nulo
+  encerra o botão. Qualquer criação/edição/exclusão/lote recarrega a **primeira página sem cursor**. O título diz
+  "N lançamentos carregados", nunca um total que a API não calcula.
+- **Motivo:** cumpre RF-03/CA1 sem `COUNT`, mantém o DOM limitado ao que o usuário pediu e evita a linha duplicada
+  no Angular. O resumo honesto e a recarga pós-escrita seguem a D193.
+
+### D198 — Par de transferência parcial: aviso, nunca some nem entra no lote
+- **Contexto:** a consulta pode devolver uma perna só (filtro por conta/período, corte de página) e
+  `agruparLancamentos` classifica o par como `parcial`. A D134 já decide que a linha nunca some.
+- **Escolha:** a linha `parcial` permanece visível, com o texto "a outra perna pode estar fora dos filtros ou da
+  página carregada" e editar/excluir desabilitados. Transferência **não** tem checkbox e nunca entra na seleção;
+  o lote só aceita lançamentos simples, e a autoridade final é o 422 `TRANSFERENCIA_EM_PAR` do servidor.
+- **Motivo:** esconder a perna perderia dado; habilitar edição/exclusão quebraria a unidade (RN-021). O aviso
+  explica a causa provável (filtro/página) sem afirmar que o dado está corrompido.
+
+### D199 — Seleção em lote: 100 itens, natureza única para categoria e transferência fora
+- **Contexto:** o lote é atômico, aceita 1..100 itens com `{id, versao}` e `MUDAR_CATEGORIA` exige a natureza de
+  cada lançamento. Um lote com receita + despesa não tem categoria única possível.
+- **Escolha:** "Selecionar todos" seleciona no máximo 100 lançamentos simples e avisa; checkboxes individuais
+  bloqueiam além do teto. `MUDAR_CATEGORIA` só habilita com uma natureza na seleção e oferece as categorias
+  **ativas** daquela natureza; com naturezas mistas, o controle fica desabilitado com explicação. O corpo envia
+  a `versao` lida de cada item e nunca `Idempotency-Key` (D189).
+- **Motivo:** evita um lote que nasce 400/422 e mantém o servidor como autoridade. A transferência fica fora
+  porque é editada em par (D185); o teto protege o contrato e a cota por item (DD-02).
+
+### D200 — Erros do lote: 409/404 limpam e recarregam; 429 preserva; 422 marca o campo
+- **Contexto:** o lote pode vencer a versão (409), sumir (404), recusar categoria/natureza (409/422) ou estourar a
+  cota (429). A seleção guarda versões lidas e não pode ser reutilizada depois de uma mudança de estado.
+- **Escolha:** 409/404 → mensagem do servidor, seleção descartada e primeira página recarregada (preservando a
+  mensagem); 429 → seleção mantida, mensagem com os segundos do `Retry-After` (exposto no CORS); 422
+  `NATUREZA_INCOMPATIVEL`/`CATEGORIA_ARQUIVADA`/`409` de campo → `errors[categoriaId]` no select, foco nele; 400/5xx
+  → aviso focável. Sucesso → `afetados` no feedback, seleção limpa, recarga e foco no título da lista.
+- **Motivo:** falhar fechado e nunca reaplicar uma versão velha; o usuário vê a causa e o próximo passo. Foco e
+  anúncio seguem o padrão das telas anteriores (WCAG 2.4.3/3.3.1).
+
+### D201 — Histórico em diálogo, por perna, só campos conhecidos e sem IP/UA
+- **Contexto:** a trilha da ADR-0008 é por lançamento; uma transferência tem uma linha por perna. O endpoint
+  devolve `antes`/`depois` como JSON e nunca IP/UA.
+- **Escolha:** "Histórico" abre um diálogo com `role="dialog"`, `aria-modal`, título focável, `Escape` e trap de
+  Tab; a linha consolidada abre a perna `SAIDA` (ou a primeira) e, quando as duas estão carregadas, um seletor
+  permite trocar. A tela mostra operação, `ocorridoEm` (instante no fuso do aparelho), autor ("Você"/`Usuário #id`/
+  "Autor não disponível") e **só** os campos conhecidos que mudaram (criação/exclusão mostram o snapshot); campos
+  desconhecidos/IP/UA do JSON são ignorados. Paginação com o cursor do histórico. A leitura não grava trilha.
+- **Motivo:** atende a RN-112 sem ampliar PII e sem renderizar JSON cru. O seletor de perna evita esconder a
+  trilha da entrada quando a tela abre pela saída.
+
+### D202 — `listar()` legado sai do serviço; sem backend/migration/dependência; W12 fica em memória
+- **Contexto:** a tela era o único consumidor de `GET /lancamentos` (array). A rota legada continua na API para o
+  app até F1-T10, mas o web deve usar a consulta. W12 pergunta se a chave de idempotência deve ir para
+  `sessionStorage`.
+- **Escolha:** `LancamentoFinanceiroService` perde `listar()` e ganha `consultar`/`historico`/`acoesEmLote`; a
+  tela não chama a rota depreciada. Nenhum arquivo de backend, migration, dependência, Tarefas ou Admin foi
+  tocado. A chave de idempotência continua **só em memória** (reuso na retentativa, descarte no sucesso/401);
+  persistir é decisão mantida fora do web e fica para o mobile/F1-T10 avaliar.
+- **Motivo:** remover o método morto impede a tela de voltar à rota sem teto; não persistir a chave mantém o W4
+  (nada de dado financeiro em storage) e é o comportamento já revisado. O app decide a própria política.
+
+### D203 — Evidência da F1-T06-web
+- **Contexto:** a parte `-api` tem 501 testes H2 e a tela anterior tinha 334 Karma.
+- **Escolha:** a suíte frontend passou a **365 testes Karma** (334 + 31) com 0 falhas: 15 do componente
+  (consulta/filtros/cursor/seleção/lote/histórico/W4), 3 do serviço, 6 do domínio de filtros, 5 do domínio de
+  histórico, 2 de `data` (`formatarDataHoraApi`) e a atualização dos testes existentes de `listar` → `consultar`.
+  O gate completo e o build são a evidência da entrega; `--postgres` não se aplica (sem backend/banco).
+- **Motivo:** cada comportamento novo tem teste nomeado e nenhum teste existente foi enfraquecido; os cenários de
+  moeda, RN-014, transferência, foco, 401/W4 e Problem Details continuam verdes.

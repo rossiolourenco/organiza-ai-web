@@ -70,6 +70,22 @@ export function dataHojeApi(agora: Date = new Date()): string {
   return `${ano}-${mes}-${dia}`;
 }
 
+/**
+ * Formata um **instante** ISO-8601 (ex.: `ocorridoEm` da trilha) em `dd/mm/aaaa hh:mm` no fuso do aparelho.
+ *
+ * Diferente de `formatarDataApi`, aqui a conversão de fuso é correta e desejada: o valor é um `TIMESTAMPTZ`, não
+ * uma data civil. Devolve `null` para texto vazio, valor não-string ou instante inválido — a tela mostra `—`.
+ */
+export function formatarDataHoraApi(texto: string | null | undefined): string | null {
+  if (typeof texto !== "string") return null;
+  const valor = texto.trim();
+  // `ocorridoEm` é um instante ISO-8601 (data + hora); uma data civil `AAAA-MM-DD` não entra aqui.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(valor)) return null;
+  const instante = new Date(valor);
+  if (Number.isNaN(instante.getTime())) return null;
+  return new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(instante);
+}
+
 /** Aplica a máscara `dd/mm/aaaa` sobre os dígitos informados (máximo 8), preservando o parcial. */
 export function mascararData(texto: string | null | undefined): string {
   const digitos = typeof texto === "string" ? texto.replace(/\D/g, "").slice(0, 8) : "";

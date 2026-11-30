@@ -23,8 +23,9 @@ _Última atualização: 2026-11-30_
   inicial, transferência no sinal e totais das contas devolvidas; o **card de saldos na tela de contas** foi entregue
   na `F1-T05-web` e a parte `-mobile` fica pendente. A **F1-T06-api** entregou a consulta paginada/filtrada da lista
   (`/consulta`, cursor keyset + busca), o histórico de alterações lido da trilha sem IP/UA e as ações em lote
-  atômicas (marcar pago/pendente, mudar categoria, excluir), com teto explícito de 1.000 na lista legada; as partes
-  `-web`/`-mobile` ficam pendentes.
+  atômicas (marcar pago/pendente, mudar categoria, excluir), com teto explícito de 1.000 na lista legada; a
+  **`F1-T06-web`** migrou a tela para a consulta (filtros + URL, "carregar mais", seleção/lote e diálogo de
+  histórico) e a parte `-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -392,6 +393,19 @@ _Última atualização: 2026-11-30_
   §9 corrigidos (`PageRequest(0, 1001)`, sem `COUNT`/`countByEspacoId`). N+1 do lote (F1-T08), busca sem rate
   limit de leitura (F1-T10), cursor forjável sem vazamento/ids globais do histórico (F4) e XFF (R5) registrados;
   `--postgres`/CA13 segue condição de merge no CI. Nenhum teste enfraquecido; Tarefas/Admin intactos.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T06-web** — a tela `/financas/lancamentos` passou a consumir
+  `GET /api/financas/lancamentos/consulta` com filtros de período/conta/categoria/status/tipo/texto e cursor
+  keyset, "Carregar mais" sem repetir itens e recarga da primeira página depois de qualquer escrita. Os filtros
+  estruturados ficam na URL (o texto de busca fica só em memória — D196/W4); voltar/avançar aplica a URL sem
+  recarga dupla. Seleção múltipla só de lançamentos simples (transferência é uma unidade em par), teto de 100,
+  "marcar pago/pendente", "mudar categoria" apenas com uma natureza e "excluir" com confirmação; o lote atômico
+  envia `{id, versao}` sem `Idempotency-Key`, mostra `afetados` e trata 409/404 (limpa/recarrega), 429 (mantém +
+  `Retry-After`), 422 (campo `categoriaId`) e 400/5xx com foco no erro. Diálogo de **histórico** acessível por
+  lançamento/perna de transferência, com antes/depois, autor, `Escape`/trap de Tab/retorno de foco e **sem
+  IP/UA**; a leitura não grava trilha. O `listar()` legado saiu do serviço do web (a rota antiga continua na API
+  para o app até F1-T10) e nenhum arquivo de backend/migration/Tarefas/Admin foi tocado. **365 testes Karma
+  verdes** (334 + 31) e gate full verde; `--postgres` não se aplica. Spec §13; decisões D196–D203. A parte
+  `-mobile` continua pendente; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -400,7 +414,7 @@ _Última atualização: 2026-11-30_
 - **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T06** — `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
+- **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -419,13 +433,10 @@ _Última atualização: 2026-11-30_
    spec F1-T05 §13 como referência (o `hoje`/`data` vêm do servidor; só formatar).
 7. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
    (job `web-postgres`) antes do merge — os 40 cenários ficaram ignorados no ambiente (Ryuk/Colima).
-8. **F1-T06-web** (`organiza-ai-web`): trocar a lista para `/financas/lancamentos/consulta` (filtros de
-   período/conta/categoria/status/tipo/texto, "carregar mais" com o cursor), seleção múltipla com as ações em lote,
-   histórico de alterações, 409/422/429 e persistência dos filtros na URL (D176); usar a spec F1-T06 §8 como fonte.
-9. **F1-T06-mobile** (`organiza-ai`): a mesma consulta (pull to refresh + carregar mais), filtros em bottom sheet,
-   ações em lote na seleção e histórico em tela própria.
-10. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
-    `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
+8. **F1-T06-mobile** (`organiza-ai`): a mesma consulta (pull to refresh + carregar mais), filtros em bottom sheet,
+   ações em lote na seleção e histórico em tela própria, usando a spec F1-T06 §8 e a tela web da §13 como referência.
+9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
+   `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
 
 ## Decisões recentes
 

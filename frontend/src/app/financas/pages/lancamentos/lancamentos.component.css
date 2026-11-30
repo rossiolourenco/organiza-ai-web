@@ -154,6 +154,149 @@
   gap: 8px;
 }
 
+/* ------------------------------------------------------------------ filtros (F1-T06) */
+
+.filtros {
+  margin-bottom: 12px;
+}
+
+.filtros-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.filtros-grid .field {
+  min-width: 0;
+}
+
+.filtros-acoes {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.filtro-dica {
+  margin: 10px 0 0;
+}
+
+.resumo-pagina {
+  margin: 4px 0 0;
+}
+
+/* ------------------------------------------------------------------ seleção e lote (F1-T06) */
+
+.selecionar-todos {
+  align-self: flex-start;
+}
+
+.selecao {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.selecao input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary);
+}
+
+.lote {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  margin: 0 0 10px;
+  border: 1px dashed var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+
+.lote-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lote-acoes {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lote-campo {
+  min-width: 150px;
+}
+
+.paginacao {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+/* ------------------------------------------------------------------ histórico (F1-T06) */
+
+.historico-modal {
+  width: min(760px, 100%);
+}
+
+.historico-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.historico-evento {
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.historico-evento:last-child {
+  border-bottom: 0;
+}
+
+.historico-topo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.historico-campos {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.historico-campo {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.historico-campo dt {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.historico-campo dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 980px) {
   .grid.cols-2 {
     grid-template-columns: 1fr;
