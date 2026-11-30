@@ -22,14 +22,6 @@
     <div class="card flash danger" role="alert">{{ erro }}</div>
   }
 
-  @if (carregando) {
-    <p class="card loading" role="status">Carregando lançamentos…</p>
-  } @else if (erroDeCarga) {
-    <div class="card erro-lista">
-      <p class="small muted">Não foi possível carregar os lançamentos.</p>
-      <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
-    </div>
-  } @else {
     <section class="grid cols-2">
       <article class="card" aria-labelledby="titulo-form-lancamento">
         <div class="card-head">
@@ -41,7 +33,7 @@
           </div>
         </div>
 
-        <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate>
+        <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate autocomplete="off">
           <div class="field">
             <label for="lancamento-tipo">Tipo</label>
             <select
@@ -145,7 +137,7 @@
             @if (erroConta) {
               <small class="erro-campo" id="erro-lancamento-conta" role="alert">{{ erroConta }}</small>
             }
-            @if (contasAtivas.length === 0) {
+            @if (!erroDeCarga && contasDisponiveis.length === 0) {
               <small class="hint">
                 Nenhuma conta ativa. <a routerLink="/financas/contas">Crie ou desarquive uma conta</a> para lançar.
               </small>
@@ -173,7 +165,7 @@
             @if (erroCategoria) {
               <small class="erro-campo" id="erro-lancamento-categoria" role="alert">{{ erroCategoria }}</small>
             }
-            @if (categoriasDisponiveis.length === 0) {
+            @if (!erroDeCarga && categoriasDisponiveis.length === 0) {
               <small class="hint">
                 Nenhuma categoria de {{ rotuloDoTipo(form.controls.tipo.value).toLowerCase() }} ativa.
                 <a routerLink="/financas/categorias">Crie ou desarquive uma categoria</a> para este tipo.
@@ -221,7 +213,14 @@
           </div>
         </div>
 
-        @if (lancamentos.length === 0) {
+        @if (carregando) {
+          <p class="loading" role="status">Carregando lançamentos…</p>
+        } @else if (erroDeCarga) {
+          <div class="erro-lista">
+            <p class="small muted">Não foi possível carregar os lançamentos.</p>
+            <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
+          </div>
+        } @else if (lancamentos.length === 0) {
           <p class="small muted">Nenhum lançamento ainda. Registre o primeiro ao lado.</p>
         } @else {
           <ul class="lancamento-list" aria-label="Lançamentos">
@@ -318,5 +317,4 @@
         }
       </article>
     </section>
-  }
 </main>

@@ -173,16 +173,19 @@ describe("LancamentosFinanceirosComponent", () => {
   let atualizar: jasmine.Spy;
   let excluir: jasmine.Spy;
 
-  async function montar(dados: DadosDaTela = {}): Promise<void> {
+  async function montar(dados: DadosDaTela = {}, falharCarga = false): Promise<void> {
     const lancamentos = dados.lancamentos ?? [almoco, salario];
     const contas = dados.contas ?? [contaCorrente, contaArquivada, contaArquivadaNaoUsada];
     const categorias =
       dados.categorias ??
       [categoriaDespesa, categoriaDespesaFilha, categoriaReceita, categoriaReceitaArquivada, categoriaReceitaArquivadaNaoUsada];
 
-    listar = jasmine.createSpy("listar").and.returnValue(of(lancamentos));
-    listarContas = jasmine.createSpy("listarContas").and.returnValue(of(contas));
-    listarCategorias = jasmine.createSpy("listarCategorias").and.returnValue(of(categorias));
+    const falha = problema(500);
+    listar = jasmine.createSpy("listar").and.returnValue(falharCarga ? throwError(() => falha) : of(lancamentos));
+    listarContas = jasmine.createSpy("listarContas").and.returnValue(falharCarga ? throwError(() => falha) : of(contas));
+    listarCategorias = jasmine
+      .createSpy("listarCategorias")
+      .and.returnValue(falharCarga ? throwError(() => falha) : of(categorias));
     criar = jasmine.createSpy("criar").and.returnValue(of(almoco));
     atualizar = jasmine.createSpy("atualizar").and.returnValue(of(almoco));
     excluir = jasmine.createSpy("excluir").and.returnValue(of(undefined));
@@ -302,6 +305,15 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(elemento().querySelector('a[href="/financas/categorias"]')).not.toBeNull();
   });
 
+  it("desliga o autofill do formulário e da descrição para reduzir retenção no dispositivo (A4)", async () => {
+    await montar();
+
+    const formulario = elemento().querySelector("form") as HTMLFormElement;
+    const descricao = elemento().querySelector("#lancamento-descricao") as HTMLInputElement;
+    expect(formulario.getAttribute("autocomplete")).toBe("off");
+    expect(descricao.getAttribute("autocomplete")).toBe("off");
+  });
+
   it("usa a moeda do próprio lançamento na exibição, sem converter (RN-005)", async () => {
     await montar({ lancamentos: [{ ...almoco, moeda: "USD", valorCentavos: 100 }] });
 
@@ -359,6 +371,14 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(listarCategorias).toHaveBeenCalledTimes(3);
   });
 
+  it("não mostra os avisos de conta/categoria quando a primeira carga falha", async () => {
+    await montar({}, true);
+
+    expect(texto()).toContain("Não foi possível carregar os lançamentos.");
+    expect(texto()).not.toContain("Nenhuma conta ativa.");
+    expect(texto()).not.toContain("Nenhuma categoria de despesa ativa.");
+  });
+
   it("cria o lançamento com o contrato da API e recarrega a lista (RF-04, CA1)", async () => {
     await montar();
     preencherLancamentoNovo();
@@ -395,6 +415,58 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(listar).toHaveBeenCalledTimes(2);
     expect(listarContas).toHaveBeenCalledTimes(2);
     expect(listarCategorias).toHaveBeenCalledTimes(2);
+  });
+
+  it("devolve o foco ao título do formulário após salvar mesmo com a recarga assíncrona (WCAG 2.4.3)", async () => {
+    await montar();
+    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const contas = new Subject<ContaFinanceira[]>();
+    const categorias = new Subject<CategoriaFinanceira[]>();
+    listar.and.returnValue(lancamentos.asObservable());
+    listarContas.and.returnValue(contas.asObservable());
+    listarCategorias.and.returnValue(categorias.asObservable());
+    preencherLancamentoNovo();
+
+    enviar();
+
+    // A recarga ainda está em voo: os títulos continuam montados, então o foco não cai no `body`.
+    expect(componente.carregando).toBeTrue();
+    expect(elemento().querySelector("#titulo-form-lancamento")).not.toBeNull();
+
+    lancamentos.next([almoco]);
+    lancamentos.complete();
+    contas.next([contaCorrente]);
+    contas.complete();
+    categorias.next([categoriaDespesa]);
+    categorias.complete();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(componente.carregando).toBeFalse();
+    expect(document.activeElement).toBe(elemento().querySelector("#titulo-form-lancamento") as HTMLElement);
+    expect(texto()).toContain("Novo lançamento");
+  });
+
+  it("devolve o foco ao título do formulário quando a recarga pós-salvamento falha (WCAG 2.4.3)", async () => {
+    await montar();
+    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const contas = new Subject<ContaFinanceira[]>();
+    const categorias = new Subject<CategoriaFinanceira[]>();
+    listar.and.returnValue(lancamentos.asObservable());
+    listarContas.and.returnValue(contas.asObservable());
+    listarCategorias.and.returnValue(categorias.asObservable());
+    preencherLancamentoNovo();
+    enviar();
+
+    const falha = problema(500);
+    lancamentos.error(falha);
+    contas.error(falha);
+    categorias.error(falha);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(componente.erroDeCarga).toBeTrue();
+    expect(document.activeElement).toBe(elemento().querySelector("#titulo-form-lancamento") as HTMLElement);
   });
 
   it("marca pago preenchendo a data do pagamento e envia pagoEm nulo quando pendente (D75/D109)", async () => {
@@ -573,6 +645,21 @@ describe("LancamentosFinanceirosComponent", () => {
     );
   });
 
+  it("não mostra o aviso de conta quando a arquivada já usada é a única selecionável (D110)", async () => {
+    await montar({ lancamentos: [lancamentoAntigo], contas: [contaArquivada] });
+
+    // Formulário novo: nenhuma conta ativa para oferecer.
+    expect(componente.contasDisponiveis).toEqual([]);
+    expect(texto()).toContain("Nenhuma conta ativa.");
+
+    clicar("Editar");
+
+    const opcoes = Array.from(elemento().querySelectorAll("#lancamento-conta option")) as HTMLOptionElement[];
+    expect(opcoes.map((opcao) => opcao.textContent?.trim())).toContain("Poupança antiga (arquivada)");
+    expect(componente.contasDisponiveis.map((conta) => conta.id)).toEqual([13]);
+    expect(texto()).not.toContain("Nenhuma conta ativa.");
+  });
+
   it("filtra categorias pela natureza do tipo e limpa a seleção incompatível (RN-070/RN-071)", async () => {
     await montar();
     preencher({ tipo: "DESPESA", categoriaId: 34 });
@@ -582,7 +669,20 @@ describe("LancamentosFinanceirosComponent", () => {
 
     expect(componente.categoriasDisponiveis.map((categoria) => categoria.id)).toEqual([36]);
     expect(componente.form.controls.categoriaId.value).toBeNull();
-    expect(texto()).not.toContain("Nenhuma categoria de receita disponível.");
+    expect(texto()).not.toContain("Nenhuma categoria de receita ativa.");
+  });
+
+  it("avisa quando não há categoria ativa para o tipo escolhido, ignorando arquivadas (RN-070/RN-071)", async () => {
+    await montar({ categorias: [categoriaDespesa, categoriaDespesaFilha, categoriaReceitaArquivada] });
+
+    // Despesa tem categoria ativa (a arquivada de receita não conta para o tipo atual).
+    expect(texto()).not.toContain("Nenhuma categoria de despesa ativa.");
+
+    preencher({ tipo: "RECEITA" });
+
+    expect(componente.categoriasDisponiveis).toEqual([]);
+    expect(texto()).toContain("Nenhuma categoria de receita ativa.");
+    expect(elemento().querySelector('a[href="/financas/categorias"]')).not.toBeNull();
   });
 
   it("avisa quando a data é anterior ao saldo inicial da conta, sem bloquear (RN-014)", async () => {
@@ -814,6 +914,38 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(texto()).toContain("Lançamento excluído.");
     expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
     expect(listar).toHaveBeenCalledTimes(2);
+  });
+
+  it("mantém o foco no título da lista após excluir mesmo com a recarga assíncrona (WCAG 2.4.3)", async () => {
+    await montar();
+    clicar("Excluir");
+    const lancamentos = new Subject<LancamentoFinanceiro[]>();
+    const contas = new Subject<ContaFinanceira[]>();
+    const categorias = new Subject<CategoriaFinanceira[]>();
+    listar.and.returnValue(lancamentos.asObservable());
+    listarContas.and.returnValue(contas.asObservable());
+    listarCategorias.and.returnValue(categorias.asObservable());
+
+    clicar("Confirmar");
+
+    // A linha e o botão focado saíram do DOM, mas o título da lista continua montado durante a recarga.
+    expect(componente.ocupado).toBeFalse();
+    expect(componente.carregando).toBeTrue();
+    expect(elemento().querySelector("#titulo-lista-lancamentos")).not.toBeNull();
+    expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+
+    lancamentos.next([]);
+    lancamentos.complete();
+    contas.next([contaCorrente]);
+    contas.complete();
+    categorias.next([categoriaDespesa]);
+    categorias.complete();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(componente.carregando).toBeFalse();
+    expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+    expect(texto()).toContain("Lançamento excluído.");
   });
 
   it("cancela a confirmação com Escape e devolve o foco ao Excluir (rodada de revisão)", async () => {

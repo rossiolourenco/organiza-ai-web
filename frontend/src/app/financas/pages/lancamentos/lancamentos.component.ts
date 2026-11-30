@@ -184,7 +184,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   /**
    * Foco no título do formulário depois da recarga que segue um salvamento: o botão de envio fica desabilitado
-   * durante a operação e o foco cairia no `body` (WCAG 2.4.3).
+   * durante a operação e o foco cairia no `body` (WCAG 2.4.3). O título continua montado durante a recarga; aplicar o
+   * foco no `next` da carga funciona mesmo quando a resposta demora (antes o formulário era desmontado e o foco era
+   * um no-op).
    */
   private focoPendenteNoFormulario = false;
 
@@ -486,8 +488,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
           this.erroDeCarga = true;
           // A recarga que segue um 409/404 não pode sobrescrever a mensagem da escrita que a motivou (D42).
           if (!preservarErro || this.erro === null) this.erro = traduzirErroApi(erro).mensagem;
-          // Sem listas novas não há formulário; o aviso de erro recebe o próximo Tab.
-          this.focoPendenteNoFormulario = false;
+          // Formulário e título continuam montados mesmo sem listas novas: o foco pendente do salvamento não
+          // fica no `body` (WCAG 2.4.3).
+          this.aplicarFocoDoSalvamento();
         },
       });
   }
@@ -623,7 +626,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.carregar();
   }
 
-  /** Consome o foco pedido pelo salvamento; roda no `next` da carga, com o formulário já de volta ao estado inicial. */
+  /** Consome o foco pedido pelo salvamento; roda no desfecho da carga, com o título do formulário já montado. */
   private aplicarFocoDoSalvamento(): void {
     if (!this.focoPendenteNoFormulario) return;
     this.focoPendenteNoFormulario = false;
