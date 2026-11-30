@@ -5,7 +5,9 @@ import { Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
 import { ContaFinanceira } from "../../models/conta-financeira";
+import { SaldosDoEspaco } from "../../models/saldo-financeiro";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
+import { SaldoFinanceiroService } from "../../services/saldo-financeiro.service";
 import { ContasComponent } from "./contas.component";
 
 const contaCorrente: ContaFinanceira = {
@@ -52,6 +54,46 @@ function problema(status: number, corpo: Record<string, unknown> = {}): HttpErro
   return new HttpErrorResponse({ status, error: corpo, statusText: String(status) });
 }
 
+interface OpcoesSaldos {
+  hoje?: string;
+  data?: string;
+  incluirArquivadas?: boolean;
+  realizado?: Record<number, number>;
+  previsto?: Record<number, number>;
+  totalRealizadoCentavos?: number;
+  totalPrevistoCentavos?: number;
+}
+
+/**
+ * Fixture da resposta de `GET /api/financas/saldos`: por padrão as arquivadas ficam fora (RN-015) e realizado/
+ * previsto valem o saldo inicial. Os totais podem ser forçados para provar que a tela **não** soma no cliente.
+ */
+function saldosDe(contas: ContaFinanceira[], opcoes: OpcoesSaldos = {}): SaldosDoEspaco {
+  const visiveis = opcoes.incluirArquivadas ? contas : contas.filter((conta) => !conta.arquivada);
+  const linhas = visiveis.map((conta) => ({
+    contaId: conta.id,
+    nome: conta.nome,
+    tipo: conta.tipo,
+    moeda: conta.moeda,
+    arquivada: conta.arquivada,
+    saldoInicialCentavos: conta.saldoInicialCentavos,
+    dataSaldoInicial: conta.dataSaldoInicial,
+    saldoRealizadoCentavos: opcoes.realizado?.[conta.id] ?? conta.saldoInicialCentavos,
+    saldoPrevistoCentavos: opcoes.previsto?.[conta.id] ?? conta.saldoInicialCentavos,
+  }));
+
+  return {
+    hoje: opcoes.hoje ?? "2026-11-29",
+    data: opcoes.data ?? opcoes.hoje ?? "2026-11-29",
+    moeda: linhas[0]?.moeda ?? "BRL",
+    contas: linhas,
+    totalRealizadoCentavos:
+      opcoes.totalRealizadoCentavos ?? linhas.reduce((soma, linha) => soma + linha.saldoRealizadoCentavos, 0),
+    totalPrevistoCentavos:
+      opcoes.totalPrevistoCentavos ?? linhas.reduce((soma, linha) => soma + linha.saldoPrevistoCentavos, 0),
+  };
+}
+
 /** Valores parciais do formulário tipado do componente (usado para dirigir a tela sem o DOM). */
 interface ValoresFormulario {
   nome?: string;
@@ -73,14 +115,23 @@ describe("ContasComponent", () => {
   let arquivar: jasmine.Spy;
   let desarquivar: jasmine.Spy;
   let excluir: jasmine.Spy;
+  let consultarSaldos: jasmine.Spy;
 
-  async function montar(contas: ContaFinanceira[] = [contaCorrente, contaArquivada]): Promise<void> {
+  async function montar(
+    contas: ContaFinanceira[] = [contaCorrente, contaArquivada],
+    respostaSaldos?: SaldosDoEspaco,
+  ): Promise<void> {
     listar = jasmine.createSpy("listar").and.returnValue(of(contas));
     criar = jasmine.createSpy("criar").and.returnValue(of(contaCorrente));
     atualizar = jasmine.createSpy("atualizar").and.returnValue(of(contaCorrente));
     arquivar = jasmine.createSpy("arquivar").and.returnValue(of(contaArquivada));
     desarquivar = jasmine.createSpy("desarquivar").and.returnValue(of(contaCorrente));
     excluir = jasmine.createSpy("excluir").and.returnValue(of(undefined));
+    consultarSaldos = jasmine
+      .createSpy("consultar")
+      .and.callFake((data: string | null, incluirArquivadas: boolean) =>
+        of(respostaSaldos ?? saldosDe(contas, { data: data ?? undefined, incluirArquivadas })),
+      );
 
     await TestBed.configureTestingModule({
       imports: [ContasComponent],
@@ -89,6 +140,10 @@ describe("ContasComponent", () => {
         {
           provide: ContaFinanceiraService,
           useValue: { listar, criar, atualizar, arquivar, desarquivar, excluir },
+        },
+        {
+          provide: SaldoFinanceiroService,
+          useValue: { consultar: consultarSaldos },
         },
       ],
     }).compileComponents();
@@ -124,7 +179,7 @@ describe("ContasComponent", () => {
   }
 
   function enviar(): void {
-    (elemento().querySelector("form") as HTMLFormElement).dispatchEvent(new Event("submit"));
+    (elemento().querySelector(".grid form") as HTMLFormElement).dispatchEvent(new Event("submit"));
     fixture.detectChanges();
   }
 
@@ -138,7 +193,27 @@ describe("ContasComponent", () => {
   }
 
   function entradaData(): HTMLInputElement {
-    return elemento().querySelector("app-campo-data input") as HTMLInputElement;
+    return elemento().querySelector("#conta-data-saldo") as HTMLInputElement;
+  }
+
+  function entradaSaldo(): HTMLInputElement {
+    return elemento().querySelector("#saldo-data") as HTMLInputElement;
+  }
+
+  function botaoSaldos(rotulo: string): HTMLButtonElement {
+    const card = elemento().querySelector(".saldos");
+    const encontrado = Array.from(card?.querySelectorAll("button") ?? []).find(
+      (item) => (item.textContent ?? "").trim() === rotulo,
+    );
+    if (!encontrado) throw new Error(`Botão "${rotulo}" não encontrado no card de saldos.`);
+    return encontrado as HTMLButtonElement;
+  }
+
+  function enviarSaldos(): void {
+    const form = elemento().querySelector(".saldos form") as HTMLFormElement | null;
+    if (!form) throw new Error("Formulário de saldos não encontrado.");
+    form.dispatchEvent(new Event("submit"));
+    fixture.detectChanges();
   }
 
   function botaoAtualizar(): HTMLButtonElement {
@@ -198,6 +273,166 @@ describe("ContasComponent", () => {
     expect(texto()).not.toContain("R$ 1,00");
   });
 
+  it("mostra realizado, previsto e totais do servidor com o hoje devolvido (RN-010/RN-011/RN-080)", async () => {
+    await montar();
+
+    expect(consultarSaldos).toHaveBeenCalledWith(null, false);
+    expect(componente.formSaldos.controls.data.value).toBe("2026-11-29");
+    expect(entradaSaldo().value).toBe("29/11/2026");
+    expect(texto()).toContain("Realizado em 29/11/2026");
+    expect(texto()).toContain("Previsto em 29/11/2026");
+    expect(componente.totalRealizado).toBe("R$ 1.234,56");
+    expect(componente.totalPrevisto).toBe("R$ 1.234,56");
+    expect(texto()).toContain("Os totais vêm do servidor e somam as contas exibidas.");
+  });
+
+  it("aplica a data escolhida e mostra o previsto do servidor, ancorado no hoje (RF-012.1/RN-011)", async () => {
+    await montar();
+    consultarSaldos.and.returnValue(
+      of(
+        saldosDe([contaCorrente], {
+          hoje: "2026-11-29",
+          data: "2026-12-31",
+          realizado: { 42: 124900 },
+          previsto: { 42: 104900 },
+        }),
+      ),
+    );
+
+    componente.formSaldos.controls.data.setValue("2026-12-31");
+    consultarSaldos.calls.reset();
+    enviarSaldos();
+
+    expect(consultarSaldos).toHaveBeenCalledWith("2026-12-31", false);
+    expect(texto()).toContain("Realizado em 31/12/2026");
+    expect(texto()).toContain("Previsto em 31/12/2026");
+    expect(componente.totalRealizado).toBe("R$ 1.249,00");
+    expect(componente.totalPrevisto).toBe("R$ 1.049,00");
+    expect(texto()).toContain("O previsto parte do realizado de hoje (29/11/2026)");
+  });
+
+  it("não consulta data vazia e o botão Hoje usa o hoje do servidor (D167)", async () => {
+    await montar();
+    consultarSaldos.calls.reset();
+
+    componente.formSaldos.controls.data.setValue(null);
+    enviarSaldos();
+
+    expect(consultarSaldos).not.toHaveBeenCalled();
+    expect(texto()).toContain("Informe a data de referência ou use Hoje.");
+    expect(document.activeElement).toBe(entradaSaldo());
+
+    botaoSaldos("Hoje").click();
+    fixture.detectChanges();
+
+    expect(consultarSaldos).toHaveBeenCalledWith(null, false);
+    expect(componente.formSaldos.controls.data.value).toBe("2026-11-29");
+    expect(texto()).not.toContain("Informe a data de referência ou use Hoje.");
+  });
+
+  it("não consulta data parcial e mantém o campo em foco (D167)", async () => {
+    await montar();
+    consultarSaldos.calls.reset();
+
+    const entrada = entradaSaldo();
+    entrada.value = "31/12";
+    entrada.dispatchEvent(new Event("input"));
+    fixture.detectChanges();
+    enviarSaldos();
+
+    expect(consultarSaldos).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(entrada);
+    expect(texto()).toContain("Informe a data de referência ou use Hoje.");
+  });
+
+  it("usa o hoje e a data devolvidos pelo servidor, nunca a data do navegador (RN-080)", async () => {
+    await montar([contaCorrente], saldosDe([contaCorrente], { hoje: "2001-02-03" }));
+
+    expect(componente.formSaldos.controls.data.value).toBe("2001-02-03");
+    expect(entradaSaldo().value).toBe("03/02/2001");
+    expect(texto()).toContain("Realizado em 03/02/2001");
+  });
+
+  it("inclui contas arquivadas só quando marcado e exibe os totais do servidor sem somar (RN-015/D168)", async () => {
+    await montar();
+    consultarSaldos.and.returnValue(
+      of(
+        saldosDe([contaCorrente, contaArquivada], {
+          incluirArquivadas: true,
+          realizado: { 42: 100, 43: 777 },
+          previsto: { 42: 100, 43: 888 },
+          totalRealizadoCentavos: 999999,
+          totalPrevistoCentavos: 888888,
+        }),
+      ),
+    );
+
+    componente.formSaldos.controls.incluirArquivadas.setValue(true);
+    fixture.detectChanges();
+
+    expect(consultarSaldos).toHaveBeenCalledWith("2026-11-29", true);
+    expect(texto()).toContain("R$ 7,77");
+    expect(texto()).toContain("R$ 8,88");
+    // Totais do servidor (R$ 9.999,99/R$ 8.888,88), não a soma das linhas (R$ 8,77/R$ 9,88): nada é somado aqui.
+    expect(componente.totalRealizado).toBe("R$ 9.999,99");
+    expect(componente.totalPrevisto).toBe("R$ 8.888,88");
+    expect(texto()).toContain("incluem as contas arquivadas porque você as incluiu.");
+  });
+
+  it("mostra erro dos saldos sem esconder a lista e tenta novamente (D170)", async () => {
+    await montar();
+    consultarSaldos.and.returnValue(throwError(() => problema(500)));
+
+    componente.recarregarSaldos();
+    fixture.detectChanges();
+
+    expect(texto()).toContain("Não foi possível carregar os saldos.");
+    expect(texto()).toContain("Conta corrente");
+    expect(elemento().querySelector("ul[aria-label='Contas ativas']")).not.toBeNull();
+    expect(componente.saldos).toBeNull();
+
+    consultarSaldos.and.returnValue(of(saldosDe([contaCorrente, contaArquivada])));
+    botaoSaldos("Tentar novamente os saldos").click();
+    fixture.detectChanges();
+
+    expect(texto()).not.toContain("Não foi possível carregar os saldos.");
+    expect(componente.saldos?.contas.length).toBe(1);
+  });
+
+  it("marca o campo de data quando o servidor devolve errors[data] (ADR-0007)", async () => {
+    await montar();
+    consultarSaldos.and.returnValue(
+      throwError(() =>
+        problema(400, {
+          code: "VALOR_INVALIDO",
+          message: "Data inválida. Use AAAA-MM-DD.",
+          errors: [{ campo: "data", mensagem: "Data inválida. Use AAAA-MM-DD." }],
+        }),
+      ),
+    );
+
+    componente.formSaldos.controls.data.setValue("2026-12-31");
+    enviarSaldos();
+
+    expect(componente.erroSaldosCampo).toBe("Data inválida. Use AAAA-MM-DD.");
+    expect(entradaSaldo().getAttribute("aria-invalid")).toBe("true");
+    expect(texto()).toContain("Data inválida. Use AAAA-MM-DD.");
+  });
+
+  it("mostra — para valor fora do intervalo seguro em vez de exibir impreciso (RN-001)", async () => {
+    await montar(
+      [contaCorrente],
+      saldosDe([contaCorrente], {
+        realizado: { 42: Number.MAX_SAFE_INTEGER + 2 },
+        totalRealizadoCentavos: Number.MAX_SAFE_INTEGER + 2,
+      }),
+    );
+
+    expect(componente.formatarValor(Number.MAX_SAFE_INTEGER + 2, "BRL")).toBe("—");
+    expect(componente.totalRealizado).toBe("—");
+    expect(componente.totalPrevisto).toBe("R$ 1.234,56");
+  });
+
   it("só aplica cor #RRGGBB no marcador, descartando CSS arbitrário", async () => {
     await montar([contaCorrente]);
 
@@ -251,6 +486,8 @@ describe("ContasComponent", () => {
     expect(componente.form.controls.saldoInicialCentavos.value).toBeNull();
     expect(componente.form.controls.dataSaldoInicial.value).toBe(dataHojeApi());
     expect(listar).toHaveBeenCalledTimes(2);
+    // O saldo da conta nova depende do inicial: a recarga da lista também relê os saldos (D171).
+    expect(consultarSaldos).toHaveBeenCalledTimes(2);
   });
 
   it("envia saldo negativo quando o controle de sinal está marcado (RN-010, D31)", async () => {
@@ -310,7 +547,7 @@ describe("ContasComponent", () => {
     enviar();
     enviar();
 
-    const botaoEnvio = elemento().querySelector('form button[type="submit"]') as HTMLButtonElement;
+    const botaoEnvio = elemento().querySelector('.grid form button[type="submit"]') as HTMLButtonElement;
     expect(componente.salvando).toBeTrue();
     expect(botaoEnvio.disabled).toBeTrue();
     expect(botao("Editar").disabled).toBeTrue();
@@ -747,7 +984,7 @@ describe("ContasComponent", () => {
     expect(botao("Editar").disabled).toBeTrue();
     expect(botao("Excluir").disabled).toBeTrue();
     expect(botaoAtualizar().disabled).toBeTrue();
-    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
+    expect((elemento().querySelector('.grid form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
 
     resposta.next(contaCorrente);
     resposta.complete();
@@ -790,7 +1027,7 @@ describe("ContasComponent", () => {
 
     expect(componente.carregando).toBeTrue();
     expect(componente.acoesBloqueadas).toBeTrue();
-    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
+    expect((elemento().querySelector('.grid form button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
 
     componente.editar(contaCorrente);
     expect(componente.contaEditando).toBeNull();
@@ -805,7 +1042,7 @@ describe("ContasComponent", () => {
 
     expect(componente.carregando).toBeFalse();
     expect(componente.acoesBloqueadas).toBeFalse();
-    expect((elemento().querySelector('form button[type="submit"]') as HTMLButtonElement).disabled).toBeFalse();
+    expect((elemento().querySelector('.grid form button[type="submit"]') as HTMLButtonElement).disabled).toBeFalse();
     componente.editar(contaCorrente);
     expect(componente.contaEditando?.id).toBe(42);
   });

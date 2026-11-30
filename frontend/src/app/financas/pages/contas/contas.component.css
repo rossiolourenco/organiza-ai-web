@@ -152,8 +152,70 @@
   gap: 8px;
 }
 
+/* Card de saldos (F1-T05-web): filtros, totais e valores por conta. */
+.saldos {
+  margin-bottom: 14px;
+}
+
+.saldo-filtros {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.saldo-filtros .field {
+  flex: 0 1 220px;
+}
+
+.saldo-acoes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.saldo-totais {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 8px;
+}
+
+.saldo-totais > div {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+}
+
+.saldo-totais dt {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.saldo-totais dd {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.saldo-meta {
+  color: var(--text);
+}
+
 @media (max-width: 980px) {
   .grid.cols-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .saldo-totais {
     grid-template-columns: 1fr;
   }
 }

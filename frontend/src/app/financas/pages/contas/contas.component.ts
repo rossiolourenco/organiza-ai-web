@@ -17,7 +17,9 @@ import {
   TIPOS_CONTA,
   TipoConta,
 } from "../../models/conta-financeira";
+import { ContaSaldo, SaldosDoEspaco } from "../../models/saldo-financeiro";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
+import { SaldoFinanceiroService } from "../../services/saldo-financeiro.service";
 
 /** Cor sugerida para uma conta nova; o campo nativo de cor sempre devolve `#rrggbb`. */
 const COR_PADRAO = "#2F6FED";
@@ -70,13 +72,20 @@ interface FormularioConta {
   icone: FormControl<string>;
 }
 
+interface FormularioSaldos {
+  data: FormControl<string | null>;
+  incluirArquivadas: FormControl<boolean>;
+}
+
 /**
- * Contas financeiras no web (`/financas/contas`, F1-T01-web).
+ * Contas financeiras no web (`/financas/contas`, F1-T01-web) e, desde a F1-T05-web, o saldo realizado/previsto de
+ * cada conta e os totais do espaço.
  *
  * Lista as contas ativas e arquivadas do espaço, cria com `Idempotency-Key` por envio (RN-100), edita com a
- * `versao` lida (RN-103) e arquiva/desarquiva/exclui pelo contrato da API. O espaço vem da sessão no servidor —
- * nenhum id de espaço/usuário é enviado. Dinheiro é sempre inteiro de centavos + moeda: a tela só coleta e formata
- * (F0-T08); saldo realizado/previsto é a F1-T05.
+ * `versao` lida (RN-103) e arquiva/desarquiva/exclui pelo contrato da API. Os saldos vêm prontos de
+ * `GET /api/financas/saldos` (F1-T05): o servidor calcula (ADR-0003) e esta tela só formata centavos e datas, sem
+ * somar — inclusive porque o total da RN-015 é exatamente o das contas devolvidas. O espaço vem da sessão no
+ * servidor — nenhum id de espaço/usuário é enviado.
  */
 @Component({
   selector: "app-financas-contas",
@@ -106,9 +115,18 @@ export class ContasComponent implements OnInit {
   contaEditando: ContaFinanceira | null = null;
   confirmandoExclusao: number | null = null;
 
+  /** Última leitura de saldos do servidor; `null` enquanto não há resposta (ou depois de um erro). */
+  saldos: SaldosDoEspaco | null = null;
+  saldosCarregando = true;
+  /** Mensagem do Problem Details da leitura de saldos (a lista de contas continua utilizável). */
+  erroSaldos: string | null = null;
+  /** Erro de campo de `data` vindo do servidor (400 `VALOR_INVALIDO`), exibido no próprio campo. */
+  erroSaldosCampo: string | null = null;
+
   @ViewChild("campoNome") private campoNome?: ElementRef<HTMLInputElement>;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
-  @ViewChild(CampoDataComponent) private campoData?: CampoDataComponent;
+  @ViewChild("campoDataFormulario") private campoDataFormulario?: CampoDataComponent;
+  @ViewChild("campoDataSaldo") private campoDataSaldo?: CampoDataComponent;
   @ViewChild("tituloLista") private tituloLista?: ElementRef<HTMLElement>;
 
   /**
@@ -154,6 +172,16 @@ export class ContasComponent implements OnInit {
     icone: new FormControl("", { nonNullable: true }),
   });
 
+  /**
+   * Filtro da leitura de saldos: `data` é a digitação (o `Ver saldo` aplica; vazio nunca vira "hoje" no cliente) e
+   * `incluirArquivadas` é o `incluirArquivadas` da API (RN-015). O campo da data é preenchido com o `hoje` que o
+   * servidor devolveu, nunca com a data do navegador (D167/RN-080).
+   */
+  readonly formSaldos = new FormGroup<FormularioSaldos>({
+    data: new FormControl<string | null>(null, { validators: [dataCalendario] }),
+    incluirArquivadas: new FormControl(false, { nonNullable: true }),
+  });
+
   /** Chave pendente do envio: reusa em retentativa do mesmo payload e renova quando os dados mudam (D29). */
   private chavePendente: { chave: string; impressao: string } | null = null;
 
@@ -166,14 +194,41 @@ export class ContasComponent implements OnInit {
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (ex.: salvar e clicar em Atualizar). */
   private geracaoCarga = 0;
 
+  /** Última data efetivamente consultada para os saldos (`data` da resposta); `null` = hoje do servidor. */
+  private dataAplicada: string | null = null;
+
+  /** Descarta resposta de uma leitura de saldos antiga quando outra já foi disparada. */
+  private geracaoSaldos = 0;
+
+  /** Primeira leitura de saldos preenche o campo com o `hoje` do servidor (nunca a data da máquina). */
+  private primeiraCargaSaldos = true;
+
+  /** Saldos indexados por conta para a lista não varrer a resposta a cada linha. */
+  private mapaSaldos = new Map<number, ContaSaldo>();
+
   private readonly destroyRef = inject(DestroyRef);
 
-  constructor(private contasService: ContaFinanceiraService) {
+  constructor(
+    private contasService: ContaFinanceiraService,
+    private saldosService: SaldoFinanceiroService,
+  ) {
     // Erro do servidor/exibição some assim que o usuário mexe no formulário.
     this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.errosServidor = {};
       this.erro = null;
     });
+
+    // Arquivadas mudam a lista e o total da RN-015; reconsulta com a última data aplicada (não com a digitação).
+    this.formSaldos.controls.incluirArquivadas.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.carregarSaldos(this.dataAplicada));
+
+    // A mensagem de erro do campo pertence à data anterior; some quando o usuário edita.
+    this.formSaldos.controls.data.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        this.erroSaldosCampo = null;
+      });
   }
 
   ngOnInit(): void {
@@ -323,6 +378,89 @@ export class ContasComponent implements OnInit {
     return conta.cor !== null && COR_VALIDA.test(conta.cor) ? conta.cor : "var(--surface-2)";
   }
 
+  /** Saldo da conta na última leitura do servidor; `null` quando ela ficou fora (arquivada não pedida). */
+  saldoDaConta(contaId: number): ContaSaldo | null {
+    return this.mapaSaldos.get(contaId) ?? null;
+  }
+
+  /** Formata centavos + moeda do servidor; valor não seguro (só por API) não é exibido com precisão. */
+  formatarValor(centavos: number, moeda: string): string {
+    try {
+      return formatarCentavos(centavos, normalizarMoeda(moeda));
+    } catch {
+      return "—";
+    }
+  }
+
+  get totalRealizado(): string | null {
+    return this.saldos
+      ? this.formatarValor(this.saldos.totalRealizadoCentavos, this.saldos.moeda)
+      : null;
+  }
+
+  get totalPrevisto(): string | null {
+    return this.saldos
+      ? this.formatarValor(this.saldos.totalPrevistoCentavos, this.saldos.moeda)
+      : null;
+  }
+
+  /** Data de referência devolvida pelo servidor (nunca recalculada no cliente). */
+  get dataReferencia(): string {
+    return this.formatarDataDoServidor(this.saldos?.data);
+  }
+
+  /** "Hoje" no fuso do espaço, como o servidor devolveu (RN-080). */
+  get hojeDoEspaco(): string {
+    return this.formatarDataDoServidor(this.saldos?.hoje);
+  }
+
+  /** O previsto é ancorado no realizado de hoje (RN-011); a dica evita ler a data como âncora. */
+  get previstoAncoradoEmHoje(): boolean {
+    return !!this.saldos && this.saldos.data !== this.saldos.hoje;
+  }
+
+  get incluiArquivadas(): boolean {
+    return this.formSaldos.controls.incluirArquivadas.value;
+  }
+
+  get notaTotais(): string {
+    return this.incluiArquivadas
+      ? "Os totais vêm do servidor e incluem as contas arquivadas porque você as incluiu."
+      : "Os totais vêm do servidor e somam as contas exibidas. Contas arquivadas ficam fora por padrão.";
+  }
+
+  /** Aplica a data digitada; vazio/parcial não chama a API e usa o caminho "Hoje" (D167). */
+  consultarSaldos(): void {
+    if (this.saldosCarregando) return;
+    const data = this.formSaldos.controls.data.value;
+    this.erroSaldosCampo = null;
+
+    if (data === null || !dataApiValida(data)) {
+      this.formSaldos.controls.data.markAsTouched();
+      // O próprio campo já mostra "Data inválida." no blur; não duplica a mensagem.
+      if (!this.campoDataSaldo?.mensagemErro) {
+        this.erroSaldosCampo = "Informe a data de referência ou use Hoje.";
+      }
+      this.campoDataSaldo?.focar();
+      return;
+    }
+
+    this.carregarSaldos(data, true);
+  }
+
+  /** Consulta de novo **sem** `data`: o servidor decide o "hoje" do fuso do espaço (RN-080). */
+  verHoje(): void {
+    if (this.saldosCarregando) return;
+    this.erroSaldosCampo = null;
+    this.carregarSaldos(null, true);
+  }
+
+  /** "Tentar novamente" do card: repete a última data aplicada (ou hoje, se nunca houve resposta). */
+  recarregarSaldos(): void {
+    if (this.saldosCarregando) return;
+    this.carregarSaldos(this.dataAplicada);
+  }
+
   carregar(preservarErro = false): void {
     const geracao = ++this.geracaoCarga;
     this.carregando = true;
@@ -342,6 +480,57 @@ export class ContasComponent implements OnInit {
         if (!preservarErro || this.erro === null) this.erro = traduzirErroApi(erro).mensagem;
       },
     });
+
+    // Escritas na conta (criar/editar/arquivar/excluir) mudam os saldos: relê com a última data aplicada (D171).
+    this.carregarSaldos(this.dataAplicada);
+  }
+
+  /**
+   * `GET /api/financas/saldos` com a data aplicada e o `incluirArquivadas` do filtro.
+   *
+   * `atualizarCampo` só é verdadeiro nas consultas explícitas (primeira carga, "Ver saldo" e "Hoje"): recargas em
+   * segundo plano não sobrescrevem a digitação em andamento. A resposta é a única fonte dos valores (D168).
+   */
+  private carregarSaldos(data: string | null, atualizarCampo = false): void {
+    const geracao = ++this.geracaoSaldos;
+    this.saldosCarregando = true;
+    this.erroSaldos = null;
+    this.erroSaldosCampo = null;
+
+    this.saldosService
+      .consultar(data, this.formSaldos.controls.incluirArquivadas.value)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (saldos) => {
+          if (geracao !== this.geracaoSaldos) return;
+          this.saldos = saldos;
+          this.dataAplicada = saldos.data;
+          this.mapaSaldos = new Map(saldos.contas.map((conta) => [conta.contaId, conta]));
+          this.saldosCarregando = false;
+
+          if (this.primeiraCargaSaldos) {
+            this.primeiraCargaSaldos = false;
+            atualizarCampo = true;
+          }
+          // O campo recebe a data efetiva do servidor (no primeiro load, o `hoje` do fuso do espaço).
+          if (atualizarCampo) this.formSaldos.controls.data.setValue(saldos.data);
+        },
+        error: (erro: HttpErrorResponse) => {
+          if (geracao !== this.geracaoSaldos) return;
+          this.saldosCarregando = false;
+          // Não deixa número antigo sob um filtro novo: o card mostra o erro e a lista de contas continua.
+          this.saldos = null;
+          this.mapaSaldos = new Map();
+          const problema = traduzirErroApi(erro);
+          this.erroSaldos = problema.mensagem;
+          this.erroSaldosCampo = problema.campos["data"] ?? null;
+        },
+      });
+  }
+
+  private formatarDataDoServidor(data: string | null | undefined): string {
+    if (!data) return "—";
+    return formatarDataApi(data) ?? data;
   }
 
   salvar(): void {
@@ -559,7 +748,7 @@ export class ContasComponent implements OnInit {
     } else if (controles.saldoInicialCentavos.invalid) {
       this.campoDinheiro?.focar();
     } else if (controles.dataSaldoInicial.invalid) {
-      this.campoData?.focar();
+      this.campoDataFormulario?.focar();
     }
   }
 

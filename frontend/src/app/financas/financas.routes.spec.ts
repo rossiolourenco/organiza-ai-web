@@ -10,6 +10,7 @@ import { ModulosService } from "../services/modulos.service";
 import { CategoriaFinanceiraService } from "./services/categoria-financeira.service";
 import { ContaFinanceiraService } from "./services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "./services/lancamento-financeiro.service";
+import { SaldoFinanceiroService } from "./services/saldo-financeiro.service";
 import { TransferenciaService } from "./services/transferencia.service";
 
 @Component({
@@ -44,6 +45,20 @@ describe("rotas de Finanças", () => {
         {
           provide: ContaFinanceiraService,
           useValue: { listar: () => of([]) },
+        },
+        {
+          provide: SaldoFinanceiroService,
+          useValue: {
+            consultar: () =>
+              of({
+                hoje: "2026-11-29",
+                data: "2026-11-29",
+                moeda: "BRL",
+                contas: [],
+                totalRealizadoCentavos: 0,
+                totalPrevistoCentavos: 0,
+              }),
+          },
         },
         {
           provide: CategoriaFinanceiraService,
