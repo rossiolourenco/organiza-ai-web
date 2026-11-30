@@ -1941,3 +1941,117 @@
 - **Motivo:** a decisão de persistir a chave é de sessão/armazenamento e cruza tarefas (F1-T06/F1-T10); manter em
   memória é o comportamento já revisado nas telas anteriores e não cria regressão. O usuário vê a lista recarregada e
   pode conferir antes de reenviar.
+
+## F1-T05-api (2026-11-30) — saldos realizado/previsto
+
+### D149 — Escopo só `-api`, sem migration e com a tarefa 🟨
+- **Contexto:** o roadmap marca F1-T05 com API ●, Web ● e Mobile ●; a regra é uma sub-tarefa por repositório. O
+  cálculo é leitura sobre `contas_financeiras` e `lancamentos` (já criadas nas V009–V012).
+- **Opções:** (a) só a API, deixando `-web`/`-mobile` pendentes; (b) adiantar a tela Angular; (c) criar tabela/view
+  de saldo.
+- **Escolha:** (a), **sem migration** (nenhuma tabela/índice/view) e com a tarefa 🟨 até as outras partes.
+- **Motivo:** mesma regra das F0-T04/T08/T09 e F1-T01..T04; uma tabela de saldo materializado criaria segunda fonte
+  da verdade e invalidação a cada escrita (a F1-T06/F1-T08 podem otimizar later com medição). O cálculo é derivado e
+  autoritativo no backend (ADR-0003).
+
+### D150 — Contrato: `GET /api/financas/saldos` com `data` e `incluirArquivadas`
+- **Contexto:** RF-012 pede "saldo atual (realizado) e previsto (inclui pendentes até uma data)"; RF-060 (dashboard)
+  consome total. O padrão do módulo é lista + `incluirArquivadas` (F1-T01) e ações explícitas.
+- **Opções:** (a) rota por conta (`/contas/{id}/saldo`) + total; (b) uma leitura do espaço com a lista e os totais;
+  (c) `GET /contas` ganhar os saldos (quebraria o contrato existente).
+- **Escolha:** (b). `GET /api/financas/saldos?data=AAAA-MM-DD&incluirArquivadas=false` devolve `hoje`, `data`,
+  `moeda`, `contas[]` e `totalRealizadoCentavos`/`totalPrevistoCentavos`; sem rota por conta, sem `versao` e sem
+  `Location` (leitura pura, sem idempotência/trilha).
+- **Motivo:** uma chamada atende a tela de contas e o dashboard; a rota por conta exigiria contrato/teste sem caso de
+  uso (a lista já traz o id). `GET /contas` fica intacto (Tarefas/contratos existentes não regridem).
+
+### D151 — RN-010/RN-011/RN-014 literais, com a âncora dupla do realizado
+- **Contexto:** as regras definem realizado por `pagoEm ≤ D`, previsto ancorado no realizado **de hoje** e exclusão
+  do que é anterior ao saldo inicial. Restavam bordas sem texto explícito.
+- **Escolhas:**
+  - `realizado(D) = saldoInicial + Σ pagos com data ≥ data inicial e pagoEm entre data inicial e D` (inclusive).
+    O piso de `pagoEm` na data inicial evita contar duas vezes um pagamento que o saldo inicial já reflete; sem ele,
+    um lançamento com competência depois da âncora e pagamento antes dela reduziria o saldo de novo.
+  - `previsto(D) = realizado(hoje) + Σ pendentes com data entre a inicial e D` (inclusive). Pendente atrasada entra
+    (é o literal); pendente depois de D não; D antes de hoje mantém a âncora no realizado de hoje.
+  - Lançamento pago com `pagoEm > D` fica fora do realizado(D) e **não** entra no previsto(D) — a RN-011 projeta só
+    pendentes. Registrado no contrato (§8.2).
+- **Motivo:** seguir as RN ao pé da letra, inclusive nas bordas estranhas, evita inventar produto; as bordas ficam
+  presas em testes determinísticos (CA-limite) para não mudarem por acidente.
+
+### D152 — RN-012 no serviço; agregação por tipo/direção no SQL (sem `CASE`)
+- **Contexto:** o sinal (receita/entrada soma; despesa/saída subtrai) poderia ir para o SQL (`CASE`) ou para o Java.
+- **Escolha:** a consulta agrega `sum(valor_centavos)` **agrupada por tipo/direção**; `SinalLancamento` (pacote
+  `service`, fechado e fail closed) aplica `+1/-1` e `Dinheiro.somar` acumula. O `switch` é exaustivo: tipo novo
+  (F1-T07/F2) quebra a compilação e obriga a decidir o sinal — compra no cartão não entra no saldo de conta (RN-013).
+- **Motivo:** `CASE` com enums varia entre H2/PostgreSQL e esconderia a regra no SQL; a agregação por grupo mantém a
+  consulta portátil e o sinal testável em unidade (`SinalLancamentoTests`). Somas sempre em centavos inteiros, com
+  estouro detectado (`Dinheiro`).
+
+### D153 — RN-015: totais = exatamente as contas devolvidas
+- **Contexto:** "arquivadas não somam no total do dashboard por padrão" admite ler o total como fixo (só ativas) ou
+  como soma do que foi pedido.
+- **Escolha:** `incluirArquivadas=false` (padrão) devolve só ativas e o total soma só elas; `incluirArquivadas=true`
+  devolve também as arquivadas (com saldo calculado) e o total passa a somar exatamente as contas devolvidas.
+- **Motivo:** o padrão cumpre a RN-015 e o dashboard (F1-T08) não precisa filtrar nada; quando o cliente pede
+  explicitamente as arquivadas, um total que as ignore seria confuso e exigiria soma no cliente (proibido).
+
+### D154 — RN-080: "hoje" no fuso do espaço, com `Clock` injetável
+- **Contexto:** o cálculo depende do dia corrente; usar UTC ou o fuso do servidor erraria o dia para o usuário.
+  `espacos.fuso` já existe (padrão `America/Sao_Paulo`).
+- **Escolha:** `LocalDate.now(relogio.withZone(ZoneId.of(espaco.getFuso())))`, com o construtor público do serviço
+  injetando `Clock.systemDefaultZone()` e um construtor package-private para teste com relógio fixo. Fuso
+  ausente/inválido no banco → `IllegalStateException` (500 genérico), nunca um dia errado em silêncio.
+- **Motivo:** a resposta devolve `hoje` e `data` para o cliente não recalcular fuso; o relógio controlado permite
+  provar São Paulo × Tóquio no mesmo instante sem depender da hora da suíte.
+
+### D155 — Performance: 2–3 consultas agregadas por conta, sem índice/migration novo
+- **Contexto:** o dashboard vai chamar o endpoint com frequência; carregar todos os lançamentos na memória não escala.
+- **Escolha:** por conta, no máximo três agregações (`pagos ≤ data`, `pagos ≤ hoje` quando difere, `pendentes ≤ data`),
+  cobertas pelo índice `(espaco_id, conta_id, data)` da V011; sem `N+1` de linhas e sem migration. A consulta única
+  por `join` com as contas e as medidas de p95 ficam com **F1-T08/F1-T10** se a medição pedir. A leitura roda em
+  `READ COMMITTED` como o resto do módulo: cada conta é consistente, mas uma escrita concorrente entre duas
+  consultas pode deixar o **total** de um snapshot levemente defasado — aceitável para leitura de tela (o cliente
+  recarrega); se a F1-T08 exigir foto única, avaliar `REPEATABLE READ` só nessa leitura.
+- **Motivo:** simplicidade e portabilidade agora; criar índice/migration para um ganho não medido contraria o "menor
+  mudança" e o custo de deploy manual. O volume pessoal do MVP é compatível com poucas consultas indexadas.
+
+### D156 — `data` como texto validado na borda (400 `VALOR_INVALIDO` + `errors[data]`)
+- **Contexto:** `@RequestParam LocalDate` depende do formato configurado (ISO × localizado) e devolveria
+  `REQUISICAO_INVALIDA` genérico, sem campo.
+- **Escolha:** o controller recebe `String`, aceita `AAAA-MM-DD` estrito (ano 0001–9999), vazio/ausente = hoje e erro
+  como `ValorInvalidoException` com `errors[data]` — o web já traduz por campo (F0-T08). O serviço repete a faixa
+  (defesa em profundidade).
+- **Motivo:** contrato determinístico independente de locale e mensagem por campo, sem depender de configuração
+  global de conversão; `?data=` vazio não vira erro (mesma tolerância das listas).
+
+### D157 — Domínio: `MovimentoSaldo` + `CalculadoraSaldo.calcular` (referência) e `compor` (produção)
+- **Contexto:** a skill `organiza-financas-dominio` exige "função pura do domínio igual à consulta SQL, comparadas em
+  teste"; o serviço precisa ser eficiente (D155).
+- **Escolha:** `CalculadoraSaldo.calcular` implementa as RN sobre movimentos individuais (usada na comparação e em
+  cálculos pontuais) e `CalculadoraSaldo.compor` concentra as fórmulas de realizado/previsto a partir das somas já
+  filtradas — é o que o serviço chama. `MovimentoSaldo` carrega centavos **assinados**, data e `pagoEm`; o domínio
+  não importa os enums do JPA (Java puro, `ArquiteturaModulosTests`).
+- **Motivo:** a fórmula fica num único lugar, o caminho de produção não carrega lançamentos e a consulta agregada tem
+  uma implementação de referência independente comparada em teste HTTP (15 movimentos aleatórios com semente fixa).
+
+### D158 — Testes: 40 H2 novos, propriedades e cenários PostgreSQL
+- **Contexto:** cálculo financeiro exige propriedades (AGENTS.md) e toda RN precisa de teste nomeado; a RLS/paridade
+  depende de PostgreSQL.
+- **Escolha:** `CalculadoraSaldoTests` (14), `CalculadoraSaldoPropriedadesTests` (6 propriedades × 200 casos),
+  `SinalLancamentoTests` (4), `SaldoFinanceiroServiceTests` (7 — fuso, sinal/totais, RN-015, data, fuso inválido,
+  espaço vazio), `SaldosFinanceirosApiTests` (7 HTTP) e `SaldosFinanceirosFlagDesligadaTests` (2); cenário de saldos
+  no `PostgresIntegrationTests` (fluxo + isolamento) e `saldosAgregadosPorEspaco` no `PostgresRlsIsolationTests`
+  (agregação sob RLS com o role restrito). `--postgres` fica como condição de merge no CI se o ambiente local não
+  tiver Docker.
+- **Motivo:** cobre as bordas (âncora, pago futuro, pendente atrasada, D antes de hoje, arquivadas, negativo, 1
+  centavo, bissexto, 9999, data inválida), o contrato e a comparação função pura × SQL; propriedades protegem a
+  soma de dezenas de movimentos aleatórios.
+
+### D159 — Documentação e sem ADR nova
+- **Contexto:** a tarefa introduz contrato novo e cálculo financeiro, mas não muda dependência, schema ou padrão
+  arquitetural; segue ADR-0003 (dinheiro), ADR-0006 (RLS) e ADR-0007 (erros).
+- **Escolha:** spec `docs/specs/F1-T05-saldos.md` com contrato §8 e entrega §12, roadmap 🟨, `PROGRESS.md` e estas
+  decisões; **sem ADR** e sem tocar em `opencode.jsonc`/gate/CI.
+- **Motivo:** ADR é para decisão arquitetural relevante (AI-GUIDELINES §1.5); aqui as escolhas são de contrato e
+  semântica de regra, já registradas na spec e nas decisões do modo autônomo (D150–D157).

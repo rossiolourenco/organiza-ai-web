@@ -1,0 +1,307 @@
+# Spec F1-T05: Saldos realizado e previsto
+
+> Modelo `docs/specs/_TEMPLATE.md`, no nível do exemplo `docs/specs/F1-T04-transferencias.md`.
+
+- **Status:** Aprovada (modo autônomo, 2026-11-29) · parte `-api` concluída em 2026-11-30 (entrega na §12); `-web` e
+  `-mobile` pendentes
+- **Data:** 2026-11-29 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
+- **Tarefa:** F1-T05 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
+- **Requisitos:** RF-012 (RF-060 consome) · **Regras:** RN-001, RN-005, RN-010, RN-011, RN-012, RN-013, RN-014,
+  RN-015, RN-080 · **ADRs:** 0003, 0004, 0005, 0006, 0007
+- **Sub-tarefas:** `F1-T05-api` (organiza-ai-web) · `F1-T05-web` (organiza-ai-web) · `F1-T05-mobile`
+  (organiza-ai)
+- **Depende de:** F1-T01 (contas e saldo inicial), F1-T03 (lançamentos pagos/pendentes), F1-T04 (transferências)
+
+## 1. Problema e objetivo
+
+O usuário precisa saber **quanto tem** em cada conta e **quanto terá** em uma data (fim do mês, por exemplo) sem
+fazer conta. Hoje o módulo guarda saldo inicial, lançamentos pagos/pendentes e transferências, mas não expõe
+saldo nenhum. Sucesso: a API devolve, por conta, o saldo **realizado** na data pedida (RN-010) e o **previsto**
+na mesma data (RN-011), com o total das contas ativas para o dashboard (RF-060), calculado **só no backend**
+(ADR-0003).
+
+## 2. Usuários e cenários
+
+Dono do espaço pessoal (único papel até a F4-T01). Como Ana, abro Finanças e vejo "Corrente: R$ 1.250,00" e
+"Previsto no fim do mês: R$ 1.100,00" — a API entrega os dois números prontos; o web/app só formatam centavos.
+
+## 3. Requisitos funcionais
+
+| ID | Requisito | Prioridade |
+|---|---|---|
+| RF-012 | Saldo atual (realizado) e saldo previsto (inclui pendentes até uma data) por conta | Must |
+| RF-012.1 | Data de referência opcional (`data`), padrão "hoje" no fuso do espaço (RN-080) | Must |
+| RF-012.2 | Contas arquivadas com saldo calculável, fora da lista e do total por padrão (RN-015) | Must |
+| RF-012.3 | Total realizado e previsto das contas devolvidas, na moeda do espaço (RF-060) | Must |
+
+## 4. Regras de negócio
+
+- **RN-010** realizado(D) = saldo inicial + Σ(entradas pagas com `pagoEm ≤ D`) − Σ(saídas pagas com
+  `pagoEm ≤ D`). Exemplo: conta nasce com R$ 1.000,00 em 01/01; receita paga de R$ 300,00 em 10/01; despesa paga
+  de R$ 100,00 em 01/02; receita paga de R$ 50,00 em 01/03 → realizado em 15/02 = R$ 1.200,00 e em 31/03 =
+  R$ 1.250,00.
+- **RN-011** previsto(D) = **realizado hoje** + Σ(entradas pendentes com `data ≤ D`) − Σ(saídas pendentes com
+  `data ≤ D`). Exemplo do item acima com despesa pendente de R$ 200,00 em 20/12: previsto em 31/12 =
+  R$ 1.250,00 − R$ 200,00 = R$ 1.050,00; previsto em 30/11 (D antes de hoje) = R$ 1.250,00 (a despesa vence
+  depois de D). Pendente **atrasada** (data no passado e ainda não paga) entra na conta — é o literal da regra.
+- **RN-012** entradas somam: receita, transferência `ENTRADA`, ajuste positivo; saídas subtraem: despesa,
+  transferência `SAIDA`, `PAGAMENTO_FATURA`, ajuste negativo. Até esta tarefa existem `RECEITA`, `DESPESA` e
+  `TRANSFERENCIA` (com `direcaoTransferencia`); o mapa de sinal é fechado e falha alto em combinação incoerente
+  (transferência sem direção). Uma transferência muda as duas contas e **não muda** o total do espaço.
+- **RN-013** compra no cartão não afeta saldo de conta (só o pagamento da fatura afeta). Não há tipo de cartão até
+  a F2; o mapa de sinal não inclui compra e a tarefa dona (F2-T02/T03) estende o mapa respeitando esta regra.
+- **RN-014** lançamento com `data` anterior à `data_saldo_inicial` da conta **não entra** em nenhum dos saldos
+  (pago ou pendente); a data exata do saldo inicial conta. Um pagamento com `pagoEm` anterior à data inicial também
+  fica fora do realizado — o saldo inicial já é o retrato da conta naquela data e contá-lo seria contar duas vezes o
+  mesmo dinheiro. Exemplo: conta com saldo inicial em 01/02 e despesa paga em 15/01 → a despesa é ignorada.
+- **RN-015** conta arquivada continua com o saldo calculável, mas por padrão não aparece na resposta nem soma no
+  total; `incluirArquivadas=true` devolve a conta e o total passa a somar exatamente as contas devolvidas.
+- **RN-005/RN-001** todos os valores são centavos inteiros (`long`) na moeda do espaço; nenhum `float`/`double`.
+  `Dinheiro` soma com estouro detectado (`Math.addExact`), nunca com valor errado.
+- **RN-080** "hoje" é o dia no fuso do espaço (`espacos.fuso`, padrão `America/Sao_Paulo`), nunca UTC. A resposta
+  devolve `hoje` e `data` (a data efetivamente usada) para o cliente não recalcular.
+- **`pagoEm` no futuro:** um lançamento pago com `pagoEm > D` não entra em realizado(D); como a RN-011 projeta
+  apenas **pendentes**, ele **não** entra em previsto(D) até ser efetivamente "de hoje" (o previsto é ancorado no
+  realizado do dia). Registrado no contrato (§8.2).
+- **Idempotência e auditoria:** não se aplicam — a rota é **somente leitura** (nenhum efeito, nenhuma chave, nenhuma
+  linha de trilha). RN-100..103 seguem valendo para as escritas que alimentam o cálculo.
+
+## 5. Fora de escopo
+
+- Dashboard/resumo financeiro e alertas (F1-T08); filtros, busca, paginação e histórico (F1-T06); ajuste de saldo
+  (F1-T07); cartão/fatura (F2); parcelamento/recorrência (F2); relatórios (Fase 3); multi-moeda (F4-T03).
+- Migration, tabela, view materializada ou índice novo: o cálculo é leitura sobre `contas_financeiras` e
+  `lancamentos` (índice `(espaco_id, conta_id, data)` da V011 já atende o filtro principal).
+- Telas: a parte `-web` e a `-mobile` consomem este contrato nas sub-tarefas próprias.
+
+## 6. Critérios de aceite
+
+- [ ] **CA1** — Dado conta com saldo inicial R$ 1.000,00 em 01/01, receita paga R$ 300,00 em 10/01, despesa paga
+  R$ 100,00 em 01/02 e receita paga R$ 50,00 em 01/03, quando `GET /saldos?data=2026-02-15`, então realizado =
+  R$ 1.200,00 (a receita de 01/03 ainda não conta).
+- [ ] **CA2** — Dado o mesmo cenário com uma despesa **pendente** de R$ 200,00 em 20/12, quando `?data=2026-12-31`,
+  então previsto = realizado de hoje − R$ 200,00; quando `?data=2026-11-30`, então a pendente de 20/12 não entra.
+  Pendente atrasada (data no passado, não paga) entra em previsto(D) com D ≥ a data.
+- [ ] **CA3** — Transferência paga de R$ 500,00 da Corrente para a Poupança: Corrente − R$ 500,00, Poupança
+  + R$ 500,00, total do espaço inalterado; a transferência não é contada como receita nem despesa (RN-012/022).
+- [ ] **CA4** — Lançamento com `data` anterior à `data_saldo_inicial` (pago ou pendente) não altera realizado nem
+  previsto; o lançamento na própria data inicial altera (RN-014).
+- [ ] **CA5** — Conta arquivada: fora da lista e do total por padrão; com `incluirArquivadas=true` aparece com o
+  saldo calculado e entra no total (RN-015).
+- [ ] **CA-limite** — Espaço sem conta (lista vazia, totais 0, moeda do espaço); conta sem lançamento (realizado =
+  saldo inicial); saldo inicial negativo; R$ 0,01 e centavos ímpares somados exatamente; virada de mês/ano; 29/02
+  em ano bissexto (2028); `data` antes da data inicial (realizado = saldo inicial e previsto = realizado de hoje);
+  pago com `pagoEm` > D fora do realizado(D) e do previsto(D); `data` inválida/fora de 0001–9999 → 400
+  `VALOR_INVALIDO` com `errors[data]`; `?data=` vazio usa o padrão.
+- [ ] **CA-isolamento** — Contas e lançamentos de outro espaço não aparecem nem influenciam os saldos (filtro por
+  `espaco_id` no repositório **e** RLS no PostgreSQL).
+- [ ] **CA-flag** — Flag desligada → `GET`/método errado em `/api/financas/saldos` respondem o mesmo 404 de rota
+  inexistente, sem criar espaço.
+- [ ] **CA-contrato** — JSON com `hoje`, `data`, `moeda`, `contas[]` (cada uma com `moeda` e datas ISO) e os dois
+  totais em centavos; nenhum valor sem moeda (RN-001); sem `versao`/trilha (leitura).
+- [ ] **CA-tarefas** — Gates de Tarefas/Admin verdes; nenhum teste existente enfraquecido.
+
+## 7. Requisitos não-funcionais
+
+- **Segurança:** Bearer obrigatório (401 sem token), rota sob o guard da flag e sob `/api/financas/**`; nenhum id
+  de espaço/usuário vem do cliente; leitura só do próprio espaço (ADR-0005/0006). Leituras **não** consomem o
+  rate limit de escritas (DD-02).
+- **Dados pessoais:** só nome/tipo de conta e valores; nada de PII nova e nenhum valor financeiro em log.
+- **Performance:** consultas **agregadas** por conta/tipo/direção (não carrega lançamentos na memória); 2–3
+  consultas por conta, cobertas pelo índice `(espaco_id, conta_id, data)`. Medição de p95 e otimização conjunta
+  (consulta única por join) ficam com F1-T08/F1-T10 se a medição pedir.
+- **Acessibilidade/UX dos clientes:** formatação pt-BR (`R$ 1.234,56`, `-R$ 1.234,56`) e `dd/mm/aaaa`, como F0-T08;
+  é `-web`/`-mobile`.
+
+## 8. Contrato da API
+
+### 8.1 Rotas
+
+| Método | Rota | Request | Response | Erros |
+|---|---|---|---|---|
+| GET | `/api/financas/saldos?data=AAAA-MM-DD&incluirArquivadas=false` | query `data` (opcional, ISO; padrão = hoje no fuso do espaço) e `incluirArquivadas` (opcional, padrão `false`) | 200 `SaldosResponse` | 400 `VALOR_INVALIDO` (`errors[data]`) · 401 `NAO_AUTENTICADO` · 404 `NAO_ENCONTRADO` (flag desligada) |
+
+Não há rota por conta: a lista já entrega o saldo de cada conta e o cliente escolhe (mesma decisão da F1-T04 para
+`/transferencias`). Não há `POST`/`PUT`/`DELETE`: a rota é somente leitura.
+
+```json
+// GET /api/financas/saldos?data=2026-12-31  (Idempotency-Key não se aplica)
+{
+  "hoje": "2026-11-29",
+  "data": "2026-12-31",
+  "moeda": "BRL",
+  "contas": [
+    {
+      "contaId": 12,
+      "nome": "Corrente",
+      "tipo": "CORRENTE",
+      "moeda": "BRL",
+      "arquivada": false,
+      "saldoInicialCentavos": 100000,
+      "dataSaldoInicial": "2026-01-01",
+      "saldoRealizadoCentavos": 124900,
+      "saldoPrevistoCentavos": 104900
+    }
+  ],
+  "totalRealizadoCentavos": 124900,
+  "totalPrevistoCentavos": 104900
+}
+```
+
+```json
+// 400 — data fora do ISO/intervalo
+{
+  "type": "about:blank", "title": "Valor inválido", "status": 400,
+  "detail": "Data inválida. Use AAAA-MM-DD.", "code": "VALOR_INVALIDO",
+  "instance": "/api/financas/saldos",
+  "message": "Data inválida. Use AAAA-MM-DD.",
+  "errors": [{ "campo": "data", "mensagem": "Data inválida. Use AAAA-MM-DD." }]
+}
+```
+
+### 8.2 Decisões de contrato
+
+- **`data` aplica-se aos dois saldos:** realizado(D) pela RN-010 e previsto(D) pela RN-011 (que ancora no
+  **realizado de hoje**). O corpo devolve `hoje` **e** `data` para o cliente não inferir o fuso.
+- **`data` como texto validado na borda** (`AAAA-MM-DD`, ano 0001–9999): erro de entrada vira
+  `VALOR_INVALIDO`/`errors[data]`, que o web já traduz por campo (F0-T08); `?data=` vazio = padrão.
+- **Totais = soma exatamente das contas devolvidas.** `incluirArquivadas=false` (padrão) realiza a RN-015 (arquivada
+  fora do total); `true` inclui a arquivada na lista e no total, porque foi pedido explicitamente.
+- **`moeda` no topo e em cada conta:** RN-001/RN-005 (valor sempre com moeda); uma moeda por espaço até a F4-T03.
+- **Sem `versao` e sem `Location`:** leitura pura, sem controle otimista nem criação.
+- **Nome dos campos em português sem acento** (ADR-0004): `saldoRealizadoCentavos`, `saldoPrevistoCentavos`,
+  `saldoInicialCentavos`, `totalRealizadoCentavos`, `totalPrevistoCentavos`.
+
+## 9. Impacto por camada
+
+- **API (esta sub-tarefa):**
+  - `financas.dominio.CalculadoraSaldo` (função pura, Java puro) + `MovimentoSaldo` (centavos assinados, `data`,
+    `pagoEm`).
+  - `financas.service.SaldoFinanceiroService` (`@Transactional(readOnly = true)`, contexto de RLS, `Clock`
+    injetável para o "hoje" no fuso do espaço, mapa de sinal RN-012 fail closed) e `SaldosDoEspaco` (resultado
+    interno com `Dinheiro`).
+  - `LancamentoFinanceiroRepository`: duas consultas agregadas (`somarPagosPorTipo`,
+    `somarPendentesPorTipo`) por `espaco_id`/`conta_id`, com a âncora `data_saldo_inicial` (RN-014) e o limite da
+    data (RN-010/011); agrupadas por tipo/direção para o sinal ser aplicado em Java (RN-012), sem `CASE` no SQL.
+  - `financas.controller.SaldoFinanceiroController` (`GET /api/financas/saldos`) e DTOs `SaldosResponse` /
+    `ContaSaldoResponse`.
+  - **Sem migration**, sem entidade nova, sem dependência, sem auditoria/idempotência (leitura).
+- **Web (`-web`, pendente):** saldo por conta na tela de contas e/ou resumo; só formata centavos.
+- **Mobile (`-mobile`, pendente):** idem no app.
+- **Skills:** `ds-financial` + `organiza-financas-dominio`; `ds-code-java` + `organiza-financas-backend`;
+  `ds-testing`; `ds-frontend`/`organiza-financas-web` na parte `-web`.
+- **Threat model:** coberto pelo geral (F0-T09): leitura isolada por espaço/RLS, sem PII nova, sem escritas; a
+  agregação não expõe lançamento individual.
+
+## 10. Testes esperados
+
+| Cenário | Camada | Tipo | Regra |
+|---|---|---|---|
+| Realizado na data (pago ≤ D; limites inclusivos) | API | JUnit HTTP H2 | RN-010 |
+| Previsto ancorado no realizado de hoje (pendentes ≤ D; atrasada entra) | API | JUnit HTTP H2 | RN-011 |
+| Sinais de receita/despesa/transferência (`SAIDA`/`ENTRADA`), total do espaço inalterado | API | JUnit HTTP H2 | RN-012 |
+| Lançamento antes da data inicial ignorado; na data inicial conta | API | JUnit HTTP H2 + domínio | RN-014 |
+| Arquivada fora da lista/total por padrão; `incluirArquivadas=true` inclui | API | JUnit HTTP H2 | RN-015 |
+| "Hoje" no fuso do espaço (instante fixo: São Paulo × Tóquio) | API | unitário (Mockito + `Clock`) | RN-080 |
+| Comparação com soma independente em valores/datas aleatórios | API | propriedades (200 casos) | RN-010/011 |
+| Invariância à ordem dos movimentos; delta do realizado por `pagoEm`; âncora | API | propriedades | RN-010/014 |
+| Saldo inicial negativo, 1 centavo, zero, 29/02, virada de ano, sem movimento, espaço vazio | API | HTTP/domínio | RN-001/RN-010 |
+| `data` inválida e fora do intervalo → 400 com `errors[data]`; `?data=` vazio | API | HTTP H2 | contrato §8 |
+| Isolamento por código (espaço de B não entra no saldo de A) | API | HTTP H2 | ADR-0005 |
+| Isolamento por RLS no PostgreSQL (dois espaços) | API | Testcontainers | ADR-0006 |
+| Flag desligada → 404 idêntico a rota inexistente; sem espaço criado | API | HTTP H2 | ADR-0011 |
+| Total do espaço = soma das contas; nenhum valor sem moeda | API | HTTP H2 | RN-001/RN-015 |
+
+## 11. Questões em aberto
+
+- Nenhuma. As escolhas foram fechadas no modo autônomo (D149–D159 em `docs/auto/DECISOES-F1.md`): escopo só
+  `-api`; `GET /api/financas/saldos` com `data`/`incluirArquivadas`; RN-010/011/014 literais com a âncora dupla do
+  realizado; mapa de sinal RN-012 no serviço; `Clock` injetável para a RN-080; sem migration/índice; `--postgres`
+  como condição de merge no CI.
+
+## 12. Entrega da parte `-api` (F1-T05-api, 2026-11-30)
+
+### 12.1 O que foi entregue
+
+- **Domínio (`financas.dominio`, Java puro):** `MovimentoSaldo` (centavos assinados, `data`, `pagoEm` nulo =
+  pendente) e `CalculadoraSaldo` — `calcular` implementa as RN-010/011/014 sobre movimentos individuais
+  (implementação de referência, comparada com a consulta no teste) e `compor` concentra as fórmulas que o serviço
+  usa (realizado = inicial + pagos até D; previsto = inicial + pagos até hoje + pendentes até D). Somas com
+  `Dinheiro`/`Math.addExact`; nenhum arredondamento (saldo é soma exata); estouro falha alto.
+- **Repositório:** `LancamentoFinanceiroRepository.somarPagosPorTipo` e `somarPendentesPorTipo` — agregações por
+  conta e por tipo/direção, com a âncora `data >= dataSaldoInicial` (RN-014), `pagoEm` entre a âncora e o limite
+  (realizado) ou `data <= limite` (pendente) e filtro explícito por `espaco_id`. Consulta parametrizada, sem
+  `CASE` no SQL.
+- **Serviço:** `SaldoFinanceiroService` (`@Transactional(readOnly = true)`, contexto de RLS, `espacos.fuso` para o
+  "hoje" com `Clock` injetável, `SinalLancamento` fechado para RN-012, totais em `Dinheiro`, escolha
+  ativa/arquivada da RN-015) e `SaldosDoEspaco` como resultado interno.
+- **Borda:** `GET /api/financas/saldos` com `data` (texto `AAAA-MM-DD`, vazio/ausente = hoje) e
+  `incluirArquivadas` (padrão `false`), DTOs `SaldosResponse`/`ContaSaldoResponse` (centavos + `moeda`, datas ISO)
+  e `400 VALOR_INVALIDO` com `errors[data]` para data inválida. Rota somente leitura: sem `Idempotency-Key`,
+  `Location`, trilha ou lock; leituras não consomem o rate limit (DD-02).
+- **Sem migration, entidade nova, dependência ou alteração no núcleo/Tarefas/Admin/shell/frontend.** Nenhuma
+  linha de trilha é gravada (a leitura não tem efeito); a RLS da V009/V011 continua sendo a segunda camada.
+
+### 12.2 Critérios de aceite desta sub-tarefa
+
+- [x] **CA1** — `GET /saldos?data=2026-03-31` no cenário do teste HTTP devolve realizado R$ 1.201,00 (a receita paga
+  em 01/03 ainda não conta; a de 2025 fica fora da âncora) e o caso de 15/02 com R$ 1.200,00 está em
+  `CalculadoraSaldoTests`.
+- [x] **CA2** — previsto ancorado no realizado de hoje: despesa pendente de 20/12 não entra em 31/03 e entra em
+  31/12; pendente atrasada entra; pago no futuro não entra no previsto (RN-011 literal); D antes de hoje também
+  tem teste.
+- [x] **CA3** — transferência paga de R$ 500,00: origem −R$ 500,00, destino +R$ 500,00, total do espaço inalterado
+  (H2; o mesmo cenário está escrito no PostgreSQL).
+- [x] **CA4** — lançamento (pago ou pendente) antes da data do saldo inicial não altera os saldos; o da própria data
+  inicial conta; pagamento com `pagoEm` anterior à âncora também fica fora (decisão D151).
+- [x] **CA5** — arquivada fora da lista e do total por padrão; `incluirArquivadas=true` a devolve com saldo e soma no
+  total (RN-015).
+- [x] **CA-limite** — espaço vazio (lista vazia, totais 0, moeda do espaço), conta sem movimento, saldo inicial
+  negativo, centavos ímpares, pendente de 1 centavo, 29/02/2028, 31/12/9999, D antes da âncora, `pagoEm` > D,
+  `data` inválida/fora de 0001–9999 → 400 com `errors[data]`, `?data=` vazio.
+- [ ] **CA-isolamento** — código e agregação por espaço verdes no H2 e cenário PostgreSQL escrito
+  (`saldosRealizadoEPrevistoNoPostgreSQL` e `saldosAgregadosPorEspaco`, este com o role restrito);
+  **pendente de execução no CI** (`--postgres` ignorado neste ambiente) — condição de merge.
+- [x] **CA-flag** — flag desligada → 404 idêntico ao de rota inexistente em `GET` e no método errado, sem `Allow`/
+  `Accept` e sem criar espaço; sem token continua 401.
+- [x] **CA-contrato** — `hoje`, `data`, `moeda`, `contas[]` com `moeda`/datas ISO e os dois totais em centavos;
+  nenhum valor sem moeda; sem `versao`/`Location`/trilha.
+- [x] **CA-tarefas** — suíte completa verde; nenhum teste existente enfraquecido ou alterado.
+
+### 12.3 Execução real (2026-11-30)
+
+- `bash scripts/verify-premium.sh --backend` **verde** (`OK: backend compilado e testado`), com `package` OK.
+  Suíte H2 medida em `./mvnw test -Dspring.profiles.active=local -Dtest='!PostgresIntegrationTests'`:
+  **463 testes, 0 falhas, 0 erros, 0 ignorados** (423 anteriores + 40 novos: 14 de `CalculadoraSaldoTests`, 6 de
+  `CalculadoraSaldoPropriedadesTests` — 200 casos cada —, 4 de `SinalLancamentoTests`, 7 de
+  `SaldoFinanceiroServiceTests`, 7 de `SaldosFinanceirosApiTests` e 2 de `SaldosFinanceirosFlagDesligadaTests`).
+- `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend 463 +
+  `package` + `tsc`/build Angular + Karma (313, sem arquivo de frontend alterado).
+- `bash scripts/verify-premium.sh --postgres` executou os **40 testes PostgreSQL** (38 anteriores + 2 novos) e
+  todos ficaram **ignorados** pelo ambiente: o Ryuk não sobe no Colima
+  (`error while creating mount source path '/Users/.../.colima/default/docker.sock': operation not supported`), então
+  o gate falha no check `skipped="0"`. **Condição de merge:** rodar no CI (`job web-postgres`), como nas tarefas
+  anteriores. Os cenários novos são `saldosRealizadoEPrevistoNoPostgreSQL` (fluxo + `ddl-auto=validate` + isolamento
+  por espaço) e `saldosAgregadosPorEspaco` (agregação sob RLS com `organiza_ai_app`).
+- Validação humana pendente: nenhuma tela nesta parte; a conferência visual dos números fica com a `-web`.
+
+### 12.4 Decisões da parte
+
+`docs/auto/DECISOES-F1.md` D149–D159: escopo só `-api` sem migration (D149); contrato `GET /saldos` com
+`data`/`incluirArquivadas` e sem rota por conta (D150); RN-010/011/014 literais com âncora dupla do realizado
+(D151); RN-012 no serviço e agregação por tipo/direção (D152); totais = contas devolvidas (D153); "hoje" no fuso do
+espaço com `Clock` injetável (D154); 2–3 consultas agregadas por conta, sem índice novo (D155); `data` como texto
+validado na borda (D156); domínio de referência × produção (D157); cobertura e `--postgres` (D158); documentação
+sem ADR (D159).
+
+### 12.5 Pendências desta parte
+
+- **`-web` e `-mobile`:** pendentes (o roadmap fica 🟨). A `-web` deve apenas formatar centavos (`R$ 1.234,56`) e
+  datas (`dd/mm/aaaa`, F0-T08) e nunca somar/ratear.
+- **`--postgres`/CA-isolamento:** condição de merge no CI (`web-postgres`), não executado neste ambiente.
+- **Performance:** medição de p95 e eventual consulta única por `join` (ou índice novo) ficam com F1-T08/F1-T10, com
+  dados reais; hoje o endpoint faz no máximo 3 agregações indexadas por conta. A leitura em `READ COMMITTED` não
+  garante foto única do total sob escrita concorrente entre duas consultas (cada conta é consistente); se o
+  dashboard exigir foto, avaliar `REPEATABLE READ` nessa leitura (D155).
+- **F1-T06:** filtros/paginação da lista não mudam este contrato; se a lista passar a ser paginada, o saldo continua
+  sendo do espaço inteiro (não da página).

@@ -1,6 +1,6 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-11-29_
+_Última atualização: 2026-11-30_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
@@ -18,7 +18,9 @@ _Última atualização: 2026-11-29_
   `-mobile` fica pendente. A **F1-T04** entregou transferências entre contas (`V012`) na API — par de pernas
   `TRANSFERENCIA`, edição/exclusão em unidade, idempotência, auditoria por perna e 422 na rota individual de
   lançamento; a **tela `/financas/lancamentos` ganhou o modo transferência** na `F1-T04-web` e a parte `-mobile`
-  fica pendente.
+  fica pendente. A **F1-T05-api** entregou os saldos realizado/previsto por conta
+  (`GET /api/financas/saldos`, RN-010..015) no backend, com o "hoje" no fuso do espaço, âncora da data do saldo
+  inicial, transferência no sinal e totais das contas devolvidas; as telas (`F1-T05-web`/`-mobile`) ficam pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -330,6 +332,21 @@ _Última atualização: 2026-11-29_
   dono F1-T06/F1-T10). A primeira execução full falhou em `AdminApiTests` (login 401, fora do diff) e as reexecuções
   `--backend`/full passaram — flake de ambiente registrado em D147. A parte `-mobile` continua pendente; a
   tarefa segue 🟨.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T05-api** — leitura autoritativa de saldo (RF-012):
+  `GET /api/financas/saldos` (somente leitura) devolve por conta o **realizado** na data pedida (RN-010) e o
+  **previsto** na mesma data, ancorado no realizado do **hoje do fuso do espaço** (RN-011/RN-080), mais os totais das
+  contas devolvidas (RF-060). `data` opcional `AAAA-MM-DD` (vazio/ausente = hoje, inválida → 400 `VALOR_INVALIDO`
+  com `errors[data]`) e `incluirArquivadas` (RN-015: arquivada fora da lista/total por padrão; pedida, entra na lista
+  e no total). `financas.dominio` ganhou `MovimentoSaldo`/`CalculadoraSaldo` (referência sobre movimentos +
+  `compor` usado pelo serviço, comparados em teste); `SaldoFinanceiroService` aplica a RN-012 (`SinalLancamento`
+  fechado, transferência por direção), a RN-014 (âncora dupla: competência e `pagoEm` na data inicial) e faz no
+  máximo 3 agregações indexadas por conta, sem carregar lançamentos. Sem migration, entidade, trilha, idempotência
+  ou dependência; nenhum arquivo do núcleo/Tarefas/Admin/shell/frontend. **463 testes H2 verdes** (423 + 40: 14 de
+  domínio, 6 de propriedades com 200 casos cada, 4 do sinal, 7 do serviço, 7 HTTP e 2 de flag desligada) e **gate
+  full verde** (Karma 313); `--postgres` executou os **40 testes PG** (2 novos: fluxo/isolamento e agregação sob RLS
+  com o role restrito) e ficaram **ignorados no ambiente** (Ryuk/Colima), condição de merge no CI (`web-postgres`)
+  junto do CA-isolamento. Spec `docs/specs/F1-T05-saldos.md`; decisões D149–D159 em `docs/auto/DECISOES-F1.md`.
+  `-web`/`-mobile` pendentes; a tarefa segue 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -337,20 +354,27 @@ _Última atualização: 2026-11-29_
 - **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
 - **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
+- **F1-T05** — `-api` concluída em 2026-11-30; `-web` e `-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
-1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
+1. **F1-T05-web**: exibir saldo realizado/previsto por conta na tela de contas (ou resumo) consumindo
+   `GET /api/financas/saldos` — só formatar centavos/datas e usar o `hoje`/`data` do servidor; `incluirArquivadas`
+   para a visão com arquivadas. Sem soma no cliente.
+2. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
-2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
+3. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
    token, caches locais/LGPD, guarda de build da origem) e o upgrade do Expo SDK (P0 do 3.4).
-3. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
+4. **F1-T02-mobile**: tela de categorias no app (`organiza-ai`) consumindo o mesmo contrato — inclusive o aviso de
    nome reservado por categoria arquivada.
-4. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
+5. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
    (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso), usando a tela web da
    §13 como referência de comportamento.
-5. **F1-T04-mobile**: aba de transferência e linha própria na lista sobre o contrato da API (`grupoId`, `versao`,
+6. **F1-T04-mobile**: aba de transferência e linha própria na lista sobre o contrato da API (`grupoId`, `versao`,
    edição/exclusão em par), usando a tela web da spec §12 como referência. `F1-T04-api` e `F1-T04-web` concluídas em
    2026-11-29.
+7. **F1-T05-mobile**: saldo por conta e previsto na data no app, consumindo o mesmo contrato.
+8. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
+   (job `web-postgres`) antes do merge — os 40 cenários ficaram ignorados no ambiente (Ryuk/Colima).
 
 ## Decisões recentes
 
@@ -461,6 +485,9 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T04-web: contas arquivadas só na edição das já usadas, origem fora das opções de destino, aviso de moedas diferentes (422 é a autoridade), 422 da mesma conta no `contaDestinoId` e 409/404/401 no padrão das telas anteriores | RN-005/RN-022/D77, DECISOES-F1 (D137–D139) |
 | 2026-11-29 | F1-T04-web: **313 testes Karma verdes** no gate `--frontend` (283 + 30: 6 de domínio com propriedade de 200 rodadas, 3 do serviço e 21 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T04 §12, DECISOES-F1 (D140/D141) |
 | 2026-11-29 | F1-T04-web (revisão rodada 1): foco no campo marcado pelo servidor (`errors[]` de `contaOrigemId`/`contaDestinoId`) e aviso de erro focável; `parcial` × `divergente` na lista; nome acessível com contas + data; 409 do `DELETE`/422 `MOEDAS_DIFERENTES` cobertos; `Content-Type` JSON asserido; `readonly tipos` removido; gate full verde com **423 H2** e **313 Karma** (flake de `AdminApiTests` registrado) | reviewer/security-auditor, spec F1-T04 §12.6, DECISOES-F1 (D142–D148) |
+| 2026-11-30 | F1-T05-api: `GET /api/financas/saldos` (somente leitura) com realizado na data (RN-010) e previsto na mesma data ancorado no realizado de hoje (RN-011), `data`/`incluirArquivadas` e totais = contas devolvidas (RN-015); sem rota por conta, sem migration e sem trilha | spec F1-T05 §8, DECISOES-F1 (D149–D153) |
+| 2026-11-30 | F1-T05-api: "hoje" no fuso do espaço com `Clock` injetável (RN-080), sinal RN-012 no serviço (`SinalLancamento`) e agregação por tipo/direção no SQL; âncora dupla do realizado (competência + `pagoEm` na data inicial, RN-014); 2–3 consultas indexadas por conta | RN-012/RN-014/RN-080, DECISOES-F1 (D151/D152/D154/D155) |
+| 2026-11-30 | F1-T05-api: `data` como texto `AAAA-MM-DD` validado na borda (400 `VALOR_INVALIDO` + `errors[data]`; vazio = hoje); domínio `CalculadoraSaldo`/`MovimentoSaldo` como referência comparada com a consulta no teste; **463 H2** e gate full verde (Karma 313); **40 testes PG** ignorados no ambiente (condição de merge no CI) | skill `organiza-financas-dominio`, spec F1-T05 §12, DECISOES-F1 (D156–D159) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -724,6 +751,20 @@ _Última atualização: 2026-11-29_
 - **F1-T04-web — flake do `AdminApiTests` (ambiente):** a primeira execução do gate full falhou em
   `adminManagesUsersButNotAdminsOrRoles` (login 401, teste fora do diff); `--backend` isolado e a segunda execução
   full passaram com os mesmos 423 testes. Se reaparecer, investigar a ordem/estado do teste, sem afrouxar asserção.
+- **F1-T05-api — `--postgres` pendente (condição de merge):** os **40 testes PostgreSQL** (2 novos:
+  `saldosRealizadoEPrevistoNoPostgreSQL`, com `ddl-auto=validate` e isolamento por espaço, e
+  `saldosAgregadosPorEspaco`, agregação sob RLS com `organiza_ai_app`) ficam ignorados no ambiente (Ryuk/Colima).
+  Rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker (job `web-postgres`); o CA-isolamento da spec
+  depende disso.
+- **F1-T05 — semântica registrada (produto):** o previsto é ancorado no realizado de **hoje** (RN-011), então com
+  `data` no passado ele pode ficar abaixo do realizado(D); um lançamento pago com `pagoEm` futuro não entra no
+  previsto (a regra projeta só pendentes). Se o produto quiser outro comportamento, é decisão nova (RN/ADR), não
+  ajuste silencioso — os testes prendem o literal atual (D151).
+- **F1-T05 — performance (baixo, medir antes de otimizar):** o endpoint faz 2–3 agregações por conta (sem carregar
+  lançamentos); com muitas contas, a consulta única por `join`/índice novo é da **F1-T08/F1-T10**, com medição de
+  p95 em volume real (D155). A lista de lançamentos segue sem paginação (F1-T06), o que também limita o volume hoje.
+- **F1-T05 — telas pendentes:** `-web`/`-mobile` precisam exibir os saldos consumindo o contrato §8 (só formatar
+  centavos/datas, nunca somar); sem isso a tarefa fica 🟨.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -958,6 +999,22 @@ _Última atualização: 2026-11-29_
   aparece no destino (RN-022) e moedas diferentes geram aviso não bloqueante (o 422 da API é a autoridade). O
   `errors[]` `contaOrigemId`/`contaDestinoId` marca o select certo; 409/404 na edição saem e recarregam; 401 reseta
   estado/chave. Sem backend, migration, dependência ou mudança fora de `financas/`; `--postgres` não se aplica.
+- F1-T05-api concluída em 2026-11-30 (modo autônomo): spec `docs/specs/F1-T05-saldos.md` (§8 contrato, §12 entrega),
+  decisões em `docs/auto/DECISOES-F1.md` (D149–D159). Arquivos novos: `financas/dominio/{MovimentoSaldo,
+  CalculadoraSaldo}`, `financas/service/{SaldoFinanceiroService,SinalLancamento,SaldosDoEspaco}`,
+  `financas/controller/SaldoFinanceiroController`, `financas/dto/{SaldosResponse,ContaSaldoResponse}`; alterado
+  `LancamentoFinanceiroRepository` (2 agregações); testes `CalculadoraSaldoTests`, `CalculadoraSaldoPropriedadesTests`,
+  `SinalLancamentoTests`, `SaldoFinanceiroServiceTests`, `SaldosFinanceirosApiTests`,
+  `SaldosFinanceirosFlagDesligadaTests` e 2 cenários PG (`PostgresIntegrationTests` e `PostgresRlsIsolationTests`).
+  **463 H2 verdes**, gate full verde (Karma 313); sem migration/tabela/índice/dependência e sem tocar no núcleo.
+- F1-T05-api: a fórmula fica no domínio (`CalculadoraSaldo.compor`, usado pelo serviço; `calcular` é a referência
+  comparada com a consulta no teste HTTP). O SQL agrega por tipo/direção e o sinal da RN-012 é aplicado em Java
+  (`SinalLancamento`, fail closed); a âncora do realizado é dupla (competência ≥ data inicial e `pagoEm` ≥ data
+  inicial) e a do previsto é o realizado de hoje no fuso do espaço (`Clock` injetável). Totais somam exatamente as
+  contas devolvidas; arquivadas ficam fora por padrão (RN-015).
+- F1-T05-api: `GET /api/financas/saldos?data=AAAA-MM-DD&incluirArquivadas=false`; `data` inválida vira 400
+  `VALOR_INVALIDO` com `errors[data]`, vazio/ausente usa o hoje do espaço. Se `-web`/`-mobile` precisarem do saldo
+  de uma data passada, o contrato já suporta — não recalcular no cliente.
 - **Hotfix de segurança em produção (2026-11-28):** backport na `release/3.3.1` (PR #19) e só o `backend.jar`
   trocado na VM (`/opt/organiza-ai/releases/20261128-2350-3.3.1f-hotfix1`, SHA-256 `3f7f412a…8e59`); smoke tests
   ok e bypass respondendo 400 no backend. Rollback: symlink para `releases/20261123-3.3.1f` + restart.

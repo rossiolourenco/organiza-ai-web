@@ -113,7 +113,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | 🟨 |
 | F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | 🟨 |
 | F1-T04 | Transferências (RN-020..022) | ● | ● | ● | 🟨 |
-| F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ⬜ |
+| F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | 🟨 |
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ⬜ |
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ⬜ |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ⬜ |
@@ -222,6 +222,19 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > componente) no gate `--frontend`; gate full verde com **423 H2**. Sem backend/migration/dependência;
 > Tarefas/Admin/shell intactos. Spec §12; decisões D133–D148 (correções da rodada 1 em D142–D148). `-mobile`
 > pendente; a tarefa fica 🟨.
+
+> **F1-T05 (`-api`)** concluída em 2026-11-30 (modo autônomo) — `GET /api/financas/saldos` (somente leitura) devolve
+> por conta o saldo **realizado** na data pedida (RN-010) e o **previsto** na mesma data, ancorado no realizado do
+> **hoje do fuso do espaço** (RN-011/RN-080), mais os totais das contas devolvidas (RF-060). `data` opcional
+> (`AAAA-MM-DD`, vazio = hoje) e `incluirArquivadas` (RN-015: fora da lista/total por padrão). Cálculo no
+> `financas.dominio` (`CalculadoraSaldo`/`MovimentoSaldo`, implementação de referência comparada com a consulta em
+> teste) e no serviço (`SinalLancamento` para a RN-012; no máximo 3 agregações indexadas por conta, sem carregar
+> lançamentos); âncora dupla do realizado (competência e `pagoEm` na data inicial, RN-014); sem migration, entidade,
+> dependência ou trilha. **463 testes H2 verdes** (423 + 40: 14 de domínio, 6 propriedades × 200 casos, 4 de sinal,
+> 7 do serviço, 7 HTTP e 2 de flag desligada) e gate **full verde** (Karma 313); `--postgres` executou os **40
+> testes** (2 novos: fluxo/isolamento e agregação sob RLS com o role restrito) e ficaram **ignorados no ambiente**
+> (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Spec
+> `docs/specs/F1-T05-saldos.md`; decisões D149–D159. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
