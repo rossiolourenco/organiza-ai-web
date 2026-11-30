@@ -128,6 +128,10 @@ requisição aceita somente os campos acima (DTO na borda; `espacoId`/`grupoId`/
 | Flag desligada → 404 igual a rota inexistente | API | HTTP H2 | ADR-0011 |
 | V012 aditiva: colunas/CHECKs/índices/unicidade, sem DDL destrutivo, RLS/GRANT herdados | API | estático | ADR-0005/0008 |
 | Formulário marca `contaDestinoId` com Problem Details | Web | Jasmine | ADR-0007 |
+| 422 do servidor foca `contaDestinoId`/`contaOrigemId`; erro sem campo foca o aviso | Web | Jasmine | CA-web-9 |
+| Par `parcial` × `divergente` com orientação e ações desabilitadas | Web | Jasmine | RN-103/CA-web-8 |
+| Editar/excluir distingue transferências de mesma descrição (contas + data) | Web | Jasmine | CA-web-9 |
+| `Content-Type: application/json` nas escritas (evita 415) | Web | Jasmine | contrato §8 |
 | Envio único com `Idempotency-Key` | Mobile | Jest | RN-100 |
 
 **Evidência da API (2026-11-29):** `bash scripts/verify-premium.sh` completo verde com **423 testes H2** (420 +
@@ -158,18 +162,21 @@ CA-limite com `-1`/`-teto` e §3.1 do deploy com a V012 antes do jar.
   na criação não vão no corpo (D135).
 - **Lista:** as duas pernas de `GET /api/financas/lancamentos` viram **uma linha** (serviço/domínio
   `agruparLancamentos`), com `Origem → Destino`, valor neutro, status pago/pendente, badges de transferência e de
-  conta arquivada, e editar/excluir pela unidade. Par incompleto aparece como "Incompleta", com as ações
-  desabilitadas — nunca é escondido nem tratado como receita/despesa (D134). O resumo conta a transferência como um
-  lançamento.
+  conta arquivada, e editar/excluir pela unidade. O par é classificado em `completa`/`parcial`/`divergente`: perna
+  faltando aparece como "Incompleta"/"Par incompleto", versões diferentes (ou perna repetida) como "Versões
+  divergentes" com orientação de recarregar — nos dois casos as ações ficam desabilitadas, nunca é escondido nem
+  tratado como receita/despesa (D134/D143). O resumo conta a transferência como um lançamento.
 - **Erros e concorrência:** `errors[]` de `contaOrigemId`/`contaDestinoId` marcam a conta certa (incluindo o 422
   `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES`); `409`/`404` na edição encerram e recarregam; na criação o
   formulário e a chave são preservados; `401` descarta formulário/edição/chave (W4). Aviso não bloqueante quando as
   contas escolhidas usam moedas diferentes (a autoridade é o 422 da API).
 - **Contas arquivadas:** só contas ativas são oferecidas para uma transferência nova; na edição, as duas pontas já
   usadas continuam selecionáveis (D77); a origem não é oferecida como destino (RN-022, D137).
-- **Acessibilidade/UX:** foco no primeiro inválido (descrição → valor → data → pagamento → origem → destino), foco no
-  "Confirmar" e retorno ao "Excluir" (`Escape`), foco no título da lista após excluir e no título do formulário após
-  salvar; bloqueio durante operação em voo/recarga; nenhum valor em `localStorage`/`sessionStorage`.
+- **Acessibilidade/UX:** foco no primeiro inválido (descrição → valor → data → pagamento → origem → destino) e nos
+  campos que o servidor marca (`contaOrigemId`/`contaDestinoId`), aviso de erro focável (`tabindex="-1"`) quando não
+  há campo reconhecido, foco no "Confirmar" e retorno ao "Excluir" (`Escape`), foco no título da lista após excluir e
+  no título do formulário após salvar; nome acessível dos botões da transferência com descrição + contas + data;
+  bloqueio durante operação em voo/recarga; nenhum valor em `localStorage`/`sessionStorage` (D139/D142/D144).
 - **Sem backend/migration/dependência:** nenhum arquivo de backend, banco, Tarefas, Admin ou shell foi alterado.
 
 ### 12.2 Critérios de aceite da parte `-web`
@@ -198,10 +205,13 @@ CA-limite com `-1`/`-teto` e §3.1 do deploy com a V012 antes do jar.
 ### 12.3 Execução real (2026-11-29)
 
 `bash scripts/verify-premium.sh --frontend` **verde** — `tsc --noEmit`, build Angular (WARNING de budget já
-conhecido: 663,05 kB contra 650 kB) e **306 testes Karma**, 0 falhas (283 anteriores + 23 novos: 5 do domínio
-`transferencias` — inclusive propriedade com 200 rodadas —, 3 do `TransferenciaService` e 15 do componente). O
-**gate completo** (`bash scripts/verify-premium.sh`) também rodou **verde** no fim da tarefa: backend H2 + `package` +
-tsc/build + os 306 testes Karma. `--postgres` não se aplica ao diff (nenhum arquivo de backend/banco/migration).
+conhecido: 663,05 kB contra 650 kB) e **313 testes Karma**, 0 falhas (283 anteriores + 30 novos: 6 do domínio
+`transferencias` — inclusive propriedade com 200 rodadas —, 3 do `TransferenciaService` e 21 do componente). O
+**gate completo** (`bash scripts/verify-premium.sh`) também rodou **verde** no HEAD de código `a5c7d0f`: backend
+**423 H2**, 0 falhas/erros/skips + `package` + tsc/build + os 313 testes Karma. `--postgres` não se aplica ao diff
+(nenhum arquivo de backend/banco/migration). A primeira execução full falhou em
+`AdminApiTests.adminManagesUsersButNotAdminsOrRoles` (login 401, teste fora do diff); `--backend` isolado e a
+segunda execução full passaram com os mesmos 423 — registrado como flake de ambiente (D147).
 
 Validação humana pendente: conferir no navegador a troca para "Transferência", a digitação do valor, o
 pago/pendente, os selects de origem/destino (inclusive arquivadas na edição), o aviso de moedas diferentes e o
@@ -209,10 +219,12 @@ anúncio de erro com leitor de tela; não há teste visual/E2E.
 
 ### 12.4 Decisões da parte `-web`
 
-`docs/auto/DECISOES-F1.md` D133–D141: modo transferência na tela existente (D133); consolidação pura das pernas
+`docs/auto/DECISOES-F1.md` D133–D148: modo transferência na tela existente (D133); consolidação pura das pernas
 (D134); contrato de escrita sem `moeda`/`observacao` e com a chave por payload (D135); edição pela unidade e tipo
 travado (D136); contas arquivadas e moedas diferentes (D137); mapeamento de erros (D138); foco/W4 (D139); evidência
-de testes (D140); documentação (D141).
+de testes (D140); documentação (D141); foco no campo marcado e aviso focável (D142); `parcial` × `divergente`
+(D143); nome acessível com contas/data (D144); cobertura 409/422 e `Content-Type` (D145); remoção de `tipos` (D146);
+evidência/flake (D147); risco da chave em memória (D148).
 
 ### 12.5 Pendências desta parte
 
@@ -221,3 +233,29 @@ de testes (D140); documentação (D141).
   não tem caso de uso; a F1-T06 (paginação/filtros) é dona do contrato e do estado "carregar mais".
 - **Saldos/totais:** a tela não soma nada (F1-T05 calcula no backend); o valor da transferência é exibido sem sinal.
 - **`--postgres`/CA-isolamento:** segue condição de merge no CI (`web-postgres`), não tocado por esta parte.
+- **Chave de idempotência em memória (A2, baixo — aceito):** recarregar/fechar a aba perde a `Idempotency-Key`; se a
+  resposta de uma criação se perder, reenviar o mesmo payload pode duplicar a transferência. Registrado como **W12**
+  no threat model; persistir em `sessionStorage` com TTL fica com a **F1-T06/F1-T10**. Hoje nenhum valor/estado
+  financeiro vai ao storage (W4).
+
+### 12.6 Correções da revisão/auditoria (rodada 1, 2026-11-29)
+
+`reviewer` **APROVADO COM RESSALVAS** (5 baixos) e `security-auditor` **SEM ACHADO BLOQUEANTE/ALTO** (A1–A5).
+Aplicado em commits por bloco (todos com `Refs F1-T04-web`):
+
+1. **Foco (CA-web-9):** `tratarErroDeEscrita` percorre a ordem da tela com `controle.invalid` **ou** `errors[]`;
+   422 de `contaDestinoId`/`contaOrigemId` foca o select e o aviso de erro virou focável (`tabindex="-1"`) para
+   429/5xx/rede (D142).
+2. **Cobertura:** `DELETE` da transferência com 409 (mensagem + recarga) e 422 `MOEDAS_DIFERENTES` no
+   `contaDestinoId`, com `aria-invalid` e foco (D145).
+3. **Par inconsistente:** `estado` distingue `parcial` × `divergente`, com texto e orientação próprios; teste do
+   divergente no domínio e no componente (D143).
+4. **`aria-label`:** editar/excluir/confirmar/cancelar da transferência passam a incluir contas e data; teste com
+   duas descrições iguais (D144).
+5. **Limpeza:** `readonly tipos` removido (D146).
+6. **Security A4:** `Content-Type` JSON asserido nos specs de escrita de transferência e de lançamento via
+   `detectContentTypeHeader()` (D145).
+7. **Security A2 (aceito):** W12 no threat model + pendência acima; A1 já é W11, A4 fechado e A3/A5 registrados sem
+   ação nesta parte (D148).
+
+Nenhum teste foi enfraquecido (só ganhou asserções/cenários) e Tarefas/Admin/shell/backend/banco não foram tocados.

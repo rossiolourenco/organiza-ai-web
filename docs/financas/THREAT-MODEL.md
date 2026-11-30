@@ -249,7 +249,7 @@ ambiente sem Web Crypto (A1).
 | W1 | XSS (dependência, erro do servidor, conteúdo colado) rouba o token (R1) | Angular escapa interpolação; nenhum `innerHTML`; `message` sanitizada; HSTS/frame DENY documentados e CSP **pendente** (§6); API com `default-src 'none'` | `problema-api.spec.ts` (sanitização/limites), revisão de template |
 | W2 | Clickjacking induz uma ação financeira | `frame DENY` documentado no Nginx; CSP **pendente** (§6); a API nega frame | `DEPLOY-VM-NGINX.md` §4 (operação) |
 | W3 | Usuário adultera o estado local para "ligar" Finanças | O servidor decide; guard e seletor leem `GET /api/modulos`; preferência local não autoriza | `financas.guard.spec.ts`, `modulos.service.spec.ts`, `modulo-seletor.component.spec.ts` |
-| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; as telas de contas (F1-T01) e de lançamentos (F1-T03) mantêm lista/formulário só em memória, não usam `localStorage`/`sessionStorage` e recarregam do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `lancamentos.component.spec.ts` (os mesmos dois cenários, com criação/exclusão de lançamento), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
+| W4 | Dado financeiro fica no storage/cache depois do logout ou 401 | `authInterceptor` remove token/`usuario` e navega para `/login` no 401; `ModulosService.limpar()` no `ngOnDestroy`; as telas de contas (F1-T01) e de lançamentos (F1-T03, com a transferência da F1-T04) mantêm lista/formulário só em memória, não usam `localStorage`/`sessionStorage` e recarregam do servidor (sem cache); no 401 a própria tela reseta formulário e chave | `contas.component.spec.ts` ("não grava valor financeiro em localStorage/sessionStorage na carga, criação e exclusão confirmada", "não persiste o formulário no 401 e nada vai ao storage ao destruir", com `Storage.prototype.setItem` espionado e `length` zero nos dois storages), `lancamentos.component.spec.ts` (os mesmos dois cenários para lançamento e o de transferência), `app-shell.component.spec.ts` ("encerra a sessão", "limpa o estado de módulos") |
 | W5 | CSRF | Bearer em header não é enviado automaticamente pelo navegador; sem cookie de sessão, não se aplica. Se R1 mudar para cookie, CSRF passa a ser obrigatório | — (decisão do dono) |
 | W6 | Erro do servidor exibido cru (HTML/stack) | `traduzirErroApi` usa texto local para 5xx/rede/2xx-3xx e nunca `detail`; em **4xx desconhecido** a `message` é exibida sanitizada (controles/bidi removidos, espaços normalizados, 300 caracteres) e os `errors[]` limitados a 50 campos — contrato compartilhado com a F0-T08 (A2) | `problema-api.spec.ts` |
 | W7 | Valor/data digitados geram número errado (arredondamento/precisão) | Formatação e leitura por inteiros; sem `parseFloat`/`toFixed`; data sem fuso; o backend revalida na F1 | `dinheiro.spec.ts`, `data.spec.ts`, `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts` |
@@ -257,6 +257,13 @@ ambiente sem Web Crypto (A1).
 | W9 | Extensão/malware no dispositivo lê `localStorage` | Fora do controle da aplicação; R1 e orientação de uso | Aceito (R1) |
 | W10 | Logout/expiração em uma aba não encerra a sessão já carregada nas outras abas | Aceito (baixo, **A7**): `SessionService.limpar`/`authInterceptor` removem o token do storage e a próxima requisição de outra aba vai sem Bearer → 401 → `/login`; o guard barra navegação nova. O que resta é o dado já renderizado na aba aberta (memória) até navegar/recarregar, e o `no-store` impede cache. Sem listener de `storage`/`BroadcastChannel` hoje; **revisar na tarefa de sessão do núcleo/F1-T10** | `app-shell.component.spec.ts` (logout limpa estado) |
 | W11 | Chave `Idempotency-Key` previsível em ambiente sem Web Crypto (A1) | Aceito (baixo): `randomUUID` → `getRandomValues` (16 bytes/32 hex) e, só sem Web Crypto nenhuma, tempo + contador local; a chave não é segredo, a API a vincula a usuário/espaço + hash do payload e conteúdo divergente com a mesma chave → 422 (não duplica); **revisar no checklist da F1-T10** ou se a matriz de navegadores suportados deixar de ter Web Crypto (hoje nenhum) | `idempotencia.spec.ts` |
+| W12 | Chave de idempotência da transferência só em memória: fechar/recarregar a aba depois de uma queda (sem resposta) e reenviar pode criar a transferência duas vezes (A2) | Aceito (baixo): a chave é guardada só no componente, reusada na retentativa do **mesmo** payload e descartada no sucesso/401; não vai para `localStorage`/`sessionStorage` (W4) e recarregar preserva a lista como fonte da verdade. Persistir a chave em `sessionStorage` com TTL é decisão da **F1-T06/F1-T10** (herdada de D29/D111); o usuário deve conferir a lista antes de reenviar | `lancamentos.component.spec.ts` (reuso e renovação da chave; nenhuma escrita em storage) |
+
+**Auditoria da F1-T04-web (A1–A5, sem achado bloqueante/alto):** **A1** (fallback da chave sem Web Crypto) é o W11,
+já registrado; **A2** (chave só em memória) é o W12, aceito com dono F1-T06/F1-T10; **A3/A5** são baixos/informativos
+da rodada, sem ação de código nesta parte — ficam cobertos pelos controles W4/W6/W11 e pela decisão de filtros/
+paginação da F1-T06, para revisão no checklist da F1-T10; **A4** foi fechado com a asserção do `Content-Type` JSON
+(`detectContentTypeHeader`) nos specs de escrita de transferência e de lançamento.
 
 ## 8. Mobile (`organiza-ai`) — revisada e assinada na F0-T09-mobile
 
@@ -349,7 +356,10 @@ ambiente sem Web Crypto (A1).
   `campo-dinheiro.component.spec.ts`, `campo-data.component.spec.ts`, `contas.component.spec.ts` (W4 sem storage,
   foco/aria, erros de escrita), `lancamentos.component.spec.ts` (F1-T03: lista/valores assinados, `Idempotency-Key`,
   `versao`, pago/pendente, RN-014, conta/categoria arquivada, aviso de categoria ativa, foco com recarga
-  assíncrona (`Subject`), 401/W4) e `financas.routes.spec.ts` (as três telas, flag on/off).
+  assíncrona (`Subject`), 401/W4; F1-T04: transferência em par, estado parcial/divergente, 409 do `DELETE`,
+  422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e foco no campo marcado), `transferencias.spec.ts` (consolidação
+  e propriedade de 200 rodadas), `transferencia.service.spec.ts` (método/URL/`Idempotency-Key` e JSON — evita 415)
+  e `financas.routes.spec.ts` (as três telas, flag on/off).
 
 ### 9.2 Faltantes — derivados deste threat model
 

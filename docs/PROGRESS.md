@@ -316,12 +316,19 @@ _Última atualização: 2026-11-29_
   `/financas/lancamentos` (origem/destino/valor/data/pago-pendente/descrição; sem categoria/observação), com
   `Idempotency-Key` por envio, `PUT/DELETE` pela unidade (`grupoId`) e a `versao` das duas pernas; tipo travado na
   edição e não oferecido ao editar um lançamento comum. A lista consolida as duas pernas em **uma linha** neutra
-  (`Origem → Destino`, sem sinal), marca par incompleto como somente leitura, avisa moedas diferentes e mostra o 422
-  de mesma conta no `contaDestinoId`. Contas arquivadas só na edição das já usadas; foco/W4 no padrão das telas
-  anteriores. Arquivos: `models/transferencia.ts`, `services/transferencia.service.ts`,
-  `dominio/transferencias.ts` (+ specs), `pages/lancamentos/*` e fixtures das specs existentes. **306 testes Karma
-  verdes** no gate `--frontend` (283 + 23) e **gate completo verde** (backend H2 + package + tsc/build + Karma),
-  build com o WARNING de budget já conhecido; sem dependência, backend ou migration; Tarefas/Admin/shell intactos. Spec §12; decisões D133–D141. A parte `-mobile` continua pendente; a
+  (`Origem → Destino`, sem sinal), classifica o par em `completa`/`parcial`/`divergente` (perna faltando × versões
+  diferentes/perna repetida, com textos próprios e somente leitura), avisa moedas diferentes e mostra o 422 de mesma
+  conta no `contaDestinoId`. Contas arquivadas só na edição das já usadas; foco/W4 no padrão das telas anteriores.
+  Arquivos: `models/transferencia.ts`, `services/transferencia.service.ts`, `dominio/transferencias.ts` (+ specs),
+  `pages/lancamentos/*` e fixtures das specs existentes. **313 testes Karma verdes** no gate `--frontend`
+  (283 + 30) e **gate completo verde** no HEAD de código `a5c7d0f` (backend **423 H2** + package + tsc/build +
+  Karma), build com o WARNING de budget já conhecido; sem dependência, backend ou migration; Tarefas/Admin/shell
+  intactos. Spec §12; decisões D133–D148. Na rodada 1 da revisão, o foco passou a ir ao campo marcado pelo servidor
+  (e ao aviso focável quando não há campo), o par ganhou `parcial` × `divergente`, os botões da transferência ganharam
+  descrição + contas + data no nome acessível, a cobertura fechou o 409 do `DELETE`/o 422 `MOEDAS_DIFERENTES` e o
+  `Content-Type` JSON, `readonly tipos` saiu e o risco da chave de idempotência só em memória foi registrado (W12,
+  dono F1-T06/F1-T10). A primeira execução full falhou em `AdminApiTests` (login 401, fora do diff) e as reexecuções
+  `--backend`/full passaram — flake de ambiente registrado em D147. A parte `-mobile` continua pendente; a
   tarefa segue 🟨.
 
 ## Em andamento
@@ -450,9 +457,10 @@ _Última atualização: 2026-11-29_
 | 2026-11-29 | F1-T04-api: `V012` aditiva sobre `lancamentos` (grupo/direção, CHECK do tipo ampliado, CHECKs do par, índice único parcial) sem tabela/política/`GRANT` novo; par `SAIDA`/`ENTRADA` na mesma transação com `Idempotency-Key`, `versao` das duas pernas, 422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e edição/exclusão por `grupoId`; auditoria por perna e 422 `TRANSFERENCIA_EM_PAR` na rota individual; `pagoEm` (D75) e lista com os campos do grupo (aditivo) | spec F1-T04 §8, DECISOES-F1 (D117–D126) |
 | 2026-11-29 | F1-T04-api (revisão rodada 1): defesa de entrada em `CamposLancamento`; `TransferenciaResponse` exige a mesma versão nas pernas (fail closed) e o `PUT` confere a versão antes das validações (409 na sessão velha); trilha asserida por perna/direção; replay sem `Location`; `-1`/`-teto` no CA-limite; §3.1 do deploy com a V012 antes do jar e guarda ordenada; gate full verde com **423 H2** e **283 Karma** | reviewer/security-auditor, spec F1-T04 §10, DECISOES-F1 (D127–D132) |
 | 2026-11-29 | F1-T04-web: modo **Transferência** na tela de lançamentos (origem/destino/valor/data/`pagoEm`/descrição, sem categoria/observação), `Idempotency-Key` por envio, `PUT`/`DELETE` pela unidade (`grupoId`) com a `versao` das duas pernas e tipo travado na edição; lançamento comum não vira transferência | spec F1-T04 §12, DECISOES-F1 (D133/D135/D136) |
-| 2026-11-29 | F1-T04-web: a lista consolida as duas pernas em **uma linha** na posição da primeira (valor neutro, `Origem → Destino`), par incompleto marcado e somente leitura; sem filtro por conta/paginação (F1-T06) e sem somar saldos (F1-T05) | RF-03/RN-020/RN-022, DECISOES-F1 (D134) |
+| 2026-11-29 | F1-T04-web: a lista consolida as duas pernas em **uma linha** na posição da primeira (valor neutro, `Origem → Destino`), com o par classificado em `completa`/`parcial`/`divergente` e somente leitura fora do canônico; sem filtro por conta/paginação (F1-T06) e sem somar saldos (F1-T05) | RF-03/RN-020/RN-022, DECISOES-F1 (D134/D143) |
 | 2026-11-29 | F1-T04-web: contas arquivadas só na edição das já usadas, origem fora das opções de destino, aviso de moedas diferentes (422 é a autoridade), 422 da mesma conta no `contaDestinoId` e 409/404/401 no padrão das telas anteriores | RN-005/RN-022/D77, DECISOES-F1 (D137–D139) |
-| 2026-11-29 | F1-T04-web: **306 testes Karma verdes** no gate `--frontend` (283 + 23: 5 de domínio com propriedade de 200 rodadas, 3 do serviço e 15 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T04 §12, DECISOES-F1 (D140/D141) |
+| 2026-11-29 | F1-T04-web: **313 testes Karma verdes** no gate `--frontend` (283 + 30: 6 de domínio com propriedade de 200 rodadas, 3 do serviço e 21 do componente); sem backend/migration/dependência e Tarefas/Admin/shell intactos | spec F1-T04 §12, DECISOES-F1 (D140/D141) |
+| 2026-11-29 | F1-T04-web (revisão rodada 1): foco no campo marcado pelo servidor (`errors[]` de `contaOrigemId`/`contaDestinoId`) e aviso de erro focável; `parcial` × `divergente` na lista; nome acessível com contas + data; 409 do `DELETE`/422 `MOEDAS_DIFERENTES` cobertos; `Content-Type` JSON asserido; `readonly tipos` removido; gate full verde com **423 H2** e **313 Karma** (flake de `AdminApiTests` registrado) | reviewer/security-auditor, spec F1-T04 §12.6, DECISOES-F1 (D142–D148) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -706,6 +714,16 @@ _Última atualização: 2026-11-29_
   (uma transferência pode ficar com as duas pernas em páginas diferentes). A tela não mostra saldos/totais (F1-T05).
   Validação manual no navegador pendente (modo transferência, selects, aviso de moedas, foco/leitor de tela). A
   parte `-mobile` segue pendente no `organiza-ai`.
+- **F1-T04-web — A2 chave de idempotência só em memória (baixo, aceito):** recarregar/fechar a aba depois de uma
+  queda perde a chave; reenviar o mesmo payload pode duplicar a transferência. Registrado como **W12** no threat
+  model; persistir em `sessionStorage` com TTL fica com a **F1-T06/F1-T10** (herdado de D29/D111). Hoje nenhum
+  valor/estado financeiro vai ao storage (W4).
+- **F1-T04-web — A1/A3/A5 da rodada (baixos/informativos, sem ação):** A1 é o fallback da chave sem Web Crypto
+  (W11, já registrado), A4 foi fechado com a asserção do `Content-Type` JSON e A3/A5 ficam cobertos por W4/W6/W11 e
+  pela decisão de filtros/paginação da F1-T06; revisar no checklist da F1-T10.
+- **F1-T04-web — flake do `AdminApiTests` (ambiente):** a primeira execução do gate full falhou em
+  `adminManagesUsersButNotAdminsOrRoles` (login 401, teste fora do diff); `--backend` isolado e a segunda execução
+  full passaram com os mesmos 423 testes. Se reaparecer, investigar a ordem/estado do teste, sem afrouxar asserção.
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
@@ -926,13 +944,14 @@ _Última atualização: 2026-11-29_
 - F1-T03-web: `/financas` continua abrindo contas (D27); a sub-navegação passa a Contas · Lançamentos · Categorias e
   Tarefas/Admin/shell não foram tocados; nenhuma dependência nova e nenhum arquivo de backend/banco.
 - F1-T04-web concluída em 2026-11-29 (modo autônomo): spec `docs/specs/F1-T04-transferencias.md` §12, decisões em
-  `docs/auto/DECISOES-F1.md` (D133–D141). Arquivos novos: `financas/models/transferencia.ts`,
+  `docs/auto/DECISOES-F1.md` (D133–D148). Arquivos novos: `financas/models/transferencia.ts`,
   `financas/services/transferencia.service.ts`, `financas/dominio/transferencias.ts` (+ specs); alterados
   `models/lancamento-financeiro.ts` (tipo de resposta/categoria nula/grupo/direção), `pages/lancamentos/*` e as
-  fixtures dos specs de lançamento. **306 testes frontend verdes** no gate `--frontend` (283 + 23).
+  fixtures dos specs de lançamento. **313 testes frontend verdes** no gate `--frontend` (283 + 30).
 - F1-T04-web: o modo transferência vive no mesmo formulário da tela de lançamentos (seletor de tipo) e a lista
   consolida as pernas por `grupoTransferenciaId` no cliente, na posição da primeira perna; o valor da transferência
-  é neutro (sem `+`/`-`) e par incompleto/versões divergentes ficam somente leitura. Editar/excluir sempre pela
+  é neutro (sem `+`/`-`) e o par é classificado em `completa`/`parcial` (perna faltando) × `divergente` (versões
+  diferentes/perna repetida), com textos próprios e somente leitura fora do canônico. Editar/excluir sempre pela
   unidade (`grupoId`); ao editar um lançamento comum a opção Transferência não aparece e, ao editar uma transferência,
   o tipo fica travado. Nenhum saldo/total é calculado (F1-T05).
 - F1-T04-web: contas arquivadas são oferecidas apenas quando já usadas pela transferência em edição; a origem não

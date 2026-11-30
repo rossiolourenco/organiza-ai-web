@@ -1853,3 +1853,91 @@
 - **Escolha:** spec `F1-T04` ganha a §12 com o que foi entregue, critérios `CA-web-*`, execução real e pendências;
   o roadmap segue 🟨 (falta `-mobile`) e o `PROGRESS.md` registra a parte `-web`.
 - **Motivo:** mesmo formato das partes `-api`/`-web` anteriores e rastreabilidade para o `-mobile`.
+
+## Correções da revisão/auditoria da F1-T04-web (rodada 1)
+
+> `reviewer`: **APROVADO COM RESSALVAS** (5 baixos). `security-auditor`: **SEM ACHADO BLOQUEANTE/ALTO** (A1–A5).
+> Correções aplicadas em commits separados por bloco, sem enfraquecer teste e sem tocar em backend/banco/Tarefas.
+
+### D142 — Foco no campo marcado pelo servidor e aviso de erro focável (CA-web-9)
+- **Contexto:** `tratarErroDeEscrita` gravava `errosServidor`, mas `focarPrimeiroInvalido` só olhava
+  `controle.invalid`. Um 422 que marca `contaDestinoId` (mesma conta/moedas diferentes) ou `contaOrigemId` exibia o
+  texto ao lado do select e deixava o foco onde estava; em erro sem campo (429/5xx/rede) o foco ficava no `body`.
+- **Opções:** (a) manter só `controle.invalid`; (b) percorrer a ordem da tela considerando `invalid` **ou**
+  `errosServidor`, e tornar o flash focável (`tabindex="-1"`) para receber o foco quando nenhum campo é conhecido;
+  (c) `setTimeout` para focar depois do render.
+- **Escolha:** (b). O `ViewChild("flashErro")` é um setter (mesmo padrão do "Confirmar") que aplica o foco quando o
+  `@if (erro)` monta o aviso; com o aviso já montado, o foco é direto. A ordem continua a documentada em D139
+  (tipo → descrição → valor → data → pagamento → conta → destino → categoria → observação); `tipo` só pode vir do
+  servidor, porque o controle local nunca fica inválido. O flash ganhou `:focus` visível no CSS.
+- **Motivo:** o campo marcado é a informação que o usuário precisa corrigir; recorrer ao aviso só quando não há campo
+  evita anunciar duas vezes e mantém o leitor de tela no ponto certo (WCAG 2.4.3). (c) criaria dependência de tempo no
+  teste e poderia focar um elemento que já saiu do DOM.
+- **Testes:** `document.activeElement` no `contaDestinoId` (422 `TRANSFERENCIA_MESMA_CONTA`) e no `contaOrigemId`
+  (422 de conta de origem), e foco no aviso (`role="alert"`, `tabindex="-1"`) no 500 sem campo. O teste do 422 de
+  destino ganhou `aria-invalid`.
+
+### D143 — Estado do par: `parcial` (perna faltando) × `divergente` (versões/pernas fora do par)
+- **Contexto:** `TransferenciaConsolidada.completa` juntava dois problemas diferentes: perna faltando e versões
+  divergentes (ou perna repetida). A lista chamava os dois de "Incompleta" e dava a mesma orientação, embora só o
+  primeiro se resolve quando a outra perna aparece.
+- **Opções:** (a) manter um booleano e trocar o texto para "Par inconsistente"; (b) expor `estado` com
+  `completa`/`parcial`/`divergente` e textos próprios; (c) recalcular/corrigir o par no cliente.
+- **Escolha:** (b). `estadoDoPar` classifica: sem `SAIDA` ou sem `ENTRADA` → `parcial`; com as duas direções mas
+  `pernas.length !== 2` ou versões diferentes → `divergente`; caso canônico → `completa`. A lista mostra
+  "Incompleta"/"Par incompleto" no parcial e "Versões divergentes" no divergente, com a orientação "recarregue a lista
+  e tente de novo; se persistir, avise o suporte". `podeEditarTransferencia` passa a exigir `estado === "completa"`.
+- **Motivo:** o cliente não pode inventar a perna que falta nem escolher uma versão (RN-103); separar o estado deixa
+  a orientação correta e o teste do domínio distingue os dois casos. (c) esconderia a inconsistência em vez de
+  sinalizá-la (D134).
+- **Testes:** domínio com par divergente por versão e por perna repetida (dois testes, antes um só) e componente com
+  badge, orientação e ações desabilitadas no divergente.
+
+### D144 — Nome acessível da transferência com descrição, contas e data
+- **Contexto:** os `aria-label` de editar/excluir/confirmar/cancelar usavam só a descrição. Duas transferências com a
+  mesma descrição (ex.: "Transferência") geravam botões homônimos, e o leitor de tela/controle por voz não distinguia
+  qual linha seria afetada.
+- **Escolha:** `rotuloDaTransferencia` = `descrição (origem → destino, dd/mm/aaaa)`, usado nos quatro botões da linha.
+- **Motivo:** WCAG 2.5.3 (rótulo no nome) e desambiguação sem esconder a descrição; o formato já é o da linha
+  (`formatarDataApi`/nomes das contas), então não cria um vocabulário novo. Teste com duas transferências de mesma
+  descrição prova rótulos distintos e completos.
+
+### D145 — Cobertura dos caminhos de erro e do `Content-Type` (reviewer #2, security A4)
+- **Contexto:** o 409 do `DELETE` da transferência e o 422 `MOEDAS_DIFERENTES` no `contaDestinoId` não tinham teste
+  próprio; os specs de serviço não asseriam que o corpo objeto vira JSON, então uma regressão para formulário/texto
+  só apareceria como 415 em produção.
+- **Escolha:** testes novos para o `DELETE` com 409 (mensagem, confirmação fechada, foco no título e recarga) e para o
+  422 `MOEDAS_DIFERENTES` (campo, `aria-invalid` e foco no select). Nos quatro specs de escrita, asserção de
+  `detectContentTypeHeader() === "application/json"` — é o valor que o backend Angular usa para montar o header
+  enviado; o objeto `HttpRequest` do `HttpTestingController` não carrega o `Content-Type` porque ele é calculado na
+  serialização.
+- **Motivo:** fecha a cobertura sem duplicar lógica; o `Content-Type` é contrato de borda (415 `MIDIA_NAO_SUPORTADA`)
+  e agora está preso ao teste, como pediu o A4. Nenhuma asserção existente foi removida.
+
+### D146 — Remoção de `readonly tipos`
+- **Contexto:** o template usa `tiposDisponiveis` (que muda com a edição); `tipos` era o resto da versão anterior e
+  não tinha leitor.
+- **Escolha:** remover o campo. **Motivo:** menor superfície e uma única lista de opções; sem mudança de comportamento.
+
+### D147 — Evidência e o flake do `AdminApiTests`
+- **Escolha:** `bash scripts/verify-premium.sh` completo verde no HEAD de código (`a5c7d0f`): backend **423 H2**, 0
+  falhas/erros/skips + `package` + tsc/build Angular + **313 Karma**, 0 falhas. A primeira execução full falhou em
+  `AdminApiTests.adminManagesUsersButNotAdminsOrRoles` (login 401), teste que não toca o diff; `--backend` isolado e a
+  segunda execução full passaram com os mesmos 423 testes. Registrado como **flake de ambiente**, sem mudança de
+  teste/código. Detalhe: o helper de mensagens lê `-F`, porque o shell do modo autônomo não aceita múltiplos `-m`.
+- **Motivo:** evidência honesta: o gate final está verde, e a falha intermitente não foi escondida nem "consertada"
+  afrouxando o teste; a próxima sessão sabe que ela pode reaparecer.
+
+### D148 — Risco aceito: chave de idempotência só em memória (A2) e A1/A3/A5
+- **Contexto:** a `Idempotency-Key` da transferência vive no componente (D29/D111) e é perdida ao recarregar/fechar a
+  aba. Se a resposta de uma criação se perder (queda/rede) e o usuário recarregar e reenviar, o servidor não tem como
+  reconhecer o replay e a transferência pode duplicar. O auditor classificou como baixo (A2).
+- **Opções:** (a) persistir em `sessionStorage` com TTL agora; (b) manter em memória e registrar o risco com dono;
+  (c) persistir em `localStorage`.
+- **Escolha:** (b). Registrado como **W12** no `THREAT-MODEL.md`, com dono **F1-T06/F1-T10** para avaliar
+  `sessionStorage` com TTL. (a) contrariaria a W4 (nenhum valor/estado financeiro no storage) e ampliaria o escopo
+  desta correção; (c) é pior (sobrevive ao logout). **A1** (fallback da chave) já é W11; **A4** foi fechado em D145;
+  **A3/A5** (baixos/informativos) ficam registrados no threat model sem ação nesta parte.
+- **Motivo:** a decisão de persistir a chave é de sessão/armazenamento e cruza tarefas (F1-T06/F1-T10); manter em
+  memória é o comportamento já revisado nas telas anteriores e não cria regressão. O usuário vê a lista recarregada e
+  pode conferir antes de reenviar.
