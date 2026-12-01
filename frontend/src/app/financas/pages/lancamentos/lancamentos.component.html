@@ -200,15 +200,20 @@
                 class="input"
                 formControlName="direcaoAjuste"
                 [attr.aria-invalid]="direcaoInvalida ? 'true' : null"
-                [attr.aria-describedby]="erroDirecao ? 'erro-lancamento-direcao' : null"
+                [attr.aria-describedby]="
+                  erroDirecao ? 'erro-lancamento-direcao' : 'dica-lancamento-direcao'
+                "
               >
-                <option value="POSITIVO">Entrada (soma ao saldo)</option>
-                <option value="NEGATIVO">Saída (subtrai do saldo)</option>
+                @for (direcao of direcoesAjuste; track direcao) {
+                  <option [value]="direcao">{{ rotuloDaOpcaoDirecao(direcao) }}</option>
+                }
               </select>
               @if (erroDirecao) {
                 <small class="erro-campo" id="erro-lancamento-direcao" role="alert">{{ erroDirecao }}</small>
               } @else {
-                <small class="hint">A magnitude é sempre positiva; a direção define o sinal no saldo.</small>
+                <small class="hint" id="dica-lancamento-direcao">
+                  A magnitude é sempre positiva; a direção define o sinal no saldo.
+                </small>
               }
             </div>
           }
@@ -567,7 +572,7 @@
               @if (linha.tipo === "LANCAMENTO") {
                 <li class="lancamento-item" [class.ajuste]="linha.lancamento.tipo === 'AJUSTE'">
                   @if (linha.lancamento.tipo === "AJUSTE") {
-                    <span class="selecao" aria-hidden="true"></span>
+                    <span class="selecao selecao-vazia" aria-hidden="true"></span>
                   } @else {
                     <label class="selecao">
                       <input
@@ -589,7 +594,7 @@
                         class="badge"
                         [class.success]="
                           linha.lancamento.tipo === 'RECEITA' ||
-                          (linha.lancamento.tipo === 'AJUSTE' && linha.lancamento.direcaoAjuste !== 'NEGATIVO')
+                          (linha.lancamento.tipo === 'AJUSTE' && linha.lancamento.direcaoAjuste === 'POSITIVO')
                         "
                         [class.danger]="
                           linha.lancamento.tipo === 'DESPESA' ||
@@ -621,7 +626,7 @@
                     class="lancamento-valor"
                     [class.receita]="
                       linha.lancamento.tipo === 'RECEITA' ||
-                      (linha.lancamento.tipo === 'AJUSTE' && linha.lancamento.direcaoAjuste !== 'NEGATIVO')
+                      (linha.lancamento.tipo === 'AJUSTE' && linha.lancamento.direcaoAjuste === 'POSITIVO')
                     "
                     [class.despesa]="
                       linha.lancamento.tipo === 'DESPESA' ||
@@ -636,7 +641,7 @@
                       class="btn ghost small"
                       (click)="abrirHistorico(linha.lancamento, $event)"
                       [disabled]="bloqueado"
-                      [attr.aria-label]="'Ver histórico de ' + linha.lancamento.descricao"
+                      [attr.aria-label]="'Ver histórico de ' + nomeDoRegistro(linha.lancamento) + ' ' + linha.lancamento.descricao"
                     >
                       Histórico
                     </button>

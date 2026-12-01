@@ -5,7 +5,7 @@ import { BehaviorSubject, Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
 import { TransferenciaConsolidada } from "../../dominio/transferencias";
-import { AjusteSaldoCriacao } from "../../models/ajuste-saldo";
+import { AjusteSaldoCriacao, DirecaoAjuste } from "../../models/ajuste-saldo";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import {
   ConsultaLancamentosResponse,
@@ -247,6 +247,15 @@ const ajusteNegativoPendente: LancamentoFinanceiro = {
   valorCentavos: 1250,
   data: "2026-11-28",
   pagoEm: null,
+};
+
+/** Estado impossível pelo CHECK (V013), mas tratado de forma neutra se chegar na resposta (fail closed na exibição). */
+const ajusteSemDirecao: LancamentoFinanceiro = {
+  ...ajustePositivo,
+  id: 97,
+  direcaoAjuste: null,
+  descricao: "Ajuste sem direção",
+  valorCentavos: 1250,
 };
 
 const eventoAlteracao: EventoHistoricoLancamento = {
@@ -2306,7 +2315,7 @@ describe("LancamentosFinanceirosComponent", () => {
         ),
       );
 
-      const abrir = elemento().querySelector('button[aria-label="Ver histórico de Almoço"]') as HTMLButtonElement;
+      const abrir = elemento().querySelector('button[aria-label="Ver histórico de lançamento Almoço"]') as HTMLButtonElement;
       abrir.focus();
       abrir.click();
       fixture.detectChanges();
@@ -2631,11 +2640,11 @@ describe("LancamentosFinanceirosComponent", () => {
       );
     });
 
-    it("mostra o 422 da direção no select e foca o campo (ADR-0007)", async () => {
+    it("mostra o 400 da direção no select e foca o campo (ADR-0007)", async () => {
       await montar();
       criarAjuste.and.returnValue(
         throwError(() =>
-          problema(422, {
+          problema(400, {
             code: "DADOS_INVALIDOS",
             message: "Dados inválidos.",
             errors: [{ campo: "direcao", mensagem: "Direção inválida. Use POSITIVO ou NEGATIVO." }],
@@ -2649,6 +2658,114 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(texto()).toContain("Direção inválida. Use POSITIVO ou NEGATIVO.");
       expect(componente.direcaoInvalida).toBeTrue();
       expect(document.activeElement).toBe(elemento().querySelector("#lancamento-direcao") as HTMLElement);
+    });
+
+    it("valida a direção localmente, usa a dica como descrição e prioriza o erro (RN-012)", async () => {
+      await montar();
+      preencherAjusteNovo();
+
+      expect(opcoes("#lancamento-direcao")).toEqual(["Entrada (soma ao saldo)", "Saída (subtrai do saldo)"]);
+      const seletor = elemento().querySelector("#lancamento-direcao") as HTMLSelectElement;
+      expect(seletor.getAttribute("aria-describedby")).toBe("dica-lancamento-direcao");
+      expect(elemento().querySelector("#dica-lancamento-direcao")?.textContent).toContain(
+        "A magnitude é sempre positiva",
+      );
+
+      componente.form.controls.direcaoAjuste.setValue(null as unknown as DirecaoAjuste);
+      componente.form.controls.direcaoAjuste.markAsTouched();
+      fixture.detectChanges();
+
+      expect(texto()).toContain("Escolha a direção do ajuste (entrada ou saída).");
+      expect(componente.direcaoInvalida).toBeTrue();
+      expect(seletor.getAttribute("aria-describedby")).toBe("erro-lancamento-direcao");
+      expect(elemento().querySelector("#erro-lancamento-direcao")).not.toBeNull();
+
+      enviar();
+      expect(criarAjuste).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(seletor);
+    });
+
+    it("trata direção nula como neutra e distingue o histórico de ajuste e lançamento (D237)", async () => {
+      const lancamentoComMesmaDescricao: LancamentoFinanceiro = {
+        ...almoco,
+        id: 98,
+        descricao: ajusteSemDirecao.descricao,
+      };
+      await montar({
+        lancamentos: [lancamentoComMesmaDescricao, ajusteSemDirecao],
+        contas: [contaCorrente],
+      });
+
+      expect(componente.rotuloDoLancamento(ajusteSemDirecao)).toBe("Ajuste de saldo");
+      expect(componente.formatarValor(ajusteSemDirecao)).toBe("R$ 12,50");
+      expect(texto()).not.toContain("Ajuste de entrada");
+      expect(texto()).not.toContain("Ajuste de saída");
+
+      const linhaAjuste = elemento().querySelector(".lancamento-item.ajuste") as HTMLElement;
+      const badge = linhaAjuste.querySelector(".badge") as HTMLElement;
+      const valor = linhaAjuste.querySelector(".lancamento-valor") as HTMLElement;
+      expect(badge.textContent).toContain("Ajuste de saldo");
+      expect(badge.classList.contains("success")).toBeFalse();
+      expect(badge.classList.contains("danger")).toBeFalse();
+      expect(valor.textContent).toContain("R$ 12,50");
+      expect(valor.classList.contains("receita")).toBeFalse();
+      expect(valor.classList.contains("despesa")).toBeFalse();
+
+      expect(
+        elemento().querySelector('button[aria-label="Ver histórico de ajuste Ajuste sem direção"]'),
+      ).not.toBeNull();
+      expect(
+        elemento().querySelector('button[aria-label="Ver histórico de lançamento Ajuste sem direção"]'),
+      ).not.toBeNull();
+    });
+
+    it("usa 'data do ajuste' na mensagem de data obrigatória no modo ajuste (D237)", async () => {
+      await montar();
+      preencherAjusteNovo();
+      componente.form.controls.pago.setValue(false);
+      componente.form.controls.data.setValue(null);
+      componente.form.controls.data.markAsTouched();
+      fixture.detectChanges();
+
+      expect(componente.erroData).toBe("Informe a data do ajuste.");
+      expect(texto()).toContain("Informe a data do ajuste.");
+    });
+
+    it("em 401 na exclusão do ajuste limpa listas, formulário, chave, seleção e busca (W4)", async () => {
+      await montar({ lancamentos: [ajustePositivo, almoco], contas: [contaCorrente] });
+      caixaSelecao("Almoço").click();
+      preencherFiltros({ tipo: "AJUSTE", texto: "saldo" });
+      componente.filtros = { ...FILTROS_VAZIOS, tipo: "AJUSTE", texto: "saldo" };
+
+      preencherAjusteNovo();
+      criarAjuste.and.returnValue(throwError(() => problema(500)));
+      enviar();
+      const chaveAntes = criarAjuste.calls.mostRecent().args[1] as string;
+
+      excluirAjuste.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+      clicar("Excluir");
+      clicar("Confirmar");
+
+      expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+      expect(componente.lancamentos).toEqual([]);
+      expect(componente.contas).toEqual([]);
+      expect(componente.categorias).toEqual([]);
+      expect(componente.quantidadeSelecionada).toBe(0);
+      expect(componente.lancamentoEditando).toBeNull();
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.valorCentavos.value).toBeNull();
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.filtros).toEqual(FILTROS_VAZIOS);
+      expect(componente.filtrosForm.controls.texto.value).toBe("");
+      expect(componente.filtrosForm.controls.tipo.value).toBeNull();
+      expect(componente.ocupado).toBeFalse();
+      expect(componente.salvando).toBeFalse();
+
+      // A chave pendente foi descartada: o mesmo payload depois do 401 usa uma chave nova (RN-100/W4).
+      criarAjuste.and.returnValue(of(ajustePositivo));
+      preencherAjusteNovo();
+      enviar();
+      expect(criarAjuste.calls.mostRecent().args[1]).not.toBe(chaveAntes);
     });
 
     it("não grava o valor do ajuste em localStorage/sessionStorage (W4)", async () => {

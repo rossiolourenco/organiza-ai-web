@@ -209,6 +209,12 @@
   accent-color: var(--primary);
 }
 
+/* Placeholder da linha sem checkbox (ajuste): ocupa a mesma largura para o `gap` não deslocar a linha (F1-T07). */
+.selecao-vazia {
+  width: 17px;
+  height: 17px;
+}
+
 .lote {
   display: flex;
   flex-direction: column;

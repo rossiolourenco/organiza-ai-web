@@ -116,6 +116,19 @@ function dataCalendario(controle: AbstractControl): ValidationErrors | null {
   return typeof valor === "string" && dataApiValida(valor) ? null : { dataCalendario: true };
 }
 
+/** Defesa em profundidade da direção do ajuste (RN-012); o servidor continua a autoridade. */
+function direcaoAjusteValida(controle: AbstractControl): ValidationErrors | null {
+  return controle.value === "POSITIVO" || controle.value === "NEGATIVO" ? null : { direcaoAjuste: true };
+}
+
+/**
+ * Lançamento que pode entrar nas ações em lote: só os simples (receita/despesa). Transferência é uma unidade em
+ * par e ajuste tem rota própria, então os dois ficam fora (D235/D136).
+ */
+function podeEntrarNoLote(lancamento: LancamentoFinanceiro): boolean {
+  return lancamento.tipo !== "TRANSFERENCIA" && lancamento.tipo !== "AJUSTE";
+}
+
 interface FormularioLancamento {
   tipo: FormControl<TipoLancamentoFinanceiro>;
   direcaoAjuste: FormControl<DirecaoAjuste>;
@@ -338,7 +351,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
       nonNullable: true,
       validators: [Validators.required],
     }),
-    direcaoAjuste: new FormControl<DirecaoAjuste>("POSITIVO", { nonNullable: true }),
+    direcaoAjuste: new FormControl<DirecaoAjuste>("POSITIVO", {
+      nonNullable: true,
+      validators: [direcaoAjusteValida],
+    }),
     descricao: new FormControl("", {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(MAX_DESCRICAO), Validators.pattern(DESCRICAO_VALIDA)],
@@ -599,9 +615,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   /** Lançamentos simples carregados que podem entrar no lote (transferência e ajuste têm rota própria). */
   get lancamentosSelecionaveis(): LancamentoFinanceiro[] {
-    return this.lancamentos.filter(
-      (lancamento) => lancamento.tipo !== "TRANSFERENCIA" && lancamento.tipo !== "AJUSTE",
-    );
+    return this.lancamentos.filter(podeEntrarNoLote);
   }
 
   get quantidadeSelecionada(): number {
@@ -731,6 +745,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return direcao === "NEGATIVO" ? "Saída" : "Entrada";
   }
 
+  /** Rótulo da opção no select de direção (entrada soma, saída subtrai). */
+  rotuloDaOpcaoDirecao(direcao: DirecaoAjuste): string {
+    return direcao === "NEGATIVO" ? "Saída (subtrai do saldo)" : "Entrada (soma ao saldo)";
+  }
+
   /** Prévia do valor: assinada pelo tipo (ou pela direção do ajuste); neutra na transferência. */
   get valorPreview(): string | null {
     const valor = this.form.controls.valorCentavos.value;
@@ -779,11 +798,17 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   get erroDirecao(): string | null {
-    return this.erroDoServidor("direcao");
+    const servidor = this.erroDoServidor("direcao");
+    if (servidor) return servidor;
+
+    const controle = this.form.controls.direcaoAjuste;
+    if (!controle.touched || !controle.invalid) return null;
+    return "Escolha a direção do ajuste (entrada ou saída).";
   }
 
   get direcaoInvalida(): boolean {
-    return !!this.erroDoServidor("direcao");
+    const controle = this.form.controls.direcaoAjuste;
+    return (controle.invalid && controle.touched) || !!this.erroDoServidor("direcao");
   }
 
   get erroDescricao(): string | null {
@@ -824,7 +849,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     const controle = this.form.controls.data;
     if (!controle.touched || !controle.invalid) return null;
-    if (controle.hasError("required")) return "Informe a data do lançamento.";
+    if (controle.hasError("required")) {
+      return this.ehAjuste ? "Informe a data do ajuste." : "Informe a data do lançamento.";
+    }
     return "Data inválida.";
   }
 
@@ -928,16 +955,16 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return formatarDataApi(lancamento.data) ?? lancamento.data;
   }
 
-  /** Valor com o sinal de exibição do tipo/direção; a transferência é neutra (RN-012/RN-022). */
+  /** Valor com o sinal de exibição do tipo/direção; a transferência e o ajuste sem direção são neutros. */
   formatarValor(lancamento: LancamentoFinanceiro): string {
     try {
       const formatado = formatarCentavos(lancamento.valorCentavos, lancamento.moeda);
       if (lancamento.tipo === "TRANSFERENCIA") return formatado;
-      const positivo =
-        lancamento.tipo === "AJUSTE"
-          ? lancamento.direcaoAjuste !== "NEGATIVO"
-          : lancamento.tipo === "RECEITA";
-      return `${positivo ? "+" : "-"} ${formatado}`;
+      if (lancamento.tipo === "AJUSTE") {
+        if (lancamento.direcaoAjuste === null) return formatado;
+        return `${lancamento.direcaoAjuste === "NEGATIVO" ? "-" : "+"} ${formatado}`;
+      }
+      return `${lancamento.tipo === "RECEITA" ? "+" : "-"} ${formatado}`;
     } catch {
       return "—";
     }
@@ -959,9 +986,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return categoria ? this.caminhoDaCategoria(categoria) : "—";
   }
 
-  /** Rótulo do tipo na lista; no ajuste, a direção é parte do nome (entrada/saída). */
+  /** Rótulo do tipo na lista; no ajuste, a direção é parte do nome (entrada/saída) ou fica neutro se nula. */
   rotuloDoLancamento(lancamento: LancamentoFinanceiro): string {
     if (lancamento.tipo !== "AJUSTE") return this.rotuloDoTipo(lancamento.tipo);
+    if (lancamento.direcaoAjuste === null) return "Ajuste de saldo";
     return `Ajuste de ${lancamento.direcaoAjuste === "NEGATIVO" ? "saída" : "entrada"}`;
   }
 
@@ -1129,8 +1157,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   selecaoDesabilitada(lancamento: LancamentoFinanceiro): boolean {
     return (
       this.acoesBloqueadas ||
-      lancamento.tipo === "TRANSFERENCIA" ||
-      lancamento.tipo === "AJUSTE" ||
+      !podeEntrarNoLote(lancamento) ||
       (this.limiteSelecaoAtingido && !this.selecionados.has(lancamento.id))
     );
   }
@@ -1190,12 +1217,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   itensSelecionados(): { id: number; versao: number }[] {
     return this.lancamentos
-      .filter(
-        (lancamento) =>
-          lancamento.tipo !== "TRANSFERENCIA" &&
-          lancamento.tipo !== "AJUSTE" &&
-          this.selecionados.has(lancamento.id),
-      )
+      .filter((lancamento) => podeEntrarNoLote(lancamento) && this.selecionados.has(lancamento.id))
       .map((lancamento) => ({ id: lancamento.id, versao: lancamento.versao }));
   }
 
@@ -1298,6 +1320,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   private tratarErroDoLote(erro: HttpErrorResponse): void {
+    if (erro.status === 401) {
+      this.tratarNaoAutenticado(erro);
+      return;
+    }
     this.ocupado = false;
     this.confirmandoExclusaoLote = false;
     this.focoPendenteNaConfirmacaoLote = false;
@@ -1686,8 +1712,18 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.contas = [];
     this.categorias = [];
     this.selecionados.clear();
+    this.confirmandoExclusao = null;
+    this.confirmandoExclusaoTransferencia = null;
     this.confirmandoExclusaoLote = false;
     this.errosLote = {};
+    this.focoPendenteNaConfirmacao = false;
+    this.focoPendenteNoExcluir = null;
+    this.focoPendenteNaConfirmacaoTransferencia = false;
+    this.focoPendenteNoExcluirTransferencia = null;
+    this.focoPendenteNaConfirmacaoLote = false;
+    this.focoPendenteNoExcluirLote = false;
+    this.focoPendenteNoFormulario = false;
+    this.focoPendenteNoAviso = false;
     this.lancamentoEditando = null;
     this.transferenciaEditando = null;
     this.chavePendente = null;
@@ -1711,6 +1747,14 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.ocupado = false;
     this.erroDeCarga = false;
     this.erroCarregarMais = null;
+
+    // A busca (texto em memória) e os filtros estruturados também saem: nada de recorte/descrição na tela depois do
+    // 401 (W4). A URL e a navegação para o login continuam com o `authInterceptor`/guard.
+    this.filtros = FILTROS_VAZIOS;
+    this.aplicarFiltrosAoFormulario(FILTROS_VAZIOS);
+    this.errosFiltros = {};
+    this.urlAtual = chaveDaUrl(FILTROS_VAZIOS);
+
     this.erro = traduzirErroApi(erro).mensagem;
   }
 
@@ -2099,6 +2143,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   private tratarErroDeAcao(erro: HttpErrorResponse, lancamento: LancamentoFinanceiro): void {
+    if (erro.status === 401) {
+      this.tratarNaoAutenticado(erro);
+      return;
+    }
     this.ocupado = false;
     const eraExclusao = this.confirmandoExclusao === lancamento.id;
     this.confirmandoExclusao = null;
@@ -2123,6 +2171,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   private tratarErroDeAcaoTransferencia(erro: HttpErrorResponse, transferencia: TransferenciaConsolidada): void {
+    if (erro.status === 401) {
+      this.tratarNaoAutenticado(erro);
+      return;
+    }
     this.ocupado = false;
     const eraExclusao =
       transferencia.grupoId !== null && this.confirmandoExclusaoTransferencia === transferencia.grupoId;

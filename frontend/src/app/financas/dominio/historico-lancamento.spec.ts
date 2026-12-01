@@ -96,7 +96,7 @@ describe("histórico de lançamento", () => {
     ).toEqual([]);
   });
 
-  it("mostra a direção do ajuste na criação e quando ela muda (F1-T07/D239)", () => {
+  it("mostra a direção do ajuste na criação e quando ela muda (F1-T07/D237)", () => {
     const criado = camposDoEvento(
       evento({
         operacao: "CRIAR",
