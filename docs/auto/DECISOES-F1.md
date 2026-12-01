@@ -3094,3 +3094,73 @@
   mantém o caminho sem N+1. Alternativas (ignorar ids ausentes, consultar por id no laço ou tratar a corrida como
   dado corrompido) esconderiam dado legítimo ou criariam N+1/falha falsa. O teste de serviço novo cobre o caso com
   `InOrder`, e o teste H2 de isolamento passou a incluir uma pendente futura no espaço A.
+
+## F1-T08-web (2026-11-30) — tela de resumo financeiro (dashboard)
+
+### D257 — Resumo em `/financas/resumo`, com a entrada do módulo preservada e Resumo no nav
+- **Contexto:** `/financas` redireciona para `contas` desde a F1-T01 (D27) e o seletor de módulo/bottom nav do
+  shell apontam para `/financas`; a sub-navegação era Contas · Lançamentos · Categorias. O dashboard precisa ser
+  alcançável sem tocar no shell.
+- **Opções:** (a) `/financas` passar a abrir o resumo, mantendo `contas` na URL; (b) rota nova
+  `/financas/resumo` com o redirect atual intacto; (c) mudar o seletor de módulo para apontar ao resumo.
+- **Escolha:** (b): `{ path: "resumo", component: ResumoFinanceiroComponent }` em `financas.routes.ts`,
+  `{ path: "", pathMatch: "full", redirectTo: "contas" }` **inalterado** e o item **Resumo** como primeiro link do
+  `app-financas-nav` (Resumo · Contas · Lançamentos · Categorias). `/financas/contas`, `/lancamentos` e
+  `/categorias` continuam nas mesmas URLs; seletor de módulo e bottom nav do shell não mudam.
+- **Motivo:** é a opção que menos muda o que existe (critério do modo autônomo): não altera o alvo do redirect, o
+  teste de `/financas` → `contas` nem a decisão D27, e o dashboard fica a um clique de qualquer tela do módulo pelo
+  mesmo padrão de sub-navegação da D66. (a) mudaria a entrada do módulo e o teste existente sem uma decisão de
+  produto de que o dashboard é a tela inicial; (c) mexeria no shell (risco de regressão em Tarefas). Tornar o
+  resumo a entrada é uma mudança de uma linha no redirect, a decidir com a F1-T10/owner (D261).
+
+### D258 — Composição da tela: valores literais, blocos separados e nenhuma soma no cliente
+- **Contexto:** o §8 devolve `saldoTotalCentavos`, `saldoArquivadasCentavos`, `saldoPrevistoFimMesCentavos`,
+  `receitasMesCentavos`, `despesasMesCentavos`, `resultadoMesCentavos`, `despesasPorCategoria[].centavos` e
+  `proximasContas[]`. A RN-015 manda as arquivadas fora do total; a ADR-0003 proíbe cálculo financeiro no cliente.
+- **Escolha:** quatro blocos — saldos (ativas + previsto), bloco de arquivadas separado com o aviso de "fora do
+  total", fluxos do mês (receitas/despesas/resultado) e o par de listas (despesas por raiz e próximas contas).
+  Todos os números são exibidos **exatamente** como o servidor devolveu: nenhuma soma de blocos, nenhum total
+  geral, nenhuma porcentagem/divisão, nenhum recálculo do resultado (que aceita negativo e zero). A única
+  transformação de exibição é o sinal das próximas contas (`+` receita/− despesa, RN-012), a mesma convenção da
+  lista da F1-T03, e a cor `#RRGGBB` validada antes de virar estilo.
+- **Motivo:** o contrato já entrega o dashboard pronto; somar/porcentuar no cliente violaria a RN-001/ADR-0003 e a
+  skill do domínio, além de divergir do servidor na borda da RN-015/D243. O teste de componente usa fixture
+  incoerente (resultado e totais literais) para provar que nada é recalculado.
+
+### D259 — Links do resumo para a lista filtrada da F1-T06
+- **Contexto:** a spec pede "próximas contas com link para a lista filtrada (F1-T06)"; a lista aceita
+  `de`/`ate`/`contaId`/`categoriaId`/`status`/`tipo` na URL (o texto de busca fica em memória) e o filtro
+  `categoriaId` de raiz inclui as filhas (RF-02).
+- **Escolha:** despesa por categoria → `/financas/lancamentos?de=<mesInicio>&ate=<mesFim>&tipo=DESPESA&categoriaId=<id>`;
+  próxima conta → `?de=<data>&ate=<data>&tipo=<tipo>&contaId=<id>&categoriaId=<id>` (conta/categoria só quando não
+  nulas); card de fluxos → `?de=<mesInicio>&ate=<mesFim>`. Sem `status` (o item pode ter sido pago até o clique) e
+  sem `texto`/descrição na URL (W4/D196).
+- **Motivo:** o link do mês reproduz o número da categoria raiz (com as filhas) e o da próxima conta mostra o
+  lançamento no próprio dia sem esconder o que já foi pago. Filtros estruturados são o que a F1-T06 persiste; levar
+  busca para a URL reintroduziria o risco R21 sem necessidade.
+
+### D260 — Leitura pura, W4 e resposta fora do contrato
+- **Contexto:** o dashboard é só leitura e a tela não tem formulário; a resposta pode chegar truncada/corrompida
+  (API/versão) e a sessão pode cair.
+- **Escolha:** serviço apenas `GET` (sem `Idempotency-Key`, corpo ou parâmetro); nenhum valor em
+  `localStorage`/`sessionStorage`; 401 descarta o resumo da memória e mostra a mensagem de sessão (W4); erro comum
+  oferece "Tentar novamente"; resposta fora do §8 vira "A resposta do servidor veio em um formato inesperado." com
+  retry, em vez de quebrar o template (defesa A4 da F1-T01); moeda fora da escala 2 e centavos fora do intervalo
+  seguro viram `—`; a geração descarta resposta de carga antiga quando "Atualizar"/retry dispara outra.
+- **Motivo:** mantém a leitura sem efeito colateral e sem PII em storage (security-core/W4), fecha a tela para dado
+  inesperado sem inventar número e repete o comportamento já testado em Contas/Saldos; nada disso muda o contrato
+  do servidor.
+
+### D261 — Evidência: 22 testes novos, gate frontend e pendências
+- **Contexto:** a parte toca só o cliente Angular sobre um contrato já entregue; `--postgres` não se aplica e o
+  ambiente local não deve ser declarado verde para banco.
+- **Escolha/registro:** **22 testes novos** — 17 do `ResumoFinanceiroComponent`, 2 do
+  `ResumoFinanceiroService`, 2 do `financas.routes.spec` (`/financas/resumo` e flag desligada) e 1 do
+  `FinancasNavComponent` (`/financas/resumo` ativo) —, **419 Karma** (397 + 22) e `bash
+  scripts/verify-premium.sh` **full verde** (backend **559 H2** inalterado + `package` + `tsc`/build + 419 Karma).
+  Sem backend/migration/dependência e sem arquivo de Tarefas/Admin/shell. Pendências: `-mobile` na aba Resumo;
+  tornar o resumo a entrada de `/financas` fica com a F1-T10/owner (D257); p95/índice/`REPEATABLE READ`/teto
+  `2^53-1` seguem com a F1-T10 (D155/D165/D248); a flag continua `false` até a `F1-T07-mobile` (D231/D241).
+- **Motivo:** cobre contrato, estados, W4, acessibilidade, links, negativo/zero e a prova de que a tela não soma;
+  o gate completo é o do repositório e nenhum teste existente foi alterado para baixo (as únicas mudanças em
+  testes existentes foram a contagem/ordem do nav e o novo cenário de rota).

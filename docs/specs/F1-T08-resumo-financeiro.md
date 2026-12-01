@@ -3,15 +3,15 @@
 > Modelo `docs/specs/_TEMPLATE.md`, no nível das specs `F1-T05-saldos.md` e
 > `F1-T06-lista-de-lancamentos.md`.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-30) · parte `-api` concluída em 2026-11-30 (entrega na
-  §12); `-web`/`-mobile` pendentes
+- **Status:** Aprovada (modo autônomo, 2026-11-30) · partes `-api` e `-web` concluídas em 2026-11-30
+  (entregas na §12 e na §13); `-mobile` pendente
 - **Data:** 2026-11-30 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T08 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-060 (consome RF-012) · **Regras:** RN-001, RN-005, RN-010, RN-011, RN-012,
   RN-014, RN-015, RN-020..022, RN-060 (analogia do agrupamento), RN-070, RN-080 · **ADRs:** 0002,
   0003, 0004, 0005, 0006, 0007, 0011
 - **Sub-tarefas:** `F1-T08-api` (organiza-ai-web, **concluída**) · `F1-T08-web` (organiza-ai-web,
-  pendente) · `F1-T08-mobile` (organiza-ai, pendente)
+  **concluída**) · `F1-T08-mobile` (organiza-ai, pendente)
 - **Depende de:** F1-T01 (contas/saldo inicial), F1-T02 (categorias em dois níveis), F1-T03
   (lançamentos pagos/pendentes), F1-T04 (transferências sem receita/despesa), F1-T05 (saldos e
   `Clock` do fuso), F1-T06 (consulta/serviço de lançamentos), F1-T07 (ajuste fora de receita/despesa)
@@ -311,9 +311,10 @@ erros `application/problem+json`. Nenhum id de espaço/usuário/data vem do clie
   - `financas.controller.ResumoFinanceiroController` (`GET /api/financas/resumo`) e DTOs
     `ResumoFinanceiroResponse`/`DespesaCategoriaResponse`/`ProximaContaResponse`.
   - **Sem migration**, entidade, dependência, trilha ou alteração de Tarefas/Admin/núcleo.
-- **Web (`-web`, pendente):** tela de resumo consumindo a rota; só formatação (`R$ 1.234,56`,
-  `dd/mm/aaaa`), sem somar; blocos de ativas/arquivadas e lista de próximas com link para a lista
-  filtrada (F1-T06). Decisão de tela/rota na sub-tarefa.
+- **Web (`-web`, concluída em 2026-11-30):** tela de resumo em `/financas/resumo` consumindo a rota;
+  só formatação (`R$ 1.234,56`, `dd/mm/aaaa`), sem somar; blocos de ativas/arquivadas e lista de
+  próximas com link para a lista filtrada (F1-T06); entrada do módulo continua em `contas` (D27) e o
+  resumo entra como primeiro item da sub-navegação `app-financas-nav` (D257). Detalhes na §13.
 - **Mobile (`-mobile`, pendente):** idem no app, na aba Resumo.
 - **Skills:** `ds-financial` + `organiza-financas-dominio`; `ds-code-java` + `organiza-financas-backend`;
   `ds-database`; `ds-testing`.
@@ -342,7 +343,7 @@ erros `application/problem+json`. Nenhum id de espaço/usuário/data vem do clie
 | Agregação do resumo sob RLS com `organiza_ai_app` | Banco | Testcontainers | ADR-0006 |
 | Suíte existente e guarda de log | Repo/API | JUnit/HTTP | CA-tarefas |
 
-Execução em 2026-11-30: preenchida na §12 (gate do executor e `--postgres` conforme ambiente).
+Execução em 2026-11-30: preenchida na §12 (API) e na §13 (web); `--postgres` fica como condição de merge no CI.
 
 ## 11. Questões em aberto
 
@@ -510,3 +511,91 @@ profundidade de subagentes = 1); o orquestrador do modo Desktop chamou os dois d
   `bash scripts/verify-premium.sh` **full verde** (backend **559 H2**, 0 falhas/erros/skips + `package`
   + `tsc`/build + **397 Karma**, 0 falhas); `--postgres` executou **45 e ignorou todos** (Ryuk/Colima) —
   condição de merge no CI (`web-postgres`), como nas tarefas anteriores.
+
+## 13. Entrega da parte `-web` (F1-T08-web, 2026-11-30)
+
+### 13.1 O que foi entregue
+
+- **Modelo/serviço:** `financas/models/resumo-financeiro.ts` espelha o §8 e
+  `ResumoFinanceiroService.consultar()` faz `GET /api/financas/resumo` sem query, corpo,
+  `Idempotency-Key` ou `Location`; o Bearer, o guard da flag e o `no-store` continuam os do módulo.
+  Nenhum valor é calculado no cliente.
+- **Tela:** componente standalone `pages/resumo` (`app-financas-resumo`) em `/financas/resumo`:
+  - **Saldos:** realizado de hoje das contas ativas (`saldoTotalCentavos`) e previsto do fim do mês
+    (`saldoPrevistoFimMesCentavos`) no card; o saldo das arquivadas (`saldoArquivadasCentavos`)
+    aparece em bloco **separado e fora do total**, com a explicação de que a tela não soma os dois
+    (RN-015/D243).
+  - **Fluxos do mês:** receitas, despesas e resultado (`resultadoMesCentavos` literal — aceita
+    negativo e zero), o período `mesInicio`–`mesFim` e o link "Ver lançamentos do mês".
+  - **Despesas por categoria raiz** na ordem do servidor, com nome/cor (só `#RRGGBB` vira estilo; o
+    resto cai no neutro), valor formatado e link para a lista filtrada da F1-T06
+    (`de`/`ate` do mês + `tipo=DESPESA` + `categoriaId`, que já inclui as filhas).
+  - **Próximas contas pendentes:** data `dd/mm/aaaa`, tipo (Receita/Despesa), descrição, conta,
+    categoria, valor com o sinal de exibição da RN-012 e link para a lista filtrada pelo dia, tipo e
+    conta/categoria do item (sem `status`, para continuar visível se for pago).
+- **Formatadores/limites:** `formatarCentavos`/`formatarDataApi` da F0-T08 (centavos inteiros, sem
+  `float`/`toFixed`; data sem `Date`/fuso); moeda fora da escala 2 e centavos fora do intervalo
+  seguro viram `—`; o nome do mês sai da própria string `AAAA-MM` (`novembro de 2026`), sem `Date`.
+  Nenhum `innerHTML`, nenhuma soma, subtração, divisão ou percentual.
+- **Estados/erros/W4:** carga (`role="status"`), sucesso, vazio ("Nenhuma despesa registrada no
+  mês."/"Nenhuma conta pendente a partir de hoje."), erro 4xx com a `message` do Problem Details,
+  5xx/rede genéricos e "Tentar novamente"; resposta fora do §8 vira "formato inesperado" com retry
+  (defesa A4); "Atualizar" descarta a resposta de uma carga antiga (geração); 401 descarta o resumo
+  da memória (W4), sem gravar nada em `localStorage`/`sessionStorage` e sem escrita financeira.
+- **Rota/nav:** `/financas/resumo` é aditiva; `/financas` **continua** redirecionando para `contas`
+  (D27) e o seletor de módulo/bottom nav do shell não mudam. O `app-financas-nav` ganhou **Resumo**
+  como primeiro item (Resumo · Contas · Lançamentos · Categorias), então o dashboard é alcançável de
+  qualquer tela do módulo (D257).
+- **Sem backend, migration, dependência ou arquivo de Tarefas/Admin/shell; a flag continua `false`
+  por padrão.**
+
+### 13.2 Critérios de aceite desta sub-tarefa
+
+- [x] **CA-web-1** — `GET /api/financas/resumo` é a única leitura da tela; serviço sem parâmetros,
+  corpo ou `Idempotency-Key` (`ResumoFinanceiroService` + teste HTTP).
+- [x] **CA-web-2** — saldo das ativas e previsto no card, arquivadas em bloco separado e **nunca
+  somadas**; nenhum número é recalculado (fixture incoerente prova os valores literais).
+- [x] **CA-web-3** — receitas, despesas e resultado do mês formatados; resultado negativo e zero
+  exibidos com o sinal/valor do servidor, sem subtração local.
+- [x] **CA-web-4** — despesas por categoria raiz na ordem do servidor, com cor validada e link
+  `de`/`ate`/`tipo=DESPESA`/`categoriaId` para a lista da F1-T06; valores e datas em pt-BR.
+- [x] **CA-web-5** — próximas contas com data/tipo/descrição/conta/categoria/valor e link filtrado
+  pelo dia/tipo/conta/categoria; conta/categoria nulas não quebram a tela nem geram filtro vazio.
+- [x] **CA-web-6** — estados carregando/erro/retry/401/vazio, shape inválido, moeda/valor inseguro e
+  resposta antiga descartada, com `role="status"`/`role="alert"`, `aria-live` nos totais e links com
+  nome acessível.
+- [x] **CA-web-7** — `/financas` continua abrindo `contas`; `/financas/contas`,
+  `/financas/categorias` e `/financas/lancamentos` seguem funcionando; `/financas/resumo` abre o
+  dashboard e a flag desligada continua redirecionando para `/home`.
+- [x] **CA-web-8** — nenhum arquivo de Tarefas/Admin/shell, backend ou migration foi alterado; a
+  suíte existente continua verde e nenhum teste foi enfraquecido.
+
+### 13.3 Execução real (2026-11-30)
+
+- `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): backend
+  **559 H2** (0 falhas/erros/skips; nenhum arquivo de backend alterado) + `package` + `tsc`/build
+  Angular + **419 Karma** (0 falhas).
+- **22 testes frontend novos:** 17 do `ResumoFinanceiroComponent`, 2 do
+  `ResumoFinanceiroService`, 2 do `financas.routes.spec` (`/financas/resumo` e a flag desligada) e 1
+  do `FinancasNavComponent` (`/financas/resumo` ativo); comparação **397 → 419 Karma**.
+- `--postgres` **não se aplica** (nenhuma alteração de backend/banco/migration); backend e
+  Tarefas/Admin/shell seguem como na `-api`.
+
+### 13.4 Decisões da parte
+
+`docs/auto/DECISOES-F1.md` D257–D261: resumo em `/financas/resumo` com a entrada do módulo em
+`contas` e o item Resumo no nav (D257); composição da tela e proibição de soma no cliente (D258);
+links para a lista filtrada da F1-T06 (D259); leitura pura/W4/shape inválido (D260); evidência e
+pendências (D261).
+
+### 13.5 Pendências desta parte
+
+- **`-mobile`:** a tela equivalente na aba Resumo continua pendente no repositório `organiza-ai`;
+  esta §13 e o §8 são a referência de comportamento (só formatação, sem somar os blocos).
+- **Entrada do módulo:** o dashboard ainda não é a rota de `/financas` (D27 preservada por D257); se
+  o produto quiser que Finanças abra no resumo, é uma mudança de uma linha no redirect, a decidir com
+  a F1-T10/owner.
+- **Performance/precisão:** p95 com 10 mil lançamentos, consulta única/índice, `REPEATABLE READ` e o
+  teto `2^53-1` continuam com a **F1-T10/owner** (D155/D165/D248); no cliente, valor fora do
+  intervalo seguro vira `—` (mesmo padrão da F1-T05).
+- **Flag em produção:** continua desligada por padrão até a `F1-T07-mobile` (D231/D241).

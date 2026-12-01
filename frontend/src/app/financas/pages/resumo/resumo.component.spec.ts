@@ -1,0 +1,471 @@
+import { HttpErrorResponse } from "@angular/common/http";
+import { ComponentFixture, TestBed } from "@angular/core/testing";
+import { provideRouter } from "@angular/router";
+import { Observable, Subject, of, throwError } from "rxjs";
+
+import { DespesaPorCategoria, ProximaConta, ResumoFinanceiro } from "../../models/resumo-financeiro";
+import { ResumoFinanceiroService } from "../../services/resumo-financeiro.service";
+import { ResumoFinanceiroComponent } from "./resumo.component";
+
+function problema(status: number, corpo: Record<string, unknown> = {}): HttpErrorResponse {
+  return new HttpErrorResponse({ status, error: corpo, statusText: String(status) });
+}
+
+const categoriaMoradia: DespesaPorCategoria = {
+  categoriaId: 7,
+  nome: "Moradia",
+  cor: "#AABBCC",
+  centavos: 10000,
+};
+
+const categoriaAlimentacao: DespesaPorCategoria = {
+  categoriaId: 9,
+  nome: "Alimentação",
+  cor: null,
+  centavos: 5000,
+};
+
+const proximaDespesa: ProximaConta = {
+  id: 91,
+  tipo: "DESPESA",
+  descricao: "Aluguel",
+  valorCentavos: 5000,
+  moeda: "BRL",
+  data: "2026-11-30",
+  contaId: 12,
+  contaNome: "Corrente",
+  categoriaId: 8,
+  categoriaNome: "Aluguel",
+};
+
+const proximaReceita: ProximaConta = {
+  id: 92,
+  tipo: "RECEITA",
+  descricao: "Freela",
+  valorCentavos: 250000,
+  moeda: "BRL",
+  data: "2026-12-05",
+  contaId: 13,
+  contaNome: "Poupança",
+  categoriaId: 20,
+  categoriaNome: "Salário",
+};
+
+/** Fixture do contrato da §8; os números podem ser incoerentes de propósito para provar que nada é somado. */
+function resumoDe(alteracoes: Partial<ResumoFinanceiro> = {}): ResumoFinanceiro {
+  return {
+    hoje: "2026-11-29",
+    mesInicio: "2026-11-01",
+    mesFim: "2026-11-30",
+    moeda: "BRL",
+    saldoTotalCentavos: 123456,
+    saldoArquivadasCentavos: 21000,
+    saldoPrevistoFimMesCentavos: 115000,
+    receitasMesCentavos: 30000,
+    despesasMesCentavos: 15000,
+    resultadoMesCentavos: 15000,
+    despesasPorCategoria: [categoriaMoradia, categoriaAlimentacao],
+    proximasContas: [proximaDespesa],
+    ...alteracoes,
+  };
+}
+
+describe("ResumoFinanceiroComponent", () => {
+  let fixture: ComponentFixture<ResumoFinanceiroComponent>;
+  let componente: ResumoFinanceiroComponent;
+  let consultar: jasmine.Spy;
+
+  async function montar(resposta: Observable<ResumoFinanceiro> = of(resumoDe())): Promise<void> {
+    consultar = jasmine.createSpy("consultar").and.returnValue(resposta);
+
+    await TestBed.configureTestingModule({
+      imports: [ResumoFinanceiroComponent],
+      providers: [provideRouter([]), { provide: ResumoFinanceiroService, useValue: { consultar } }],
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(ResumoFinanceiroComponent);
+    componente = fixture.componentInstance;
+    fixture.detectChanges();
+    fixture.detectChanges();
+  }
+
+  function elemento(): HTMLElement {
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  function texto(): string {
+    return elemento().textContent ?? "";
+  }
+
+  function botao(rotulo: string): HTMLButtonElement {
+    const encontrado = Array.from(elemento().querySelectorAll<HTMLButtonElement>("button")).find(
+      (item) => (item.textContent ?? "").trim() === rotulo,
+    );
+    if (!encontrado) throw new Error(`Botão "${rotulo}" não encontrado.`);
+    return encontrado;
+  }
+
+  function clicar(rotulo: string): void {
+    botao(rotulo).click();
+    fixture.detectChanges();
+  }
+
+  function linkComTexto(rotulo: string): HTMLAnchorElement {
+    const encontrado = Array.from(elemento().querySelectorAll<HTMLAnchorElement>("a")).find(
+      (item) => (item.textContent ?? "").trim() === rotulo,
+    );
+    if (!encontrado) throw new Error(`Link "${rotulo}" não encontrado.`);
+    return encontrado;
+  }
+
+  function parametrosDoLink(link: HTMLAnchorElement): URLSearchParams {
+    return new URL(link.getAttribute("href") ?? "", "http://localhost").searchParams;
+  }
+
+  it("carrega ao abrir e mostra os valores e as datas do servidor formatados (RF-060)", async () => {
+    await montar();
+
+    expect(consultar).toHaveBeenCalledTimes(1);
+    expect(texto()).toContain("Hoje é 29/11/2026");
+    expect(texto()).toContain("Mês de 01/11/2026 a 30/11/2026");
+    expect(texto()).toContain("R$ 1.234,56");
+    expect(texto()).toContain("R$ 210,00");
+    expect(texto()).toContain("R$ 1.150,00");
+    expect(texto()).toContain("R$ 300,00");
+    expect(texto()).toContain("R$ 150,00");
+    expect(texto()).toContain("R$ 100,00");
+    expect(texto()).toContain("R$ 50,00");
+    expect(texto()).toContain("Moradia");
+    expect(texto()).toContain("Alimentação");
+    expect(texto()).toContain("Aluguel");
+    expect(texto()).toContain("Corrente");
+    expect(texto()).toContain("novembro de 2026");
+  });
+
+  it("não soma os blocos de saldo, as categorias nem recalcula o resultado no cliente (ADR-0003)", async () => {
+    await montar(
+      of(
+        resumoDe({
+          saldoTotalCentavos: 123456,
+          saldoArquivadasCentavos: 654321,
+          saldoPrevistoFimMesCentavos: 500000,
+          receitasMesCentavos: 100000,
+          despesasMesCentavos: 250000,
+          // O servidor manda -987,65; receitas − despesas daria -1.500,00 e a tela não pode recalcular.
+          resultadoMesCentavos: -98765,
+          despesasPorCategoria: [
+            { categoriaId: 7, nome: "Moradia", cor: null, centavos: 11111 },
+            { categoriaId: 9, nome: "Alimentação", cor: null, centavos: 22222 },
+          ],
+          proximasContas: [],
+        }),
+      ),
+    );
+
+    expect(texto()).toContain("R$ 1.234,56");
+    expect(texto()).toContain("R$ 6.543,21");
+    expect(texto()).toContain("-R$ 987,65");
+    expect(texto()).toContain("R$ 111,11");
+    expect(texto()).toContain("R$ 222,22");
+    // 1.234,56 + 6.543,21 = 7.777,77 (não); 111,11 + 222,22 = 333,33 (não); receitas − despesas = -1.500,00 (não).
+    expect(texto()).not.toContain("R$ 7.777,77");
+    expect(texto()).not.toContain("R$ 333,33");
+    expect(texto()).not.toContain("-R$ 1.500,00");
+    expect(componente.resultadoNegativo).toBeTrue();
+  });
+
+  it("mostra zero e os estados vazios sem inventar total (CA1)", async () => {
+    await montar(
+      of(
+        resumoDe({
+          saldoTotalCentavos: 0,
+          saldoArquivadasCentavos: 0,
+          saldoPrevistoFimMesCentavos: 0,
+          receitasMesCentavos: 0,
+          despesasMesCentavos: 0,
+          resultadoMesCentavos: 0,
+          despesasPorCategoria: [],
+          proximasContas: [],
+        }),
+      ),
+    );
+
+    expect(texto()).toContain("R$ 0,00");
+    expect(texto()).toContain("Nenhuma despesa registrada no mês.");
+    expect(texto()).toContain("Nenhuma conta pendente a partir de hoje.");
+    expect(componente.resultadoNegativo).toBeFalse();
+  });
+
+  it("formata centavos ímpares (R$ 0,01) e o resultado negativo com o sinal do servidor", async () => {
+    await montar(
+      of(
+        resumoDe({
+          saldoTotalCentavos: 1,
+          saldoArquivadasCentavos: 0,
+          saldoPrevistoFimMesCentavos: 0,
+          receitasMesCentavos: 0,
+          despesasMesCentavos: 0,
+          resultadoMesCentavos: -1,
+          despesasPorCategoria: [],
+          proximasContas: [],
+        }),
+      ),
+    );
+
+    expect(componente.saldoTotal).toBe("R$ 0,01");
+    expect(componente.resultadoDoMes).toBe("-R$ 0,01");
+    expect(texto()).toContain("-R$ 0,01");
+    expect(texto()).toContain("R$ 0,01");
+  });
+
+  it("lista as despesas por categoria na ordem do servidor com cor validada e link para a lista (RF-060.7/F1-T06)", async () => {
+    await montar();
+
+    const itens = Array.from(elemento().querySelectorAll(".categoria-item")) as HTMLElement[];
+    expect(itens.length).toBe(2);
+    expect((itens[0]?.textContent ?? "").trim()).toContain("Moradia");
+    expect((itens[1]?.textContent ?? "").trim()).toContain("Alimentação");
+
+    const moradia = itens[0]?.querySelector<HTMLAnchorElement>("a.categoria-nome");
+    expect(moradia?.textContent?.trim()).toBe("Moradia");
+    expect(moradia?.getAttribute("aria-label")).toBe("Ver lançamentos de Moradia em novembro de 2026");
+    const parametros = parametrosDoLink(moradia as HTMLAnchorElement);
+    expect(parametros.get("de")).toBe("2026-11-01");
+    expect(parametros.get("ate")).toBe("2026-11-30");
+    expect(parametros.get("tipo")).toBe("DESPESA");
+    expect(parametros.get("categoriaId")).toBe("7");
+    expect(parametros.has("texto")).toBeFalse();
+
+    // Cor `#RRGGBB` vira estilo; valor fora do formato cai no neutro e nunca vira CSS arbitrário.
+    const marcador = itens[0]?.querySelector<HTMLElement>(".swatch");
+    expect(marcador?.style.backgroundColor).toBe("rgb(170, 187, 204)");
+    expect(componente.corDaCategoria({ ...categoriaMoradia, cor: "red; background:url(x)" })).toBe(
+      "var(--surface-2)",
+    );
+  });
+
+  it("lista as próximas contas com tipo, data, conta, categoria, sinal e link filtrado (RF-060.8/F1-T06)", async () => {
+    await montar(of(resumoDe({ proximasContas: [proximaDespesa, proximaReceita] })));
+
+    const itens = Array.from(elemento().querySelectorAll(".proxima-item")) as HTMLElement[];
+    expect(itens.length).toBe(2);
+
+    const despesa = itens[0] as HTMLElement;
+    expect(despesa.textContent).toContain("Despesa");
+    expect(despesa.textContent).toContain("30/11/2026");
+    expect(despesa.textContent).toContain("Aluguel");
+    expect(despesa.textContent).toContain("Corrente");
+    expect(despesa.textContent).toContain("- R$ 50,00");
+    const linkDespesa = despesa.querySelector<HTMLAnchorElement>("a.proxima-link") as HTMLAnchorElement;
+    expect(linkDespesa.getAttribute("aria-label")).toBe("Ver Aluguel na lista de lançamentos");
+    const filtrosDespesa = parametrosDoLink(linkDespesa);
+    expect(filtrosDespesa.get("de")).toBe("2026-11-30");
+    expect(filtrosDespesa.get("ate")).toBe("2026-11-30");
+    expect(filtrosDespesa.get("tipo")).toBe("DESPESA");
+    expect(filtrosDespesa.get("contaId")).toBe("12");
+    expect(filtrosDespesa.get("categoriaId")).toBe("8");
+    expect(filtrosDespesa.has("status")).toBeFalse();
+
+    const receita = itens[1] as HTMLElement;
+    expect(receita.textContent).toContain("Receita");
+    expect(receita.textContent).toContain("05/12/2026");
+    expect(receita.textContent).toContain("+ R$ 2.500,00");
+    expect(receita.querySelector(".badge")?.classList.contains("success")).toBeTrue();
+    expect(despesa.querySelector(".badge")?.classList.contains("warning")).toBeTrue();
+  });
+
+  it("trata próxima conta sem conta/categoria e não envia filtros nulos para a URL", async () => {
+    await montar(
+      of(
+        resumoDe({
+          proximasContas: [
+            {
+              ...proximaDespesa,
+              contaId: null,
+              contaNome: null,
+              categoriaId: null,
+              categoriaNome: null,
+            },
+          ],
+        }),
+      ),
+    );
+
+    expect(texto()).toContain("Conta não informada");
+    expect(texto()).toContain("Sem categoria");
+
+    const link = elemento().querySelector<HTMLAnchorElement>("a.proxima-link") as HTMLAnchorElement;
+    const parametros = parametrosDoLink(link);
+    expect(parametros.has("contaId")).toBeFalse();
+    expect(parametros.has("categoriaId")).toBeFalse();
+    expect(parametros.get("de")).toBe("2026-11-30");
+  });
+
+  it("mostra carregando antes da resposta e desabilita o Atualizar", async () => {
+    const resposta = new Subject<ResumoFinanceiro>();
+    await montar(resposta.asObservable());
+
+    expect(texto()).toContain("Buscando seus números no servidor");
+    expect(elemento().querySelector('[role="status"]')?.textContent).toContain("Buscando seus números");
+    expect(botao("Atualizar").disabled).toBeTrue();
+    expect(texto()).not.toContain("R$ 1.234,56");
+
+    resposta.next(resumoDe());
+    resposta.complete();
+    fixture.detectChanges();
+
+    expect(texto()).toContain("R$ 1.234,56");
+    expect(botao("Atualizar").disabled).toBeFalse();
+  });
+
+  it("Atualizar reconsulta e descarta a resposta de uma carga antiga", async () => {
+    const primeira = new Subject<ResumoFinanceiro>();
+    const segunda = new Subject<ResumoFinanceiro>();
+    consultar = jasmine.createSpy("consultar").and.returnValue(primeira.asObservable());
+
+    await TestBed.configureTestingModule({
+      imports: [ResumoFinanceiroComponent],
+      providers: [provideRouter([]), { provide: ResumoFinanceiroService, useValue: { consultar } }],
+    }).compileComponents();
+    fixture = TestBed.createComponent(ResumoFinanceiroComponent);
+    componente = fixture.componentInstance;
+    fixture.detectChanges();
+
+    consultar.and.returnValue(segunda.asObservable());
+    componente.carregar();
+
+    primeira.next(resumoDe({ saldoTotalCentavos: 111111 }));
+    primeira.complete();
+    fixture.detectChanges();
+    expect(texto()).not.toContain("R$ 1.111,11");
+
+    segunda.next(resumoDe({ saldoTotalCentavos: 222222 }));
+    segunda.complete();
+    fixture.detectChanges();
+    expect(texto()).toContain("R$ 2.222,22");
+    expect(texto()).not.toContain("R$ 1.111,11");
+  });
+
+  it("mostra o erro 5xx genérico e recarrega pelo Tentar novamente", async () => {
+    await montar(throwError(() => problema(500)));
+
+    expect(texto()).toContain("Não foi possível carregar o resumo");
+    expect(texto()).toContain("Não foi possível concluir a ação agora. Tente novamente em alguns instantes.");
+    expect(elemento().querySelector('[role="alert"]')?.textContent).toContain("Não foi possível concluir");
+    expect(texto()).not.toContain("R$ 1.234,56");
+
+    consultar.and.returnValue(of(resumoDe()));
+    clicar("Tentar novamente");
+
+    expect(consultar).toHaveBeenCalledTimes(2);
+    expect(texto()).toContain("R$ 1.234,56");
+  });
+
+  it("usa a message do Problem Details em 4xx e oferece retry", async () => {
+    await montar(throwError(() => problema(404, { code: "NAO_ENCONTRADO", message: "Resumo não disponível." })));
+
+    expect(texto()).toContain("Resumo não disponível.");
+    expect(texto()).toContain("Tentar novamente");
+  });
+
+  it("no 401 descarta o resumo da memória e não deixa valor financeiro na tela (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    localStorage.clear();
+    sessionStorage.clear();
+    await montar();
+
+    expect(texto()).toContain("R$ 1.234,56");
+
+    consultar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+    clicar("Atualizar");
+
+    expect(componente.resumo).toBeNull();
+    expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+    expect(texto()).not.toContain("R$ 1.234,56");
+    expect(texto()).not.toContain("Moradia");
+    expect(texto()).not.toContain("Aluguel");
+    expect(gravar).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    fixture.destroy();
+    expect(gravar).not.toHaveBeenCalled();
+  });
+
+  it("resposta fora do contrato vira erro com retry em vez de quebrar a tela", async () => {
+    await montar(of({ ...resumoDe(), despesasPorCategoria: null } as unknown as ResumoFinanceiro));
+
+    expect(texto()).toContain("A resposta do servidor veio em um formato inesperado.");
+    expect(texto()).toContain("Tentar novamente");
+    expect(texto()).not.toContain("R$ 1.234,56");
+  });
+
+  it("moeda fora da escala e valor fora do intervalo seguro são exibidos como —, sem quebrar (F4-T03)", async () => {
+    await montar(
+      of(
+        resumoDe({
+          moeda: "JPY",
+          saldoTotalCentavos: Number.MAX_SAFE_INTEGER + 2,
+          proximasContas: [{ ...proximaDespesa, moeda: "JPY" }],
+        }),
+      ),
+    );
+
+    expect(componente.saldoTotal).toBe("—");
+    expect(componente.receitasDoMes).toBe("—");
+    expect(texto()).toContain("29/11/2026");
+    expect(texto()).toContain("—");
+  });
+
+  it("não interpreta HTML vindo do servidor (sem innerHTML)", async () => {
+    await montar(
+      of(
+        resumoDe({
+          despesasPorCategoria: [
+            { categoriaId: 7, nome: "<b>Moradia</b>", cor: null, centavos: 1000 },
+          ],
+          proximasContas: [{ ...proximaDespesa, descricao: "<img src=x onerror=alert(1)>Aluguel" }],
+        }),
+      ),
+    );
+
+    expect(elemento().querySelector("img")).toBeNull();
+    expect(elemento().querySelector(".categoria-item b")).toBeNull();
+    expect(texto()).toContain("<b>Moradia</b>");
+    expect(texto()).toContain("<img src=x onerror=alert(1)>Aluguel");
+  });
+
+  it("mantém a estrutura acessível: h1, títulos de card, listas rotuladas e nav do módulo", async () => {
+    await montar();
+
+    expect(elemento().querySelector("h1")?.textContent?.trim()).toBe("Resumo");
+    const titulos = Array.from(elemento().querySelectorAll("h2")).map((item) => (item.textContent ?? "").trim());
+    expect(titulos).toContain("Quanto você tem");
+    expect(titulos).toContain("Receitas e despesas de novembro de 2026");
+    expect(titulos).toContain("Onde você gastou");
+    expect(titulos).toContain("O que vence a partir de hoje");
+    expect(elemento().querySelector('ul[aria-label="Despesas por categoria no mês"]')).not.toBeNull();
+    expect(elemento().querySelector('ul[aria-label="Próximas contas pendentes"]')).not.toBeNull();
+    expect(elemento().querySelector("dl.saldo-totais")?.getAttribute("aria-live")).toBe("polite");
+    expect(elemento().querySelector("dl.fluxos-totais")?.getAttribute("aria-live")).toBe("polite");
+
+    const nav = elemento().querySelector('nav[aria-label="Telas de Finanças"]');
+    expect(nav).not.toBeNull();
+    expect(nav?.querySelectorAll("a").length).toBe(4);
+    expect(linkComTexto("Ver lançamentos do mês").getAttribute("href")).toContain("/financas/lancamentos");
+  });
+
+  it("não grava nada no storage ao carregar nem ao destruir (W4)", async () => {
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+    localStorage.clear();
+    sessionStorage.clear();
+
+    await montar();
+    expect(gravar).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    fixture.destroy();
+    expect(gravar).not.toHaveBeenCalled();
+  });
+});

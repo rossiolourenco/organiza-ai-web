@@ -324,6 +324,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > migration/entidade/índice/dependência; `/saldos`/Tarefas/Admin intactos. Spec `docs/specs/F1-T08-resumo-financeiro.md`;
 > decisões D243–D256; threat model R22. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
+> **F1-T08 (`-web`)** concluída em 2026-11-30 (modo autônomo) — tela **`/financas/resumo`** consumindo
+> `GET /api/financas/resumo` em uma única leitura, só com formatação pt-BR e **sem somar nada** (ADR-0003): card de
+> saldo das contas ativas + previsto do fim do mês, bloco das arquivadas separado e fora do total (RN-015/D243),
+> receitas/despesas/resultado do mês literal (aceita negativo/zero, com `aria-live`), despesas por categoria raiz na
+> ordem do servidor (cor `#RRGGBB` validada) com link para a lista filtrada (`de`/`ate`/`tipo=DESPESA`/`categoriaId`,
+> que inclui as filhas) e próximas contas com data/tipo/conta/categoria/valor e link pelo dia/tipo/conta/categoria
+> (F1-T06). A entrada do módulo continua em `contas` (D27): a rota é aditiva e o `app-financas-nav` ganhou **Resumo**
+> como primeiro item (D257); shell/seletor/bottom nav não mudam. Estados de carga/erro/retry/401, resposta fora do
+> §8 vira erro com retry, 401 descarta o resumo e nada vai ao storage (W4), "Atualizar" descarta resposta antiga.
+> **22 testes novos** (17 do componente, 2 do serviço, 2 de rota e 1 do nav) e **419 Karma verdes**; gate full
+> `bash scripts/verify-premium.sh` verde (backend 559 H2 inalterado + `package` + `tsc`/build). Sem
+> backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua `false` por padrão. Spec §13;
+> decisões D257–D261. A `-mobile` continua pendente e a tarefa fica 🟨.
+
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|

@@ -1,0 +1,345 @@
+import { HttpErrorResponse } from "@angular/common/http";
+import { Component, DestroyRef, OnInit, inject } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
+import { RouterLink } from "@angular/router";
+
+import { FinancasNavComponent } from "../../components/financas-nav/financas-nav.component";
+import { formatarDataApi } from "../../dominio/data";
+import { formatarCentavos, moedaValida } from "../../dominio/dinheiro";
+import { traduzirErroApi } from "../../dominio/problema-api";
+import {
+  DespesaPorCategoria,
+  ProximaConta,
+  ResumoFinanceiro,
+} from "../../models/resumo-financeiro";
+import { ResumoFinanceiroService } from "../../services/resumo-financeiro.service";
+
+/** Cor aceita na exibição: só `#RRGGBB` (o mesmo contrato da API); qualquer outro valor cai no neutro. */
+const COR_VALIDA = /^#[0-9A-Fa-f]{6}$/;
+
+/** Nomes dos meses para o rótulo do período, derivados da string `AAAA-MM` (sem `Date`/fuso). */
+const MESES = [
+  "janeiro",
+  "fevereiro",
+  "março",
+  "abril",
+  "maio",
+  "junho",
+  "julho",
+  "agosto",
+  "setembro",
+  "outubro",
+  "novembro",
+  "dezembro",
+] as const;
+
+function numeroInteiro(valor: unknown): valor is number {
+  return typeof valor === "number" && Number.isInteger(valor);
+}
+
+/**
+ * Confere o shape do contrato da §8 antes de a resposta virar valores na tela.
+ *
+ * O TypeScript não protege em runtime: uma resposta truncada (`despesasPorCategoria` nulo, centavos
+ * como texto) faria o template lançar dentro do `next` e deixaria a tela sem saída. Só os campos
+ * lidos pela tela são validados; a formatação continua tratando intervalo seguro/moeda inválida com
+ * `—` (mesmo padrão de Contas).
+ */
+function respostaDeResumoValida(resposta: unknown): resposta is ResumoFinanceiro {
+  if (typeof resposta !== "object" || resposta === null) return false;
+  const resumo = resposta as ResumoFinanceiro;
+
+  if (
+    typeof resumo.hoje !== "string" ||
+    typeof resumo.mesInicio !== "string" ||
+    typeof resumo.mesFim !== "string" ||
+    typeof resumo.moeda !== "string"
+  ) {
+    return false;
+  }
+  if (
+    !numeroInteiro(resumo.saldoTotalCentavos) ||
+    !numeroInteiro(resumo.saldoArquivadasCentavos) ||
+    !numeroInteiro(resumo.saldoPrevistoFimMesCentavos) ||
+    !numeroInteiro(resumo.receitasMesCentavos) ||
+    !numeroInteiro(resumo.despesasMesCentavos) ||
+    !numeroInteiro(resumo.resultadoMesCentavos)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(resumo.despesasPorCategoria) || !Array.isArray(resumo.proximasContas)) return false;
+
+  return (
+    resumo.despesasPorCategoria.every(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        numeroInteiro(item.categoriaId) &&
+        typeof item.nome === "string" &&
+        (item.cor === null || typeof item.cor === "string") &&
+        numeroInteiro(item.centavos),
+    ) &&
+    resumo.proximasContas.every(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        numeroInteiro(item.id) &&
+        (item.tipo === "RECEITA" || item.tipo === "DESPESA") &&
+        typeof item.descricao === "string" &&
+        numeroInteiro(item.valorCentavos) &&
+        typeof item.moeda === "string" &&
+        typeof item.data === "string" &&
+        (item.contaId === null || numeroInteiro(item.contaId)) &&
+        (item.contaNome === null || typeof item.contaNome === "string") &&
+        (item.categoriaId === null || numeroInteiro(item.categoriaId)) &&
+        (item.categoriaNome === null || typeof item.categoriaNome === "string"),
+    )
+  );
+}
+
+/**
+ * Resumo financeiro do dashboard no web (`/financas/resumo`, F1-T08-web).
+ *
+ * Consome `GET /api/financas/resumo` numa única leitura e apresenta os números **exatamente como o
+ * servidor devolveu** (ADR-0003): saldo realizado das contas ativas e das arquivadas em blocos
+ * separados (RN-015/D243), previsto do fim do mês (RN-011), receitas/despesas/resultado do mês
+ * (RN-001/RN-022), despesas por categoria raiz (RN-060/RN-070) e as próximas contas pendentes
+ * (limite 10). A tela só formata centavos (`R$ 1.234,56`) e datas (`dd/mm/aaaa`); **nunca soma,
+ * subtrai, divide ou arredonda** — inclusive não soma os blocos de ativas/arquivadas nem recalcula o
+ * resultado. O `hoje`/mês vêm do fuso do espaço (RN-080), nunca do relógio do navegador. Sem escrita,
+ * sem storage e sem `Idempotency-Key`; o 401 descarta o resumo em memória (W4).
+ */
+@Component({
+  selector: "app-financas-resumo",
+  standalone: true,
+  imports: [RouterLink, FinancasNavComponent],
+  templateUrl: "./resumo.component.html",
+  styleUrl: "./resumo.component.css",
+})
+export class ResumoFinanceiroComponent implements OnInit {
+  /** Último resumo do servidor; `null` enquanto não há resposta válida (ou depois de um erro/401). */
+  resumo: ResumoFinanceiro | null = null;
+  carregando = true;
+  /** Erro de carga que oferece "Tentar novamente"; o 401 usa a mensagem de sessão sem retry. */
+  erroDeCarga = false;
+  erro: string | null = null;
+
+  /** Descarta resposta de uma carga antiga quando outra já foi disparada (Atualizar/retry). */
+  private geracaoCarga = 0;
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  constructor(private resumoService: ResumoFinanceiroService) {}
+
+  ngOnInit(): void {
+    this.carregar();
+  }
+
+  /** Rótulo do período do mês civil devolvido pelo servidor (`novembro de 2026`), sem `Date`. */
+  get mesDoResumo(): string {
+    const data = this.resumo?.mesInicio;
+    if (typeof data !== "string") return "";
+    const encontrado = /^(\d{4})-(\d{2})-\d{2}$/.exec(data);
+    if (!encontrado) return "";
+    const mes = Number(encontrado[2]);
+    const nome = MESES[mes - 1];
+    return nome ? `${nome} de ${encontrado[1]}` : "";
+  }
+
+  /** "01/11/2026 a 30/11/2026": as datas vêm do servidor, nunca de uma conta do cliente. */
+  get periodoDoMes(): string {
+    if (!this.resumo) return "";
+    return `${this.formatarData(this.resumo.mesInicio)} a ${this.formatarData(this.resumo.mesFim)}`;
+  }
+
+  get hojeFormatado(): string {
+    return this.formatarData(this.resumo?.hoje);
+  }
+
+  get fimDoMesFormatado(): string {
+    return this.formatarData(this.resumo?.mesFim);
+  }
+
+  get moeda(): string {
+    return this.resumo?.moeda ?? "BRL";
+  }
+
+  get saldoTotal(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.saldoTotalCentavos, this.resumo.moeda);
+  }
+
+  get saldoArquivadas(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.saldoArquivadasCentavos, this.resumo.moeda);
+  }
+
+  get saldoPrevisto(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.saldoPrevistoFimMesCentavos, this.resumo.moeda);
+  }
+
+  get receitasDoMes(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.receitasMesCentavos, this.resumo.moeda);
+  }
+
+  get despesasDoMes(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.despesasMesCentavos, this.resumo.moeda);
+  }
+
+  /**
+   * Resultado literal do servidor (`receitas − despesas` já calculado); pode ser negativo.
+   *
+   * O sinal vem do valor formatado — a tela não subtrai nada (RN-001/ADR-0003).
+   */
+  get resultadoDoMes(): string | null {
+    if (!this.resumo) return null;
+    return this.formatarValor(this.resumo.resultadoMesCentavos, this.resumo.moeda);
+  }
+
+  get resultadoNegativo(): boolean {
+    return (this.resumo?.resultadoMesCentavos ?? 0) < 0;
+  }
+
+  /**
+   * Formata centavos + moeda do servidor; valor não seguro (só por API) ou moeda inválida vira `—`.
+   *
+   * Não troca a moeda por BRL: uma moeda fora da escala de 2 casas não é formatada como reais (F4-T03).
+   */
+  formatarValor(centavos: number, moeda: string): string {
+    const codigo = typeof moeda === "string" ? moeda.trim().toUpperCase() : "";
+    if (!moedaValida(codigo)) return "—";
+    try {
+      return formatarCentavos(centavos, codigo);
+    } catch {
+      return "—";
+    }
+  }
+
+  /** Data civil `AAAA-MM-DD` → `dd/mm/aaaa`; valor inesperado é exibido como veio (nunca vira `Date`). */
+  formatarData(data: string | null | undefined): string {
+    if (!data) return "—";
+    return formatarDataApi(data) ?? data;
+  }
+
+  /** Cor do marcador: só `#RRGGBB` vira estilo; o resto usa o neutro (nada de CSS arbitrário). */
+  corDaCategoria(item: DespesaPorCategoria): string {
+    return item.cor !== null && COR_VALIDA.test(item.cor) ? item.cor : "var(--surface-2)";
+  }
+
+  rotuloDoTipo(tipo: ProximaConta["tipo"]): string {
+    return tipo === "RECEITA" ? "Receita" : "Despesa";
+  }
+
+  /** Valor da próxima conta com o sinal de exibição do tipo (receita soma, despesa subtrai — RN-012). */
+  formatarValorDaProxima(item: ProximaConta): string {
+    const formatado = this.formatarValor(item.valorCentavos, item.moeda);
+    if (formatado === "—") return formatado;
+    return `${item.tipo === "RECEITA" ? "+" : "-"} ${formatado}`;
+  }
+
+  nomeDaConta(item: ProximaConta): string {
+    return item.contaNome ?? "Conta não informada";
+  }
+
+  nomeDaCategoria(item: ProximaConta): string {
+    return item.categoriaNome ?? "Sem categoria";
+  }
+
+  /** Nome acessível do link da categoria: distingue as linhas no leitor de tela (WCAG 2.4.4). */
+  rotuloDoLinkDaCategoria(item: DespesaPorCategoria): string {
+    const mes = this.mesDoResumo;
+    return `Ver lançamentos de ${item.nome}${mes ? ` em ${mes}` : ""}`;
+  }
+
+  /** Nome acessível do link da próxima conta: "Ver na lista" sozinho seria ambíguo entre linhas. */
+  rotuloDoLinkDaProxima(item: ProximaConta): string {
+    return `Ver ${item.descricao} na lista de lançamentos`;
+  }
+
+  /**
+   * Filtros da lista de lançamentos (F1-T06) para a despesa de uma categoria raiz no mês.
+   *
+   * O filtro de `categoriaId` de raiz já inclui as filhas (RF-02), então o número do resumo bate com a
+   * lista. Só filtros estruturados vão para a URL; nenhum texto de busca (W4/D196).
+   */
+  filtrosDaCategoria(item: DespesaPorCategoria): Record<string, string> {
+    if (!this.resumo) return {};
+    return {
+      de: this.resumo.mesInicio,
+      ate: this.resumo.mesFim,
+      tipo: "DESPESA",
+      categoriaId: String(item.categoriaId),
+    };
+  }
+
+  /**
+   * Filtros da lista para uma próxima conta: o dia, o tipo e a conta/categoria quando o contrato as
+   * trouxer. Sem `status`, para o lançamento continuar visível depois de pago.
+   */
+  filtrosDaProxima(item: ProximaConta): Record<string, string> {
+    const filtros: Record<string, string> = { de: item.data, ate: item.data, tipo: item.tipo };
+    if (item.contaId !== null) filtros["contaId"] = String(item.contaId);
+    if (item.categoriaId !== null) filtros["categoriaId"] = String(item.categoriaId);
+    return filtros;
+  }
+
+  /** Filtros do mês para o link "Ver lançamentos do mês" (competência do resumo). */
+  get filtrosDoMes(): Record<string, string> {
+    if (!this.resumo) return {};
+    return { de: this.resumo.mesInicio, ate: this.resumo.mesFim };
+  }
+
+  /** Reconsulta o resumo; a resposta de uma carga antiga é descartada pela geração. */
+  carregar(): void {
+    const geracao = ++this.geracaoCarga;
+    this.carregando = true;
+    this.erro = null;
+    this.erroDeCarga = false;
+
+    this.resumoService
+      .consultar()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (resposta) => {
+          if (geracao !== this.geracaoCarga) return;
+          // Resposta fora do contrato (§8) não vira valor na tela: cai no erro com retry.
+          if (!respostaDeResumoValida(resposta)) {
+            this.resumo = null;
+            this.carregando = false;
+            this.erroDeCarga = true;
+            this.erro = "A resposta do servidor veio em um formato inesperado.";
+            return;
+          }
+          this.resumo = resposta;
+          this.carregando = false;
+        },
+        error: (erro: HttpErrorResponse) => {
+          if (geracao !== this.geracaoCarga) return;
+          if (erro.status === 401) {
+            this.tratarNaoAutenticado(erro);
+            return;
+          }
+          // Não deixa número antigo sob um erro novo: o card mostra a falha e oferece retry.
+          this.resumo = null;
+          this.carregando = false;
+          this.erroDeCarga = true;
+          this.erro = traduzirErroApi(erro).mensagem;
+        },
+      });
+  }
+
+  /**
+   * 401 em qualquer leitura: a sessão já caiu. O resumo sai da memória e nenhum valor/dado financeiro
+   * fica na tela (W4); o `authInterceptor` continua responsável por limpar a sessão e navegar.
+   */
+  private tratarNaoAutenticado(erro: HttpErrorResponse): void {
+    ++this.geracaoCarga;
+    this.resumo = null;
+    this.carregando = false;
+    this.erroDeCarga = false;
+    this.erro = traduzirErroApi(erro).mensagem;
+  }
+}

@@ -11,6 +11,7 @@ import { AjusteSaldoService } from "./services/ajuste-saldo.service";
 import { CategoriaFinanceiraService } from "./services/categoria-financeira.service";
 import { ContaFinanceiraService } from "./services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "./services/lancamento-financeiro.service";
+import { ResumoFinanceiroService } from "./services/resumo-financeiro.service";
 import { SaldoFinanceiroService } from "./services/saldo-financeiro.service";
 import { TransferenciaService } from "./services/transferencia.service";
 
@@ -62,6 +63,26 @@ describe("rotas de Finanças", () => {
           },
         },
         {
+          provide: ResumoFinanceiroService,
+          useValue: {
+            consultar: () =>
+              of({
+                hoje: "2026-11-29",
+                mesInicio: "2026-11-01",
+                mesFim: "2026-11-30",
+                moeda: "BRL",
+                saldoTotalCentavos: 0,
+                saldoArquivadasCentavos: 0,
+                saldoPrevistoFimMesCentavos: 0,
+                receitasMesCentavos: 0,
+                despesasMesCentavos: 0,
+                resultadoMesCentavos: 0,
+                despesasPorCategoria: [],
+                proximasContas: [],
+              }),
+          },
+        },
+        {
           provide: CategoriaFinanceiraService,
           useValue: { listar: () => of([]) },
         },
@@ -90,6 +111,17 @@ describe("rotas de Finanças", () => {
     expect(TestBed.inject(Router).url).toBe("/financas/contas");
     expect(harness.routeNativeElement?.textContent).toContain("Contas");
     expect(harness.routeNativeElement?.textContent).toContain("Nenhuma conta ainda");
+  });
+
+  it("abre o resumo em /financas/resumo com a flag ligada, sem mudar a entrada do módulo (D27/D257)", async () => {
+    configurar(true);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/resumo");
+
+    expect(TestBed.inject(Router).url).toBe("/financas/resumo");
+    expect(harness.routeNativeElement?.textContent).toContain("Quanto você tem");
+    expect(harness.routeNativeElement?.textContent).toContain("O que vence a partir de hoje");
   });
 
   it("abre a tela de categorias em /financas/categorias com a flag ligada", async () => {
@@ -129,6 +161,16 @@ describe("rotas de Finanças", () => {
     const harness = await RouterTestingHarness.create();
 
     await harness.navigateByUrl("/financas/contas");
+
+    expect(TestBed.inject(Router).url).toBe("/home");
+    expect(harness.routeNativeElement?.textContent).toContain("Início");
+  });
+
+  it("protege também o link direto para /financas/resumo com a flag desligada", async () => {
+    configurar(false);
+    const harness = await RouterTestingHarness.create();
+
+    await harness.navigateByUrl("/financas/resumo");
 
     expect(TestBed.inject(Router).url).toBe("/home");
     expect(harness.routeNativeElement?.textContent).toContain("Início");

@@ -30,8 +30,8 @@ _Última atualização: 2026-11-30_
   (modo “Ajuste de saldo”, sinal pela direção, filtro e edição/exclusão pela rota própria); a parte `-mobile` fica
   pendente. A **F1-T08-api** entregou o resumo financeiro do dashboard (`GET /api/financas/resumo`, RF-060): saldo
   das ativas + blocos das arquivadas, previsto do fim do mês, receitas × despesas do mês/resultado, despesas por
-  categoria raiz e próximas contas pendentes (limite 10), reusando os saldos da F1-T05; `-web`/`-mobile` ficam
-  pendentes.
+  categoria raiz e próximas contas pendentes (limite 10), reusando os saldos da F1-T05; a **`F1-T08-web`** entregou
+  a tela `/financas/resumo` sobre esse contrato (só formatação, sem somar) e a parte `-mobile` fica pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -481,6 +481,19 @@ _Última atualização: 2026-11-30_
   agregado negativo sem valor em centavos (teste de regressão); testes H2 de isolamento (pendente futura em A)
   e de virada de ano 31/12→01/01; spec §7/§8.2/§12 e javadoc do controller documentam o bootstrap do espaço no
   primeiro GET. **559 H2 verdes**; `--postgres` segue como condição de merge no CI. Decisão D256.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T08-web** — tela **`/financas/resumo`** consumindo
+  `GET /api/financas/resumo` em uma leitura, só com formatação de centavos/datas e **sem somar nada**
+  (ADR-0003): saldo das contas ativas e previsto no card, arquivadas em bloco separado e fora do total
+  (RN-015/D243), receitas/despesas/resultado do mês literal (negativo/zero), despesas por categoria raiz com
+  cor validada e link para a lista filtrada (`de`/`ate`/`tipo=DESPESA`/`categoriaId`, que inclui as filhas) e
+  próximas contas com data/tipo/conta/categoria/valor e link pelo dia/tipo/conta/categoria (F1-T06). A entrada
+  do módulo continua em `contas` (D27): `/financas/resumo` é aditiva e o `app-financas-nav` ganhou **Resumo**
+  como primeiro item (D257). Estados de carga/erro/retry/401, resposta fora do §8 vira erro com retry (defesa
+  A4), 401 descarta o resumo e nada vai ao storage (W4), "Atualizar" descarta resposta antiga. **22 testes
+  novos** (17 do componente, 2 do serviço, 2 de rota e 1 do nav) e **419 Karma verdes**; gate
+  `bash scripts/verify-premium.sh` full verde (backend 559 H2 inalterado + `package` + `tsc`/build). Sem
+  backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec §13;
+  decisões D257–D261. A parte `-mobile` continua pendente e a tarefa fica 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -491,7 +504,7 @@ _Última atualização: 2026-11-30_
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T08** — `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
+- **F1-T08** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -520,9 +533,10 @@ _Última atualização: 2026-11-30_
 11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
     no job `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas
     anteriores.
-12. **F1-T08-web** (`organiza-ai-web`): tela de resumo consumindo `GET /api/financas/resumo` (contrato da spec §8) —
-    bloque total ativas + arquivadas sem somar, previsto, receitas/despesas/resultado, despesas por raiz e próximas
-    contas com link para a lista filtrada (F1-T06); só formatação pt-BR, W4 e estados de erro.
+12. **F1-T08-web** — concluída em 2026-11-30 (`organiza-ai-web`): tela `/financas/resumo` sobre o contrato da
+    spec §8, só formatação e sem somar (blocos de ativas/arquivadas, previsto, receitas/despesas/resultado,
+    despesas por raiz e próximas contas com link para a lista filtrada da F1-T06), W4 e estados de erro.
+    Evidência na spec F1-T08 §13; decisões D257–D261. A próxima parte é a `-mobile` (#13).
 13. **F1-T08-mobile** (`organiza-ai`): o mesmo resumo na aba Resumo, sobre o mesmo contrato.
 14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` estão
     escritos e ignorados no ambiente (Ryuk/Colima); `bash scripts/verify-premium.sh --postgres` no job
@@ -657,6 +671,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-web (revisão rodada 1): trap de Tab trata título/foco externo como antes do primeiro; back/forward preserva o texto e a URL inválida é canonicalizada com `replaceUrl`; 404 de conta/categoria do link descarta o recorte e recarrega uma vez; histórico sem `grupoId` desabilitado; `errors[categoriaId]` do 409 do lote preservado; `@let` nos campos do histórico; 401 em leitura limpa listas/seleção e fecha o diálogo; `Retry-After` limitado a 0–3600; **risco aceito R21** para `?texto=` no access log (dono infra/F1-T10) | reviewer/security-auditor, spec F1-T06 §13, DECISOES-F1 (D204–D213) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
 | 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **397 Karma verdes** (376 + 17 da entrega + 4 da rodada 1) e gate completo (`bash scripts/verify-premium.sh`) verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D242) |
+| 2026-11-30 | F1-T08-web: tela `/financas/resumo` sobre `GET /api/financas/resumo` (só formatação, sem somar; blocos ativas/arquivadas, previsto, receitas/despesas/resultado, categorias por raiz e próximas contas com link para a lista filtrada da F1-T06); `/financas` continua abrindo `contas` (D27) e o nav ganhou Resumo (D257); W4/401, shape inválido e retry; **397 → 419 Karma** (22 novos) e gate full verde; sem backend/migration/dependência | spec F1-T08 §13, DECISOES-F1 (D257–D261) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -664,8 +679,9 @@ _Última atualização: 2026-11-30_
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
   lançamentos e avaliar consulta única/índice, `REPEATABLE READ` e o teto `2^53-1` na **F1-T10/owner**
-  (D155/D165/D248); o N+1 do lote da F1-T06 não é usado pelo dashboard e segue com a F1-T10 (D249). `-web`/`-mobile`
-  do resumo pendentes; `/saldos` e Tarefas/Admin intactos; threat model R22.
+  (D155/D165/D248); o N+1 do lote da F1-T06 não é usado pelo dashboard e segue com a F1-T10 (D249). A
+  **`-web` foi entregue em 2026-11-30** (spec F1-T08 §13; D257–D261) e a `-mobile` do resumo continua pendente;
+  `/saldos` e Tarefas/Admin intactos; threat model R22.
 - **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
   conta/categoria/moeda/arquivamento, então uma sessão velha pode receber 404/409 enganoso em vez de
   `CONFLITO_CONCORRENCIA`; a transferência já confere logo após carregar o par (D129). Corrigir junto da F1-T06 (lista/

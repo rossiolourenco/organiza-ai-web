@@ -27,21 +27,37 @@ describe("FinancasNavComponent", () => {
     return Array.from(fixture.nativeElement.querySelectorAll("a")) as HTMLAnchorElement[];
   }
 
-  it("oferece as telas de negócio do módulo com a rota de cada uma", () => {
-    expect(links().map((link) => (link.textContent ?? "").trim())).toEqual(["Contas", "Lançamentos", "Categorias"]);
-    expect(links()[0].getAttribute("href")).toBe("/financas/contas");
-    expect(links()[1].getAttribute("href")).toBe("/financas/lancamentos");
-    expect(links()[2].getAttribute("href")).toBe("/financas/categorias");
+  it("oferece as telas de negócio do módulo com a rota de cada uma (D66/D257)", () => {
+    expect(links().map((link) => (link.textContent ?? "").trim())).toEqual([
+      "Resumo",
+      "Contas",
+      "Lançamentos",
+      "Categorias",
+    ]);
+    expect(links()[0].getAttribute("href")).toBe("/financas/resumo");
+    expect(links()[1].getAttribute("href")).toBe("/financas/contas");
+    expect(links()[2].getAttribute("href")).toBe("/financas/lancamentos");
+    expect(links()[3].getAttribute("href")).toBe("/financas/categorias");
   });
 
   it("marca a tela atual com aria-current e a classe de ativo", async () => {
     await TestBed.inject(Router).navigateByUrl("/financas/categorias");
     fixture.detectChanges();
 
-    expect(links()[2].classList.contains("ativo")).toBeTrue();
-    expect(links()[2].getAttribute("aria-current")).toBe("page");
+    expect(links()[3].classList.contains("ativo")).toBeTrue();
+    expect(links()[3].getAttribute("aria-current")).toBe("page");
     expect(links()[0].classList.contains("ativo")).toBeFalse();
     expect(links()[0].getAttribute("aria-current")).toBeNull();
+    expect(links()[1].classList.contains("ativo")).toBeFalse();
+    expect(links()[2].classList.contains("ativo")).toBeFalse();
+  });
+
+  it("marca o resumo como atual em /financas/resumo", async () => {
+    await TestBed.inject(Router).navigateByUrl("/financas/resumo");
+    fixture.detectChanges();
+
+    expect(links()[0].classList.contains("ativo")).toBeTrue();
+    expect(links()[0].getAttribute("aria-current")).toBe("page");
     expect(links()[1].classList.contains("ativo")).toBeFalse();
   });
 });
