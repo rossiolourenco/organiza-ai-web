@@ -405,10 +405,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (W1–W22) cobre renderização/foco visível/leitor de tela/401 real/CORS/Storage do navegador e declara o que **não**
 > foi automatizado. A §8 do checklist virou 8.1–8.12 (evidência × manual × dívidas dono/gatilho, P1–P15 preservadas).
 > As duas dívidas da F1-T08 foram fechadas: foco após erro/retry no resumo (`tabindex="-1"` + `ViewChild`, foco no
-> título no sucesso) e `[queryParams]` materializado/estável, com 3 testes de regressão. **11 testes novos** e **461
-> Karma** (450 + 8 E2E + 3 resumo); gate `bash scripts/verify-premium.sh` full verde (backend H2 inalterado +
-> `package` + `tsc`/build); sem backend/migration/dependência/CI e flag continua `false`. Spec F1-T10 §13; decisões
-> D280–D284. A `-mobile` (app/aparelho) segue pendente e a tarefa fica 🟨; a data do rápido no fuso do espaço e as
+> título no sucesso) e `[queryParams]` materializado/estável, com 3 testes de regressão. **12 testes novos** e **462
+> Karma** (450 + 8 E2E + 3 resumo + 1 do wiring das rotas na rodada 1); gate `bash scripts/verify-premium.sh` full
+> verde (backend H2 inalterado + `package` + `tsc`/build); sem backend/migration/dependência/CI e flag continua
+> `false`. Spec F1-T10 §13; decisões D280–D285. **Rodada 1 da revisão/auditoria:** sem achado bloqueante/alto; a
+> evidência foi corrigida (previsto do §4 do roteiro com `data=30/11` e os valores de hoje, W5 alinhado à RN-015,
+> badge/par da transferência conferidos dentro da linha consolidada, spy de `Storage` antes da navegação e spec do
+> wiring de `app.routes.ts`), o foco de Contas virou dívida no §8.11 e o build de produção do roteiro roda no
+> ensaio. A `-mobile` (app/aparelho) segue pendente e a tarefa fica 🟨; a data do rápido no fuso do espaço e as
 > demais decisões do dono seguem no checklist §8.11.
 
 ## Fase 2 — Planejamento (4.1)

@@ -17,6 +17,11 @@
   `false` até a decisão do dono — checklist §4).
 - Frontend local (`cd frontend && npm start -- --port 4200`) apontando para o backend local; sem dado real:
   conta de ensaio com e-mail `@demo.invalid`.
+- **Build de produção da release:** o build `production` usa a **mesma origem** (`/api`, ver
+  `frontend/src/app/services/api.config.ts`), então é servido **no host de ensaio** (Nginx do ensaio → backend de
+  ensaio), **nunca** no domínio nem contra a API de produção. O W19 é **inspeção de configuração/somente leitura**
+  (conferir a flag e o 404 uniforme no ensaio): a flag de produção não é ligada, desligada nem testada por este
+  roteiro.
 - Navegador Chromium atual (e, na rodada de acessibilidade, Safari/Firefox) e um leitor de tela
   (VoiceOver no macOS ou NVDA no Windows).
 - Duas abas da mesma sessão (para o teste de logout/401) e o DevTools aberto em **Application → Storage** e
@@ -29,11 +34,12 @@
 | Cobertura | Evidência automatizada |
 |---|---|
 | `/financas` abre Contas; nav na ordem Resumo/Contas/Lançamentos/Categorias; carga, vazio, erro/retry e vazio final | `financas-mvp.e2e.spec.ts` — cenário 1 |
-| Flag desligada protege `/financas` e redireciona para `/home` | `financas-mvp.e2e.spec.ts` — cenário 2 e `financas.routes.spec.ts` |
+| Flag desligada protege `/financas` e redireciona para `/home`; o wiring real de `app.routes.ts` (`loadChildren` + `financasGuard`) é conferido | `financas-mvp.e2e.spec.ts` — cenário 2 e `financas.routes.spec.ts` |
 | Conta: criar (corpo + `Idempotency-Key`), arquivar, excluir com confirmação e foco no "Confirmar" | `financas-mvp.e2e.spec.ts` — cenário 3 |
 | Categoria: criar; lançamento: lista com sinais, transferência consolidada e ajuste | `financas-mvp.e2e.spec.ts` — cenários 4 e 5 |
 | Transferência e ajuste criados pelo formulário (corpo, `Idempotency-Key`, sem categoria) | `financas-mvp.e2e.spec.ts` — cenário 5 |
 | Histórico (antes/depois, autor), `Escape` fechando e devolvendo o foco; `Alt+N`; `?novo=1` só com `1`; salvar | `financas-mvp.e2e.spec.ts` — cenários 4 e 6 |
+| Trap de `Tab` no diálogo do histórico (título/foco externo contam como "antes do primeiro") | `lancamentos.component.spec.ts` — "trata o título e o foco externo como antes do primeiro no trap de Tab" |
 | Lote `MARCAR_PAGO` (corpo) e 401 limpando listas/filtros/seleção sem gravar em storage (W4) | `financas-mvp.e2e.spec.ts` — cenário 7 |
 | Saldos e resumo exibindo exatamente os valores do servidor, arquivadas em bloco próprio e link do mês com `de`/`ate` | `financas-mvp.e2e.spec.ts` — cenário 8 |
 | Foco no erro/retry/título do resumo e filtros de `[queryParams]` estáveis (dívidas da F1-T08 fechadas) | `resumo.component.spec.ts` |
@@ -61,12 +67,16 @@ histórico do navegador, ausência de dado financeiro no storage do navegador de
   `Idempotency-Key` (UUID) e o corpo com `saldoInicialCentavos`/`dataSaldoInicial`; a resposta é `201` com a
   conta criada. A lista e os totais vêm do servidor (não somar à mão).
 - [ ] **W4. Erro de carga e retry.** Com o DevTools em modo offline (ou parando o backend), clicar
-  **Atualizar**: a lista mostra "Não foi possível carregar as contas." com **Tentar novamente**; o foco não
-  pode cair no `body` visível (ver §3.6); religar e repetir → a lista volta.
+  **Atualizar**: a lista mostra "Não foi possível carregar as contas." com **Tentar novamente**; religar e
+  repetir → a lista volta. O **foco** depois do erro/retry de **Contas** é dívida conhecida: a tela de contas
+  não devolve o foco (só o resumo foi corrigido na F1-T10-web, ver §6 e checklist §8.11). Registrar **onde** o
+  foco parou e **não** tratar como regressão desta parte.
 - [ ] **W5. Arquivo/exclusão de conta.** Arquivar **Cartão**: ele sai das ativas, entra em "Arquivadas" e o
-  total padrão não muda (RN-015); reabrir **Saldos** com "Incluir contas arquivadas no saldo" e conferir o
-  bloco separado. Tentar excluir **Corrente** antes de lançar: `204` (vazia) — ou, se já houver lançamento,
-  a mensagem de `409 CONTA_COM_LANCAMENTOS`; desarquivar o cartão e excluir a conta vazia.
+  total padrão **deixa de incluir** o saldo do cartão (RN-015) — o valor dele passa a aparecer só no bloco de
+  arquivadas; reabrir **Saldos** com "Incluir contas arquivadas no saldo" e conferir o bloco separado. O cartão
+  **permanece arquivado até o W15** (o §4 depende disso). Excluir uma conta **nova e descartável**, criada só
+  para o teste (ex.: "Carteira", `0,00`): `204` e a linha some; se ela já tiver lançamento, a mensagem de
+  `409 CONTA_COM_LANCAMENTOS` sem excluir. **Não** excluir **Corrente** aqui: o W7 e o §4 dependem dela.
 
 ### 3.2 Categorias e lançamentos
 
@@ -116,21 +126,27 @@ histórico do navegador, ausência de dado financeiro no storage do navegador de
 
 Com os dados do §3.2 (novembro, "hoje" 29/11), a tela deve mostrar exatamente — **sem somar no cliente**:
 
-| Item | Realizado | Previsto |
-|---|---|---|
-| Corrente | `R$ 3.075,00` | `R$ 1.795,00` |
-| Poupança | `R$ 500,00` | `R$ 500,00` |
-| Cartão (arquivado) | `R$ 15,00` | `R$ 15,00` |
-| **Total (ativas, cartão arquivado)** | **`R$ 3.575,00`** | **`R$ 2.295,00`** |
-| **Com arquivadas** | **`R$ 3.590,00`** | **`R$ 2.310,00`** |
+> **Data de referência do previsto.** A coluna "Previsto" usa **`data=30/11`** (fim do mês) — é o mesmo recorte do
+> card "Previsto no fim do mês, só contas ativas" do resumo. Com a data padrão (**hoje, 29/11**) o mesmo bloco mostra
+> os valores entre parênteses; o W13 exercita as duas datas contra `GET /api/financas/saldos`. Os dois recortes vêm
+> do servidor e **nenhum deles é bug de contrato** (RN-011: o previsto desconta os pendentes **até a data pedida**).
 
-Resumo: saldo ativo `R$ 3.575,00`; arquivadas `R$ 15,00`; previsto do mês `R$ 2.295,00`; receitas
-`R$ 3.000,00`; despesas `R$ 1.765,00`; resultado `R$ 1.235,00`; raízes **Moradia `R$ 1.280,00` >
-Alimentação `R$ 450,00` > Saúde `R$ 35,00`**; próximas contas Aluguel `R$ 1.200,00` em 30/11 e Freela
-`R$ 200,00` em 05/12. Se o valor do servidor divergir, **não** ajustar a tela: registrar como bug de contrato
-e comparar com o E2E da API (`FinanceiroE2EApiTests`). A transferência e o ajuste não entram em
-receitas/despesas (RN-020/RN-022); o realizado da Corrente é `100000 + 300000 − 45000 − 50000 + 2500` e o
-previsto desconta aluguel e energia pendentes até 30/11 (RN-011).
+| Item | Realizado | Previsto (`data=30/11`) |
+|---|---|---|
+| Corrente | `R$ 3.075,00` | `R$ 1.795,00` (hoje: `R$ 2.995,00`) |
+| Poupança | `R$ 500,00` | `R$ 500,00` (hoje: `R$ 500,00`) |
+| Cartão (arquivado) | `R$ 15,00` | `R$ 15,00` (hoje: `R$ 15,00`) |
+| **Total (ativas, cartão arquivado)** | **`R$ 3.575,00`** | **`R$ 2.295,00`** (hoje: **`R$ 3.495,00`**) |
+| **Com arquivadas** | **`R$ 3.590,00`** | **`R$ 2.310,00`** (hoje: **`R$ 3.510,00`**) |
+
+Resumo: saldo ativo `R$ 3.575,00`; arquivadas `R$ 15,00`; previsto no fim do mês (30/11), só ativas,
+`R$ 2.295,00`; receitas `R$ 3.000,00`; despesas `R$ 1.765,00`; resultado `R$ 1.235,00`; raízes **Moradia
+`R$ 1.280,00` > Alimentação `R$ 450,00` > Saúde `R$ 35,00`**; próximas contas Aluguel `R$ 1.200,00` em 30/11 e
+Freela `R$ 200,00` em 05/12. Se o valor do servidor divergir, **não** ajustar a tela: registrar como bug de contrato
+e comparar com o E2E da API (`FinanceiroE2EApiTests`). A transferência e o ajuste não entram em receitas/despesas
+(RN-020/RN-022); o realizado da Corrente é `100000 + 300000 − 45000 − 50000 + 2500` e o previsto desconta os
+pendentes até a data pedida (RN-011). Por isso o previsto de hoje da Corrente é `307500 − 8000` (só a Energia de
+28/11 está pendente até hoje) e o de 30/11 também desconta o Aluguel (`307500 − 8000 − 120000`).
 
 ## 5. Segurança, sessão e storage (manual)
 
@@ -140,14 +156,18 @@ previsto desconta aluguel e energia pendentes até 30/11 (RN-011).
   financeiro é gravado em `localStorage`/`sessionStorage`.
 - [ ] **W17. Storage (W4).** DevTools → Application: `localStorage` contém só `organiza-token`, `usuario` e a
   preferência `organiza-modulo-ativo`; `sessionStorage` pode conter o token; **nenhum** valor, saldo,
-  descrição, categoria, filtro de busca ou resposta financeira. Fechar a aba e reabrir: o resumo só aparece
-  depois de nova leitura autenticada.
+  descrição, categoria, filtro de busca ou resposta financeira. Atenção: `usuario` guarda **nome e e-mail (PII)**
+  e o token fica em `localStorage` — isso é a **decisão do dono R1** (Bearer no `localStorage` × cookie
+  `HttpOnly`) e a **P8** (CSP), registradas no §7 do checklist e nos itens 1 e 5 do §6 do `THREAT-MODEL.md`. O
+  roteiro só **registra** o estado atual com o aceite do dono; **não** é desenho definitivo nem estado "normal"
+  sem dono. Fechar a aba e reabrir: o resumo só aparece depois de nova leitura autenticada.
 - [ ] **W18. Headers/CORS.** No Network: `Authorization: Bearer …` em toda chamada; `Idempotency-Key` só nas
   criações financeiras; resposta com `Cache-Control: no-store`; `401` sem detalhe interno; nenhum segredo em
   bundle/log do console. CORS do ensaio aceita `Idempotency-Key`.
-- [ ] **W19. Flag desligada (produção).** Com `MODULOS_FINANCAS_HABILITADO=false` (ou ausente), `GET
-  /api/modulos` devolve `financas:false`, `/api/financas/**` responde 404 uniforme e `/financas` redireciona
-  para `/home` no navegador. Registrar a evidência; **não** ligar a flag em produção.
+- [ ] **W19. Flag desligada (ensaio, somente leitura).** No **ensaio**, com `MODULOS_FINANCAS_HABILITADO=false`
+  (ou ausente), `GET /api/modulos` devolve `financas:false`, `/api/financas/**` responde 404 uniforme e `/financas`
+  redireciona para `/home` no navegador. Em **produção** a conferência é só de **configuração** (valor da flag no
+  ambiente): não ligar, não desligar e não chamar a API de produção neste roteiro. Registrar a evidência.
 
 ## 6. Acessibilidade e renderização (o que o teste de componente não prova)
 
@@ -170,6 +190,7 @@ previsto desconta aluguel e energia pendentes até 30/11 (RN-011).
 |---|---|
 | Data/hora | |
 | Commit/branch (`git rev-parse --short HEAD`) | |
+| Ambiente do build de produção | host de **ensaio** (mesma origem `/api` → backend de ensaio); **nunca** a API de produção |
 | Responsável | |
 | Navegador/SO | |
 | Leitor de tela/versão | |
@@ -180,7 +201,8 @@ previsto desconta aluguel e energia pendentes até 30/11 (RN-011).
 
 > **Assinatura:** sem o registro acima preenchido, o item §8 do `CHECKLIST-RELEASE-4.0.md` não pode ser
 > marcado como concluído. O roteiro é executado no ensaio com a flag ligada e, no mínimo, uma vez com o build
-> de produção da release.
+> de produção da release **servido no ensaio** (mesma origem `/api` → backend de ensaio), nunca contra a API de
+> produção.
 
 ## 8. O que não foi automatizado (honestidade de escopo)
 
@@ -192,6 +214,7 @@ previsto desconta aluguel e energia pendentes até 30/11 (RN-011).
 - CORS, `Authorization`/`Idempotency-Key` na rede, `Cache-Control` e o `access.log` (R21).
 - Datas do navegador: o padrão do lançamento rápido usa `dataHojeApi` (relógio do dispositivo) e o "hoje" de
   saldos/resumo vem do servidor. Alinhar o rápido ao fuso do espaço depende de `Clock`/endpoint novo e está
-  registrado como dívida com dono (spec F1-T10 §13.5) — **não** é bug deste roteiro.
+  registrado como dívida com dono (spec F1-T10 §13.6) — **não** é bug deste roteiro.
 - Build de produção: o gate roda `npm run build` e falha em asset ausente, mas o WARNING de budget conhecido
-  é lido no log do gate (ver checklist §8.3), não neste roteiro.
+  é lido no log do gate (ver checklist §8.9), não neste roteiro. Quando a rodada usar o build de produção, ele é
+  servido **no ensaio** (mesma origem `/api` → backend de ensaio), nunca contra a API de produção.

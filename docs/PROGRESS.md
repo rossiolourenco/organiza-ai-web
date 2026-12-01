@@ -581,6 +581,18 @@ _Última atualização: 2026-12-01_
   com 3 testes). **11 testes novos** e **461 Karma** (450 + 8 E2E + 3 resumo); gate `bash scripts/verify-premium.sh`
   full verde (backend H2 inalterado + `package` + `tsc`/build), sem backend/migration/dependência/CI e com a flag
   `false`. Spec F1-T10 §13; decisões D280–D284. A `-mobile` segue pendente e a tarefa fica 🟨.
+- Correções em 2026-12-01 (rodada 1 da revisão/auditoria, modo autônomo): **F1-T10-web** — nenhum achado bloqueante
+  ou alto (D285). A evidência ficou honesta e verificável: o previsto do `E2E-WEB.md` §4 passou a dizer `data=30/11`
+  com os valores de hoje entre parênteses (Corrente `R$ 2.995,00`; total ativas `R$ 3.495,00`), o W5 não contradiz
+  mais a RN-015/o §4 (arquivar muda o total, o cartão fica arquivado até o W15 e a exclusão `204` usa uma conta
+  descartável), o foco após erro/retry de Contas virou dívida no §8.11 e o W19 ficou explícito como inspeção de
+  configuração/somente leitura no ensaio (build de produção nunca contra a API de produção). No E2E, o badge
+  "Pendente" e o par "Corrente → Poupança" passaram a ser conferidos **dentro** de
+  `li.lancamento-item.transferencia` (os `<option>` não contam), o spy de `Storage.prototype.setItem` é instalado
+  antes do `RouterTestingHarness`/navegação (cenários 3/7/8) e uma spec nova importa `app.routes.ts` para exigir
+  `loadChildren` + `canActivate: [financasGuard]`. **12 testes novos** e **462 Karma**; `§3.6`→`§6`,
+  `§8.3`→`§8.9` e `P8/§6.5`→§6.5 do `THREAT-MODEL.md` corrigidos; `localStorage.usuario` (nome/e-mail) registrado
+  como PII da decisão R1/P8. Sem backend, migration, dependência ou CI; flag `false`.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -641,10 +653,13 @@ _Última atualização: 2026-12-01_
     do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da F1-T03).
 17. **F1-T10-web** — concluída em 2026-12-01 (`organiza-ai-web`): E2E de tela integrado
     (`financas-mvp.e2e.spec.ts`, 8 cenários) com rotas/componentes reais e `HttpTestingController`, roteiro manual
-    `docs/financas/E2E-WEB.md` (W1–W22) e §8 do checklist em itens verificáveis; **461 Karma** e gate full verde.
-    As dívidas da F1-T08 (foco após erro/retry e `[queryParams]` por método) foram fechadas. O que continua manual
-    (navegador/leitor de tela, janela) e as dívidas com dono estão na spec F1-T10 §13 e no checklist §8.11. A
-    `data do rápido` no fuso do espaço segue com API/produto (D282). A próxima parte é a `-mobile` (#18).
+    `docs/financas/E2E-WEB.md` (W1–W22) e §8 do checklist em itens verificáveis; **462 Karma** e gate full verde.
+    As dívidas da F1-T08 (foco após erro/retry e `[queryParams]` por método) foram fechadas. A rodada 1 da
+    revisão/auditoria corrigiu a evidência (previsto com `data=30/11` + valores de hoje, W5 sem contradizer RN-015,
+    asserções de transferência dentro da linha, spy de storage antes da navegação, spec do wiring de
+    `app.routes.ts`) e registrou o foco de Contas como dívida (D285). O que continua manual (navegador/leitor de
+    tela, janela) e as dívidas com dono estão na spec F1-T10 §13 e no checklist §8.11. A `data do rápido` no fuso do
+    espaço segue com API/produto (D282). A próxima parte é a `-mobile` (#18).
 18. **F1-T10-mobile** (`organiza-ai`) — fluxo do MVP no aparelho, build/ATS, sem saldo em `AsyncStorage`, 401 nas
     chamadas diretas e guarda de build; conclusão da `F1-T10-mobile`.
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento estão
@@ -799,6 +814,7 @@ _Última atualização: 2026-12-01_
 | 2026-12-01 | F1-T10-web: E2E de tela integrado (`financas-mvp.e2e.spec.ts`, 8 cenários) com rotas lazy/componentes reais e `HttpTestingController` (navegação, carga/erro/retry/vazio, contas/categorias, lançamentos, transferência, ajuste, histórico com `Escape`/foco, `Alt+N`/`?novo=1`, lote, 401/W4, saldos/resumo e flag desligada); roteiro manual `E2E-WEB.md`; sem dependência nova e flag `false` | spec F1-T10 §13, DECISOES-F1 (D280, D284) |
 | 2026-12-01 | F1-T10-web: dívidas da F1-T08 fechadas — foco no erro/carregando/título do resumo (`tabindex="-1"`, `ViewChild`) e `[queryParams]` materializado/estável; 3 testes de regressão, sem mudança de contrato | spec F1-T10 §13.5, resumo.component.spec, DECISOES-F1 (D281) |
 | 2026-12-01 | F1-T10-web: §8 do checklist em 8.1–8.12 (evidência × execução manual × dívidas dono/gatilho; P1–P15 preservadas) e **11 testes novos / 461 Karma** com gate full verde; backend/banco intocados | CHECKLIST-RELEASE-4.0 §8, spec F1-T10 §13.4/§13.7, DECISOES-F1 (D282, D283, D284) |
+| 2026-12-01 | F1-T10-web (rodada 1): previsto do `E2E-WEB.md` §4 com `data=30/11` **e** valores de hoje (Corrente `R$ 2.995,00`/total `R$ 3.495,00`), W5 alinhado à RN-015/§4 (conta descartável, cartão arquivado até W15), foco de Contas como dívida no 8.11, W19/build de produção só no ensaio; badge "Pendente" e "Corrente → Poupança" conferidos dentro de `li.lancamento-item.transferencia`; spy de `Storage` antes do harness/navegação (3/7/8); spec nova do wiring de `app.routes.ts`; referências `§3.6`→`§6`, `§8.3`→`§8.9`, `P8/§6.5`→§6.5 do `THREAT-MODEL.md` e PII de `usuario` vinculada a R1/P8; **12 testes novos / 462 Karma** | reviewer/security-auditor (rodada 1), spec F1-T10 §13.7/§13.8, DECISOES-F1 (D285) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

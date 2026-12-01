@@ -3515,3 +3515,41 @@
   Nenhuma dependência nova e nenhum teste existente enfraquecido.
 - **Motivo:** a contagem cresce só pelo que foi adicionado e o release fica com a evidência separada do que é
   manual/do dono.
+
+### D285 — Rodada 1 da revisão/auditoria da `-web`: previsto com data, foco de Contas e wiring real das rotas
+- **Contexto:** o `reviewer` (APROVADO COM RESSALVAS: 2 médios + baixos) e o `security-auditor` (SEM ACHADO
+  BLOQUEANTE/ALTO/MÉDIO: 6 baixos de evidência/doc) mostraram que o roteiro manual e o E2E provavam menos do que
+  diziam: a tabela do previsto só fechava com `data=30/11`; o W4 exigia um foco que a tela de Contas não tem; o W5
+  contradizia a RN-015 e o §4 (arquivar muda o total, o cartão fica arquivado até o W15 e excluir a Corrente quebra
+  o W7); `toContain("Pendente")` e "Corrente"/"Poupança" eram satisfeitos pelos `<option>` dos filtros; o trap de
+  `Tab` não é do cenário 4; o 8.11 estava `[ ]` sendo item de registro; o regex do `Idempotency-Key` era frouxo; o
+  §13.8 apontava para um `.auto/revisao.md` inexistente; e o E2E montava a própria árvore de rotas, sem provar
+  `app.routes.ts`.
+- **Opções:** (a) corrigir só os textos; (b) corrigir os textos **e** as asserções vacuosas, com a spec de wiring e
+  o spy de storage antes da navegação; (c) registrar tudo como dívida.
+- **Escolha:** (b), sem tocar em backend, contrato, schema, dependência, gate ou CI.
+  - **Previsto (`E2E-WEB.md` §4):** a tabela passa a dizer **`data=30/11`** (como no W13 e no card "Previsto no fim
+    do mês" do resumo) e mostra os valores de hoje entre parênteses — Corrente `R$ 2.995,00`, total ativas
+    `R$ 3.495,00`, com arquivadas `R$ 3.510,00` — com a fórmula (`307500 − 8000`) e a nota de que os dois recortes
+    vêm do servidor (RN-011), para o operador não abrir bug falso de contrato.
+  - **Foco de Contas (W4):** deixa de exigir foco no `body` e vira dívida registrada no §8.11 (dono web/UX, gatilho
+    8.8); o resumo segue como o único com foco corrigido (D281).
+  - **W5:** arquivar o Cartão **muda** o total padrão (RN-015) e ele permanece arquivado até o W15; a exclusão
+    `204` usa uma conta **nova e descartável** ("Carteira") e a Corrente não é excluída antes do W7/§4.
+  - **E2E:** `toContain("Pendente")` passa a ser conferido **dentro** de `li.lancamento-item.transferencia`, com o
+    par devolvido **pendente** (`pagoEm: null`) no cenário 5; "Corrente → Poupança" e o valor neutro são conferidos
+    na mesma linha (os `<option>` não contam).
+  - **Wiring:** `financas.routes.spec.ts` ganha **1 teste** que importa `app.routes.ts` e exige `loadChildren` +
+    `canActivate: [financasGuard]` na entrada `financas` (sem `bootstrapApplication`/navegação).
+  - **Storage:** o spy de `Storage.prototype.setItem` é instalado **antes** do `RouterTestingHarness`/navegação nos
+    cenários 3, 7 e 8 (com `calls.reset()` depois do seed da sessão), então a carga inicial entra na prova de W4.
+  - **Doc/segurança:** §1/§7 do roteiro e 8.2 dizem que o build de produção roda **no ensaio** (mesma origem
+    `/api`), nunca contra a API de produção, e que o W19 é inspeção de configuração/somente leitura; 8.5 lista
+    `/financas/contas`, `/financas/resumo`, `/financas/lancamentos` e `/financas/categorias` e cita
+    `financas.guard.spec.ts`/`modulos.service.spec.ts`; `§3.6`→`§6`, budget `§8.3`→`§8.9` e `P8/§6.5`→§6.5 do
+    `THREAT-MODEL.md`; `localStorage.usuario` (nome/e-mail) é PII vinculada a R1/P8; 8.11 vira item de registro
+    `[x]` e o trap de `Tab` cita `lancamentos.component.spec.ts`; o regex do `Idempotency-Key` vira UUID canônico
+    com alternância explícita de 32 hex; a §13.8 registra os dois vereditos.
+- **Motivo:** nenhuma asserção existente foi enfraquecida — as vacuosas foram trocadas por asserções no elemento
+  certo e o resto ganhou 1 teste; o que a tela não faz virou dívida com dono/gatilho em vez de exigência falsa.
+  **462 Karma** (461 + 1) e gate full verde; nenhum arquivo de backend/banco/dependência/CI e a flag segue `false`.

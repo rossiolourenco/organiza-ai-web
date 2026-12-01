@@ -365,6 +365,7 @@ secundária). Com o role restrito em transação, confirma contagens por espaço
 | Arquivo | Conteúdo |
 |---|---|
 | `frontend/src/app/financas/financas-mvp.e2e.spec.ts` | **novo** — E2E de tela integrado: rotas lazy reais + componentes reais + `HttpTestingController` (8 cenários) |
+| `frontend/src/app/financas/financas.routes.spec.ts` | +1 teste de **wiring real**: importa `app.routes.ts` e exige `loadChildren` + `canActivate: [financasGuard]` na entrada `financas` (rodada 1) |
 | `frontend/src/app/financas/pages/resumo/resumo.component.ts/.html` | foco no erro/carregando/título e filtros dos links materializados (dívidas da F1-T08) |
 | `frontend/src/app/financas/pages/resumo/resumo.component.spec.ts` | +3 testes de regressão (foco e objetos estáveis de `[queryParams]`) |
 | `docs/financas/E2E-WEB.md` | **novo** — roteiro manual no navegador/leitor de tela (W1–W22) e o que não foi automatizado |
@@ -395,13 +396,14 @@ resposta é servida por `HttpTestingController`, então o teste prova o **contra
    `R$ 3.945,00`; arquiva (some das ativas, entra em "Contas arquivadas"); exclui com confirmação, com o foco indo
    para o "Confirmar" e depois para o título da lista (`document.activeElement`), `DELETE 204`, sem `setItem`.
 4. **Categorias e lançamentos** — cria "Mercado" (`POST` + chave) e lista seis lançamentos do servidor como **cinco
-   linhas** ("5 carregados · 4 pagos · 1 pendente"), com receita/despesa assinadas, transferência consolidada
-   (Corrente → Poupança, valor neutro) e ajuste "Ajuste de entrada"; abre o histórico (`GET …/historico`, `limite=50`)
-   com `ALTERAR` antes/depois, autor "Você", `role="dialog"`, foco no título, `Escape` fechando e devolvendo o foco ao
-   botão que abriu.
+   linhas** ("5 carregados · 4 pagos · 1 pendente"), com receita/despesa assinadas, transferência consolidada em **uma**
+   linha com "Corrente → Poupança" e valor neutro (asserção dentro do `li.lancamento-item.transferencia`, porque as
+   contas também aparecem nos `<option>` dos filtros) e ajuste "Ajuste de entrada"; abre o histórico
+   (`GET …/historico`, `limite=50`) com `ALTERAR` antes/depois, autor "Você", `role="dialog"`, foco no título, `Escape`
+   fechando e devolvendo o foco ao botão que abriu.
 5. **Transferência e ajuste pelo formulário** — `POST /transferencias` com as duas contas/valor/data/`pagoEm` nulo e
    `Idempotency-Key`; `POST /ajustes` com `direcao`, sem categoria, `observacao` nula e chave; a lista recarrega e
-   mostra o par consolidado e o ajuste.
+   mostra o par consolidado **pendente** (badge "Pendente" dentro da linha, não o `<option>` do filtro) e o ajuste.
 6. **Lançamento rápido** — `Alt+N` consome o evento, prepara despesa/data de hoje/pendente, foca a descrição e
    oferece só Despesa/Receita; salva (`POST` com `pagoEm` nulo e chave); `?novo=1` prepara e a URL é canonicalizada
    sem `novo`; `?novo=0` não prepara (lido só no `ngOnInit`, D269).
@@ -470,23 +472,39 @@ execução manual ficam abertos até a janela.
 
 ### 13.7 Evidência
 
-- `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless` → **461 SUCCESS, 0 falhas** (450 anteriores +
-  **11 novos**: 8 do E2E integrado e 3 do resumo). Execuções focadas: `financas-mvp.e2e.spec.ts` **8/8** e
+- `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless` → **462 SUCCESS, 0 falhas** (450 anteriores +
+  **12 novos**: 8 do E2E integrado, 3 do resumo e 1 do wiring real das rotas na rodada 1; a entrega original fechou
+  com 461). Execuções focadas: `financas-mvp.e2e.spec.ts` **8/8**, `financas.routes.spec.ts` **10/10** e
   `resumo.component.spec.ts` **35/35**.
 - `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): `tsc`, build Angular,
-  Karma **461**, backend H2 (suíte do gate) e `package`. Nenhum arquivo de backend no diff; a contagem H2 segue a da
+  Karma **462**, backend H2 (suíte do gate) e `package`. Nenhum arquivo de backend no diff; a contagem H2 segue a da
   `-api` (562) e o `--postgres` não se aplica (nenhum arquivo de backend/banco).
 - Build de produção: os assets (`main`/`styles`/`polyfills`) e o chunk lazy `financas-routes` são gerados e o gate
   falharia em asset ausente; o único WARNING é o **budget já conhecido** — `bundle initial exceeded maximum budget.
   Budget 650.00 kB was not met by 13.35 kB with a total of 663.35 kB` —, sem WARNING novo. Nenhuma dependência nova
   (`package.json`/`package-lock.json` inalterados).
 - `git diff --check` sem saída (o gate roda antes dos testes).
-- Checklist §8 com 8.1/8.3/8.5/8.6/8.7/8.9/8.10 marcados com a evidência acima; 8.2/8.4/8.8 dependem da execução
-  manual/janela; 8.11 registra as dívidas com dono/gatilho.
+- Checklist §8 com 8.1/8.3/8.5/8.6/8.7/8.9/8.10 marcados com a evidência acima; 8.11 é item de **registro** marcado
+  `[x]` (dívidas com dono/gatilho, sem bloquear); 8.2/8.4/8.8 dependem da execução manual/janela e 8.12 da assinatura.
 
 ### 13.8 Revisão
 
-- **Revisão:** ver `.auto/revisao.md` e o parágrafo final desta spec (preenchido após `reviewer`/`security-auditor`).
+- **`reviewer` (rodada 1) — APROVADO COM RESSALVAS:** 2 médios + baixos, todos de **evidência/documentação**: a
+  tabela do previsto no `E2E-WEB.md` §4 só fechava com `data=30/11` enquanto o texto dizia "hoje 29/11"; o W4 exigia
+  um foco que a tela de contas não tem; o W5 mandava arquivar/desarquivar o cartão e excluir a Corrente, contra a
+  RN-015 e o §4; `toContain("Pendente")` era vacuamente verdadeiro pelo `<option>` do filtro; "Corrente"/"Poupança"
+  apareciam nos `<option>`; o trap de `Tab` não é provado pelo cenário 4; o 8.11 estava `[ ]` sendo item de
+  registro; o regex do `Idempotency-Key` aceitava qualquer hex/hífen de 32–36; e esta §13.8 apontava para um
+  `.auto/revisao.md` inexistente. **Corrigidos na rodada 1 (D285).**
+- **`security-auditor` (rodada 1) — SEM ACHADO BLOQUEANTE/ALTO/MÉDIO:** 6 baixos de evidência/doc — **A1** (o E2E
+  recria a árvore de rotas; faltava provar o wiring real), **A2** (o spy de `Storage` era instalado depois da carga
+  inicial nos cenários 3 e 7), **A3** (o build de produção do roteiro precisa dizer que roda no ensaio), **A4**
+  (caminhos relativos no 8.5), **A5** (referências cruzadas) e **A6** (`usuario` com nome/e-mail é PII da decisão do
+  dono). **Corrigidos na rodada 1 (D285):** nova spec de wiring em `financas.routes.spec.ts`, spy antes do
+  harness/navegação nos cenários 3/7/8, §1/§7 do roteiro e 8.2 com o ensaio explícito, 8.5 com os caminhos
+  completos e as specs da guarda, referências ajustadas e PII vinculada a R1/P8.
+- Nenhum achado de código de produção: as correções ficam em specs e docs; a mudança de produção desta parte (foco
+  e estabilidade do resumo, D281) não foi alterada na rodada e nenhum teste existente foi enfraquecido.
 
 ### 13.9 Critérios da parte `-web`
 
