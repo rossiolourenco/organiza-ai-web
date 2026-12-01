@@ -312,11 +312,10 @@ secundária). Com o role restrito em transação, confirma contagens por espaço
 
 - `cd backend && ./mvnw test -Dspring.profiles.active=local` → **`Tests run: 608, Failures: 0, Errors: 0,
   Skipped: 46`** (linha do Maven): 608 − 46 do `PostgresIntegrationTests` = **562 testes H2 executados**, 0 falhas.
-  O **562 é o número real**: a contagem estática de `@Test` (576 em `*Tests.java`) não serve de proxy porque as
-  bases abstratas são herdadas pelas subclasses concretas (o `PostgresIntegrationTests` tem 23 `@Test` próprios e
-  roda **46**; no H2 são 9 execuções herdadas) — 576 anotações + 32 herdadas = 608. Os 3 testes novos continuam
-  sendo 1 E2E + 2 de isolamento (**562 = 559 + 3**) e `FinanceiroE2EApiTests`/`FinanceiroIsolamentoApiTests`
-  seguem com 1 e 2 `@Test`.
+  A linha do Maven é a evidência autoritativa; a contagem estática de `@Test` não é um proxy confiável (há
+  anotações na mesma linha do método e execuções herdadas da base abstrata, que a soma por arquivo não reproduz).
+  Os 3 testes novos continuam sendo 1 E2E + 2 de isolamento (**562 = 559 + 3**) e
+  `FinanceiroE2EApiTests`/`FinanceiroIsolamentoApiTests` seguem com 1 e 2 `@Test`.
 - `./mvnw test -Dtest='FinanceiroE2EApiTests,FinanceiroIsolamentoApiTests'` → **3 testes, 0 falhas** (H2) — evidência
   da entrega da rodada 0; nesta rodada de correções o par roda dentro da suíte H2 completa acima (o shell do
   Desktop só aceita o comando de testes do `AGENTS.md`, sem `-Dtest`).
@@ -342,3 +341,19 @@ secundária). Com o role restrito em transação, confirma contagens por espaço
   e `permissions:`/SHA das actions: é mudança de CI, fica com segurança/CI antes do merge da fase.
 - R14/pinning, ATS, token/backup, caches, guarda de build e revisão humana do threat model mobile: dono
   `organiza-ai` (F1-T01-mobile/3.4/LGPD), cobrados no §10 do checklist.
+
+### 12.7 Revisão
+
+- **`reviewer`, rodada 1 — APROVADO COM RESSALVAS** (nenhum bloqueante/alto): contagem H2 vs. contagem estática,
+  CA do §6 desmarcados, §2.8 do checklist ensinando errado o efeito de `TRUNCATE`/`DROP`, ausência de centavos
+  ímpares, `mesmo404` sem `code`/valores e sem o caminho do dono, referências de A no corpo e mesma chave de A/B não
+  cobertas, trilha `> 0`, `PUT` de transferência com payload inválido, PG só por status, token na mensagem de
+  assert, supply chain/R17/R18/R10/W10 e contagem do threat model.
+- **`security-auditor`, rodada 1 — SEM ACHADO BLOQUEANTE/ALTO**: 1 médio (checklist sem R17) e baixos B1–B7;
+  todos endereçados na rodada 1 (P12–P15, §6.6, 404 mais forte, referências/chave, trilha, payload válido, PG,
+  token e threat model).
+- **`reviewer`, verificação final — APROVADO COM RESSALVAS**: todos os itens confirmados; restou apenas a
+  **derivação** da contagem (a linha do Maven prova **562**; a explicação "576 + 32" estava errada) — corrigida
+  nesta verificação substituindo-a pela evidência do Maven. Nenhum achado de código/segurança remanescente.
+- **`--postgres`:** 46 testes compilados e ignorados no ambiente (Ryuk/Colima); **CA6 segue condição de merge no CI**
+  (`web-postgres`, `skipped="0"`).

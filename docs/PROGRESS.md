@@ -553,8 +553,8 @@ _Última atualização: 2026-12-01_
   `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre versão/3.3.1, migrations/roles/`ddl-auto`, RLS/`FORCE`, flag
   (D231/D241), retenção/PII e LGPD, CSP/tokens, `--postgres` no CI, dívidas P1–P11 com dono/gatilho e R14/gaps mobile
   com dono `organiza-ai`. **3 testes H2 novos** e **1 PG**; **562 H2 verdes** (linha do Maven
-  `Tests run: 608, ..., Skipped: 46` menos os 46 do PG; a contagem estática de `@Test` não conta as 32 execuções
-  herdadas de bases abstratas) e `--postgres` com **46 testes
+  `Tests run: 608, ..., Skipped: 46` menos os 46 do PG; a contagem estática de `@Test` não é proxy confiável
+  por causa de anotações na mesma linha e das execuções herdadas da base abstrata) e `--postgres` com **46 testes
   ignorados** no ambiente (Ryuk/Colima) — condição de merge no CI. **Rodada 1 de correções (D278/D279):** `mesmo404`
   exige `code` `NAO_ENCONTRADO` e compara status/`code`/`message` com o id inexistente, sem nomes **nem valores** de A;
   o dono faz 200 nas rotas cujo sucesso não é provado (categoria/lançamento/transferência/ajuste) e o `PUT` da

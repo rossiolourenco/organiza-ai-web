@@ -381,9 +381,9 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `THREAT-MODEL-MOBILE.md` ficam revisados com dono `organiza-ai` (§10). Nenhum bug de produção revelado (duas
 > expectativas do teste foram corrigidas ao comportamento documentado: previsto ancorado no hoje e filtro de conta/
 > categoria alheio em 404). **3 testes H2 novos** (1 E2E + 2 de isolamento) e **1 PG**; **562 H2 verdes** (linha do
-> Maven `Tests run: 608, ..., Skipped: 46`: 608 − 46 do PG — a contagem estática de `@Test` não conta as 32 execuções
-> herdadas de bases abstratas) e `--postgres` com **46 testes** compilados, todos ignorados no ambiente
-> (Ryuk/Colima) — condição de merge no CI. **Rodada 1 de correções (D279):** 404 alheio exige `code`
+> Maven `Tests run: 608, ..., Skipped: 46`: 608 − 46 do PG; a contagem estática de `@Test` não é proxy confiável
+> por anotações na mesma linha e execuções herdadas) e `--postgres` com **46 testes** compilados, todos ignorados
+> no ambiente (Ryuk/Colima) — condição de merge no CI. **Rodada 1 de correções (D279):** 404 alheio exige `code`
 > `NAO_ENCONTRADO` e é comparado por status/`code`/`message` com o id inexistente, sem nomes nem valores de A;
 > caminho do dono com 200 antes do par de 404 (categoria/lançamento/transferência/ajuste) e `PUT` da transferência com
 > `contaB1 → contaB2` (o mesmo corpo é aceito em B); ids de A no corpo de criação → 404 sem criar em B; a mesma

@@ -3418,7 +3418,7 @@
   ambiente local o Testcontainers fica **ignorado** (Ryuk/Colima) — condição de merge no CI. Nenhum teste existente
   alterado ou enfraquecido; nenhum arquivo de Tarefas/Admin/frontend/tarefas de produção.
 - **Pendências:** `F1-T10-web` (E2E de tela/build) e `F1-T10-mobile` (app/aparelho) nas próprias partes; `--postgres`
-  no CI com relatório `skipped="0"`; decisões P1–P11; R14/ATS/token/caches/guarda de build/revisão humana do threat
+  no CI com relatório `skipped="0"`; decisões P1–P15; R14/ATS/token/caches/guarda de build/revisão humana do threat
   model mobile com dono `organiza-ai`; flag continua `false` até a F1-T07-mobile e o app novo (D231/D241).
 - **Motivo:** a contagem cresce só pelo que foi adicionado e o release fica com uma lista explícita do que falta,
   sem apresentar dívida como concluída.
@@ -3432,9 +3432,10 @@
   `Tests run: 608, Failures: 0, Errors: 0, Skipped: 46`; descontados os **46** do `PostgresIntegrationTests`
   (`skipped` por Ryuk/Colima), **562 executaram no H2**, 0 falhas. Os 3 testes novos seguem sendo 1 E2E + 2 de
   isolamento (562 = 559 + 3).
-- **Motivo:** a contagem estática soma `@Test` por arquivo e **não** conta as execuções herdadas de bases abstratas
-  (576 anotações + 32 herdadas = 608; o `PostgresIntegrationTests` tem 23 `@Test` próprios e roda 46). (b) reduziria
-  um número provado por precaução sem base; (c) perderia a série histórica que o roadmap usa desde a F1-T01.
+- **Motivo:** a linha do Maven é a evidência autoritativa; a contagem estática de `@Test` não é um proxy
+  confiável (há anotações na mesma linha do método e execuções herdadas da base abstrata, que a soma por arquivo
+  não reproduz). (b) reduziria um número provado por precaução sem base; (c) perderia a série histórica que o
+  roadmap usa desde a F1-T01.
 
 ### D279 — Rodada 1: 404 indistinguível mais rigoroso, referências no corpo, trilha por operação e valores ímpares
 - **Contexto:** `reviewer` (APROVADO COM RESSALVAS) e `security-auditor` (SEM ACHADO BLOQUEANTE/ALTO) apontaram
