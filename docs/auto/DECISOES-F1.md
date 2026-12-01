@@ -3459,3 +3459,59 @@
 - **Motivo:** cada item vira uma asserção verificável sem mudar contrato, schema, dependência ou CI; o que exige
   CI/credencial (supply chain, branch protection, relatório `skipped="0"`) fica como item com dono e gatilho, que é o
   limite do modo autônomo. Nenhum teste existente foi enfraquecido: só ganharam asserções.
+
+### D280 — E2E de tela: Karma integrado (rotas/componentes reais + `HttpTestingController`) **e** roteiro manual
+- **Contexto:** a `-web` precisa de E2E de tela sem dependência nova (nada de Playwright/Cypress). O Jasmine/Karma
+  existente roda componentes isolados; nenhum teste percorria o fluxo inteiro pelas rotas reais.
+- **Opções:** (a) spec Karma integrada com `RouterTestingHarness`, rotas lazy reais e `HttpTestingController`; (b)
+  roteiro manual no navegador/leitor de tela; (c) ambos.
+- **Escolha:** (c). A spec integrada (`financas-mvp.e2e.spec.ts`, 8 cenários) prova navegação, contrato HTTP
+  (corpo/`Idempotency-Key`), estados, teclado, W4, 401 e valores na tela; o roteiro (`E2E-WEB.md`, W1–W22) cobre o que
+  só o navegador prova (renderização, foco visível, leitor de tela, 401 real com o interceptor, CORS/headers,
+  `Storage` do DevTools).
+- **Motivo:** (a) sozinho daria uma falsa sensação de E2E de navegador; (b) sozinho não entra no gate e não protege
+  contra regressão. O custo foi razoável (sem dependência, ~8 testes) e a §13.2 lista explicitamente o que **não** foi
+  automatizado.
+
+### D281 — Dívidas da F1-T08 fechadas: foco no resumo e `[queryParams]` estável
+- **Contexto:** a spec F1-T08 §13.5 deixou como dívida baixa o foco após erro/retry (o botão/card saía do DOM e o foco
+  caía no `body`) e o `[queryParams]` recriando objetos a cada detecção de mudanças. A F1-T10 é a dona registrada.
+- **Opções:** (a) manter como dívida; (b) corrigir com `ViewChild`/`tabindex="-1"` e materialização dos filtros; (c)
+  esperar uma revisão de performance/UX futura.
+- **Escolha:** (b). O `h1` e os títulos de erro/carregando são focáveis; o foco segue erro → carregando (retry) →
+  título (sucesso) e também volta ao título numa atualização; os filtros são calculados uma vez na resposta válida em
+  mapas/objeto estável (com objeto vazio congelado no 401). Testes de regressão no `resumo.component.spec.ts`.
+- **Motivo:** cabe na parte, não muda contrato/API/storage, corrige WCAG 2.4.3 e evita trabalho de rede
+  desnecessário no dashboard; adiar exigiria manter a dívida aberta sem motivo.
+
+### D282 — Data do lançamento rápido no fuso do espaço: **não** nesta parte
+- **Contexto:** o rápido usa `dataHojeApi` (relógio do dispositivo), como o formulário completo da F1-T03; o "hoje" do
+  espaço (RN-080) vem do servidor em saldos/resumo, mas não há um endpoint/`Clock` exposto para preencher o formulário.
+- **Opções:** (a) manter `dataHojeApi`; (b) criar endpoint/campo novo ou injetar `Clock`; (c) tentar deduzir do
+  `GET /saldos` com uma chamada extra na abertura do rápido.
+- **Escolha:** (a) nesta parte; (b) fica com API/produto na F4 ou na primeira reclamação. (c) foi descartada por somar
+  uma leitura e acoplar a tela de lançamentos a `saldos` para um default, sem decisão de contrato.
+- **Motivo:** (b) muda contrato/backend e é decisão de produto já registrada na F1-T09; (c) aumenta a complexidade e o
+  número de requisições sem ganho garantido. A dívida está no checklist §8.11 e no PROGRESS.
+
+### D283 — Checklist §8: evidência agora × execução manual, sem implementar P1–P15
+- **Contexto:** a §8 era um resumo de três linhas; o release precisa de itens verificáveis e a parte `-web` não pode
+  implementar as decisões do dono (rota legada, entrada do módulo, CSP, rate limit etc.).
+- **Opções:** (a) deixar a §8 como estava; (b) reescrever em itens com evidência e separar o que é manual;
+  (c) já implementar as decisões que parecem óbvias.
+- **Escolha:** (b). 8.1–8.12; marca-se com `[x]` só o que tem evidência nesta entrega (E2E, rotas/flag, `?novo=1`,
+  teclado/ARIA/foco, build, dívidas da F1-T08) e deixa-se aberto o que depende de ensaio/leitor de tela/assinatura;
+  8.11 lista as dívidas com dono/gatilho (data do rápido, P3, atalho global, `financas-placeholder`, R21, CSP/token,
+  `normalizeServer`).
+- **Motivo:** (a) não dá ao operador um roteiro verificável; (c) violaria o critério de escalonamento e a RF-100.9.
+  O modo autônomo pode documentar, não decidir produto/segurança.
+
+### D284 — Evidência da `-web`
+- **Contexto:** fechar a parte com números reais e sem tocar em backend/banco.
+- **Registro:** `npm test -- --watch=false --browsers=ChromeHeadless` → **461 SUCCESS** (450 + 11: 8 E2E + 3 do
+  resumo); focados `financas-mvp.e2e.spec.ts` 8/8 e `resumo.component.spec.ts` 35/35; `bash
+  scripts/verify-premium.sh` full verde (`OK: gate Web/Admin concluído (full)`), com `tsc`, build e `package`;
+  nenhum arquivo de backend/banco, então `--postgres` não se aplica e a contagem H2 segue a da `-api` (562).
+  Nenhuma dependência nova e nenhum teste existente enfraquecido.
+- **Motivo:** a contagem cresce só pelo que foi adicionado e o release fica com a evidência separada do que é
+  manual/do dono.

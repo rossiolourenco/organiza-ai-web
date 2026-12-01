@@ -148,12 +148,62 @@
 
 ## 8. Web (`F1-T10-web`)
 
-- [ ] **8.1** E2E de tela do MVP (contas → categorias → lançamentos → transferência → ajuste → consulta/lote →
-  histórico → saldos → resumo → arquivar/excluir) no navegador, com estados de carga/vazio/erro e teclado.
-- [ ] **8.2** Nenhum valor financeiro em `localStorage`/`sessionStorage`, 401 limpa o estado, `?novo=1` só com
-  `novo`, foco/aria e W4 provados (specs existentes).
-- [ ] **8.3** Build de produção sem WARNING novo (o de budget já conhecido) e rotas lazy/protegidas com a flag
-  desligada.
+> **Entrega da F1-T10-web (2026-12-01, modo autônomo).** O fluxo funcional é automatizado por
+> `frontend/src/app/financas/financas-mvp.e2e.spec.ts` (Karma + `HttpTestingController`, 8 cenários) e pelas specs
+> de componente; o que só o navegador prova está no roteiro `docs/financas/E2E-WEB.md` (W1–W22). Nenhuma decisão do
+> dono (P1–P15) foi implementada. Evidência da entrega: spec F1-T10 §13.
+
+- [x] **8.1 E2E automatizado do MVP no gate.** `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless`
+  executa o `describe` "E2E de tela do MVP de Finanças" **8/8** (e a suíte fecha em **461 Karma**, 0 falhas): navegação
+  `/financas` → contas, contas (criar/arquivar/excluir), categorias (criar), lançamentos (lista com sinais,
+  transferência consolidada e ajuste), transferência e ajuste **criados pelo formulário**, consulta, lote,
+  histórico, saldos, resumo e arquivamento/exclusão, com os corpos/`Idempotency-Key` conferidos. Evidência: log do
+  gate `bash scripts/verify-premium.sh` (full, 2026-12-01) e spec F1-T10 §13.
+- [ ] **8.2 Roteiro manual executado no navegador.** `docs/financas/E2E-WEB.md` §3–§6 rodado no ensaio com a flag
+  ligada (W1–W22), com o §7 preenchido (commit, navegador, leitor de tela, responsável, prints) e **uma** execução
+  no build de produção da release. Sem isso, o item §8 não é assinado. Dono: QA/produto. **Gatilho:** janela de
+  deploy 4.0.
+- [x] **8.3 Carga, vazio, erro/retry e 401 automatizados.** Contas/rotas: carga e vazio no cenário 1, erro 500 com
+  "Tentar novamente" recarregando a lista; categorias e lançamentos com estados vazios; resumo com carga/erro/retry e
+  foco (`resumo.component.spec.ts`); lançamentos com 401 descartando lista/filtros/seleção e memória do rápido
+  (W4) no cenário 7; nada é gravado em `localStorage`/`sessionStorage` (spy de `Storage.prototype.setItem` em contas
+  e lançamentos). Evidência: `financas-mvp.e2e.spec.ts` cenários 1 e 7; specs de contas/categorias/lançamentos/resumo.
+- [ ] **8.4 401 real e storage no navegador.** W16/W17 do roteiro: `authInterceptor` limpando sessão e navegando
+  para o login, nenhum valor/nome/saldo em `localStorage`/`sessionStorage` (só token/`usuario`/preferência de
+  módulo). Evidência: print do DevTools → Application e da tela de sessão expirada. Dono: web/QA. **Gatilho:** 8.2.
+- [x] **8.5 Rotas lazy/protegidas com a flag desligada.** `financas.routes.spec.ts` protege todos os links diretos
+  (`/financas`, `/contas`, `/resumo`, `/lancamentos`, `/categorias`) → `/home`; o cenário 2 do E2E repete no fluxo
+  integrado; `GET /api/modulos` devolve `financas:false` e nenhuma chamada financeira é feita. A flag continua
+  `false` por padrão (checklist §4). Evidência: gate (2026-12-01).
+- [x] **8.6 `?novo=1` só com `novo=1`.** O cenário 6 do E2E prova que `?novo=1` prepara o rápido e a URL é
+  canonicalizada sem `novo`, enquanto `?novo=0` **não** prepara; o parâmetro é lido só no `ngOnInit` (D269).
+  Evidência: `financas-mvp.e2e.spec.ts` cenário 6 e `lancamentos.component.spec.ts`.
+- [x] **8.7 Teclado, ARIA e foco automatizados.** `Alt+N` prepara o rápido com foco na descrição (cenário 6);
+  `Escape` fecha o histórico e devolve o foco ao gatilho, com `role="dialog"`, título focável e trap de `Tab`
+  (cenário 4); exclusão leva o foco ao "Confirmar" (cenário 3); títulos `tabindex="-1"` e foco no erro/retry/sucesso do
+  resumo; `aria-live`/`role=status`/`role=alert`, listas rotuladas e *label in name* nas specs de componente.
+  Evidência: cenários 3/4/6 e `resumo.component.spec.ts`.
+- [ ] **8.8 Leitor de tela, foco visível e responsivo.** W20–W22 do roteiro: navegação só por teclado com foco
+  visível, anúncios de VoiceOver/NVDA, 360/768/1440 px e zoom 200%. Evidência: gravação do leitor de tela e prints.
+  Dono: QA/acessibilidade. **Gatilho:** 8.2.
+- [x] **8.9 Build de produção sem WARNING novo.** `npm run build` no gate full conclui com os assets
+  (`main`/`styles`/`polyfills`) e o chunk lazy `financas-routes`; o único WARNING é o budget já conhecido
+  (`initial 663.35 kB` excede `650.00 kB` em `13.35 kB`) e nenhuma dependência nova (`package.json` inalterado).
+  Evidência: log do `bash scripts/verify-premium.sh` full e do `npm run build` (2026-12-01).
+- [x] **8.10 Dívidas da F1-T08 fechadas.** Foco após erro/retry no resumo (`ViewChild` no título do erro/carregando,
+  `tabindex="-1"`, foco no título no sucesso) e `[queryParams]` estável (filtros materializados na resposta, sem
+  recriar objetos a cada detecção de mudanças), com testes de regressão; sem mudança de contrato/API. Evidência:
+  `resumo.component.spec.ts`; spec F1-T10 §13.5; decisão D281.
+- [ ] **8.11 Dívidas web com dono/gatilho (sem implementar P1–P15).** Registradas na spec F1-T10 §13.6 e no §7
+  deste checklist: **data do rápido no fuso do espaço** (hoje `dataHojeApi`; alinhar exige `Clock`/endpoint novo —
+  dono API/produto, gatilho F4/primeira reclamação), **P3 entrada do módulo** (`/financas` em contas; o resumo já é
+  o 1º item do nav — dono produto/UX, gatilho métrica de uso/4.1), **atalho global de Finanças** (hoje só na tela de
+  lançamentos — dono produto/UX), **`financas-placeholder` sem rota** (arquivo morto da F0-T04 — remoção pelo dono no
+  wrap-up da fase, não pelo agente), **R21** (`?texto=` no `access.log`; `log_format` sem query — dono
+  infraestrutura, janela 4.0/P6), **CSP e token no `localStorage`** (R1/W1/W2; P8/§6.5) e **`normalizeServer` no
+  mobile** (dono `organiza-ai`, P9/§10). Nenhuma foi implementada aqui.
+- [ ] **8.12 Assinatura da frente Web.** Nome/data no §11 depois de 8.2/8.4/8.8 e do roteiro manual; sem a
+  assinatura, o §8 é bloqueador do release.
 
 ## 9. Mobile (`F1-T10-mobile`)
 

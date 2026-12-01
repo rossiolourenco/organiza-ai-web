@@ -394,6 +394,23 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D279. As partes `-web`/`-mobile` seguem pendentes e a tarefa
 > fica 🟨.
 
+> **F1-T10 (`-web`)** concluída em 2026-12-01 (modo autônomo) — **E2E de tela do MVP** e **checklist de release no
+> web**. `financas-mvp.e2e.spec.ts` (8 cenários) usa as rotas lazy reais, os componentes reais e
+> `HttpTestingController` (sem Playwright/Cypress): navegação com carga/erro/retry/vazio nas quatro telas; flag
+> desligada → `/home`; conta criar (`Idempotency-Key`, corpo exato)/arquivar/excluir com foco no "Confirmar"; categoria;
+> lista com sinais, **transferência consolidada** e ajuste; transferência e ajuste **criados pelo formulário**;
+> histórico com antes/depois, `Escape` e retorno de foco; `Alt+N`, `?novo=1` (e `?novo=0` não), salvar; lote
+> `MARCAR_PAGO` (corpo sem chave); 401 limpando listas/filtros/seleção sem storage (W4); saldos/resumo com valores
+> exatos, arquivadas em bloco próprio e link do mês com `de`/`ate`. O roteiro manual `docs/financas/E2E-WEB.md`
+> (W1–W22) cobre renderização/foco visível/leitor de tela/401 real/CORS/Storage do navegador e declara o que **não**
+> foi automatizado. A §8 do checklist virou 8.1–8.12 (evidência × manual × dívidas dono/gatilho, P1–P15 preservadas).
+> As duas dívidas da F1-T08 foram fechadas: foco após erro/retry no resumo (`tabindex="-1"` + `ViewChild`, foco no
+> título no sucesso) e `[queryParams]` materializado/estável, com 3 testes de regressão. **11 testes novos** e **461
+> Karma** (450 + 8 E2E + 3 resumo); gate `bash scripts/verify-premium.sh` full verde (backend H2 inalterado +
+> `package` + `tsc`/build); sem backend/migration/dependência/CI e flag continua `false`. Spec F1-T10 §13; decisões
+> D280–D284. A `-mobile` (app/aparelho) segue pendente e a tarefa fica 🟨; a data do rápido no fuso do espaço e as
+> demais decisões do dono seguem no checklist §8.11.
+
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|

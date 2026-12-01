@@ -3,8 +3,8 @@
 > Modelo `docs/specs/_TEMPLATE.md`, no nível das specs `F1-T03-lancamentos.md`,
 > `F1-T06-lista-de-lancamentos.md` e `F1-T08-resumo-financeiro.md`.
 
-- **Status:** Aprovada (modo autônomo, 2026-12-01) · parte `-api` concluída em 2026-12-01 (entrega na §12);
-  `-web` e `-mobile` pendentes nas próprias partes
+- **Status:** Aprovada (modo autônomo, 2026-12-01) · partes `-api` e `-web` concluídas em 2026-12-01
+  (entregas nas §12 e §13); `-mobile` pendente na própria parte
 - **Data:** 2026-12-01 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T10 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RNF-02 (p95 medido com 10 mil lançamentos; dívida), RNF-05 (LGPD/retenção),
@@ -357,3 +357,154 @@ secundária). Com o role restrito em transação, confirma contagens por espaço
   nesta verificação substituindo-a pela evidência do Maven. Nenhum achado de código/segurança remanescente.
 - **`--postgres`:** 46 testes compilados e ignorados no ambiente (Ryuk/Colima); **CA6 segue condição de merge no CI**
   (`web-postgres`, `skipped="0"`).
+
+## 13. Entrega da parte `-web` (F1-T10-web, 2026-12-01)
+
+### 13.1 Arquivos
+
+| Arquivo | Conteúdo |
+|---|---|
+| `frontend/src/app/financas/financas-mvp.e2e.spec.ts` | **novo** — E2E de tela integrado: rotas lazy reais + componentes reais + `HttpTestingController` (8 cenários) |
+| `frontend/src/app/financas/pages/resumo/resumo.component.ts/.html` | foco no erro/carregando/título e filtros dos links materializados (dívidas da F1-T08) |
+| `frontend/src/app/financas/pages/resumo/resumo.component.spec.ts` | +3 testes de regressão (foco e objetos estáveis de `[queryParams]`) |
+| `docs/financas/E2E-WEB.md` | **novo** — roteiro manual no navegador/leitor de tela (W1–W22) e o que não foi automatizado |
+| `docs/financas/CHECKLIST-RELEASE-4.0.md` | §8 reescrita em itens verificáveis (8.1–8.12), com evidência, dono/gatilho e dívidas |
+| `docs/specs/F1-T10-e2e-e-release.md` | esta §13, critérios da parte e status |
+| `docs/auto/DECISOES-F1.md`, `docs/PROGRESS.md`, `docs/financas/ROADMAP-4.0.md` | decisões, progresso e roadmap |
+
+Sem backend, migration, entidade, controller, DTO, dependência, gate/CI, `opencode.jsonc`, `.opencode/`, `AGENTS.md`,
+shell, Tarefas ou Admin; a flag continua `false`. A única mudança de produção é o comportamento de foco/estabilidade
+do resumo (sem tocar no contrato HTTP nem nos dados).
+
+### 13.2 O que o E2E automatizado cobre
+
+`financas-mvp.e2e.spec.ts` monta o `RouterTestingHarness` com as **rotas lazy reais** (`FINANCAS_ROUTES` +
+`financasGuard`, com `ModulosService` stubado para ligar/desligar a flag), os **componentes reais** e
+`provideHttpClient` + `provideHttpClientTesting`; nada de Playwright/Cypress e nenhuma dependência nova. Cada
+resposta é servida por `HttpTestingController`, então o teste prova o **contrato de rede** (método, rota, corpo,
+`Idempotency-Key`) e o **DOM/estado** ao mesmo tempo. Sessão de teste em `localStorage` (`usuario` id 7) é limpa no
+`afterEach`, que também roda `http.verify()` (nenhuma requisição pendente).
+
+1. **Navegação, carga, erro/retry e vazio** — `/financas` abre `contas`; "Carregando contas…/saldos…"; 500 na lista
+   vira "Não foi possível carregar as contas." e o "Tentar novamente" recarrega e mostra "Nenhuma conta ainda" com
+   totais `R$ 0,00`; a sub-nav tem **Resumo, Contas, Lançamentos, Categorias** nessa ordem, com `aria-current="page"`
+   no item atual; as quatro telas abrem pela nav com o estado vazio de cada uma (lançamentos "0 carregados", resumo
+   sem despesas/próximas).
+2. **Flag desligada** — `/financas` cai em `/home` (a rota é lazy e protegida) sem revelar o módulo.
+3. **Contas** — cria "Corrente" (`POST`, corpo exato, `Idempotency-Key` UUID), recarrega lista/saldos e mostra
+   `R$ 3.945,00`; arquiva (some das ativas, entra em "Contas arquivadas"); exclui com confirmação, com o foco indo
+   para o "Confirmar" e depois para o título da lista (`document.activeElement`), `DELETE 204`, sem `setItem`.
+4. **Categorias e lançamentos** — cria "Mercado" (`POST` + chave) e lista seis lançamentos do servidor como **cinco
+   linhas** ("5 carregados · 4 pagos · 1 pendente"), com receita/despesa assinadas, transferência consolidada
+   (Corrente → Poupança, valor neutro) e ajuste "Ajuste de entrada"; abre o histórico (`GET …/historico`, `limite=50`)
+   com `ALTERAR` antes/depois, autor "Você", `role="dialog"`, foco no título, `Escape` fechando e devolvendo o foco ao
+   botão que abriu.
+5. **Transferência e ajuste pelo formulário** — `POST /transferencias` com as duas contas/valor/data/`pagoEm` nulo e
+   `Idempotency-Key`; `POST /ajustes` com `direcao`, sem categoria, `observacao` nula e chave; a lista recarrega e
+   mostra o par consolidado e o ajuste.
+6. **Lançamento rápido** — `Alt+N` consome o evento, prepara despesa/data de hoje/pendente, foca a descrição e
+   oferece só Despesa/Receita; salva (`POST` com `pagoEm` nulo e chave); `?novo=1` prepara e a URL é canonicalizada
+   sem `novo`; `?novo=0` não prepara (lido só no `ngOnInit`, D269).
+7. **Lote e 401/W4** — seleciona dois lançamentos, `MARCAR_PAGO` com `{acao,pagoEm,itens[{id,versao}]}` e **sem**
+   `Idempotency-Key`, recarrega e mostra "2 lançamentos marcados como pagos."; no 401 da consulta a tela descarta
+   listas/filtros/seleção/memória, mostra a mensagem de sessão, não deixa "Mercado" na tela e não gravou em storage.
+8. **Saldos e resumo** — saldos padrão `R$ 3.945,00`/`R$ 2.295,00` (sem somar `R$ 15,00` da arquivada); ao ligar
+   "Incluir arquivadas" o servidor devolve `R$ 3.960,00`/`R$ 2.310,00` e o bloco da conta arquivada aparece; o resumo
+   mostra exatamente `396000/1500/231000/300000/176500/123500`, as raízes na ordem Moradia/Alimentação/Saúde, as
+   próximas contas, o link "Ver lançamentos do mês" com `de`/`ate` e a navegação para a lista com os mesmos
+   parâmetros (sem `texto`).
+
+**Não automatizado** (coberto pelo roteiro manual): renderização/CSS/responsividade, foco visível e leitor de tela
+real, 401 com o `authInterceptor` e navegação para o login, CORS/headers/`Cache-Control` no navegador, histórico do
+navegador, `Storage` real no DevTools, build/console do navegador e a data do rápido no fuso do espaço (dívida com
+dono, §13.6).
+
+### 13.3 Roteiro manual (`docs/financas/E2E-WEB.md`)
+
+W1–W22 em sete blocos: pré-condições; o que já é automatizado; contas; categorias/lançamentos; saldos/resumo/
+arquivamento; 401/storage/CORS/flag; teclado/leitor de tela/renderização; e a tabela de registro da execução
+(commit, navegador, leitor de tela, responsável, evidências, bugs) que autoriza a assinatura da frente Web no §11 do
+checklist. A §4 fixa os valores da conferência numérica e alerta para **não** ajustar a tela se o servidor divergir
+(seria bug de contrato).
+
+### 13.4 Checklist de release (§8)
+
+A §8 foi reescrita em 8.1–8.12: E2E automatizado (8.1), roteiro manual (8.2), carga/vazio/erro/401 (8.3),
+401/storage real (8.4), rotas com a flag desligada (8.5), `?novo=1` (8.6), teclado/ARIA/foco (8.7), leitor de
+tela/responsivo (8.8), build sem WARNING novo (8.9), dívidas da F1-T08 fechadas (8.10), dívidas web com dono/gatilho
+(8.11, sem implementar P1–P15) e assinatura (8.12). Os itens com evidência desta entrega estão marcados; os de
+execução manual ficam abertos até a janela.
+
+### 13.5 Dívidas da F1-T08 fechadas (sem mudança de contrato; D281)
+
+- **Foco após erro/retry no resumo.** O `h1` ganhou `tabindex="-1"`; o card de erro e o de "carregando" têm título
+  focável (`#tituloErro`/`#tituloCarregando` com setters de `ViewChild` e pedido de foco pendente). Na falha o foco
+  vai ao título do erro; ao clicar "Tentar novamente" vai ao "Carregando…" (o botão/card anterior sai do DOM) e, no
+  sucesso, ao título do resumo; uma atualização com conteúdo também devolve o foco ao título — nada fica no `body`
+  (WCAG 2.4.3). Testes: erro → carregando → título e atualização → título.
+- **`[queryParams]` chamando método.** Os filtros do mês/categoria/próxima conta são **materializados uma vez na
+  resposta válida** em mapas/objeto estável; os getters devolvem a mesma referência até a próxima resposta e um objeto
+  vazio congelado quando não há resumo (também estável no 401). O `RouterLink` deixa de recriar a URL a cada detecção
+  de mudanças. Teste: duas detecções devolvem o mesmo objeto e os valores continuam iguais.
+- Nenhuma rota, DTO, serviço de API, storage ou cálculo mudou; os testes existentes do resumo continuam iguais (mais
+  asserções, nada enfraquecido).
+
+### 13.6 Pendências e dívidas com dono/gatilho (não implementadas)
+
+- **Data do rápido no fuso do espaço (dono API/produto; gatilho F4/primeira reclamação).** O rápido usa
+  `dataHojeApi` (relógio do dispositivo), como o formulário completo da F1-T03; alinhar ao "hoje" do espaço exige um
+  `Clock`/endpoint novo (mudança de backend/contrato), fora desta parte. Registrado em D282 e no checklist §8.11.
+- **Atalho global de Finanças (dono produto/UX).** O `Alt+N` vive na tela de lançamentos; levá-lo ao
+  `app-financas-nav`/shell é decisão de UX, não regressão desta parte.
+- **P3 — entrada do módulo (dono produto/UX; gatilho métrica/F1-T10-web do checklist).** `/financas` continua
+  abrindo contas (D27); o resumo é o 1º item do nav (D257). Não foi alterado.
+- **`financas-placeholder` sem rota (dono do produto; gatilho wrap-up da fase).** Arquivo morto da F0-T04 mantido
+  como histórico; a remoção é do dono, não do agente.
+- **R21/CSP/token no `localStorage` (donos infraestrutura/segurança).** `?texto=` no `access.log` (P6), CSP
+  versionada/testada (P8) e R1 continuam como no §5/§7 do checklist; o web não muda isso.
+- **`normalizeServer` e demais gaps do mobile (dono `organiza-ai`).** P9/§10 do checklist; a parte `-mobile` segue
+  pendente.
+- **P1–P15 do checklist:** nenhuma decisão do dono foi implementada; opções/recomendações/dono/gatilho continuam no
+  §7 e em D276.
+
+### 13.7 Evidência
+
+- `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless` → **461 SUCCESS, 0 falhas** (450 anteriores +
+  **11 novos**: 8 do E2E integrado e 3 do resumo). Execuções focadas: `financas-mvp.e2e.spec.ts` **8/8** e
+  `resumo.component.spec.ts` **35/35**.
+- `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): `tsc`, build Angular,
+  Karma **461**, backend H2 (suíte do gate) e `package`. Nenhum arquivo de backend no diff; a contagem H2 segue a da
+  `-api` (562) e o `--postgres` não se aplica (nenhum arquivo de backend/banco).
+- Build de produção: os assets (`main`/`styles`/`polyfills`) e o chunk lazy `financas-routes` são gerados e o gate
+  falharia em asset ausente; o único WARNING é o **budget já conhecido** — `bundle initial exceeded maximum budget.
+  Budget 650.00 kB was not met by 13.35 kB with a total of 663.35 kB` —, sem WARNING novo. Nenhuma dependência nova
+  (`package.json`/`package-lock.json` inalterados).
+- `git diff --check` sem saída (o gate roda antes dos testes).
+- Checklist §8 com 8.1/8.3/8.5/8.6/8.7/8.9/8.10 marcados com a evidência acima; 8.2/8.4/8.8 dependem da execução
+  manual/janela; 8.11 registra as dívidas com dono/gatilho.
+
+### 13.8 Revisão
+
+- **Revisão:** ver `.auto/revisao.md` e o parágrafo final desta spec (preenchido após `reviewer`/`security-auditor`).
+
+### 13.9 Critérios da parte `-web`
+
+- [x] **CA-web1** — E2E integrado cobre o fluxo do MVP (contas → categorias → lançamentos → transferência → ajuste →
+  consulta/lote → histórico → saldos → resumo → arquivar/excluir) com estados de carga/vazio/erro/retry. Evidência:
+  §13.2 itens 1–8.
+- [x] **CA-web2** — Teclado/foco: `Alt+N`, `Escape` no histórico com retorno de foco, foco no "Confirmar" e no
+  título/erro após exclusão/retry; `aria-live`/`role` e listas rotuladas nas specs. Evidência: §13.2 itens 3, 4, 6 e
+  `resumo.component.spec.ts`.
+- [x] **CA-web3** — W4: nenhum valor financeiro em storage, 401 descarta listas/filtros/seleção/memória; `?novo=1`
+  só com `novo=1`. Evidência: §13.2 itens 2, 6, 7.
+- [x] **CA-web4** — Rotas lazy/protegidas com a flag desligada; `/financas` → `/home`; flag continua `false`.
+  Evidência: §13.2 item 2 e `financas.routes.spec.ts`.
+- [x] **CA-web5** — Nenhum backend/migration/dependência/gate/CI/`opencode.jsonc`/`.opencode/`/`AGENTS.md`, shell,
+  Tarefas ou Admin; a mudança de produção é só foco/estabilidade do resumo. Evidência: §13.1 e `git diff --stat`.
+- [x] **CA-web6** — Build de produção sem WARNING novo e sem dependência nova. Evidência: §13.7.
+- [x] **CA-web7** — Checklist §8 verificável, com dono/gatilho para o que não foi implementado (P1–P15 preservadas).
+  Evidência: §13.4 e checklist §8.
+- [x] **CA-web8** — Roteiro manual honesto sobre o que **não** é automatizado. Evidência: §13.2/§13.3 e
+  `docs/financas/E2E-WEB.md` §8.
+- [ ] **CA-web9** — Execução manual no navegador/leitor de tela e assinatura da frente Web na janela de release
+  (8.2/8.4/8.8/8.12). **Pendente:** depende de ensaio com a flag ligada e do dono.

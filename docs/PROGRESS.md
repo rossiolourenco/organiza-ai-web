@@ -567,6 +567,20 @@ _Última atualização: 2026-12-01_
   threat model com 23 `@Test`/46 no gate e os testes novos no §9.1. Sem migration, dependência, contrato ou gate
   alterado e sem arquivo de Tarefas/Admin/frontend (o único arquivo de produção tocado é o Javadoc da rota legada);
   `-web`/`-mobile` pendentes. Spec `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D279.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T10-web** — **E2E de tela do MVP** e checklist de release no web.
+  `financas-mvp.e2e.spec.ts` (novo, 8 cenários) usa as **rotas lazy reais**, os componentes reais e
+  `HttpTestingController` (sem Playwright/Cypress): navegação com carga/erro/retry/vazio nas quatro telas; flag
+  desligada → `/home`; conta criar (`Idempotency-Key`) / arquivar / excluir com foco no "Confirmar"; categoria;
+  lista com receita/despesa assinadas, **transferência consolidada** e ajuste; transferência e ajuste **criados pelo
+  formulário**; histórico com antes/depois, `Escape` e retorno de foco; `Alt+N`, `?novo=1` (e `?novo=0` não), salvar;
+  lote `MARCAR_PAGO` (corpo sem chave) e 401 limpando listas/filtros/seleção sem storage (W4); saldos/resumo com os
+  valores exatos do servidor, arquivadas em bloco próprio e link do mês com `de`/`ate`. O roteiro manual
+  `docs/financas/E2E-WEB.md` (W1–W22) cobre o que só o navegador/leitor de tela prova e lista o que **não** foi
+  automatizado. A §8 do `CHECKLIST-RELEASE-4.0.md` virou 8.1–8.12 com evidência, execução manual e dívidas
+  dono/gatilho. As duas dívidas da F1-T08 foram fechadas (foco após erro/retry no resumo e `[queryParams]` estável,
+  com 3 testes). **11 testes novos** e **461 Karma** (450 + 8 E2E + 3 resumo); gate `bash scripts/verify-premium.sh`
+  full verde (backend H2 inalterado + `package` + `tsc`/build), sem backend/migration/dependência/CI e com a flag
+  `false`. Spec F1-T10 §13; decisões D280–D284. A `-mobile` segue pendente e a tarefa fica 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -579,8 +593,8 @@ _Última atualização: 2026-12-01_
 - **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T08** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T09** — `-web` concluída em 2026-12-01; `-mobile` pendente (roadmap 🟨).
-- **F1-T10** — `-api` concluída em 2026-12-01 (E2E do MVP, isolamento geral, cenário PG e checklist de release);
-  `-web`/`-mobile` pendentes (roadmap 🟨).
+- **F1-T10** — `-api` e `-web` concluídas em 2026-12-01 (E2E do MVP, isolamento geral, cenário PG, E2E de tela e
+  checklist de release); `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -625,8 +639,12 @@ _Última atualização: 2026-12-01_
 16. **F1-T09-web — dívidas conscientes (baixas, dono F1-T10/owner):** atalho global de Finanças via
     `app-financas-nav` (o atual vive na tela de lançamentos) e alinhar a data padrão do rápido ao `hoje`
     do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da F1-T03).
-17. **F1-T10-web** — E2E de tela do MVP (navegador), estados de carga/vazio/erro e teclado, build sem WARNING novo,
-    W4 e rotas com a flag desligada; conclusão da `F1-T10-web` no `organiza-ai-web`.
+17. **F1-T10-web** — concluída em 2026-12-01 (`organiza-ai-web`): E2E de tela integrado
+    (`financas-mvp.e2e.spec.ts`, 8 cenários) com rotas/componentes reais e `HttpTestingController`, roteiro manual
+    `docs/financas/E2E-WEB.md` (W1–W22) e §8 do checklist em itens verificáveis; **461 Karma** e gate full verde.
+    As dívidas da F1-T08 (foco após erro/retry e `[queryParams]` por método) foram fechadas. O que continua manual
+    (navegador/leitor de tela, janela) e as dívidas com dono estão na spec F1-T10 §13 e no checklist §8.11. A
+    `data do rápido` no fuso do espaço segue com API/produto (D282). A próxima parte é a `-mobile` (#18).
 18. **F1-T10-mobile** (`organiza-ai`) — fluxo do MVP no aparelho, build/ATS, sem saldo em `AsyncStorage`, 401 nas
     chamadas diretas e guarda de build; conclusão da `F1-T10-mobile`.
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento estão
@@ -778,17 +796,22 @@ _Última atualização: 2026-12-01_
 | 2026-12-01 | F1-T10-api: decisões de produto P1–P11 (rota legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4, rota individual, ids do histórico) registradas com opção/recomendação/dono/gatilho, **sem implementação** | CHECKLIST-RELEASE-4.0 §7, DECISOES-F1 (D276) |
 | 2026-12-01 | F1-T10-api: **3 testes H2 + 1 PG** (559 → **562 H2**, linha do Maven `Tests run: 608, Skipped: 46`; 45 → **46 PG**, ignorados no ambiente por Ryuk/Colima) e gate full verde; nenhum bug de produção, teste enfraquecido ou arquivo de Tarefas/Admin/frontend | spec F1-T10 §12.5/§12.6, DECISOES-F1 (D277, D278) |
 | 2026-12-01 | F1-T10-api (rodada 1): `mesmo404` com `code` `NAO_ENCONTRADO` + valores de A, 200 do dono antes do par de 404 (categoria/lançamento/transferência/ajuste), `contaB1 → contaB2` no `PUT` alheio, ids de A no corpo das criações → 404 sem criar em B, mesma `Idempotency-Key` em A e B (201 nos dois), bloco de centavos ímpares `123457` e trilha por `entidade`/`operacao` (2 pernas); PG compara `code`/`message` e usa `@postgres.invalid`; checklist com P12–P15 (R17/R18/R10/W10), supply chain §6.6 e print da branch protection; threat model 23 `@Test`/46 no gate | reviewer/security-auditor (rodada 1), spec F1-T10 §6/§12, DECISOES-F1 (D279) |
+| 2026-12-01 | F1-T10-web: E2E de tela integrado (`financas-mvp.e2e.spec.ts`, 8 cenários) com rotas lazy/componentes reais e `HttpTestingController` (navegação, carga/erro/retry/vazio, contas/categorias, lançamentos, transferência, ajuste, histórico com `Escape`/foco, `Alt+N`/`?novo=1`, lote, 401/W4, saldos/resumo e flag desligada); roteiro manual `E2E-WEB.md`; sem dependência nova e flag `false` | spec F1-T10 §13, DECISOES-F1 (D280, D284) |
+| 2026-12-01 | F1-T10-web: dívidas da F1-T08 fechadas — foco no erro/carregando/título do resumo (`tabindex="-1"`, `ViewChild`) e `[queryParams]` materializado/estável; 3 testes de regressão, sem mudança de contrato | spec F1-T10 §13.5, resumo.component.spec, DECISOES-F1 (D281) |
+| 2026-12-01 | F1-T10-web: §8 do checklist em 8.1–8.12 (evidência × execução manual × dívidas dono/gatilho; P1–P15 preservadas) e **11 testes novos / 461 Karma** com gate full verde; backend/banco intocados | CHECKLIST-RELEASE-4.0 §8, spec F1-T10 §13.4/§13.7, DECISOES-F1 (D282, D283, D284) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
-- **F1-T10 — `-web`/`-mobile`, `--postgres` e decisões do dono (condição de release):** a `-api` entregou o E2E do
-  MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; ficam `F1-T10-web` (E2E de tela/build) e
-  `F1-T10-mobile` (app/aparelho). O `--postgres` compila **46 testes**, todos ignorados no ambiente (Ryuk/Colima):
-  rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P15 (rota legada, teto `2^53-1`,
-  entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4,
-  rota individual, ids do histórico, R17, R18, R10 e W10) e a privacidade/termos são do dono; a **supply chain**
-  (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
-  `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6; decisões D271–D279.
+- **F1-T10 — `-mobile`, execução manual no navegador e decisões do dono (condição de release):** a `-api` entregou o
+  E2E do MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; a `-web` entregou o E2E de tela
+  integrado, o roteiro `E2E-WEB.md` e a §8 verificável. Ficam `F1-T10-mobile` (app/aparelho) e a execução manual do
+  roteiro (8.2/8.4/8.8/8.12) com a flag ligada no ensaio. O `--postgres` compila **46 testes**, todos ignorados no
+  ambiente (Ryuk/Colima): rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P15 (rota
+  legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância,
+  CSP, Expo/P0 3.4, rota individual, ids do histórico, R17, R18, R10 e W10) e a privacidade/termos são do dono; a
+  **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
+  `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6/§13.6;
+  decisões D271–D284.
 - **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
@@ -796,11 +819,12 @@ _Última atualização: 2026-12-01_
   (D155/D165/D248); o N+1 do lote da F1-T06 não é usado pelo dashboard e segue com a F1-T10 (D249). A
   **`-web` foi entregue em 2026-11-30** (spec F1-T08 §13; D257–D262) e a `-mobile` do resumo continua pendente;
   `/saldos` e Tarefas/Admin intactos; threat model R22.
-- **F1-T08-web — dívidas conscientes (baixas, dono F1-T10):** foco após erro/retry (o botão "Tentar
-  novamente"/card focado sai do DOM e o foco cai no `body`) e `[queryParams]` chamando
-  `filtrosDaCategoria`/`filtrosDaProxima`/`filtrosDoMes` (objeto novo a cada detecção de mudanças). Motivo:
-  exigem decisão de alvo de foco/memoização e revisão de performance junto do p95 do dashboard; sem impacto
-  de segurança, dado ou contrato. Registro na spec F1-T08 §13.5/§13.6 (D262).
+- **F1-T08-web — dívidas conscientes (fechadas na F1-T10-web, 2026-12-01):** foco após erro/retry (o botão "Tentar
+  novamente"/card focado saía do DOM e o foco caía no `body`) e `[queryParams]` chamando
+  `filtrosDaCategoria`/`filtrosDaProxima`/`filtrosDoMes` (objeto novo a cada detecção de mudanças). A `-web` da
+  F1-T10 corrigiu com `tabindex="-1"` + `ViewChild` (erro → carregando → título) e materialização dos filtros na
+  resposta (objeto estável), com 3 testes de regressão; sem mudança de contrato. Registro na spec F1-T10 §13.5
+  (D281) e na spec F1-T08 §13.5/§13.6 (D262).
 - **F1-T09 — `-mobile` e dívidas baixas (dono F1-T10/owner):** o botão "+" na aba de Finanças do app
   (`organiza-ai`) continua pendente; o atalho global de Finanças via `app-financas-nav` e o alinhamento da
   data padrão do rápido ao `hoje` do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da
