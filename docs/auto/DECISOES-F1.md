@@ -3319,3 +3319,103 @@
   450 Karma). O W4 do `THREAT-MODEL.md` ganhou a evidência da F1-T09.
 - **Motivo:** cada achado tem um teste nomeado (comportamento, não implementação), a contagem cresce só pelo que foi
   adicionado e nenhum teste existente perdeu asserção — o único alterado passou a provar o comportamento aprovado.
+
+## F1-T10-api (2026-12-01) — E2E do MVP, isolamento geral e checklist de release 4.0
+
+### D271 — Escopo: esta parte entrega testes e checklist; `-web`/`-mobile` ficam nas próprias partes
+- **Contexto:** a F1-T10 é a última da Fase 1 e tem três colunas (API ●, Web ●, Mobile ●). O repositório mobile é
+  outro (`organiza-ai`) e os testes de tela/build do web não cabem numa parte `-api`.
+- **Opções:** (a) fazer só o backend (E2E HTTP, isolamento geral e checklist) e deixar `-web`/`-mobile` para as
+  próprias partes; (b) tentar antecipar tudo no web/API; (c) marcar a tarefa como concluída sem as outras partes.
+- **Escolha:** (a). A spec `F1-T10-e2e-e-release.md` delimita a parte: E2E do MVP por HTTP no H2, isolamento geral,
+  cenário PG sob RLS e o checklist; a F1-T10 fica 🟨 até `-web`/`-mobile`.
+- **Motivo:** é o escopo que o roadmap e o repositório permitem; (b) tocaria telas/builds sem aparelho/navegador e
+  duplicaria as partes; (c) falsearia o status. A parte `-api` é a que fecha os contratos e o roteiro de release.
+
+### D272 — Forma dos testes: HTTP real no H2 + aplicação secundária no PG, sem dependência nova
+- **Contexto:** as suítes existentes provam cada rota isoladamente; falta um fluxo único. O gate roda H2 rápido e
+  `PostgresIntegrationTests` por filtro; o projeto não usa MockMvc nos testes financeiros e não quer dependência nova.
+- **Opções:** (a) classes novas com `@SpringBootTest(RANDOM_PORT)` + `HttpClient` (como
+  `ResumoFinanceiroApiTests`/`PremiumApiTests`) e um `@Test` no `PostgresIntegrationTests` que inicia a aplicação
+  secundária com `organiza_ai_app`; (b) MockMvc; (c) teste de navegador/Selenium.
+- **Escolha:** (a). `FinanceiroE2EApiTests` e `FinanceiroIsolamentoApiTests` usam `HttpClient`, `@Sql` do espelho H2
+  da V008 e `RelogioAjustavel` fixo (2026-11-29T12:00Z). No PG, o `fluxoE2EIsolamentoSobRlsNoPostgreSQL` reusa o
+  padrão da F0-T06 (`SpringApplicationBuilder` + `RelogioFixoDoFluxoE2E`), valida `current_user` e prova a RLS com
+  `emTransacao`. Nenhuma biblioteca, driver ou helper novo.
+- **Motivo:** o caminho HTTP real cobre filtros, CORS, Problem Details, rate limit e serialização, que MockMvc não
+  exercita por inteiro; (c) exigiria infraestrutura/dependência e não roda no gate atual. O relógio fixo remove a
+  dependência da data da máquina (RN-080) e o PG com o role restrito é a única prova real da RLS.
+
+### D273 — Isolamento: 404 idêntico ao inexistente, sem vazar valores, com estado/trilha intactos
+- **Contexto:** cada tarefa já tinha um teste de isolamento para o próprio recurso; falta a varredura de todas as
+  rotas por um segundo espaço e o critério objetivo de "indistinguível".
+- **Opções:** comparar (a) `status` + `code` + `message` com o 404 de um id inexistente da mesma rota; (b) só o
+  status; (c) o corpo inteiro (impossível: `instance` carrega o path pedido).
+- **Escolha:** (a). O teste compara status/code/message com o inexistente, procura nomes/descrições/valores de A no
+  corpo e confere o estado (nome, versão, `pagoEm`, pernas da transferência, ajuste) e a trilha de A/B depois. Cobre
+  conta (`GET/PUT/DELETE`, arquivar/desarquivar), categoria raiz/filha (idem), lançamento (`GET/PUT/DELETE`), perna
+  de transferência, histórico, lote (item isolado e **misto**, atômico), grupo de transferência (`PUT/DELETE`) e
+  ajuste (`PUT/DELETE`), além de listas, consulta, saldos e resumo.
+- **Achados de comportamento (não bugs):** (i) `/saldos` sem `data` devolve o **previsto de hoje** (RN-011 ancora no
+  hoje), não o do fim do mês — o E2E passou a pedir `data=2026-11-30` onde o número é o do fechamento; (ii)
+  `consulta?contaId=`/`categoriaId=` de outro espaço responde **404** (o filtro resolve o registro no espaço), e não
+  200 vazio — é mais forte para não enumerar e foi fixado no teste. Nenhum código de produção mudou.
+- **Motivo:** é o critério verificável e o que o cliente vê; comparar só o status deixaria passar mensagem que revela
+  existência. O 404 do filtro é o contrato da F1-T06 (conta/categoria inexistente no espaço) e foi mantido.
+
+### D274 — Checklist de release 4.0 como documento verificável (bloqueador × dívida)
+- **Contexto:** o release junta versão, migrations, RLS/roles, flag, LGPD, CI e dívidas, mas não havia um roteiro
+  único; a ordem da janela está espalhada entre `DEPLOY-VM-POSTGRESQL.md`, `database/migrations/README.md` e o
+  `THREAT-MODEL.md`.
+- **Opções:** (a) criar `CHECKLIST-RELEASE-4.0.md` com itens `[ ]` + comando/evidência, separando bloqueadores de
+  dívidas aceitas e com dono/gatilho; (b) só apontar para os documentos existentes; (c) um checklist só técnico de
+  banco.
+- **Escolha:** (a), em 11 seções: versão/3.3.1; banco/migrations (role/`GRANT` antes, V006–V013 na ordem, V007 depois
+  do backend, `ddl-auto=validate`, backup); RLS/`FORCE`/roles; flag (`false`, só ligar após F1-T07-mobile e o app
+  novo — D231/D241); segurança/LGPD (DD-03, R16/F3-T07, privacidade/termos, tokens/CSP, R5/R13/R15/R17/R21/R3/R6);
+  CI (`--release` e `--postgres` obrigatório); dívidas/decisões P1–P11 com dono e gatilho; web; mobile; R14/gaps do
+  threat model; assinaturas.
+- **Motivo:** um item sem evidência não pode ser marcado, e a separação deixa claro o que **bloqueia** (versão, banco,
+  RLS, flag, LGPD, CI) e o que é dívida consciente. (b) mantém a informação dispersa e não rastreável; (c) deixaria
+  flag/LGPD/CI fora do roteiro.
+
+### D275 — R14/pinning e gaps do threat model mobile: revisão registrada, ação no `organiza-ai`
+- **Contexto:** R14 foi ratificado pelo dono em 2026-11-29 como aceito até o 4.0, com revisão obrigatória na F1-T10;
+  a assinatura mobile deixou gaps (401 em chamadas diretas, backup do token, caches locais/LGPD, guarda de build,
+  falha ao limpar sessão) e o upgrade do Expo (P0 do 3.4). Esta parte é no `organiza-ai-web` e não pode alterar o app.
+- **Opções:** (a) manter o aceite e cobrar as ações no checklist com dono/data no repositório `organiza-ai`; (b)
+  implementar pinning aqui (impossível, outro repositório); (c) declarar R14 mitigado sem prova.
+- **Escolha:** (a). R14 continua **aceito até o 4.0**, com a decisão final (manter sem pinning × implementar com
+  backup pin/rotação e teste de renovação) no **build 4.0 do app**; o checklist §10 lista ATS/HTTPS, token/backup,
+  caches, escrita online, deep link, tela sensível/notificação, guarda de build e a revisão humana antes do 4.0, com
+  evidência no `THREAT-MODEL-MOBILE.md`. O `THREAT-MODEL.md` (R14 e §8) aponta para o checklist.
+- **Motivo:** o pinning é decisão de operação/plataforma do app e mexer nele sem teste de rotação derrubaria o app na
+  renovação do Let's Encrypt; (c) violaria a regra de "Mitigado só com prova". Manter o dono no repositório certo e o
+  gatilho explícito é o que o modo autônomo permite sem quebrar a hierarquia.
+
+### D276 — Decisões do dono abertas (P1–P11): opções/recomendação, sem implementação
+- **Contexto:** a F1-T10 recebeu decisões de produto que não devem ser tomadas pelo agente (rota legada, teto
+  `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
+  Expo/P0 3.4, rota individual, ids/cursor do histórico).
+- **Opções:** (a) implementar as que parecem óbvias; (b) registrar opções, recomendação, dono e gatilho no checklist
+  (§7) e aqui, sem tocar código; (c) ignorar e deixar fora do release.
+- **Escolha:** (b). P1 rota legada só sai depois da última parte `-mobile`; P2 recomenda validar o teto na borda em
+  4.0.x sem trocar o JSON numérico; P3 mantém `/financas` em contas (o resumo já é o 1º item do nav); P4 mede p95 em
+  staging antes do flag; P5 consolida o lote se a medição pedir; P6 `log_format` sem query; P7 mantém 60/min por
+  instância no 4.0; P8 CSP versionada antes do flag; P9 upgrade do Expo no build 4.0 do app; P10 mantém a recusa do
+  ajuste/transferência na rota individual; P11 aceita o cursor/ids até a F4.
+- **Motivo:** (a) contrariaria ADR/regra de negócio/spec aprovada e o critério de escalonamento; (c) esconderia
+  decisão que o release precisa. O checklist e esta decisão dão ao dono o contexto para decidir com evidência.
+
+### D277 — Evidência, gate e pendências
+- **Contexto:** a parte não muda contrato nem schema; o valor está em cobrir o fluxo e o isolamento e em deixar o
+  release verificável.
+- **Escolha/registro:** **3 testes H2 novos** (1 E2E + 2 de isolamento) e **1 teste PG** novo. `--backend`/full:
+  **562 H2** (559 + 3), 0 falhas/erros/skips; `--postgres` compila e roda no job `web-postgres` (46 testes), mas no
+  ambiente local o Testcontainers fica **ignorado** (Ryuk/Colima) — condição de merge no CI. Nenhum teste existente
+  alterado ou enfraquecido; nenhum arquivo de Tarefas/Admin/frontend/tarefas de produção.
+- **Pendências:** `F1-T10-web` (E2E de tela/build) e `F1-T10-mobile` (app/aparelho) nas próprias partes; `--postgres`
+  no CI com relatório `skipped="0"`; decisões P1–P11; R14/ATS/token/caches/guarda de build/revisão humana do threat
+  model mobile com dono `organiza-ai`; flag continua `false` até a F1-T07-mobile e o app novo (D231/D241).
+- **Motivo:** a contagem cresce só pelo que foi adicionado e o release fica com uma lista explícita do que falta,
+  sem apresentar dívida como concluída.

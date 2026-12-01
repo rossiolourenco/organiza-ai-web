@@ -118,7 +118,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | 🟨 |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | 🟨 |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | 🟨 |
-| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
+| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | 🟨 |
 
 > **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
 > com tipo, saldo inicial em centavos (negativo permitido), data, moeda do espaço, cor/ícone, arquivamento,
@@ -356,6 +356,34 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > backend/migration/dependência, rota nova ou arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec
 > `docs/specs/F1-T09-lancamento-rapido.md` §12/§12.8; decisões D263–D270. A `-mobile` (botão "+") continua pendente e
 > a tarefa fica 🟨; atalho global via `app-financas-nav` e data do servidor no rápido ficam com a F1-T10/owner.
+
+> **F1-T10 (`-api`)** concluída em 2026-12-01 (modo autônomo) — **testes ponta a ponta do MVP**, **isolamento geral**
+> e **checklist de release 4.0**. `FinanceiroE2EApiTests` percorre, por HTTP real no H2 e relógio fixo (29/11/2026),
+> espaço pessoal + 36 categorias padrão → contas (replay de `Idempotency-Key` com `Location` e 422 divergente,
+> `versao` 200/409) → receita/despesa paga e pendente → transferência (duas pernas) → ajuste → consulta com filtros/
+> cursor → lote (`MARCAR_PAGO`/`MARCAR_PENDENTE` e 409 de versão) → histórico sem IP/UA → saldos (Corrente
+> 344500/179500, Poupanca 50000/50000, Cartao 1500/1500; totais 396000/231000) → resumo (396000 ativo, arquivadas 0,
+> previsto 231000, receitas 300000, despesas 176500, resultado 123500, raízes Moradia 128000 > Alimentação 45000 >
+> Saúde 3500, próximas aluguel 30/11 e freela 05/12) → arquivamento do cartão (394500/229500 padrão; 396000/231000
+> com arquivadas; resumo 394500 + 1500) → 409 de conta/categoria em uso e 204 de lançamento/transferência/ajuste/
+> conta/categoria vazia → números finais (Corrente 392000/227000). `FinanceiroIsolamentoApiTests` prova, com dois
+> espaços, que B recebe **404 idêntico ao inexistente** em conta, categoria (raiz/filha), lançamento, perna de
+> transferência, histórico, lote (inclusive misto, atômico), grupo de transferência e ajuste, sem vazar nome/
+> descrição/valor, com estado e trilha de A intactos, e que listas/consulta/saldos/resumo só trazem o próprio
+> (inclui filtro `contaId`/`categoriaId` de outro espaço → 404). No PostgreSQL, `fluxoE2EIsolamentoSobRlsNoPostgreSQL`
+> sobe a aplicação como `organiza_ai_app`, repete o fluxo (saldos 130500/128500; resumo 130500) e prova com o role
+> restrito que contagem/`UPDATE` por id alheio afetam 0 linhas (`FORCE` + política). O checklist verificável
+> `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre versão/3.3.1, migrations V006–V013 na ordem (role/`GRANT` antes;
+> V007 depois do backend), `ddl-auto=validate`, RLS/`FORCE`/roles `organiza_ai_app`/`organiza_ai_backup`, flag
+> `false` e habilitação só após F1-T07-mobile (D231/D241), retenção/PII (DD-03/R16/F3-T07), privacidade/termos,
+> tokens/CSP/LGPD, `--postgres` no CI e as dívidas/decisões do dono P1–P11; R14/pinning e os gaps do
+> `THREAT-MODEL-MOBILE.md` ficam revisados com dono `organiza-ai` (§10). Nenhum bug de produção revelado (duas
+> expectativas do teste foram corrigidas ao comportamento documentado: previsto ancorado no hoje e filtro de conta/
+> categoria alheio em 404). **3 testes H2 novos** (1 E2E + 2 de isolamento) e **1 PG**; **562 H2 verdes** e
+> `--postgres` com **46 testes** compilados, todos ignorados no ambiente (Ryuk/Colima) — condição de merge no CI.
+> Sem migration, dependência, contrato ou gate alterado, e sem arquivo de Tarefas/Admin/frontend. Spec
+> `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D277. As partes `-web`/`-mobile` seguem pendentes e a tarefa
+> fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

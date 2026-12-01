@@ -35,7 +35,14 @@ _Última atualização: 2026-12-01_
   **F1-T09-web** entregou o **lançamento rápido** na tela de lançamentos (`Alt+N`, `?novo=1` e o botão "Lançamento
   rápido" preparam despesa/data de hoje/pendente + conta/categoria lembradas em memória e foco na descrição; Enter
   salva pelo `ngSubmit`/`Idempotency-Key`; transferência/ajuste continuam no formulário completo) e a parte `-mobile`
-  (botão "+") fica pendente.
+  (botão "+") fica pendente. A **F1-T10-api** entregou o **teste ponta a ponta do MVP** por HTTP no H2
+  (`FinanceiroE2EApiTests`: espaço + 36 categorias padrão → contas com idempotência/`versao` → receita/despesa
+  paga/pendente → transferência → ajuste → consulta/filtros → lote → histórico → saldos → resumo → arquivar/excluir,
+  com valores exatos), o **isolamento geral** (`FinanceiroIsolamentoApiTests`: dois espaços, todas as rotas por id do
+  outro → 404 idêntico ao inexistente, sem vazar valores e com estado/trilha intactos), um **cenário PG sob RLS**
+  (`fluxoE2EIsolamentoSobRlsNoPostgreSQL` com a aplicação como `organiza_ai_app`) e o **checklist de release 4.0**
+  (`docs/financas/CHECKLIST-RELEASE-4.0.md`, com R14/pinning e gaps mobile de dono `organiza-ai`); `-web`/`-mobile`
+  ficam pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -530,6 +537,25 @@ _Última atualização: 2026-12-01_
   "Lançamento rápido" em `page-actions` com `aria-keyshortcuts` e "Usar formulário completo" desabilitado
   com `acoesBloqueadas`; evidência da F1-T09 no W4 do `THREAT-MODEL.md`. **6 testes novos** e **450 Karma**
   (444 + 6), gate full verde com backend **559 H2** inalterado. Spec F1-T09 §12.8, decisões D269/D270.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T10-api** — testes ponta a ponta do MVP, isolamento geral e checklist
+  de release 4.0. `FinanceiroE2EApiTests` (novo, HTTP real no H2, relógio fixo em 29/11/2026) cobre espaço pessoal +
+  36 categorias padrão (30 despesa/6 receita), contas com replay de `Idempotency-Key` (`Location`/422) e `versao`
+  (200/409), receita 300000 paga, despesa 45000 paga, aluguel 120000 pendente, farmácia 3500 e energia 8000,
+  transferência 50000 em par, ajuste 2500, consulta (período/raiz/status/texto/cursor/legada), lote pago/pendente,
+  histórico sem IP/UA, saldos (Corrente 344500/179500, Poupanca 50000/50000, Cartao 1500/1500; 396000/231000), resumo
+  (396000, arquivadas 0, previsto 231000, receitas 300000, despesas 176500, resultado 123500, raízes 128000/45000/
+  3500, próximas 30/11 e 05/12), arquivamento do cartão (394500/229500 e 396000/231000; resumo 394500 + 1500) e
+  exclusões 409/204 com números finais 392000/227000. `FinanceiroIsolamentoApiTests` (novo, 2 testes) prova 404
+  idêntico ao inexistente em conta/categoria/lançamento/perna/histórico/lote/grupo de transferência/ajuste, lote
+  misto atômico, estado/trilha intactos e listas/consulta/saldos/resumo só com os dados de B (filtro de conta/
+  categoria alheio → 404). `PostgresIntegrationTests` ganhou `fluxoE2EIsolamentoSobRlsNoPostgreSQL` (aplicação como
+  `organiza_ai_app`, fluxo + RLS: saldos 130500/128500, resumo 130500, `UPDATE` por id alheio em 0 linhas). O
+  `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre versão/3.3.1, migrations/roles/`ddl-auto`, RLS/`FORCE`, flag
+  (D231/D241), retenção/PII e LGPD, CSP/tokens, `--postgres` no CI, dívidas P1–P11 com dono/gatilho e R14/gaps mobile
+  com dono `organiza-ai`. **3 testes H2 novos** e **1 PG**; **562 H2 verdes** e `--postgres` com **46 testes
+  ignorados** no ambiente (Ryuk/Colima) — condição de merge no CI. Sem migration, dependência, contrato ou gate
+  alterado e sem arquivo de Tarefas/Admin/frontend; `-web`/`-mobile` pendentes. Spec
+  `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D277.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -542,6 +568,8 @@ _Última atualização: 2026-12-01_
 - **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T08** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T09** — `-web` concluída em 2026-12-01; `-mobile` pendente (roadmap 🟨).
+- **F1-T10** — `-api` concluída em 2026-12-01 (E2E do MVP, isolamento geral, cenário PG e checklist de release);
+  `-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -586,6 +614,17 @@ _Última atualização: 2026-12-01_
 16. **F1-T09-web — dívidas conscientes (baixas, dono F1-T10/owner):** atalho global de Finanças via
     `app-financas-nav` (o atual vive na tela de lançamentos) e alinhar a data padrão do rápido ao `hoje`
     do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da F1-T03).
+17. **F1-T10-web** — E2E de tela do MVP (navegador), estados de carga/vazio/erro e teclado, build sem WARNING novo,
+    W4 e rotas com a flag desligada; conclusão da `F1-T10-web` no `organiza-ai-web`.
+18. **F1-T10-mobile** (`organiza-ai`) — fluxo do MVP no aparelho, build/ATS, sem saldo em `AsyncStorage`, 401 nas
+    chamadas diretas e guarda de build; conclusão da `F1-T10-mobile`.
+19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento estão
+    escritos e ignorados no ambiente (Ryuk/Colima; 46 no gate). `bash scripts/verify-premium.sh --postgres` no job
+    `web-postgres` é condição de merge; o relatório precisa sair com `skipped="0"`.
+20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P11 (rota legada,
+    teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
+    Expo/P0 3.4, rota individual, ids do histórico), privacidade/termos, R14/pinning e gaps mobile com dono
+    `organiza-ai` (F1-T01-mobile/3.4/LGPD), 3.3.1 publicado antes do primeiro deploy 4.0 e a janela de migrations.
 
 ## Decisões recentes
 
@@ -719,9 +758,23 @@ _Última atualização: 2026-12-01_
 | 2026-11-30 | F1-T08-web (rodada 1): label in name no link da próxima conta, `null`/omitido no shape, `dataApiValida` + tetos 10/1.000, `formatarData` com `—` e tabela de 11 casos de shape + retry; **434 Karma**; foco após erro/retry e `[queryParams]` por método como dívida consciente da F1-T10 | spec F1-T08 §13.5/§13.6, DECISOES-F1 (D262) |
 | 2026-12-01 | F1-T09-web: lançamento rápido como **o formulário existente preparado** (`Alt+N` + `?novo=1` + botão "Lançamento rápido", sem modal/rota/backend), com despesa/data de hoje/pendente, conta/categoria lembradas em memória, foco na descrição e Enter pelo `ngSubmit`/`Idempotency-Key`; rápido só de receita/despesa e saída para o completo; **444 Karma** (434 + 10) e gate full verde (backend 559 H2 inalterado) | spec F1-T09 §12, DECISOES-F1 (D263–D268) |
 | 2026-12-01 | F1-T09-web (rodada 1): categoria da nova natureza reaplicada ao trocar despesa ↔ receita; rascunho de transferência/ajuste **preservado** pelo atalho/botão (com `preventDefault` só quando o rápido age); `?novo=1` não aplica sobre formulário digitado (carga/erro + retry); `?novo=1` só no `ngOnInit`; **450 Karma** (444 + 6) e gate full verde | reviewer/security-auditor, spec F1-T09 §12.8, DECISOES-F1 (D269/D270) |
+| 2026-12-01 | F1-T10-api: escopo só API (E2E HTTP no H2, isolamento geral, cenário PG sob RLS e checklist); `-web`/`-mobile` nas próprias partes e a tarefa segue 🟨 | spec F1-T10 §12, DECISOES-F1 (D271) |
+| 2026-12-01 | F1-T10-api: E2E em classes novas com `HttpClient` e relógio fixo; PG com aplicação secundária como `organiza_ai_app` (`FORCE` + política); sem dependência nova | spec F1-T10 §12.2/§12.4, DECISOES-F1 (D272) |
+| 2026-12-01 | F1-T10-api: 404 de outro espaço idêntico ao inexistente (status/`code`/`message`), sem vazar nome/descrição/valor e com estado/trilha intactos; filtro `contaId`/`categoriaId` alheio é 404 (contrato da F1-T06) e o previsto sem `data` é o de hoje (RN-011) | spec F1-T10 §12.3, DECISOES-F1 (D273) |
+| 2026-12-01 | F1-T10-api: `CHECKLIST-RELEASE-4.0.md` verificável (versão/3.3.1, migrations/roles/`ddl-auto`, RLS/`FORCE`, flag, LGPD/privacidade, CI, dívidas P1–P11, web/mobile, R14, assinaturas) | spec F1-T10 §12.5, DECISOES-F1 (D274) |
+| 2026-12-01 | F1-T10-api: R14 (pinning) mantido **aceito até o 4.0**, com decisão final e ações no build 4.0 do `organiza-ai`; ATS/token/backup/caches/guarda de build/revisão humana do threat model mobile no §10 do checklist (dono `organiza-ai`) | THREAT-MODEL R14/§8, DECISOES-F1 (D275) |
+| 2026-12-01 | F1-T10-api: decisões de produto P1–P11 (rota legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4, rota individual, ids do histórico) registradas com opção/recomendação/dono/gatilho, **sem implementação** | CHECKLIST-RELEASE-4.0 §7, DECISOES-F1 (D276) |
+| 2026-12-01 | F1-T10-api: **3 testes H2 + 1 PG** (559 → **562 H2**; 45 → **46 PG**, ignorados no ambiente por Ryuk/Colima) e gate full verde; nenhum bug de produção, teste enfraquecido ou arquivo de Tarefas/Admin/frontend | spec F1-T10 §12.5/§12.6, DECISOES-F1 (D277) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
+- **F1-T10 — `-web`/`-mobile`, `--postgres` e decisões do dono (condição de release):** a `-api` entregou o E2E do
+  MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; ficam `F1-T10-web` (E2E de tela/build) e
+  `F1-T10-mobile` (app/aparelho). O `--postgres` compila **46 testes**, todos ignorados no ambiente (Ryuk/Colima):
+  rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P11 (rota legada, teto `2^53-1`,
+  entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4,
+  rota individual, ids do histórico) e a privacidade/termos são do dono; R14/pinning e os gaps do
+  `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6; decisões D271–D277.
 - **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil

@@ -72,6 +72,12 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
      * Mesmo relógio controlado do teste H2: os valores de `previsto` embutem `realizado(hoje)` e não podem
      * depender da data em que o CI roda (F1-T05, correção da revisão).
      */
+    /**
+     * Relógio do teste PG. É o mesmo bean do contexto principal; a aplicação secundária do E2E sob RLS (F1-T10) o
+     * recebe explicitamente em {@code SpringApplicationBuilder.sources(...)}, porque ela é criada fora do bootstrap
+     * do JUnit. Não criar um segundo {@code @Configuration} aninhado: o Spring Boot o detectaria também como
+     * configuração padrão do contexto principal e haveria dois {@code Clock} {@code @Primary}.
+     */
     @TestConfiguration(proxyBeanMethods = false)
     static class RelogioDeTeste {
 
@@ -1739,6 +1745,238 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             assertEquals(0, jdbc.queryForObject("select count(*) from espacos where id = ?",
                 Integer.class, espacoId), "espaço removido na exclusão de conta");
         }
+    }
+
+    @Test
+    @DisplayName("F1-T10 — E2E/isolamento do MVP sob RLS com a aplicação conectada como organiza_ai_app")
+    void fluxoE2EIsolamentoSobRlsNoPostgreSQL() throws Exception {
+        SpringApplicationBuilder construtor = new SpringApplicationBuilder(
+                OrganizaAiBackendApplication.class, RelogioDeTeste.class)
+            .profiles("postgres-it")
+            .web(WebApplicationType.SERVLET);
+        try (ConfigurableApplicationContext app = construtor.run(
+                "--server.port=0",
+                "--spring.main.banner-mode=off",
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + USUARIO_APP,
+                "--spring.datasource.password=" + SENHA_APP,
+                "--spring.datasource.hikari.maximum-pool-size=4",
+                "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.jpa.show-sql=false",
+                "--app.modulos.financas.habilitado=true",
+                "--app.rls.exigir-usuario-restrito=true")) {
+            int porta = ((WebServerApplicationContext) app).getWebServer().getPort();
+            assertEquals(USUARIO_APP,
+                app.getBean(JdbcTemplate.class).queryForObject("select current_user", String.class),
+                "o E2E precisa rodar com o role restrito (RLS FORCE)");
+
+            // ---------------------------------------------------------------- usuários e espaços
+            String emailA = UUID.randomUUID() + "@e2e-rls.invalid";
+            assertEquals(200, callEm(porta, "POST", "/usuarios",
+                Map.of("nome", "DEMO E2E RLS", "email", emailA, "senha", "Senha-e2e-2026"), null).status);
+            var loginA = callEm(porta, "POST", "/usuarios/login",
+                Map.of("email", emailA, "senha", "Senha-e2e-2026"), null);
+            assertEquals(200, loginA.status);
+            long usuarioA = loginA.body.get("id").asLong();
+            String tokenA = loginA.body.get("token").asString();
+
+            String emailB = UUID.randomUUID() + "@e2e-rls.invalid";
+            assertEquals(200, callEm(porta, "POST", "/usuarios",
+                Map.of("nome", "DEMO E2E RLS B", "email", emailB, "senha", "Senha-e2e-2026"), null).status);
+            var loginB = callEm(porta, "POST", "/usuarios/login",
+                Map.of("email", emailB, "senha", "Senha-e2e-2026"), null);
+            assertEquals(200, loginB.status);
+            long usuarioB = loginB.body.get("id").asLong();
+            String tokenB = loginB.body.get("token").asString();
+
+            var espacoA = callEm(porta, "GET", "/financas/espaco", null, tokenA);
+            assertEquals(200, espacoA.status, "bootstrap do espaço com o role restrito");
+            long espacoIdA = espacoA.body.get("id").asLong();
+            var espacoB = callEm(porta, "GET", "/financas/espaco", null, tokenB);
+            assertEquals(200, espacoB.status);
+            long espacoIdB = espacoB.body.get("id").asLong();
+            assertNotEquals(espacoIdA, espacoIdB);
+
+            var categoriasA = callEm(porta, "GET", "/financas/categorias", null, tokenA);
+            assertEquals(36, categoriasA.body.size(), "conjunto padrão criado no primeiro acesso");
+            long receitaA = categoriaRaiz(categoriasA.body, "Salário", "RECEITA");
+            long despesaA = categoriaRaiz(categoriasA.body, "Moradia", "DESPESA");
+
+            // ---------------------------------------------------------------- fluxo E2E de A
+            var correnteA = criarComChaveEm(porta, "/financas/contas", Map.of(
+                "nome", "Corrente E2E RLS", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
+                "dataSaldoInicial", "2026-01-01"), tokenA, UUID.randomUUID().toString());
+            var poupancaA = criarComChaveEm(porta, "/financas/contas", Map.of(
+                "nome", "Poupanca E2E RLS", "tipo", "POUPANCA", "saldoInicialCentavos", 0,
+                "dataSaldoInicial", "2026-01-01"), tokenA, UUID.randomUUID().toString());
+            assertEquals(201, correnteA.status, String.valueOf(correnteA.body));
+            assertEquals(201, poupancaA.status, String.valueOf(poupancaA.body));
+            long contaCorrenteA = correnteA.body.get("id").asLong();
+            long contaPoupancaA = poupancaA.body.get("id").asLong();
+
+            var receitaLancada = criarComChaveEm(porta, "/financas/lancamentos", Map.of(
+                "tipo", "RECEITA", "descricao", "Entrada E2E RLS", "valorCentavos", 30000,
+                "data", "2026-02-01", "pagoEm", "2026-02-01", "contaId", contaCorrenteA,
+                "categoriaId", receitaA), tokenA, UUID.randomUUID().toString());
+            assertEquals(201, receitaLancada.status, String.valueOf(receitaLancada.body));
+            long lancamentoA = receitaLancada.body.get("id").asLong();
+            assertEquals(201, criarComChaveEm(porta, "/financas/lancamentos", Map.of(
+                "tipo", "DESPESA", "descricao", "Pendente E2E RLS", "valorCentavos", 2000,
+                "data", "2026-12-20", "contaId", contaCorrenteA, "categoriaId", despesaA), tokenA,
+                UUID.randomUUID().toString()).status);
+            var transferenciaA = criarComChaveEm(porta, "/financas/transferencias", Map.of(
+                "contaOrigemId", contaCorrenteA, "contaDestinoId", contaPoupancaA, "valorCentavos", 50000,
+                "data", "2026-03-01", "pagoEm", "2026-03-01", "descricao", "Reserva E2E RLS"),
+                tokenA, UUID.randomUUID().toString());
+            assertEquals(201, transferenciaA.status, String.valueOf(transferenciaA.body));
+            String grupoA = transferenciaA.body.get("grupoId").asString();
+            var ajusteA = criarComChaveEm(porta, "/financas/ajustes", Map.of(
+                "direcao", "POSITIVO", "valorCentavos", 500, "data", "2026-03-02",
+                "pagoEm", "2026-03-02", "contaId", contaCorrenteA, "descricao", "Ajuste E2E RLS"),
+                tokenA, UUID.randomUUID().toString());
+            assertEquals(201, ajusteA.status, String.valueOf(ajusteA.body));
+            long lancamentoAjusteA = ajusteA.body.get("id").asLong();
+
+            var saldosA = callEm(porta, "GET", "/financas/saldos?data=2026-12-31", null, tokenA);
+            assertEquals(200, saldosA.status, String.valueOf(saldosA.body));
+            assertEquals("2026-11-29", saldosA.body.get("hoje").asString(), "relógio fixo do teste");
+            assertEquals(130500, saldosA.body.get("totalRealizadoCentavos").asLong(),
+                "100000 + 30000 - 50000 + 500 na corrente + 50000 na poupança");
+            assertEquals(128500, saldosA.body.get("totalPrevistoCentavos").asLong(),
+                "realizado de hoje (130500) - 2000 pendente de 20/12");
+            assertEquals(80500, contaSaldo(saldosA.body, contaCorrenteA)
+                .get("saldoRealizadoCentavos").asLong());
+            assertEquals(78500, contaSaldo(saldosA.body, contaCorrenteA)
+                .get("saldoPrevistoCentavos").asLong());
+
+            var resumoA = callEm(porta, "GET", "/financas/resumo", null, tokenA);
+            assertEquals(200, resumoA.status, String.valueOf(resumoA.body));
+            assertEquals("2026-11-29", resumoA.body.get("hoje").asString());
+            assertEquals(130500, resumoA.body.get("saldoTotalCentavos").asLong());
+            assertEquals(130500, resumoA.body.get("saldoPrevistoFimMesCentavos").asLong(),
+                "o pendente de 20/12 fica fora do previsto do fim de novembro");
+            assertEquals(0, resumoA.body.get("receitasMesCentavos").asLong(), "entrada é de fevereiro");
+            assertEquals(0, resumoA.body.get("despesasMesCentavos").asLong());
+            assertEquals(1, resumoA.body.get("proximasContas").size());
+            assertEquals(2000, resumoA.body.get("proximasContas").get(0).get("valorCentavos").asLong());
+
+            // ---------------------------------------------------------------- B com dados próprios
+            var contaB = criarComChaveEm(porta, "/financas/contas", Map.of(
+                "nome", "Corrente E2E RLS B", "tipo", "CORRENTE", "saldoInicialCentavos", 500,
+                "dataSaldoInicial", "2026-01-01"), tokenB, UUID.randomUUID().toString());
+            assertEquals(201, contaB.status, String.valueOf(contaB.body));
+            long contaIdB = contaB.body.get("id").asLong();
+            var categoriasB = callEm(porta, "GET", "/financas/categorias", null, tokenB);
+            long despesaB = categoriaRaiz(categoriasB.body, "Moradia", "DESPESA");
+            assertEquals(201, criarComChaveEm(porta, "/financas/lancamentos", Map.of(
+                "tipo", "DESPESA", "descricao", "Despesa E2E RLS B", "valorCentavos", 300,
+                "data", "2026-02-01", "pagoEm", "2026-02-01", "contaId", contaIdB,
+                "categoriaId", despesaB), tokenB, UUID.randomUUID().toString()).status);
+
+            var saldosB = callEm(porta, "GET", "/financas/saldos", null, tokenB);
+            assertEquals(200, saldosB.status);
+            assertEquals(1, saldosB.body.get("contas").size(), "B não vê as contas de A");
+            assertEquals(200, saldosB.body.get("totalRealizadoCentavos").asLong());
+            var resumoB = callEm(porta, "GET", "/financas/resumo", null, tokenB);
+            assertEquals(200, resumoB.status);
+            assertEquals(200, resumoB.body.get("saldoTotalCentavos").asLong());
+            assertEquals(0, resumoB.body.get("proximasContas").size());
+
+            // ---------------------------------------------------------------- isolamento por HTTP
+            assertEquals(404, callEm(porta, "GET", "/financas/contas/" + contaCorrenteA, null, tokenB)
+                .status, "conta de A é indistinguível de inexistente para B");
+            assertEquals(404, callEm(porta, "DELETE", "/financas/contas/" + contaCorrenteA, null, tokenB)
+                .status);
+            assertEquals(404, callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA, null, tokenB)
+                .status);
+            assertEquals(404, callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA + "/historico",
+                null, tokenB).status, "histórico de A não é legível por B");
+            assertEquals(404, callEm(porta, "DELETE", "/financas/lancamentos/" + lancamentoA, null, tokenB)
+                .status);
+            assertEquals(404, callEm(porta, "DELETE", "/financas/transferencias/" + grupoA, null, tokenB)
+                .status);
+            assertEquals(404, callEm(porta, "DELETE", "/financas/ajustes/" + lancamentoAjusteA, null, tokenB)
+                .status);
+            var filtroContaAEmB = callEm(porta, "GET",
+                "/financas/lancamentos/consulta?contaId=" + contaCorrenteA, null, tokenB);
+            assertEquals(404, filtroContaAEmB.status,
+                "conta de outro espaço no filtro é 404, não um recorte vazio");
+
+            // ---------------------------------------------------------------- RLS com o role restrito
+            long espacoBancoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+                Long.class, usuarioA);
+            long espacoBancoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+                Long.class, usuarioB);
+            assertEquals(espacoIdA, espacoBancoA);
+            assertEquals(espacoIdB, espacoBancoB);
+
+            emTransacao(conexao -> {
+                definir(conexao, "app.usuario_id", usuarioA);
+                definir(conexao, "app.espaco_id", espacoBancoA);
+                assertEquals(2, numero(conexao, "select count(*) from contas_financeiras"),
+                    "A lê as próprias duas contas");
+                assertEquals(5, numero(conexao, "select count(*) from lancamentos"),
+                    "receita + despesa + 2 pernas + ajuste");
+                assertEquals(0, numero(conexao,
+                    "select count(*) from contas_financeiras where espaco_id = " + espacoBancoB),
+                    "conta de B não é visível, mesmo com o id explícito");
+                assertEquals(0, executar(conexao,
+                    "update lancamentos set descricao = 'Invasão RLS' where espaco_id = " + espacoBancoB),
+                    "nenhuma linha de B é alterada no contexto de A");
+            });
+            emTransacao(conexao -> {
+                definir(conexao, "app.usuario_id", usuarioB);
+                definir(conexao, "app.espaco_id", espacoBancoB);
+                assertEquals(1, numero(conexao, "select count(*) from contas_financeiras"));
+                assertEquals(1, numero(conexao, "select count(*) from lancamentos"));
+                assertEquals(0, numero(conexao,
+                    "select count(*) from lancamentos where id = " + lancamentoA),
+                    "lançamento de A não é visível para B");
+                assertEquals(0, numero(conexao,
+                    "select count(*) from lancamentos where conta_id = " + contaCorrenteA),
+                    "a soma/filtro por conta de A não enxerga linha alguma no contexto de B");
+                assertEquals(0, executar(conexao,
+                    "update lancamentos set descricao = 'Invasão RLS' where id = " + lancamentoA),
+                    "UPDATE por id de A afeta 0 linhas no contexto de B (FORCE + política)");
+            });
+            assertEquals("Entrada E2E RLS", jdbc.queryForObject(
+                "select descricao from lancamentos where id = ?", String.class, lancamentoA),
+                "o dado de A continua intacto depois das tentativas de B");
+            assertEquals(usuarioA, jdbc.queryForObject(
+                "select criado_por from lancamentos where id = ?", Long.class, lancamentoA),
+                "a autoria técnica amarrada ao usuário do contexto (A4)");
+            assertEquals(5, jdbc.queryForObject(
+                "select count(*) from lancamentos where espaco_id = ? and criado_por = ?",
+                Integer.class, espacoBancoA, usuarioA),
+                "as cinco linhas de A (receita, despesa, 2 pernas e ajuste) foram criadas por A");
+        }
+    }
+
+    /** Criação financeira na porta explícita (aplicação secundária) com o `Idempotency-Key` obrigatório. */
+    Resultado criarComChaveEm(int porta, String path, Object body, String token, String chave)
+        throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + porta + "/api" + path))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", chave)
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        return new Resultado(response.statusCode(),
+            response.body() == null || response.body().isBlank() ? null : json.readTree(response.body()),
+            response);
+    }
+
+    /** Raiz padrão pelo nome e natureza na lista de categorias (ex.: Salário/RECEITA, Moradia/DESPESA). */
+    static long categoriaRaiz(JsonNode lista, String nome, String natureza) {
+        for (JsonNode categoria : lista) {
+            JsonNode pai = categoria.get("categoriaPaiId");
+            if (nome.equals(categoria.get("nome").asString())
+                && natureza.equals(categoria.get("natureza").asString())
+                && (pai == null || pai.isNull())) {
+                return categoria.get("id").asLong();
+            }
+        }
+        throw new AssertionError("categoria raiz '" + nome + "/" + natureza + "' ausente: " + lista);
     }
 
     Resultado callComMidia(String method, String path, String corpo, String contentType, String token)

@@ -1,0 +1,302 @@
+# Spec F1-T10: Testes ponta a ponta do MVP, isolamento geral e checklist de release 4.0
+
+> Modelo `docs/specs/_TEMPLATE.md`, no nível das specs `F1-T03-lancamentos.md`,
+> `F1-T06-lista-de-lancamentos.md` e `F1-T08-resumo-financeiro.md`.
+
+- **Status:** Aprovada (modo autônomo, 2026-12-01) · parte `-api` concluída em 2026-12-01 (entrega na §12);
+  `-web` e `-mobile` pendentes nas próprias partes
+- **Data:** 2026-12-01 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
+- **Tarefa:** F1-T10 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
+- **Requisitos:** RNF-02 (p95 medido com 10 mil lançamentos; dívida), RNF-05 (LGPD/retenção),
+  RNF-06 (isolamento total com teste automatizado), RNF-08 (toda RN com teste nomeado),
+  RNF-12 (trilha append-only), RNF-14 (Tarefas sem regressão), RNF-15 (flag) ·
+  **Regras:** RN-010..015, RN-020..022, RN-030, RN-060, RN-070, RN-080, RN-100..103, RN-110..112 ·
+  **ADRs:** 0002, 0003, 0005, 0006, 0007, 0008, 0010, 0011, 0012
+- **Sub-tarefas:** `F1-T10-api` (organiza-ai-web, **esta**) · `F1-T10-web` (organiza-ai-web) ·
+  `F1-T10-mobile` (organiza-ai)
+- **Depende de:** F0-T03/F0-T05/F0-T06/F0-T07 (flag, espaço, RLS, dinheiro/idempotência/trilha),
+  F1-T01..F1-T09 (`-api` e `-web` concluídas; `-mobile` seguem pendentes)
+
+## 1. Problema e objetivo
+
+A Fase 1 entregou as telas e contratos do MVP, mas cada tarefa provou o próprio recorte: a F1-T01
+cobriu contas, a F1-T03 lançamentos, a F1-T04 transferências, a F1-T06 consulta/lote e assim por
+diante. Nenhum teste percorre o **fluxo inteiro** de uma pessoa no MVP — cria o espaço, recebe as
+categorias padrão, cadastra contas, lança receita/despesa, transfere, ajusta, consulta, opera em
+lote, confere saldos e resumo e arquiva/exclui — com os valores conferidos ponta a ponta. Também não
+há uma prova única de **isolamento entre dois espaços em todas as rotas**, e o release 4.0 não tem
+um checklist operacional verificável (versão, migrations, RLS, roles, flag, LGPD, CI e dívidas).
+
+**Objetivo da parte `-api`:**
+1. um teste **ponta a ponta do MVP** por HTTP real no H2, com `Idempotency-Key`, `versao`, trilha e
+   **valores exatos** nos pontos-chave;
+2. um teste de **isolamento geral** com dois espaços, tentando ler/alterar/excluir cada recurso por
+   id do outro em todas as rotas financeiras, sempre com 404 indistinguível e sem vazar valores;
+3. um cenário **PostgreSQL** com o fluxo e o isolamento rodando contra o role restrito
+   `organiza_ai_app` (RLS `FORCE`), condição de merge no CI (`web-postgres`);
+4. o **checklist de release 4.0** em itens verificáveis, incluindo a revisão de **R14 (pinning)** e
+   dos gaps do `THREAT-MODEL-MOBILE.md`, com dono/ação no repositório `organiza-ai`.
+
+`-web` e `-mobile` ficam com as próprias partes (E2E de tela, build, aparelho e smoke do app).
+
+## 2. Usuários e cenários
+
+- **Ana (primeiro acesso):** entra no módulo, recebe o espaço pessoal e as 36 categorias padrão,
+  cadastra as contas e começa a lançar.
+- **Ana (mês típico):** salário pago, mercado pago, aluguel pendente, farmácia no cartão, energia
+  pendente e um freela futuro; transfere para a poupança, ajusta a conciliação e confere o dashboard.
+- **Ana (operação em lote):** marca a energia como paga e o mercado como pendente de uma vez e vê o
+  efeito no histórico e nos saldos.
+- **Ana (organização):** arquiva o cartão (continua no bloco de arquivadas e nos fluxos do mês),
+  tenta excluir conta/categoria em uso (409) e exclui lançamento/transferência/ajuste (204).
+- **Mallory (outra conta):** conhece ids de recursos de Ana e tenta lê-los, alterá-los, excluí-los,
+  arquivá-los, operá-los em lote ou lê-los no histórico → **404 igual ao de recurso inexistente**;
+  listas, saldos e resumo de Mallory não contêm nada de Ana.
+- **Operação/desenvolvedor:** segue o checklist de release 4.0 na janela de deploy e sabe o que é
+  dívida aceita, o que depende do dono e o que depende do repositório mobile.
+
+## 3. Requisitos funcionais
+
+| ID | Requisito | Prioridade |
+|---|---|---|
+| RF-100.1 | Um único teste (classe nova, HTTP real no H2) percorre o MVP na ordem: espaço → categorias padrão (36 = 30 despesa + 6 receita) → contas → lançamentos receita/despesa (pago e pendente) → transferência → ajuste → consulta/filtros → lote → histórico → saldos → resumo → arquivar → exclusões | Must |
+| RF-100.2 | O E2E confere **valores exatos** em saldos (realizado/previsto por conta e totais), resumo (saldo ativo, arquivadas, previsto do mês, receitas, despesas, resultado, despesas por raiz e próximas contas) e nas respostas de criação/edição | Must |
+| RF-100.3 | O E2E prova `Idempotency-Key` (replay idêntico com `Location` e 422 de conteúdo divergente), `versao` (200 na vigente e 409 na vencida) e trilha (histórico com antes/depois, autor e sem IP/UA) | Must |
+| RF-100.4 | Um teste de isolamento geral (classe nova) cria dois espaços e tenta, por id do outro, **ler, editar, excluir, arquivar e desarquivar** contas e categorias; **ler, editar e excluir** lançamentos/ajustes; **ler histórico**; **editar/excluir o grupo** de transferência; **operar em lote** (inclusive misto) e **ler listas, consulta, saldos e resumo** | Must |
+| RF-100.5 | Em todas as tentativas de RF-100.4 a resposta é 404 idêntico (status, `code`, `message`) ao de um id inexistente na mesma rota, e o corpo não contém nome/descrição/valor do outro espaço; o estado e a trilha do dono não mudam | Must |
+| RF-100.6 | As listas (`contas`, `categorias`, `lancamentos`, `consulta`), `saldos` e `resumo` do outro espaço trazem **só** os próprios dados, com totais exatos | Must |
+| RF-100.7 | Um cenário PostgreSQL novo sobe uma aplicação secundária com `DB_USERNAME=organiza_ai_app`, executa o fluxo E2E/isolamento por HTTP e prova, com o role restrito, que contagens e `UPDATE` só enxergam o espaço em contexto | Must |
+| RF-100.8 | O checklist de release 4.0 cobre versão/3.3.1, migrations V006–V013 na ordem, `ddl-auto=validate`, RLS/`FORCE`/roles, backup, flag, retenção/PII, privacidade/termos, tokens/CSP/LGPD, `--postgres` no CI, dívidas e R14/gaps mobile, com dono e evidência | Must |
+| RF-100.9 | Nenhuma decisão de produto/owner é implementada nesta parte (remover a rota legada, aplicar o teto `2^53-1`, tornar o resumo a entrada do módulo): ficam como opções/recomendação com dono e gatilho | Must |
+| RF-100.10 | Nenhum contrato, schema, dependência, gate/CI, `opencode.jsonc`, `.opencode/`, `AGENTS.md` ou `dev-standards/` muda; Tarefas/Admin sem regressão | Must |
+
+## 4. Regras de negócio
+
+- **RN-010/RN-011/RN-014/RN-080:** saldos com o "hoje" fixo no fuso do espaço (`America/Sao_Paulo`);
+  realizado = saldo inicial + pagos até a data; previsto = saldo inicial + pagos até hoje +
+  pendentes até a data; âncora na data do saldo inicial; entrada anterior fica fora.
+- **RN-012:** receita soma, despesa/`SAIDA`/ajuste `NEGATIVO` subtraem, transferência `ENTRADA` e
+  ajuste `POSITIVO` somam — o E2E verifica o sinal pelo resultado dos saldos.
+- **RN-015:** conta arquivada sai da lista/total padrão de `/saldos` e do total do resumo, mas
+  permanece no bloco `saldoArquivadasCentavos` e nos fluxos do mês (D243).
+- **RN-020..022:** transferência é um par `SAIDA`/`ENTRADA` com a mesma versão, não é receita/despesa
+  e não aparece nas próximas contas; excluir o grupo remove as duas pernas.
+- **RN-060/RN-070:** despesas do resumo são agrupadas pela **raiz** e a soma das raízes é igual às
+  despesas do mês; o filtro `categoriaId` da consulta inclui as filhas.
+- **RN-100/RN-101:** `Idempotency-Key` obrigatória na criação; replay devolve exatamente a resposta
+  (status, corpo e `Location`); mesma chave com conteúdo/operação diferente → 422
+  `CHAVE_IDEMPOTENCIA_REUTILIZADA`.
+- **RN-103:** `PUT` exige a versão lida; divergência → 409 `CONFLITO_CONCORRENCIA`, sem efeito.
+- **RN-110..112/ADR-0008:** toda escrita de receita/despesa/transferência/ajuste grava trilha
+  append-only; o histórico lê a trilha sem IP/UA e exige o lançamento no espaço.
+- **Isolamento (ADR-0005/0006, RNF-06):** nenhum id de espaço/usuário vem do cliente; recurso de
+  outro espaço é 404 indistinguível de inexistente; a RLS é a segunda camada e é provada no PG com
+  o role restrito.
+- **DD-02:** 60 escritas/min por conta; os cenários ficam abaixo do limite (leituras não contam).
+- **DD-03:** exclusão de conta apaga espaço/trilha; IP/UA da trilha são anonimizados após 6 meses
+  (não exercitado de novo aqui; evidência na F1-T03).
+
+## 5. Fora de escopo
+
+- `F1-T10-web` (E2E de navegador/tela, smoke do build) e `F1-T10-mobile` (app: fluxo, build e
+  aparelho) — cada parte entrega o seu.
+- Implementar pinning no app, upgrade do Expo SDK, guarda de build, 401 em chamadas diretas do app,
+  backup do token ou caches locais: são ações do repositório `organiza-ai` (F1-T01-mobile/3.4/LGPD),
+  apenas revisadas e cobradas no checklist.
+- Remover a rota legada `GET /api/financas/lancamentos`, aplicar o teto `2^53-1` ao saldo inicial,
+  tornar `/financas/resumo` a entrada do módulo, medir p95 com 10 mil lançamentos, criar índice de
+  busca/`pg_trgm`, mudar o lote para consulta única, `REPEATABLE READ`, política de CSP/`log_format`
+  do Nginx, rate limit distribuído, TLS app↔banco ou criptografia do backup: decisões/documentação
+  no checklist (dono/gatilho), sem implementação nesta parte.
+- Alterar qualquer arquivo de Tarefas/Admin/frontend, schema, migration, dependência, gate/CI,
+  `opencode.jsonc`, `.opencode/`, `AGENTS.md` ou `dev-standards/`.
+
+## 6. Critérios de aceite
+
+- [ ] **CA1** — E2E no H2 cobre o fluxo da RF-100.1 com os valores exatos da RF-100.2 (inclui a
+  arquivada fora do total padrão e dentro do bloco próprio, e o resumo igual ao `--postgres`).
+- [ ] **CA2** — `Idempotency-Key` e `versao` provadas na RF-100.3, com `Location` no replay e 409 sem
+  efeito na versão vencida.
+- [ ] **CA3** — trilha/histórico com `CRIAR`/`ALTERAR`, antes/depois, autor e **sem** `ip`,
+  `userAgent` ou `espacoId`; a leitura não grava trilha.
+- [ ] **CA4** — isolamento geral da RF-100.4/100.5 em todas as rotas listadas, com 404 idêntico ao
+  inexistente, corpo/valores sem vazamento e estado/trilha do dono inalterados.
+- [ ] **CA5** — listas, consulta, saldos e resumo do outro espaço só com os próprios dados e totais
+  exatos (RF-100.6).
+- [ ] **CA6** — cenário PG compilado e escrito para o job `web-postgres` (aplicação como
+  `organiza_ai_app`, RLS `FORCE`, saldos/resumo e isolamento); fica **ignorado no ambiente local**
+  por Ryuk/Colima e é condição de merge no CI.
+- [ ] **CA7** — `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre todos os itens da RF-100.8, com
+  comando/evidência, dono e o que é dívida aceita; R14/pinning e gaps mobile com dono `organiza-ai`.
+- [ ] **CA8** — decisões de produto registradas em `docs/auto/DECISOES-F1.md` (a partir de D271), sem
+  implementação (RF-100.9).
+- [ ] **CA-limite** — valores exatos incluem centavos, pendente de 1ª parcela/pagamento, virada de
+  mês (30/11) e um lançamento de dezembro fora do mês.
+- [ ] **CA-isolamento** — RF-100.4/100.5 + CA6.
+- [ ] **CA-flag** — a suíte sobe com `app.modulos.financas.habilitado=true` (as classes de flag
+  continuam provando o 404 com a flag desligada); nenhuma rota/contrato novo.
+- [ ] **CA-tarefas** — gate completo verde, incluindo a suíte de Tarefas/Admin existente.
+
+## 7. Requisitos não-funcionais
+
+- **Segurança:** nenhuma rota nova; o isolamento é provado por código e por RLS com o role restrito;
+  nenhuma resposta vaza nome/descrição/valor de outro espaço; nenhuma consulta sem `espaco_id`.
+- **Dados pessoais/LGPD:** os testes usam e-mails `@demo.invalid`/`@postgres.invalid`; nenhum dado
+  real; o checklist cobre retenção (DD-03/R16/F3-T07) e privacidade/termos.
+- **Performance:** o E2E não mede p95 (dívida RNF-02 no checklist: 10 mil lançamentos, índice,
+  `REPEATABLE READ`, N+1 do lote, teto `2^53-1`).
+- **Confiabilidade:** relógio fixo (2026-11-29T12:00Z) para nunca depender da data da máquina;
+  cada método cria usuários novos e não depende de ordem; rate limit abaixo do limite por usuário.
+- **Acessibilidade:** não se aplica (parte de API/testes).
+
+## 8. Contrato da API
+
+Sem mudança de contrato, DTO, rota, status ou formato de erro. As rotas exercitadas são as já
+aprovadas nas specs das tarefas donas:
+
+| Método | Rota | Uso no E2E/isolamento |
+|---|---|---|
+| GET | `/api/financas/espaco` | bootstrap do espaço e categorias padrão |
+| GET/POST | `/api/financas/contas` | lista e criação (idempotente) |
+| GET/PUT/DELETE | `/api/financas/contas/{id}` | leitura, `versao`, exclusão |
+| POST | `/api/financas/contas/{id}/arquivar` e `/desarquivar` | arquivamento |
+| GET/POST | `/api/financas/categorias` | lista e criação |
+| GET/PUT/DELETE | `/api/financas/categorias/{id}` | leitura, edição, exclusão |
+| POST | `/api/financas/categorias/{id}/arquivar` e `/desarquivar` | arquivamento |
+| GET/POST | `/api/financas/lancamentos` | lista legada (array, `Deprecation`) e criação |
+| GET/PUT/DELETE | `/api/financas/lancamentos/{id}` | leitura, edição, exclusão |
+| GET | `/api/financas/lancamentos/{id}/historico` | histórico sem IP/UA |
+| GET | `/api/financas/lancamentos/consulta` | filtros e cursor |
+| POST | `/api/financas/lancamentos/acoes-em-lote` | lote atômico |
+| GET | `/api/financas/saldos` | realizado/previsto por conta |
+| GET | `/api/financas/resumo` | dashboard |
+| POST/PUT/DELETE | `/api/financas/transferencias` e `/{grupoId}` | unidade de duas pernas |
+| POST/PUT/DELETE | `/api/financas/ajustes` e `/{id}` | ajuste de saldo |
+
+Problem Details inalterado: `code` (`NAO_ENCONTRADO`, `CONTA_COM_LANCAMENTOS`,
+`CATEGORIA_COM_LANCAMENTOS`, `CATEGORIA_COM_SUBCATEGORIAS`, `CONFLITO_CONCORRENCIA`,
+`CHAVE_IDEMPOTENCIA_REUTILIZADA`), `message` e `errors[]` são os já aprovados.
+
+## 9. Impacto por camada
+
+- **API:** só testes (`FinanceiroE2EApiTests`, `FinanceiroIsolamentoApiTests`, cenário em
+  `PostgresIntegrationTests`) e documentação. Sem migration/entidade/service/controller/DTO.
+- **Web:** fora desta parte (F1-T10-web).
+- **Mobile:** fora desta parte (F1-T10-mobile); o checklist registra R14/gaps com dono `organiza-ai`.
+- **Skills:** `ds-code-java`, `organiza-financas-backend`, `ds-testing`, `ds-financial` +
+  `organiza-financas-dominio`, `ds-security`, `ds-privacy`, `ds-database`, `ds-docs`.
+- **Threat model:** sim — R14, R16, R19, R21, R22 e os riscos SM/RA do mobile entram no checklist com
+  dono/gatilho; nenhum risco novo de código.
+
+## 10. Testes esperados
+
+| Cenário | Camada | Tipo | Regra |
+|---|---|---|---|
+| Espaço + 36 categorias padrão (30/6) | API/H2 | HTTP E2E | RF-021, ADR-0005 |
+| Conta: idempotência (replay/422), `versao` (200/409), arquivar/desarquivar | API/H2 | HTTP E2E | RN-100/101/103, RN-015 |
+| Receita/despesa paga e pendente, transferência e ajuste | API/H2 | HTTP E2E | RN-012/020/021/022/030/110 |
+| Consulta por período/tipo/conta/categoria raiz/status/texto/cursor | API/H2 | HTTP E2E | RF-032, RN-070 |
+| Lote marcar pago/pendente e histórico | API/H2 | HTTP E2E | RF-033, RN-103/112 |
+| Saldos realizado/previsto e resumo (valores exatos) | API/H2 | HTTP E2E | RNF-06, RN-010/011/014/015/060/080 |
+| Exclusões 409/204 e efeito nos saldos | API/H2 | HTTP E2E | RC-07, RN-015 |
+| Isolamento por id em todas as rotas | API/H2 | HTTP isolamento | RNF-06, ADR-0005 |
+| Listas/consulta/saldos/resumo sem vazamento | API/H2 | HTTP isolamento | RNF-06 |
+| Flow E2E + isolamento com `organiza_ai_app`/RLS | API/PG | Testcontainers | RNF-06, ADR-0006 |
+| Checklist de release verificável | Docs | Revisão | RNF-05/14/15, R14 |
+
+## 11. Questões em aberto
+
+Respondidas no modo autônomo (decisões D271–D277 em `docs/auto/DECISOES-F1.md`): escopo da parte (`-api`),
+formato dos testes (HTTP real no H2 + PG sob RLS, sem dependência nova), critério de "404 indistinguível",
+conteúdo/estrutura do checklist, tratamento de R14/mobile e das decisões de produto (não implementadas; dono e
+gatilho).
+
+## 12. Entrega da parte `-api` (F1-T10-api, 2026-12-01)
+
+### 12.1 Arquivos
+
+| Arquivo | Conteúdo |
+|---|---|
+| `backend/src/test/java/br/com/organizaai/backend/FinanceiroE2EApiTests.java` | **novo** — E2E do MVP por HTTP real no H2 (1 `@Test`, relógio fixo) |
+| `backend/src/test/java/br/com/organizaai/backend/FinanceiroIsolamentoApiTests.java` | **novo** — isolamento geral entre dois espaços (2 `@Test`) |
+| `backend/src/test/java/br/com/organizaai/backend/PostgresIntegrationTests.java` | **+1 `@Test`** — E2E/isolamento sob RLS com a aplicação secundária como `organiza_ai_app` |
+| `docs/financas/CHECKLIST-RELEASE-4.0.md` | **novo** — checklist verificável da §1 à §11 (inclui R14/gaps mobile) |
+| `docs/specs/F1-T10-e2e-e-release.md` | esta spec |
+| `docs/auto/DECISOES-F1.md`, `docs/PROGRESS.md`, `docs/financas/ROADMAP-4.0.md`, `docs/financas/THREAT-MODEL.md` | decisões, progresso, roadmap e revisão de R14 |
+
+Sem migration, entidade, service, controller, DTO, dependência, gate/CI, `opencode.jsonc`, `.opencode/`,
+`AGENTS.md` ou `dev-standards/`; nenhum arquivo de Tarefas/Admin/frontend.
+
+### 12.2 O que o E2E cobre (valores exatos)
+
+Fluxo de uma conta (09:00 de 29/11/2026, fuso do espaço; mês de novembro):
+
+1. **Espaço e categorias padrão** — `GET /financas/espaco` cria o espaço pessoal (`Espaço pessoal`, BRL,
+   `America/Sao_Paulo`, dia 1); a lista traz **36** categorias (30 despesa, 6 receita).
+2. **Contas** — Corrente (100000, 01/01), Poupanca (0) e Cartao (5000). `Idempotency-Key`: replay devolve o
+   mesmo id/`Location` e 422 `CHAVE_IDEMPOTENCIA_REUTILIZADA` com corpo divergente; `versao`: `PUT` 200 (0→1) e
+   409 `CONFLITO_CONCORRENCIA` na versão vencida, sem alterar o registro.
+3. **Lançamentos** — salário 300000 pago 05/11 (replay do `POST` devolve o mesmo id/`Location`), mercado 45000
+   pago 10/11, aluguel 120000 pendente 30/11, farmácia 3500 paga 15/11 no cartão, energia 8000 pendente 28/11 e
+   freela 20000 pendente 05/12.
+4. **Transferência** — Corrente→Poupanca 50000 paga 20/11 (duas pernas no banco, `grupoId`/`versao 0`) e
+   **ajuste** `POSITIVO` 2500 pago 21/11 (sem categoria, `Location` em `/ajustes`).
+5. **Consulta** — período/tipo (4 despesas em ordem `data desc, id desc`), raiz inclui filhas (Aluguel+Energia),
+   `status=PENDENTE` (freela, aluguel, energia), busca `aluguel`, cursor com `limite=2` em duas páginas sem repetir
+   e a lista legada em array (9 linhas, `Deprecation: true`).
+6. **Lote** — `MARCAR_PAGO` na energia (pago 28/11, versão 1), `MARCAR_PENDENTE` no mercado e versão vencida → 409
+   sem efeito.
+7. **Histórico** — `ALTERAR` com antes (`pagoEm` nulo) e depois (`2026-11-28`), autor; segunda página `CRIAR`;
+   leitura não grava trilha; sem `ip`/`userAgent`/`espacoId`.
+8. **Saldos em 30/11** — Corrente 344500 realizado / 179500 previsto, Poupanca 50000/50000, Cartao 1500/1500;
+   totais 396000/231000; sem `data`, `data` = hoje (29/11).
+9. **Resumo** — saldo ativo 396000, arquivadas 0, previsto do fim do mês 231000, receitas 300000, despesas 176500,
+   resultado 123500; despesas por raiz Moradia 128000 > Alimentação 45000 > Saúde 3500 (soma = despesas); próximas
+   contas: aluguel 120000 em 30/11 e freela 20000 em 05/12.
+10. **Arquivar cartão** — lista 2/3, saldos 394500/229500 (padrão) e 396000/231000 (com arquivadas); resumo 394500
+    ativo + 1500 arquivadas, previsto 229500 e despesas do mês inalteradas; arquivar/desarquivar categoria.
+11. **Exclusões** — conta/categoria em uso 409 (`CONTA_COM_LANCAMENTOS`/`CATEGORIA_COM_LANCAMENTOS`), raiz com
+    filhas 409; 204 para lançamento, transferência (as duas pernas), ajuste, categoria vazia e conta vazia.
+12. **Efeito final** — Corrente 392000/227000, Poupanca 0/0, cartão arquivado 1500; resumo 392000 + 1500 arquivadas,
+    previsto 227000, uma próxima conta; 401 sem token; trilha com o `CRIAR` do salário.
+
+### 12.3 O que o isolamento cobre
+
+Dois espaços completos; B tenta, pelos ids de A: conta (`GET/PUT/DELETE`, arquivar/desarquivar), categoria raiz e
+filha (`GET/PUT/DELETE`, arquivar/desarquivar), lançamento (`GET/PUT/DELETE`), perna de transferência, histórico,
+lote (item de A e lote misto com um item do próprio B — 404 atômico, sem aplicar o item de B), transferência
+(`PUT/DELETE` do grupo) e ajuste (`PUT/DELETE`). Em todas: **404 com o mesmo `status`/`code`/`message` do id
+inexistente**, corpo sem nome/descrição/valor de A, estado e trilha de A intactos e nenhuma trilha nova em B.
+Listas, consulta (inclusive `contaId`/`categoriaId` de A → 404, e busca por descrição de A → 0), saldos (20000
+realizado; 20000 hoje e 19500 em 30/11 para o previsto) e resumo (20000/19500/500/−500/1 raiz/1 próxima) só com
+os dados de B; A continua 93500/93500 e 7000 de despesa.
+
+### 12.4 PostgreSQL sob RLS
+
+Novo `fluxoE2EIsolamentoSobRlsNoPostgreSQL` em `PostgresIntegrationTests`: inicia a aplicação secundária com
+`DB_USERNAME=organiza_ai_app` e relógio fixo, valida `current_user`, cria A/B, exercita contas/categorias/
+lançamentos/transferência/ajuste, confere saldos (130500/128500; Corrente 80500/78500) e resumo (130500/130500,
+pendente de 20/12 fora do mês), prova os 404 de B sobre os recursos de A e, com o role restrito em transação,
+confirma contagens por espaço e `UPDATE` por id alheio em **0 linhas** (`FORCE` + política), com A intacto.
+
+### 12.5 Evidência
+
+- `./mvnw test -Dtest='FinanceiroE2EApiTests,FinanceiroIsolamentoApiTests'` → **3 testes, 0 falhas** (H2).
+- `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): backend **562 H2**
+  (559 + 3; 0 falhas/erros/skips), `package`, `tsc`, build Angular e **450 Karma** (inalterado; nenhum arquivo de
+  frontend).
+- `bash scripts/verify-premium.sh --postgres`: o cenário novo compila e aparece no relatório, mas o ambiente local
+  **ignora os 46 testes** (Ryuk/Colima: o container não monta o socket) e o script aborta em `skipped="0"` —
+  **condição de merge no CI** (`web-postgres`), como nas tarefas anteriores. Contagem esperada no CI: **45 → 46**.
+- `git diff --check` sem saída.
+- Checklist: `docs/financas/CHECKLIST-RELEASE-4.0.md` (§1–§11), com R14/gaps mobile e o dono `organiza-ai`.
+
+### 12.6 Pendências desta parte
+
+- `F1-T10-web` e `F1-T10-mobile` seguem nas próprias partes (E2E de tela, build e aparelho); a tarefa F1-T10 fica 🟨.
+- `--postgres` no CI/Docker (rodar e anexar o relatório com `skipped="0"`).
+- Decisões do dono P1–P11 do checklist (rota legada, teto `2^53-1`, entrada do módulo, p95/índice/REPEATABLE READ,
+  N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4, rota individual, ids do histórico) — registradas,
+  **não implementadas**.
+- R14/pinning, ATS, token/backup, caches, guarda de build e revisão humana do threat model mobile: dono
+  `organiza-ai` (F1-T01-mobile/3.4/LGPD), cobrados no §10 do checklist.
