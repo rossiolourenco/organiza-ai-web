@@ -25,7 +25,10 @@ _Última atualização: 2026-11-30_
   (`/consulta`, cursor keyset + busca), o histórico de alterações lido da trilha sem IP/UA e as ações em lote
   atômicas (marcar pago/pendente, mudar categoria, excluir), com teto explícito de 1.000 na lista legada; a
   **`F1-T06-web`** migrou a tela para a consulta (filtros + URL, "carregar mais", seleção/lote e diálogo de
-  histórico) e a parte `-mobile` fica pendente.
+  histórico) e a parte `-mobile` fica pendente. A **F1-T07** entregou o ajuste de saldo na API
+  (`POST/PUT/DELETE /api/financas/ajustes`, `tipo=AJUSTE` e `direcaoAjuste` na lista) e na tela de lançamentos
+  (modo “Ajuste de saldo”, sinal pela direção, filtro e edição/exclusão pela rota própria); a parte `-mobile` fica
+  pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -437,6 +440,14 @@ _Última atualização: 2026-11-30_
   **Atenção de produto (D231):** `tipo=AJUSTE` não é aditivo para os clientes — a flag **não** pode ser ligada em
   produção antes de `F1-T07-web`/`-mobile` tratarem `AJUSTE`/`direcaoAjuste` (sinal, edição/exclusão por `/ajustes`,
   filtros e lote). Spec §13; decisões D225–D232.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T07-web** — a tela `/financas/lancamentos` ganhou o tipo **Ajuste de
+  saldo** no formulário (direção Entrada/Saída, valor, data, conta, descrição, observação e `pagoEm` opcional;
+  `Idempotency-Key` por envio; sem categoria/moeda no corpo) e o ajuste passou a ser **exibido com o sinal da
+  direção**, “Sem categoria”, filtro `tipo=AJUSTE` (select e URL) e linha sem checkbox — fora de “Selecionar todos” e
+  do lote. Edição/exclusão usam a **rota própria** `/api/financas/ajustes/{id}` com `versao`/409, confirmação e foco;
+  o histórico mostra `direcaoAjuste`. **17 testes novos** e **393 Karma verdes**; gate `--frontend` verde (build
+  Angular + `tsc`). Sem backend/migration/dependência; a flag continua `false` por padrão e só pode ser ligada após a
+  `-mobile` (D241). Spec §14; decisões D233–D241.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -446,7 +457,7 @@ _Última atualização: 2026-11-30_
 - **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T07** — parte `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
+- **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -469,11 +480,10 @@ _Última atualização: 2026-11-30_
    ações em lote na seleção e histórico em tela própria, usando a spec F1-T06 §8 e a tela web da §13 como referência.
 9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
    `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
-10. **F1-T07-web** (`organiza-ai-web`): formulário de ajuste (direção, valor, data, conta, descrição) com
-    `Idempotency-Key` por envio e edição/exclusão pela rota própria, usando a spec F1-T07 §8 e a tela de contas como
-    referência.
-11. **F1-T07-mobile** (`organiza-ai`): idem no app, sobre o contrato da spec F1-T07 §8.
-12. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
+10. **F1-T07-mobile** (`organiza-ai`): idem no app, sobre o contrato da spec F1-T07 §8 — formulário de ajuste com
+    direção/valor/data/conta/descrição, `Idempotency-Key` por envio, edição/exclusão por `/ajustes/{id}`, exibição
+    com sinal, filtro `tipo=AJUSTE` e ajuste fora do lote, usando a tela web da spec §14 como referência.
+11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
     no job `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas
     anteriores.
 
@@ -604,6 +614,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-web: lista migrada para `/consulta` (cursor keyset, filtros de período/conta/categoria/status/tipo/texto, "carregar mais" sem repetir), seleção múltipla com lote atômico, diálogo de histórico por perna e filtros estruturados na URL (texto em memória); **365 Karma** no gate full e nenhum arquivo de backend/migration/Tarefas/Admin | spec F1-T06 §13, DECISOES-F1 (D196–D203) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): trap de Tab trata título/foco externo como antes do primeiro; back/forward preserva o texto e a URL inválida é canonicalizada com `replaceUrl`; 404 de conta/categoria do link descarta o recorte e recarrega uma vez; histórico sem `grupoId` desabilitado; `errors[categoriaId]` do 409 do lote preservado; `@let` nos campos do histórico; 401 em leitura limpa listas/seleção e fecha o diálogo; `Retry-After` limitado a 0–3600; **risco aceito R21** para `?texto=` no access log (dono infra/F1-T10) | reviewer/security-auditor, spec F1-T06 §13, DECISOES-F1 (D204–D213) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
+| 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **393 Karma verdes** (376 + 17) e gate `--frontend` verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D241) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

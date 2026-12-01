@@ -300,6 +300,15 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > fechou os testes de leitura/lote/bordas/conta arquivada/ordem da `versao` e o replay cross-space (531 H2); spec §13,
 > decisões D225–D232.
 
+> **F1-T07 (`-web`)** concluída em 2026-11-30 (modo autônomo) — a tela `/financas/lancamentos` ganhou o modo **“Ajuste
+> de saldo”** (direção Entrada/Saída, valor em centavos, data, conta, descrição, observação e `pagoEm` opcional;
+> `Idempotency-Key` por envio, sem categoria/moeda no corpo), exibe o ajuste com o sinal da direção e “Sem categoria”,
+> aceita o filtro `tipo=AJUSTE` (select e URL) e mantém o ajuste **fora do lote** (sem checkbox). Edição/exclusão usam
+> a rota própria `/api/financas/ajustes/{id}` com `versao`/409 e o histórico mostra `direcaoAjuste`. **17 testes novos**
+> e **393 Karma verdes**; gate `--frontend` verde. Sem backend/migration/dependência; Tarefas/Admin intactos. A
+> exigência da D231 fica atendida no web; a flag `app.modulos.financas.habilitado` continua **desligada** até a
+> `-mobile`. Spec §14; decisões D233–D241. A tarefa segue 🟨 pela `-mobile`.
+
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|

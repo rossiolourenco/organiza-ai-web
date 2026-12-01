@@ -3,8 +3,8 @@
 > Modelo `docs/specs/_TEMPLATE.md`, no nível do exemplo `docs/specs/F1-T04-transferencias.md` e
 > `docs/specs/F1-T05-saldos.md`.
 
-- **Status:** Aprovada (modo autônomo, 2026-11-30) · parte `-api` em andamento (entrega na §12); `-web`/`-mobile`
-  pendentes
+- **Status:** Aprovada (modo autônomo, 2026-11-30) · partes `-api` e `-web` concluídas (entregas na §12/§13 e
+  §14); `-mobile` pendente
 - **Data:** 2026-11-30 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T07 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** RF-014 · **Regras:** RN-001, RN-005, RN-012, RN-100, RN-101, RN-103, RN-110, RN-112 · **ADRs:**
@@ -177,8 +177,9 @@ como quiser. O `GET /api/financas/lancamentos/{id}` individual também devolve o
     `LancamentoFinanceiroResponse` ganha `direcaoAjuste`.
   - `LancamentoFinanceiroService`: a rota individual de lançamento passa a recusar `AJUSTE` (422), como
     `TRANSFERENCIA`.
-- **Web (`-web`, pendente):** formulário de ajuste na tela de contas (ou na de lançamentos) com direção, valor,
-  data, conta e descrição; `Idempotency-Key` por envio; edição/exclusão pela rota própria.
+- **Web (`-web`, concluída em 2026-11-30 — §14):** formulário de ajuste na tela de lançamentos (modo “Ajuste de
+  saldo”) com direção, valor, data, conta e descrição; `Idempotency-Key` por envio; edição/exclusão pela rota
+  própria; exibição com sinal, filtro `tipo=AJUSTE` e ajuste fora do lote.
 - **Mobile (`-mobile`, pendente):** idem no app.
 - **Skills:** `ds-financial` + `organiza-financas-dominio`; `ds-code-java` + `organiza-financas-backend`;
   `ds-database`; `ds-testing`.
@@ -339,4 +340,69 @@ testes de leitura/lote/bordas/conta arquivada (D227–D230); compatibilidade do 
 
 - **`-web`/`-mobile`** continuam pendentes; até lá a flag deve permanecer desligada em produção (D231).
 - **`--postgres`/CA-isolamento:** condição de merge no CI.
+- **Teto do saldo inicial (`> 2^53-1`)** segue com F1-T10/owner (D165).
+
+## 14. Entrega da parte `-web` (F1-T07-web, 2026-11-30)
+
+### 14.1 O que foi entregue
+
+- **Formulário de ajuste na tela de lançamentos:** `/financas/lancamentos` ganhou o tipo **“Ajuste de saldo”** no
+  formulário existente (sem rota/componente novo), com direção (`Entrada`/`Saída`), valor em centavos, data, conta,
+  descrição, observação e o mesmo checkbox “Já foi pago” (`pagoEm` nulo = pendente). No modo ajuste a categoria e a
+  conta de destino somem, o tipo fica travado na edição e a prévia do valor é assinada pela direção
+  (D233/D234/D238).
+- **`Idempotency-Key` por envio:** `AjusteSaldoService.criar` envia o header gerado por `chaveIdempotencia()`; a
+  chave é reusada na retentativa do mesmo payload e renovada após sucesso ou alteração dos dados (mesma regra da
+  F1-T03, RN-100).
+- **Edição/exclusão pela rota própria:** `PUT/DELETE /api/financas/ajustes/{id}` com a `versao` lida e o tipo
+  travado; 409 `CONFLITO_CONCORRENCIA` sai da edição e recarrega, 404 idem, e a rota individual de lançamento não é
+  chamada para ajuste (D236). A exclusão mantém confirmação em dois passos, foco no “Confirmar” e retorno ao título
+  da lista (WCAG 2.4.3).
+- **Lista:** o ajuste aparece como linha própria com o sinal da direção (`+`/`-`), badge “Ajuste de entrada/saída”,
+  “Sem categoria” e status pago/pendente; o histórico mostra o campo `direcaoAjuste` (“Direção do ajuste”). O ajuste
+  **não** tem checkbox nem entra em “Selecionar todos”/ações em lote, então o 422 `AJUSTE_EM_ROTA_PROPRIA` da API
+  não é provocado pela tela (D235/D237).
+- **Filtro:** `AJUSTE` no select de tipo, aceito na URL (`?tipo=AJUSTE`) e enviado à consulta; valores inválidos
+  continuam descartados.
+- **Erros/acessibilidade:** Problem Details por campo (`direcao`, `valorCentavos`, `data`, `contaId`, `pagoEm`,
+  `observacao`) com foco no primeiro campo inválido; o select de direção recebe `aria-invalid`, mensagem e foco
+  quando o servidor o marca. Nenhum valor financeiro vai para `localStorage`/`sessionStorage` (W4).
+- **Sem backend/migration/dependência:** nenhuma rota, DTO, tabela ou biblioteca nova; nenhum arquivo de
+  Tarefas/Admin/shell. A flag `app.modulos.financas.habilitado` continua `false` por padrão.
+
+### 14.2 Critérios de aceite desta sub-tarefa
+
+- [x] **Formulário** de ajuste com direção, valor, data, conta e descrição; `pagoEm` opcional (nulo = pendente) e
+  observação; `Idempotency-Key` em cada criação.
+- [x] **Sinal/exibição** na lista: entrada soma (`+`), saída subtrai (`-`), sem categoria e sem misturar com
+  receita/despesa.
+- [x] **Edição/exclusão** pela rota própria com `versao`/409, confirmação de exclusão e trilha exibida no histórico.
+- [x] **Filtro de tipo** aceita `AJUSTE` (select e URL).
+- [x] **Ação em lote** nunca inclui ajuste (sem checkbox e fora da seleção/itens enviados).
+- [x] **Sem regressão** em Tarefas/Admin; nenhum teste existente enfraquecido.
+
+### 14.3 Execução real (2026-11-30)
+
+- `bash scripts/verify-premium.sh --frontend` **verde**: `tsc --noEmit` sem erros, build Angular concluído (com o
+  WARNING de budget de 650 kB já conhecido) e **393 testes Karma, 0 falhas** (376 anteriores + 17 novos: 3 de
+  `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de `agruparLancamentos` e 11 do
+  componente — exibição/sinal, criação positiva e negativa pendente, idempotência, edição pela rota própria, 409,
+  exclusão, lote, filtro, 422 da direção e W4).
+- `--postgres` não se aplica (nenhum arquivo de `backend/` ou `database/` foi alterado).
+- Validação humana no navegador continua pendente (não há como fazê-la no modo autônomo).
+
+### 14.4 Decisões da parte
+
+`docs/auto/DECISOES-F1.md` D233–D241: modo “Ajuste de saldo” no formulário da tela de lançamentos (D233); request
+`direcao`/response `direcaoAjuste` com `moeda` omitida e `pagoEm` pelo checkbox (D234); ajuste fora da seleção e do
+lote (D235); edição/exclusão pela rota própria com `versao` e tipo travado (D236); exibição assinada, “Sem
+categoria”, filtro na URL e direção no histórico (D237); direção com rótulos de entrada/saída e sem default de
+pagamento (D238); sem ADR/dependência (D239); evidência de testes/gate (D240); D231 fecha para o web e a flag só
+pode ser ligada após a `-mobile` (D241).
+
+### 14.5 Pendências desta parte
+
+- **`-mobile`:** consome o contrato da §8 com os mesmos comportamentos de exibição/edição/exclusão; a flag
+  `app.modulos.financas.habilitado` continua **desligada** em produção até lá (D241).
+- **`--postgres`/CA-isolamento da `-api`:** segue como condição de merge no CI (`web-postgres`).
 - **Teto do saldo inicial (`> 2^53-1`)** segue com F1-T10/owner (D165).

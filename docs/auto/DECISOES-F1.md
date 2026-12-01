@@ -2839,3 +2839,77 @@
   `lock_timeout` em janela própria. Não é alteração da V013 agora.
 - **Motivo:** para o volume pessoal do MVP a validação imediata é mais simples e já garante a invariante; o guia
   fica pronto para quando a tabela crescer, sem reescrever migration publicada.
+
+## F1-T07-web (2026-11-30) — ajuste de saldo no web
+
+### D233 — Formulário no modo “Ajuste de saldo” da tela de lançamentos (sem rota nova)
+- **Contexto:** a spec §9 aceita o formulário “na tela de contas ou na de lançamentos”; a lista em que o ajuste deve
+  ser exibido/editado/excluído é `/financas/lancamentos`.
+- **Opções:** (a) quarto modo do formulário existente na tela de lançamentos; (b) card/componente novo na tela de
+  contas com navegação para editar na lista; (c) página própria `/financas/ajustes`.
+- **Escolha:** (a). O tipo `AJUSTE` é a quarta opção do formulário, com os campos comuns (valor, data, conta,
+  descrição, observação, `pagoEm`) e o select de direção.
+- **Motivo:** a lista onde o ajuste é editado/excluído já está na tela; (b) duplicaria formulário/estado e (c) criaria
+  rota sem ganho. Reaproveita `campo-dinheiro`/`campo-data`, idempotência, `versao`, erros por campo e foco — os
+  mesmos comportamentos já provados na F1-T03/T04/T06.
+
+### D234 — Request `direcao`/response `direcaoAjuste`, `moeda` omitida e `pagoEm` pelo mesmo checkbox
+- **Contexto:** o contrato §8 usa `direcao` na criação/edição e `direcaoAjuste` na resposta; `moeda` é opcional e
+  a conta já a define; `pagoEm` nulo = pendente (D219).
+- **Escolha:** `AjusteSaldoCriacao`/`AjusteSaldoAtualizacao` enviam `direcao`, sem `moeda` (ausente = moeda da
+  conta) e sem categoria; o formulário reusa o checkbox “Já foi pago” para preencher `pagoEm`.
+- **Motivo:** mesma regra do lançamento (D76) e nenhum cálculo/conversão no cliente; o servidor continua sendo a
+  autoridade da moeda e do status.
+
+### D235 — Ajuste fora da seleção e das ações em lote
+- **Contexto:** a API recusa `MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR` sobre ajuste com 422
+  `AJUSTE_EM_ROTA_PROPRIA` (D221); a tela oferecia checkbox a todo tipo diferente de transferência.
+- **Escolha:** o ajuste não renderiza checkbox, fica fora de `lancamentosSelecionaveis`, de “Selecionar todos” e de
+  `itensSelecionados`; o lote nunca o envia.
+- **Motivo:** um 422 previsível não deve ser alcançável pela interface; a edição/exclusão do ajuste tem caminho
+  próprio e a API continua validando (defesa em profundidade).
+
+### D236 — Edição/exclusão pela rota própria, com `versao` e tipo travado
+- **Contexto:** `PUT/DELETE /lancamentos/{id}` recusa ajuste (422); a rota própria é `/ajustes/{id}`.
+- **Escolha:** `editar()`/`excluir()` desviam por `tipo === "AJUSTE"` para `AjusteSaldoService`; o `PUT` leva a
+  versão lida no item e o tipo fica `disabled` com só `AJUSTE` nas opções. 409/404 seguem o comportamento da tela
+  (sai da edição/fecha confirmação, recarrega e preserva a mensagem).
+- **Motivo:** um único caminho de edição/exclusão por recurso (mesma decisão da transferência, D123/D136) e nenhuma
+  conversão acidental de ajuste em receita/despesa.
+
+### D237 — Sinal pela direção, “Sem categoria”, filtro `tipo=AJUSTE` e direção no histórico
+- **Contexto:** `AJUSTE`/`direcaoAjuste` passam a vir na lista e no histórico (D218/D231); sem tratamento, a tela
+  exibiria o ajuste com o sinal de despesa e “—”.
+- **Escolha:** valor com `+`/`-` pela direção, badge “Ajuste de entrada/saída”, meta “Sem categoria”, `AJUSTE` no
+  select de tipo e em `TIPOS_VALIDOS` da URL, e o campo `direcaoAjuste` no diálogo de histórico
+  (“Direção do ajuste”, “Entrada”/“Saída”).
+- **Motivo:** o ajuste é neutro em relação a receita/despesa; exibir o sinal correto e a direção evita leitura
+  errada do realizado e mantém o filtro/trilha coerentes com a API.
+
+### D238 — Direção com rótulos de entrada/saída e sem default de pagamento
+- **Contexto:** RN-012/§8.2 usam `POSITIVO` (entrada) e `NEGATIVO` (saída); D219 deixa `pagoEm` opcional.
+- **Escolha:** o select mostra “Entrada (soma ao saldo)”/“Saída (subtrai do saldo)” com dica de que a magnitude é
+  sempre positiva; o checkbox “Já foi pago” continua desmarcado por padrão (pendente) e o usuário escolhe.
+- **Motivo:** o rótulo técnico não é autoexplicativo; não se inventa “ajuste é sempre pago” — o status é um dado do
+  usuário e o pendente entra no previsto (RN-010/RN-011), como no lançamento.
+
+### D239 — Sem ADR, backend ou dependência nesta parte
+- **Contexto:** a tarefa é só cliente Angular sobre contrato aprovado; segue ADR-0003/0007/0008 e a spec §8.
+- **Escolha:** apenas `frontend/src/app/financas/**` e documentação; nenhum arquivo de `backend/`, `database/`,
+  Tarefas/Admin, `opencode.jsonc` ou gate. Nenhuma dependência nova.
+- **Motivo:** nenhuma decisão arquitetural nova; a parte não muda contrato, schema nem infraestrutura.
+
+### D240 — Evidência de testes e gate da parte
+- **Contexto:** a tela toca dinheiro, exibição e edição; a evidência precisa ser verificável.
+- **Escolha:** 17 testes novos (3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de
+  `agruparLancamentos` e 11 do componente: exibição/sinal, criação positiva/negativa pendente, idempotência,
+  edição, 409, exclusão, lote, filtro, 422 da direção e W4) e **393 Karma verdes**; gate
+  `bash scripts/verify-premium.sh --frontend` verde, `--postgres` não se aplica (sem backend/banco).
+- **Motivo:** cada comportamento novo tem teste nomeado e nenhum teste existente foi alterado para baixo.
+
+### D241 — A D231 fecha para o web; a flag continua desligada até a `-mobile`
+- **Contexto:** a D231 condicionou a flag de produção ao tratamento de `AJUSTE`/`direcaoAjuste` pelas telas; a parte
+  `-web` agora exibe, edita/exclui pela rota própria, filtra e mantém o ajuste fora do lote.
+- **Escolha:** a exigência da D231 está atendida para o **web**; `app.modulos.financas.habilitado` continua `false` por
+  padrão e só pode ser ligada em produção depois da `F1-T07-mobile` (mesma regra dos clientes).
+- **Motivo:** manter as duas superfícies (web e app) coerentes antes de expor o tipo novo em produção.
