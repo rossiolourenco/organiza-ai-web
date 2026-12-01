@@ -262,27 +262,29 @@ class ResumoFinanceiroApiTests {
         lancar(dono, "DESPESA", 5000, "2026-11-30", null, corrente, despesa, "Aluguel pendente");
         lancar(dono, "RECEITA", 2000, "2026-12-05", null, corrente, receita, "Dezembro pendente");
         lancar(dono, "RECEITA", 1000, "2026-11-15", "2026-11-15", antiga, receita, "Receita antiga");
+        lancar(dono, "DESPESA", 500, "2026-11-16", "2026-11-16", antiga, despesa, "Despesa antiga");
         assertEquals(200, call("POST", "/financas/contas/" + antiga + "/arquivar", null, dono.token).status);
 
         var resposta = resumo(dono);
         assertEquals(200, resposta.status, String.valueOf(resposta.body));
         assertEquals(120000, resposta.body.get("saldoTotalCentavos").asLong(),
             "Corrente 110000 + Poupanca 10000; a arquivada fica fora");
-        assertEquals(21000, resposta.body.get("saldoArquivadasCentavos").asLong(),
-            "a arquivada continua com saldo calculável, em bloco separado (RN-015)");
+        assertEquals(20500, resposta.body.get("saldoArquivadasCentavos").asLong(),
+            "20000 + 1000 - 500 da arquivada, em bloco separado (RN-015)");
         assertEquals(115000, resposta.body.get("saldoPrevistoFimMesCentavos").asLong(),
             "realizado de hoje 120000 - pendente de 30/11 (5000); a de 05/12 fica fora");
         assertEquals(31000, resposta.body.get("receitasMesCentavos").asLong(),
             "30000 da ativa + 1000 da arquivada, competência de novembro");
-        assertEquals(15000, resposta.body.get("despesasMesCentavos").asLong(), "10000 paga + 5000 pendente");
-        assertEquals(16000, resposta.body.get("resultadoMesCentavos").asLong());
+        assertEquals(15500, resposta.body.get("despesasMesCentavos").asLong(),
+            "10000 paga + 5000 pendente + 500 da arquivada");
+        assertEquals(15500, resposta.body.get("resultadoMesCentavos").asLong());
 
         var saldos = call("GET", "/financas/saldos", null, dono.token);
         assertEquals(200, saldos.status);
         assertEquals(resposta.body.get("saldoTotalCentavos").asLong(),
             saldos.body.get("totalRealizadoCentavos").asLong(),
             "o total do dashboard é o mesmo total padrão da F1-T05");
-        assertEquals(21000, resposta.body.get("saldoArquivadasCentavos").asLong());
+        assertEquals(20500, resposta.body.get("saldoArquivadasCentavos").asLong());
     }
 
     @Test
