@@ -8,6 +8,7 @@
       <p class="page-sub">
         Registre as receitas, despesas, transferências e ajustes de saldo do dia a dia. O valor é sempre em centavos
         e o sinal vem do tipo (no ajuste, da direção); a transferência é neutra e esta tela não soma nem calcula saldos.
+        Atalho Alt+N: prepara um lançamento rápido com data de hoje, despesa e a última conta/categoria usadas.
       </p>
     </div>
     <div class="page-actions">
@@ -169,6 +170,17 @@
             O ajuste corrige o saldo da conta para cima (entrada) ou para baixo (saída). Ele não tem categoria e não
             entra nas receitas, despesas ou relatórios por categoria.
           </p>
+        }
+        @if (entradaRapida) {
+          <div class="hint entrada-rapida">
+            <span role="status">
+              Lançamento rápido: data de hoje, despesa e a conta/categoria já preenchidas. Preencha a descrição e o
+              valor e pressione Enter para salvar.
+            </span>
+            <button type="button" class="btn ghost small" (click)="sairDoLancamentoRapido()">
+              Usar formulário completo
+            </button>
+          </div>
         }
 
         <form [formGroup]="form" (ngSubmit)="salvar()" class="form-grid" novalidate autocomplete="off">

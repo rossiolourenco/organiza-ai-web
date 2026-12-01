@@ -3193,3 +3193,88 @@
   sem impacto de segurança/dado/contrato.
 - **Evidência:** **434 Karma** (419 + 15 líquidos), `bash scripts/verify-premium.sh` full verde e backend
   **559 H2** inalterado; nenhum teste existente enfraquecido.
+
+## F1-T09-web (2026-12-01) — lançamento rápido
+
+### D263 — Forma: atalho `Alt+N` + `?novo=1` reusando o formulário existente
+- **Contexto:** o roadmap pede "lançamento rápido (≤ 15 s; botão '+' no app, atalho no web)" e a coluna de API é
+  "—". A tela `/financas/lancamentos` já tem o formulário completo da F1-T03. Opções: (a) atalho + `?novo=1` na
+  tela, com foco e defaults; (b) diálogo compacto aberto pela sub-navegação/atalho; (c) botão flutuante.
+- **Escolha:** (a). O rápido **é** o formulário existente preparado: sem modal, sem segundo formulário, sem botão
+  flutuante, sem rota, serviço, endpoint ou mudança no shell/seletor/bottom nav. `Alt+N` e `?novo=1` preparam;
+  transferência/ajuste continuam no formulário completo (D265).
+- **Motivo:** é a opção que menos muda o existente e a que menos risco de regressão cria: reusa validação, foco de
+  erro, idempotência, 401/W4 e o `ngSubmit` (Enter) já provados. Um modal exigiria duplicar formulário, validação,
+  chave, foco/trap e tratamento de 401 — mais código e mais chance de divergir do contrato. O roadmap fala em
+  "atalho no web", não em modal/quarto botão.
+
+### D264 — Defaults, memória e pago/pendente
+- **Contexto:** o rápido precisa reduzir campos sem inventar dado. A tela usa `dataHojeApi`, despesa por padrão e
+  checkbox "Já foi pago" desmarcado; conta/categoria são escolhidas a cada envio.
+- **Opções:** (a) rápido pendente (`pago=false`), data de hoje do dispositivo, conta/categoria da última criação
+  simples bem-sucedida (só ativas/compatíveis), fallback para a única conta ativa, sem autoescolher categoria;
+  (b) marcar "pago hoje" por padrão; (c) escolher a categoria "Outros" automaticamente.
+- **Escolha:** (a). O padrão é **pendente**, igual ao checkbox desmarcado da tela: o rápido não move o saldo
+  realizado sem a pessoa confirmar o pagamento. A data é a mesma `dataHojeApi` do formulário (sem segunda fonte);
+  a conta/categoria lembradas ficam **só em campos do componente**, atualizadas apenas no sucesso de uma criação
+  simples, e são descartadas se a conta/categoria estiver arquivada ou a categoria for de outra natureza
+  (RN-070/RN-071). Sem memória válida, a conta cai para a única ativa (quando existe) e a categoria fica vazia.
+- **Motivo:** (b) presumiria pagamento e alteraria o saldo realizado sem confirmação; (c) adivinharia categoria e
+  pioraria a qualidade dos relatórios. A memória na tela (não em storage) atende ao W4 e torna o segundo lançamento
+  do dia mais rápido; recarregar a página perde os padrões e a lista do servidor continua sendo a fonte da verdade.
+  Alinhar a data ao `hoje` do fuso do espaço fica com a F1-T10/owner (o formulário completo tem o mesmo
+  comportamento hoje).
+
+### D265 — Escopo do rápido: só receita/despesa, com saída para o formulário completo
+- **Contexto:** "sem transferência/ajuste no rápido (ficam na tela completa)". O seletor de tipo da tela oferece
+  os quatro tipos.
+- **Opções:** (a) enquanto o rápido está ativo, o seletor oferece só Receita/Despesa e um botão "Usar formulário
+  completo" restaura os quatro; (b) deixar os quatro tipos sempre; (c) criar um formulário separado só com dois
+  tipos.
+- **Escolha:** (a). `entradaRapida` restringe `tiposDisponiveis` a `TIPOS_LANCAMENTO`; "Usar formulário completo"
+  desliga o rápido, restaura transferência/ajuste e leva o foco ao seletor, sem perder o que foi digitado. Um
+  salvamento ou um reset também saem do rápido.
+- **Motivo:** cumpre o escopo sem duplicar formulário; (b) não cumpriria o "sem transferência/ajuste no rápido";
+  (c) recairia no custo/risco do modal. A saída explícita evita prender a pessoa no modo rápido.
+
+### D266 — Atalho, link e acessibilidade
+- **Contexto:** o atalho não pode capturar a digitação normal — no macOS `Option+N` é tecla morta para "ã" — e
+  precisa ser descoberto e testável.
+- **Opções:** (a) `Alt+N` na tecla física `N`, ignorando campos editáveis e outros modificadores, com dica e
+  `?novo=1`; (b) atalho de uma letra (`n`); (c) só um botão na tela.
+- **Escolha:** (a). O handler é registrado no `ngOnInit`/removido no `ngOnDestroy` (listener explícito), exige
+  `altKey` e ausência de `ctrl`/`meta`/`shift`, usa `event.code === "KeyN"` (independente do layout), ignora
+  `input`/`textarea`/`select`/`contenteditable`, edição/transferência/ajuste em andamento, operação em voo e o
+  diálogo de histórico aberto. `?novo=1` lê o snapshot antes da canonicalização dos filtros (a chave `novo` é
+  removida pela normalização da F1-T06) e o preparo é aplicado depois da primeira carga (contas/categorias). A dica
+  fica em `role="status"` (texto) com o botão "Usar formulário completo" fora da região viva; o texto da página
+  anuncia o atalho.
+- **Motivo:** (b) colidiria com a navegação por letras de leitores de tela e com a digitação; (c) não atenderia ao
+  "atalho no web" e seria menos eficiente. Ignorar campos editáveis preserva "ã" e "õ" no macOS; a tecla física
+  funciona em ABNT2/US. O listener explícito com remoção documenta o ciclo de vida e é o caminho que o teste
+  exercita (o `@HostListener` de documento não se mostrou confiável no ambiente de teste).
+
+### D267 — Idempotência, 401/W4 e erros reusados
+- **Contexto:** o rápido é uma criação normal e não pode ganhar um segundo caminho de escrita.
+- **Escolha:** reusa `LancamentoFinanceiroService.criar` + `chaveDoEnvio` (mesma `Idempotency-Key` na retentativa
+  do mesmo payload, nova após sucesso/alteração), validação local/borda, foco do primeiro inválido,
+  `traduzirErroApi`, 409/404/422/429 e o 401 da tela. O 401 limpa formulário, chave **e a memória de
+  conta/categoria** e desliga o rápido; nada vai para `localStorage`/`sessionStorage`. O corpo continua sem
+  `moeda`, `versao`, `espacoId` ou usuário, e nenhum valor financeiro entra na URL (`novo=1` é o único parâmetro).
+- **Motivo:** RN-100/W4/ADR-0003/ADR-0007 já provados na tela; repetir a lógica criaria divergência. A memória é
+  dado financeiro derivado (ids de conta/categoria) e não sobrevive à sessão/401.
+
+### D268 — Evidência: 10 testes novos, gate full e pendências
+- **Contexto:** a parte toca só o cliente Angular sobre um contrato já entregue; `--postgres` não se aplica e a
+  meta de 15 s não deve ser "medida" em teste de unidade nem por telemetria nova.
+- **Escolha/registro:** **10 testes novos** no describe `lançamento rápido (F1-T09-web)` — link `?novo=1` + URL
+  canonicalizada, `novo` diferente de 1, atalho com defaults/foco/dica, atalho ignorado em campo
+  editável/modificador/edição/histórico, memória + fallback + arquivada, restrição de tipos + saída, validação/foco
+  e envio com os padrões, idempotência na retentativa, 401/W4 e pós-salvamento sem regressão —, **444 Karma**
+  (434 + 10) e `bash scripts/verify-premium.sh` **full verde** (backend **559 H2** inalterado + `package` +
+  `tsc`/build + 444 Karma). Nenhum teste existente enfraquecido. Pendências: `-mobile` (botão "+" na aba de
+  Finanças); atalho global de Finanças via `app-financas-nav` (F1-T10/owner); data do servidor no rápido
+  (F1-T10/owner); flag continua `false` até a `F1-T07-mobile` (D231/D241).
+- **Motivo:** cobre a abertura, os defaults, a memória, o escopo, o Enter/validação, a idempotência, o W4 e a não
+  regressão sem inventar cronômetro. A meta ≤ 15 s é verificável pelo fluxo documentado (atalho + 2 campos +
+  Enter), não por medição artificial.

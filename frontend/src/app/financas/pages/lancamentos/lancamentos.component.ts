@@ -4,6 +4,7 @@ import {
   DestroyRef,
   ElementRef,
   HostListener,
+  OnDestroy,
   OnInit,
   QueryList,
   ViewChild,
@@ -162,7 +163,7 @@ interface FormularioLote {
 
 /**
  * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web; transferências na F1-T04-web; consulta,
- * lote e histórico na F1-T06-web; ajuste de saldo na F1-T07-web).
+ * lote e histórico na F1-T06-web; ajuste de saldo na F1-T07-web; lançamento rápido na F1-T09-web).
  *
  * A lista usa `GET /lancamentos/consulta` (cursor keyset, filtros e limite), com "carregar mais" sem perder o
  * que já foi lido. Filtros estruturados ficam na URL (o texto de busca fica só em memória); a seleção múltipla
@@ -172,6 +173,9 @@ interface FormularioLote {
  * por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status (nulo = pendente). O espaço vem da sessão
  * no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de centavos + moeda: a tela só coleta e
  * formata; o sinal vem do tipo (RN-012) — no ajuste, da direção — e nenhum saldo/total é calculado aqui (F1-T05).
+ * O lançamento rápido (F1-T09) reusa este formulário: `Alt+N`/`?novo=1` preparam despesa, data de hoje e a
+ * conta/categoria lembradas em memória, com foco na descrição; o rápido só oferece receita/despesa e a memória
+ * nunca vai ao storage (W4).
  */
 @Component({
   selector: "app-lancamentos-financeiros",
@@ -180,7 +184,7 @@ interface FormularioLote {
   templateUrl: "./lancamentos.component.html",
   styleUrl: "./lancamentos.component.css",
 })
-export class LancamentosFinanceirosComponent implements OnInit {
+export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
   readonly rotulosTipo: Record<TipoLancamentoFinanceiro, string> = {
     DESPESA: "Despesa",
     RECEITA: "Receita",
@@ -210,6 +214,12 @@ export class LancamentosFinanceirosComponent implements OnInit {
   confirmandoExclusao: number | null = null;
   confirmandoExclusaoTransferencia: string | null = null;
 
+  /**
+   * O formulário está preparado pelo lançamento rápido (F1-T09): a dica fica visível e o seletor de tipo oferece
+   * só receita/despesa até "Usar formulário completo", um salvamento ou um reset.
+   */
+  entradaRapida = false;
+
   /** Filtros aplicados (podem diferir do formulário enquanto o usuário digita). */
   filtros: FiltrosLancamentos = FILTROS_VAZIOS;
   /** Cursor da próxima página; `null` quando não há mais (ou antes da primeira carga). */
@@ -237,7 +247,20 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   @ViewChild("campoTipo") private campoTipo?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoDirecao") private campoDirecao?: ElementRef<HTMLSelectElement>;
-  @ViewChild("campoDescricao") private campoDescricao?: ElementRef<HTMLInputElement>;
+  /**
+   * Setter para o foco do lançamento rápido (F1-T09): o link `?novo=1` pode preparar o formulário antes de a view
+   * existir; o foco fica pendente e é aplicado quando o campo entra no DOM.
+   */
+  @ViewChild("campoDescricao")
+  private set campoDescricaoRef(ref: ElementRef<HTMLInputElement> | undefined) {
+    this.campoDescricao = ref;
+    if (!ref || !this.focoPendenteNaDescricao) return;
+    this.focoPendenteNaDescricao = false;
+    ref.nativeElement.focus();
+  }
+
+  private campoDescricao?: ElementRef<HTMLInputElement>;
+  private focoPendenteNaDescricao = false;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
   @ViewChild("campoData") private campoData?: CampoDataComponent;
   @ViewChild("campoPagoEm") private campoPagoEm?: CampoDataComponent;
@@ -397,6 +420,15 @@ export class LancamentosFinanceirosComponent implements OnInit {
   /** Chave pendente do envio: reusa em retentativa do mesmo payload e renova quando os dados mudam (D29/D111). */
   private chavePendente: { chave: string; impressao: string } | null = null;
 
+  /** Última conta usada numa criação simples bem-sucedida (memória da tela; nunca storage — W4). */
+  private ultimaContaId: number | null = null;
+
+  /** Última categoria por natureza usada numa criação simples bem-sucedida (memória da tela — W4). */
+  private readonly ultimasCategorias: Partial<Record<"RECEITA" | "DESPESA", number>> = {};
+
+  /** O link `?novo=1` prepara o rápido depois da primeira carga, quando as listas de conta/categoria existem. */
+  private preparoRapidoPendente = false;
+
   /** Pedido de foco pendente no "Confirmar" da exclusão, consumido pelo setter do `ViewChild`. */
   private focoPendenteNaConfirmacao = false;
 
@@ -432,6 +464,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
   private focoPendenteNoHistorico = false;
 
   private readonly destroyRef = inject(DestroyRef);
+
+  /** Listener do atalho `Alt+N` (registrado/removido no ciclo de vida; o histórico usa `@HostListener`). */
+  private readonly aoTeclarRapido = (evento: KeyboardEvent): void => this.aoTeclarAtalhoRapido(evento);
 
   constructor(
     private lancamentoService: LancamentoFinanceiroService,
@@ -489,11 +524,16 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    document.addEventListener("keydown", this.aoTeclarRapido);
     const parametrosIniciais = this.route.snapshot.queryParamMap;
     const iniciais = lerFiltrosDaUrl(parametrosIniciais);
     this.filtros = iniciais;
     this.aplicarFiltrosAoFormulario(iniciais);
     this.urlAtual = chaveDaUrl(iniciais);
+
+    // Lançamento rápido por link (F1-T09): lê antes da canonicalização, que remove `novo` da URL sem criar
+    // entrada no histórico e sem deixar um parâmetro de UI no link (o pronto é aplicado depois da primeira carga).
+    this.preparoRapidoPendente = parametrosIniciais.get("novo") === "1";
 
     // Uma URL com valor inválido/desconhecido ou com `texto` é normalizada uma única vez na abertura (sem criar
     // entrada no histórico), para o link não reter busca nem um recorte que a tela descartou (D196/W4).
@@ -521,6 +561,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.carregar();
   }
 
+  ngOnDestroy(): void {
+    document.removeEventListener("keydown", this.aoTeclarRapido);
+  }
+
   /** Linhas da lista: transferências consolidadas em uma linha e lançamentos simples um por linha (RF-03). */
   get linhas(): LinhaLancamento[] {
     return agruparLancamentos(this.lancamentos);
@@ -532,6 +576,8 @@ export class LancamentosFinanceirosComponent implements OnInit {
     if (this.lancamentoEditando) {
       return this.lancamentoEditando.tipo === "AJUSTE" ? ["AJUSTE"] : TIPOS_LANCAMENTO;
     }
+    // O rápido (F1-T09) cria só receita/despesa; transferência/ajuste ficam no formulário completo (D265).
+    if (this.entradaRapida) return TIPOS_LANCAMENTO;
     return TIPOS_LANCAMENTO_FINANCEIRO;
   }
 
@@ -1147,6 +1193,121 @@ export class LancamentosFinanceirosComponent implements OnInit {
     }
   }
 
+  // ------------------------------------------------------------------ lançamento rápido (F1-T09)
+
+  /**
+   * Prepara o formulário para o lançamento rápido: despesa, data de hoje, pendente, conta/categoria lembradas em
+   * memória e foco na descrição. Reusa o formulário/validação/idempotência da tela; não cria recurso nem contrato.
+   *
+   * Não age durante uma edição/transferência em andamento (para não descartar o que está em edição), com operação
+   * em voo ou com o diálogo de histórico aberto.
+   */
+  iniciarLancamentoRapido(): void {
+    if (this.acoesBloqueadas || this.lancamentoEditando || this.transferenciaEditando) return;
+    this.aplicarLancamentoRapido();
+  }
+
+  /** Sai do rápido sem perder o que foi digitado: devolve o seletor completo (transferência/ajuste). */
+  sairDoLancamentoRapido(): void {
+    this.entradaRapida = false;
+    this.campoTipo?.nativeElement.focus();
+  }
+
+  /**
+   * `Alt+N` (tecla física N) prepara o rápido. Ignora modificadores extras, campos editáveis (para não capturar
+   * `Option+N`/a digitação), edição em andamento e o diálogo de histórico aberto.
+   */
+  aoTeclarAtalhoRapido(evento: KeyboardEvent): void {
+    if (evento.defaultPrevented || evento.repeat) return;
+    if (!evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
+    if (evento.code !== "KeyN") return;
+    if (this.historicoAberto) return;
+    const alvo = evento.target;
+    if (
+      alvo instanceof HTMLElement &&
+      (alvo.isContentEditable || alvo.tagName === "INPUT" || alvo.tagName === "TEXTAREA" || alvo.tagName === "SELECT")
+    ) {
+      return;
+    }
+    evento.preventDefault();
+    this.iniciarLancamentoRapido();
+  }
+
+  private aplicarLancamentoRapido(): void {
+    const contaId = this.contaPadraoLancamentoRapido();
+    const categoriaId = this.categoriaPadraoLancamentoRapido("DESPESA");
+
+    this.form.controls.tipo.enable({ emitEvent: false });
+    this.form.reset(
+      {
+        tipo: "DESPESA",
+        direcaoAjuste: "POSITIVO",
+        descricao: "",
+        valorCentavos: null,
+        data: dataHojeApi(),
+        pago: false,
+        pagoEm: null,
+        contaId,
+        contaDestinoId: null,
+        categoriaId,
+        observacao: "",
+      },
+      { emitEvent: false },
+    );
+    this.aplicarTipo("DESPESA");
+    this.aplicarStatusPago(false);
+    this.erro = null;
+    this.errosServidor = {};
+    this.feedback = null;
+    this.entradaRapida = true;
+    this.focarDescricaoRapida();
+  }
+
+  /** Aplica o `?novo=1` pendente uma única vez, depois da primeira carga (com as listas de conta/categoria). */
+  private aplicarPreparoRapidoPendente(): void {
+    if (!this.preparoRapidoPendente) return;
+    this.preparoRapidoPendente = false;
+    this.aplicarLancamentoRapido();
+  }
+
+  private focarDescricaoRapida(): void {
+    if (this.campoDescricao) {
+      this.campoDescricao.nativeElement.focus();
+      return;
+    }
+    this.focoPendenteNaDescricao = true;
+  }
+
+  /** Conta padrão do rápido: a última ativa usada ou, sem memória, a única conta ativa; senão, vazia. */
+  private contaPadraoLancamentoRapido(): number | null {
+    const ativas = this.contasAtivas;
+    if (this.ultimaContaId !== null && ativas.some((conta) => conta.id === this.ultimaContaId)) {
+      return this.ultimaContaId;
+    }
+    return ativas.length === 1 ? ativas[0].id : null;
+  }
+
+  /** Categoria padrão: a última da mesma natureza, se ainda ativa e compatível (RN-070/RN-071); senão, vazia. */
+  private categoriaPadraoLancamentoRapido(tipo: "RECEITA" | "DESPESA"): number | null {
+    const id = this.ultimasCategorias[tipo];
+    if (id === undefined) return null;
+    const categoria = this.categorias.find((item) => item.id === id);
+    return categoria && !categoria.arquivada && categoria.natureza === tipo ? id : null;
+  }
+
+  /** Lembra conta/categoria da última criação simples bem-sucedida (só memória do componente — W4). */
+  private lembrarUsoRapido(dados: LancamentoFinanceiroCriacao): void {
+    this.ultimaContaId = dados.contaId;
+    this.ultimasCategorias[dados.tipo] = dados.categoriaId;
+  }
+
+  /** Limpa a memória do rápido no 401 (W4): nenhuma referência financeira sobrevive à sessão. */
+  private esquecerMemoriaRapida(): void {
+    this.ultimaContaId = null;
+    delete this.ultimasCategorias.RECEITA;
+    delete this.ultimasCategorias.DESPESA;
+  }
+
   // ------------------------------------------------------------------ seleção e lote
 
   estaSelecionado(lancamento: LancamentoFinanceiro): boolean {
@@ -1649,6 +1810,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
           this.categorias = categorias;
           this.carregando = false;
           this.aplicarFocoDoSalvamento();
+          this.aplicarPreparoRapidoPendente();
         },
         error: (erro: HttpErrorResponse) => {
           if (geracao !== this.geracaoCarga) return;
@@ -1727,6 +1889,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.lancamentoEditando = null;
     this.transferenciaEditando = null;
     this.chavePendente = null;
+    this.entradaRapida = false;
+    this.preparoRapidoPendente = false;
+    this.focoPendenteNaDescricao = false;
+    this.esquecerMemoriaRapida();
     this.resetarFormulario();
 
     this.historicoAberto = false;
@@ -1828,6 +1994,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     this.transferenciaEditando = null;
     this.lancamentoEditando = lancamento;
+    this.entradaRapida = false;
     this.confirmandoExclusao = null;
     this.confirmandoExclusaoTransferencia = null;
     this.erro = null;
@@ -1858,6 +2025,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     this.lancamentoEditando = null;
     this.transferenciaEditando = transferencia;
+    this.entradaRapida = false;
     this.confirmandoExclusao = null;
     this.confirmandoExclusaoTransferencia = null;
     this.erro = null;
@@ -1962,7 +2130,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
       .criar(dados, chave)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => this.concluirSalvamento("Lançamento criado."),
+        next: () => {
+          this.lembrarUsoRapido(dados);
+          this.concluirSalvamento("Lançamento criado.");
+        },
         error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, false),
       });
   }
@@ -2119,6 +2290,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
       this.lancamentoEditando = null;
       this.transferenciaEditando = null;
       this.chavePendente = null;
+      this.esquecerMemoriaRapida();
       this.resetarFormulario();
     }
 
@@ -2434,6 +2606,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   private resetarFormulario(): void {
+    this.entradaRapida = false;
     this.form.controls.tipo.enable({ emitEvent: false });
     this.form.reset({
       tipo: "DESPESA",

@@ -2783,4 +2783,270 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(sessionStorage.length).toBe(0);
     });
   });
+
+  describe("lançamento rápido (F1-T09-web)", () => {
+    /** Dispara `Alt+N` no alvo (documento ou campo) e atualiza a view. */
+    function atalhoRapido(alvo: EventTarget = document, extras: KeyboardEventInit = {}): void {
+      const evento = new KeyboardEvent("keydown", {
+        key: "n",
+        code: "KeyN",
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+        ...extras,
+      });
+      alvo.dispatchEvent(evento);
+      fixture.detectChanges();
+    }
+
+    function botaoUsarFormularioCompleto(): HTMLButtonElement {
+      const encontrado = Array.from(elemento().querySelectorAll("button")).find(
+        (item) => (item.textContent ?? "").trim() === "Usar formulário completo",
+      );
+      if (!encontrado) throw new Error("Botão 'Usar formulário completo' não encontrado.");
+      return encontrado as HTMLButtonElement;
+    }
+
+    it("abre o rápido pelo link ?novo=1 com defaults, foco e URL canonicalizada (RF-090.2/CA-web-2)", async () => {
+      let navegar: jasmine.Spy | undefined;
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] }, false, { novo: "1" }, (router) => {
+        navegar = spyOn(router, "navigate").and.resolveTo(true);
+      });
+
+      expect(componente.entradaRapida).toBeTrue();
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
+      expect(componente.form.controls.data.value).toBe(dataHojeApi());
+      expect(componente.form.controls.pago.value).toBeFalse();
+      expect(componente.form.controls.pagoEm.value).toBeNull();
+      // Sem memória ainda: a única conta ativa vira o padrão e a categoria fica para escolher.
+      expect(componente.form.controls.contaId.value).toBe(12);
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(texto()).toContain("Lançamento rápido");
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-descricao") as HTMLInputElement);
+      expect(navegar).toHaveBeenCalledTimes(1);
+      const opcoes = navegar?.calls.mostRecent().args[1] as {
+        queryParams: Record<string, string>;
+        replaceUrl: boolean;
+      };
+      expect(opcoes.queryParams).toEqual({});
+      expect(opcoes.replaceUrl).toBeTrue();
+      expect(criar).not.toHaveBeenCalled();
+    });
+
+    it("não ativa o rápido com novo diferente de 1 (CA-web-2)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] }, false, { novo: "0" });
+
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(texto()).not.toContain("Lançamento rápido:");
+    });
+
+    it("prepara o rápido pelo atalho Alt+N com defaults, foco e dica, sem enviar nada (RF-090.1/3/6)", async () => {
+      await montar({ contas: [contaCorrente, contaPoupanca], categorias: [categoriaDespesa] });
+      preencher({ tipo: "TRANSFERENCIA", descricao: "Rascunho", valorCentavos: 1000, contaId: 12, contaDestinoId: 15 });
+
+      atalhoRapido();
+
+      expect(componente.entradaRapida).toBeTrue();
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.valorCentavos.value).toBeNull();
+      expect(componente.form.controls.data.value).toBe(dataHojeApi());
+      expect(componente.form.controls.pago.value).toBeFalse();
+      expect(componente.form.controls.pagoEm.value).toBeNull();
+      // Duas contas ativas e nenhuma memória: o padrão não escolhe uma conta no escuro.
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-descricao") as HTMLInputElement);
+      expect(texto()).toContain("Lançamento rápido");
+      expect(criar).not.toHaveBeenCalled();
+    });
+
+    it("ignora o atalho em campo editável, com modificador, durante edição e com o histórico aberto (RF-090.1/CA-web-4)", async () => {
+      await montar();
+      const descricao = elemento().querySelector("#lancamento-descricao") as HTMLInputElement;
+      preencher({ descricao: "Rascunho", valorCentavos: 1000, contaId: 12, categoriaId: 34 });
+      descricao.focus();
+
+      atalhoRapido(descricao);
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.form.controls.descricao.value).toBe("Rascunho");
+
+      atalhoRapido(document, { ctrlKey: true });
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.form.controls.descricao.value).toBe("Rascunho");
+
+      componente.editar(almoco);
+      fixture.detectChanges();
+      atalhoRapido();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.lancamentoEditando?.id).toBe(71);
+      expect(componente.form.controls.descricao.value).toBe("Almoço");
+
+      componente.cancelarEdicao();
+      fixture.detectChanges();
+      componente.abrirHistorico(almoco);
+      fixture.detectChanges();
+      atalhoRapido();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.historicoAberto).toBeTrue();
+    });
+
+    it("lembra conta/categoria da última criação simples e descarta padrão arquivado (RF-090.4/5/CA-web-3)", async () => {
+      await montar({ contas: [contaCorrente, contaPoupanca], categorias: [categoriaDespesa, categoriaReceita] });
+      preencher({
+        tipo: "DESPESA",
+        descricao: "Mercado",
+        valorCentavos: 1000,
+        data: "2026-11-30",
+        contaId: 15,
+        categoriaId: 34,
+      });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(1);
+
+      atalhoRapido();
+      expect(componente.form.controls.contaId.value).toBe(15);
+      expect(componente.form.controls.categoriaId.value).toBe(34);
+
+      // A conta e a categoria lembradas foram arquivadas: o rápido não as reusa.
+      listarContas.and.returnValue(of([{ ...contaCorrente, arquivada: true }, { ...contaPoupanca, arquivada: true }]));
+      listarCategorias.and.returnValue(of([{ ...categoriaDespesa, arquivada: true }]));
+      componente.carregar();
+      fixture.detectChanges();
+      atalhoRapido();
+
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+    });
+
+    it("restringe o rápido a receita/despesa e devolve o formulário completo sem perder o digitado (RF-090.7/CA-web-6)", async () => {
+      await montar();
+      atalhoRapido();
+
+      const seletor = elemento().querySelector("#lancamento-tipo") as HTMLSelectElement;
+      expect(componente.tiposDisponiveis).toEqual(["DESPESA", "RECEITA"]);
+      expect(Array.from(seletor.options).map((opcao) => opcao.textContent?.trim())).toEqual(["Despesa", "Receita"]);
+
+      preencher({ descricao: "Rascunho" });
+      botaoUsarFormularioCompleto().click();
+      fixture.detectChanges();
+
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.tiposDisponiveis.length).toBe(4);
+      expect(componente.form.controls.descricao.value).toBe("Rascunho");
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-tipo") as HTMLSelectElement);
+      expect(Array.from(seletor.options).map((opcao) => opcao.textContent?.trim())).toContain("Transferência");
+    });
+
+    it("valida e foca descrição → valor no rápido e salva com os padrões ao enviar (RF-090.6/CA-web-5)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+
+      // Semeia a memória da tela (a categoria passa a ser padrão do próximo rápido).
+      preencher({ descricao: "Semente", valorCentavos: 100, contaId: 12, categoriaId: 34 });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(1);
+      criar.calls.reset();
+
+      atalhoRapido();
+      expect(componente.form.controls.categoriaId.value).toBe(34);
+
+      enviar();
+      expect(criar).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-descricao") as HTMLInputElement);
+      expect(texto()).toContain("Informe a descrição.");
+
+      preencher({ descricao: "Café" });
+      enviar();
+      expect(criar).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(entradaDinheiro());
+
+      preencher({ valorCentavos: 350 });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(1);
+      expect(criar.calls.mostRecent().args[0]).toEqual(
+        jasmine.objectContaining({
+          tipo: "DESPESA",
+          descricao: "Café",
+          valorCentavos: 350,
+          data: dataHojeApi(),
+          pagoEm: null,
+          contaId: 12,
+          categoriaId: 34,
+          observacao: null,
+        }),
+      );
+      expect(texto()).toContain("Lançamento criado.");
+    });
+
+    it("reusa a Idempotency-Key na retentativa do rápido e renova quando o payload muda (RN-100/CA-web-7)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+      atalhoRapido();
+      componente.form.controls.categoriaId.setValue(34);
+      preencher({ descricao: "Café", valorCentavos: 350 });
+
+      criar.and.returnValue(throwError(() => problema(500)));
+      enviar();
+      const primeira = criar.calls.mostRecent().args[1] as string;
+      enviar();
+      expect(criar.calls.mostRecent().args[1]).toBe(primeira);
+
+      preencher({ valorCentavos: 400 });
+      enviar();
+      const dados = criar.calls.mostRecent().args[0] as Record<string, unknown>;
+      expect(criar.calls.mostRecent().args[1]).not.toBe(primeira);
+      expect(dados["moeda"]).toBeUndefined();
+      expect(dados["versao"]).toBeUndefined();
+    });
+
+    it("em 401 no rápido limpa formulário, chave, memória e não grava nada no storage (W4/CA-web-8)", async () => {
+      const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+      localStorage.clear();
+      sessionStorage.clear();
+      await montar({ contas: [contaCorrente, contaPoupanca], categorias: [categoriaDespesa] });
+
+      // Semente: conta 15/categoria 34 entram na memória da tela.
+      preencher({ descricao: "Semente", valorCentavos: 100, contaId: 15, categoriaId: 34 });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(1);
+
+      atalhoRapido();
+      expect(componente.form.controls.contaId.value).toBe(15);
+      expect(componente.form.controls.categoriaId.value).toBe(34);
+      preencher({ descricao: "Café", valorCentavos: 350 });
+      criar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+      enviar();
+
+      expect(texto()).toContain("Sua sessão expirou. Entre novamente para continuar.");
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(gravar).not.toHaveBeenCalled();
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+
+      // A memória foi limpa: o próximo rápido não reusa a conta/categoria da sessão anterior.
+      criar.and.returnValue(of(almoco));
+      atalhoRapido();
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+    });
+
+    it("depois de salvar no rápido, volta ao formulário completo com reset e foco no título (sem regressão)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+      atalhoRapido();
+      componente.form.controls.categoriaId.setValue(34);
+      preencher({ descricao: "Café", valorCentavos: 350 });
+      enviar();
+
+      expect(texto()).toContain("Lançamento criado.");
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.tiposDisponiveis.length).toBe(4);
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-form-lancamento") as HTMLElement);
+    });
+  });
 });

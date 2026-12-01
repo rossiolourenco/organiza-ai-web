@@ -117,7 +117,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | 🟨 |
 | F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | 🟨 |
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | 🟨 |
-| F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ⬜ |
+| F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | 🟨 |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ⬜ |
 
 > **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
@@ -339,6 +339,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `package` + `tsc`/build). Sem backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua
 > `false` por padrão. Spec §13; decisões D257–D262. A `-mobile` continua pendente e a tarefa fica 🟨; foco
 > pós-erro/retry e `[queryParams]` por método ficam como dívida baixa da F1-T10 (spec §13.5).
+
+> **F1-T09 (`-web`)** concluída em 2026-12-01 (modo autônomo) — a tela **`/financas/lancamentos`** ganhou o
+> **lançamento rápido** sem modal nem backend: `Alt+N` (tecla física `N`, ignorado em campos editáveis, com
+> modificadores extras, durante edição/transferência/ajuste, com operação em voo e com o histórico aberto) e
+> `?novo=1` preparam o formulário existente com **despesa, data de hoje, pendente** (`pagoEm` nulo), conta/categoria
+> lembradas em memória (só ativas e da natureza; fallback para a única conta ativa) e foco na descrição; Enter salva
+> pelo `ngSubmit`/`Idempotency-Key` da F1-T03, com validação/foco/401/W4 reusados e memória limpa no 401/reset.
+> O rápido só oferece receita/despesa e "Usar formulário completo" devolve transferência/ajuste sem perder o
+> digitado. A URL leva só `novo=1` e é canonicalizada sem ele; nada de valor financeiro em storage. **10 testes
+> novos** e **444 Karma** (434 + 10); gate `bash scripts/verify-premium.sh` full verde (backend **559 H2**
+> inalterado + `package` + `tsc`/build). Sem backend/migration/dependência, rota nova ou arquivo de
+> Tarefas/Admin/shell; a flag continua `false`. Spec `docs/specs/F1-T09-lancamento-rapido.md`; decisões D263–D268.
+> A `-mobile` (botão "+") continua pendente e a tarefa fica 🟨; atalho global via `app-financas-nav` e data do
+> servidor no rápido ficam com a F1-T10/owner.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

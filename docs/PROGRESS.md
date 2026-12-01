@@ -1,6 +1,6 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-11-30_
+_Última atualização: 2026-12-01_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
@@ -31,7 +31,11 @@ _Última atualização: 2026-11-30_
   pendente. A **F1-T08-api** entregou o resumo financeiro do dashboard (`GET /api/financas/resumo`, RF-060): saldo
   das ativas + blocos das arquivadas, previsto do fim do mês, receitas × despesas do mês/resultado, despesas por
   categoria raiz e próximas contas pendentes (limite 10), reusando os saldos da F1-T05; a **`F1-T08-web`** entregou
-  a tela `/financas/resumo` sobre esse contrato (só formatação, sem somar) e a parte `-mobile` fica pendente.
+  a tela `/financas/resumo` sobre esse contrato (só formatação, sem somar) e a parte `-mobile` fica pendente. A
+  **F1-T09-web** entregou o **lançamento rápido** na tela de lançamentos (`Alt+N` e `?novo=1` preparam despesa/data
+  de hoje/pendente + conta/categoria lembradas em memória e foco na descrição; Enter salva pelo `ngSubmit`/
+  `Idempotency-Key`; transferência/ajuste continuam no formulário completo) e a parte `-mobile` (botão "+") fica
+  pendente.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -503,6 +507,19 @@ _Última atualização: 2026-11-30_
   líquidos); gate full verde com backend **559 H2** inalterado. Foco após erro/retry e `[queryParams]`
   por método ficam como dívida consciente da **F1-T10** (spec §13.5). Sem backend/migration/dependência
   e sem arquivo de Tarefas/Admin/shell. Spec §13.6, decisão D262.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T09-web** — **lançamento rápido** na tela
+  `/financas/lancamentos` sem modal nem backend. `Alt+N` (tecla física `N`, ignorado em campos editáveis,
+  com modificadores extras, durante edição/transferência/ajuste, com operação em voo e com o histórico
+  aberto) e `?novo=1` preparam o formulário existente com despesa, data de hoje, pendente
+  (`pagoEm` nulo), conta/categoria lembradas em memória (só ativas e da natureza; fallback para a única
+  conta ativa) e foco na descrição; Enter salva pelo `ngSubmit`/`Idempotency-Key` da F1-T03, com
+  validação/foco/401/W4 reusados e memória limpa no 401/reset. O rápido só oferece receita/despesa e
+  "Usar formulário completo" devolve transferência/ajuste sem perder o digitado; a URL leva só
+  `novo=1` e é canonicalizada. **10 testes novos** e **444 Karma** (434 + 10), gate
+  `bash scripts/verify-premium.sh` full verde (backend **559 H2** inalterado + `package` + `tsc`/build);
+  sem backend/migration/dependência, rota nova ou arquivo de Tarefas/Admin/shell. Spec
+  `docs/specs/F1-T09-lancamento-rapido.md`; decisões D263–D268. A parte `-mobile` continua pendente e a
+  tarefa fica 🟨; atalho global via `app-financas-nav` e data do servidor no rápido ficam com a F1-T10/owner.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -514,6 +531,7 @@ _Última atualização: 2026-11-30_
 - **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T08** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
+- **F1-T09** — `-web` concluída em 2026-12-01; `-mobile` pendente (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -552,6 +570,12 @@ _Última atualização: 2026-11-30_
     escritos e ignorados no ambiente (Ryuk/Colima); `bash scripts/verify-premium.sh --postgres` no job
     `web-postgres` é condição de merge. Medir p95 com 10 mil lançamentos e avaliar consulta única/índice/
     `REPEATABLE READ`/teto `2^53-1` na F1-T10 (D155/D165/D248); o N+1 do lote segue com a F1-T10 (D249).
+15. **F1-T09-mobile** (`organiza-ai`): botão "+" na aba de Finanças e o fluxo de lançamento rápido no app,
+    usando a spec F1-T09 §12 como referência (despesa/data de hoje/pendente, conta/categoria lembradas em
+    memória, foco imediato e Enter/salvar; sem transferência/ajuste no rápido).
+16. **F1-T09-web — dívidas conscientes (baixas, dono F1-T10/owner):** atalho global de Finanças via
+    `app-financas-nav` (o atual vive na tela de lançamentos) e alinhar a data padrão do rápido ao `hoje`
+    do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da F1-T03).
 
 ## Decisões recentes
 
@@ -683,6 +707,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **397 Karma verdes** (376 + 17 da entrega + 4 da rodada 1) e gate completo (`bash scripts/verify-premium.sh`) verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D242) |
 | 2026-11-30 | F1-T08-web: tela `/financas/resumo` sobre `GET /api/financas/resumo` (só formatação, sem somar; blocos ativas/arquivadas, previsto, receitas/despesas/resultado, categorias por raiz e próximas contas com link para a lista filtrada da F1-T06); `/financas` continua abrindo `contas` (D27) e o nav ganhou Resumo (D257); W4/401, shape inválido e retry; **397 → 419 Karma** (22 novos) e gate full verde; sem backend/migration/dependência | spec F1-T08 §13, DECISOES-F1 (D257–D262) |
 | 2026-11-30 | F1-T08-web (rodada 1): label in name no link da próxima conta, `null`/omitido no shape, `dataApiValida` + tetos 10/1.000, `formatarData` com `—` e tabela de 11 casos de shape + retry; **434 Karma**; foco após erro/retry e `[queryParams]` por método como dívida consciente da F1-T10 | spec F1-T08 §13.5/§13.6, DECISOES-F1 (D262) |
+| 2026-12-01 | F1-T09-web: lançamento rápido como **o formulário existente preparado** (`Alt+N` + `?novo=1`, sem modal/rota/backend), com despesa/data de hoje/pendente, conta/categoria lembradas em memória, foco na descrição e Enter pelo `ngSubmit`/`Idempotency-Key`; rápido só de receita/despesa e saída para o completo; **444 Karma** (434 + 10) e gate full verde (backend 559 H2 inalterado) | spec F1-T09 §12, DECISOES-F1 (D263–D268) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -698,6 +723,11 @@ _Última atualização: 2026-11-30_
   `filtrosDaCategoria`/`filtrosDaProxima`/`filtrosDoMes` (objeto novo a cada detecção de mudanças). Motivo:
   exigem decisão de alvo de foco/memoização e revisão de performance junto do p95 do dashboard; sem impacto
   de segurança, dado ou contrato. Registro na spec F1-T08 §13.5/§13.6 (D262).
+- **F1-T09 — `-mobile` e dívidas baixas (dono F1-T10/owner):** o botão "+" na aba de Finanças do app
+  (`organiza-ai`) continua pendente; o atalho global de Finanças via `app-financas-nav` e o alinhamento da
+  data padrão do rápido ao `hoje` do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da
+  F1-T03) ficam para a F1-T10/owner. A memória de conta/categoria é só da tela (sem storage) e a flag
+  continua `false` até a `F1-T07-mobile` (D231/D241). Spec F1-T09 §12.5; decisões D263–D268.
 - **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
   conta/categoria/moeda/arquivamento, então uma sessão velha pode receber 404/409 enganoso em vez de
   `CONFLITO_CONCORRENCIA`; a transferência já confere logo após carregar o par (D129). Corrigir junto da F1-T06 (lista/
