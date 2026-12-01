@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { RouterLink } from "@angular/router";
 
 import { FinancasNavComponent } from "../../components/financas-nav/financas-nav.component";
-import { formatarDataApi } from "../../dominio/data";
+import { dataApiValida, formatarDataApi } from "../../dominio/data";
 import { formatarCentavos, moedaValida } from "../../dominio/dinheiro";
 import { traduzirErroApi } from "../../dominio/problema-api";
 import {
@@ -16,6 +16,12 @@ import { ResumoFinanceiroService } from "../../services/resumo-financeiro.servic
 
 /** Cor aceita na exibição: só `#RRGGBB` (o mesmo contrato da API); qualquer outro valor cai no neutro. */
 const COR_VALIDA = /^#[0-9A-Fa-f]{6}$/;
+
+/** Teto do contrato para `proximasContas` (RF-060.8): a lista nunca passa de 10 itens. */
+const MAXIMO_PROXIMAS_CONTAS = 10;
+
+/** Teto defensivo de `despesasPorCategoria`; acima disso a resposta não é do contrato da §8. */
+const MAXIMO_DESPESAS_POR_CATEGORIA = 1000;
 
 /** Nomes dos meses para o rótulo do período, derivados da string `AAAA-MM` (sem `Date`/fuso). */
 const MESES = [
@@ -41,18 +47,20 @@ function numeroInteiro(valor: unknown): valor is number {
  * Confere o shape do contrato da §8 antes de a resposta virar valores na tela.
  *
  * O TypeScript não protege em runtime: uma resposta truncada (`despesasPorCategoria` nulo, centavos
- * como texto) faria o template lançar dentro do `next` e deixaria a tela sem saída. Só os campos
- * lidos pela tela são validados; a formatação continua tratando intervalo seguro/moeda inválida com
- * `—` (mesmo padrão de Contas).
+ * como texto, data com caractere de controle) faria o template lançar dentro do `next` e deixaria a
+ * tela sem saída. As datas são validadas por `dataApiValida` (calendário real, sem `Date`) e as listas
+ * respeitam o teto do contrato (10 próximas) ou um teto defensivo (1.000 categorias). Os campos
+ * opcionais usam `== null` para aceitar tanto `null` explícito quanto a chave omitida; a formatação
+ * continua tratando intervalo seguro/moeda inválida com `—` (mesmo padrão de Contas).
  */
 function respostaDeResumoValida(resposta: unknown): resposta is ResumoFinanceiro {
   if (typeof resposta !== "object" || resposta === null) return false;
   const resumo = resposta as ResumoFinanceiro;
 
   if (
-    typeof resumo.hoje !== "string" ||
-    typeof resumo.mesInicio !== "string" ||
-    typeof resumo.mesFim !== "string" ||
+    !dataApiValida(resumo.hoje) ||
+    !dataApiValida(resumo.mesInicio) ||
+    !dataApiValida(resumo.mesFim) ||
     typeof resumo.moeda !== "string"
   ) {
     return false;
@@ -67,7 +75,14 @@ function respostaDeResumoValida(resposta: unknown): resposta is ResumoFinanceiro
   ) {
     return false;
   }
-  if (!Array.isArray(resumo.despesasPorCategoria) || !Array.isArray(resumo.proximasContas)) return false;
+  if (
+    !Array.isArray(resumo.despesasPorCategoria) ||
+    resumo.despesasPorCategoria.length > MAXIMO_DESPESAS_POR_CATEGORIA ||
+    !Array.isArray(resumo.proximasContas) ||
+    resumo.proximasContas.length > MAXIMO_PROXIMAS_CONTAS
+  ) {
+    return false;
+  }
 
   return (
     resumo.despesasPorCategoria.every(
@@ -76,7 +91,7 @@ function respostaDeResumoValida(resposta: unknown): resposta is ResumoFinanceiro
         item !== null &&
         numeroInteiro(item.categoriaId) &&
         typeof item.nome === "string" &&
-        (item.cor === null || typeof item.cor === "string") &&
+        (item.cor == null || typeof item.cor === "string") &&
         numeroInteiro(item.centavos),
     ) &&
     resumo.proximasContas.every(
@@ -88,11 +103,11 @@ function respostaDeResumoValida(resposta: unknown): resposta is ResumoFinanceiro
         typeof item.descricao === "string" &&
         numeroInteiro(item.valorCentavos) &&
         typeof item.moeda === "string" &&
-        typeof item.data === "string" &&
-        (item.contaId === null || numeroInteiro(item.contaId)) &&
-        (item.contaNome === null || typeof item.contaNome === "string") &&
-        (item.categoriaId === null || numeroInteiro(item.categoriaId)) &&
-        (item.categoriaNome === null || typeof item.categoriaNome === "string"),
+        dataApiValida(item.data) &&
+        (item.contaId == null || numeroInteiro(item.contaId)) &&
+        (item.contaNome == null || typeof item.contaNome === "string") &&
+        (item.categoriaId == null || numeroInteiro(item.categoriaId)) &&
+        (item.categoriaNome == null || typeof item.categoriaNome === "string"),
     )
   );
 }
@@ -218,15 +233,14 @@ export class ResumoFinanceiroComponent implements OnInit {
     }
   }
 
-  /** Data civil `AAAA-MM-DD` → `dd/mm/aaaa`; valor inesperado é exibido como veio (nunca vira `Date`). */
+  /** Data civil `AAAA-MM-DD` → `dd/mm/aaaa`; valor inválido vira `—` (sem `Date` e sem string crua). */
   formatarData(data: string | null | undefined): string {
-    if (!data) return "—";
-    return formatarDataApi(data) ?? data;
+    return formatarDataApi(data) ?? "—";
   }
 
-  /** Cor do marcador: só `#RRGGBB` vira estilo; o resto usa o neutro (nada de CSS arbitrário). */
+  /** Cor do marcador: só `#RRGGBB` vira estilo; o resto (inclusive ausente) usa o neutro (nada de CSS arbitrário). */
   corDaCategoria(item: DespesaPorCategoria): string {
-    return item.cor !== null && COR_VALIDA.test(item.cor) ? item.cor : "var(--surface-2)";
+    return item.cor != null && COR_VALIDA.test(item.cor) ? item.cor : "var(--surface-2)";
   }
 
   rotuloDoTipo(tipo: ProximaConta["tipo"]): string {
@@ -254,9 +268,12 @@ export class ResumoFinanceiroComponent implements OnInit {
     return `Ver lançamentos de ${item.nome}${mes ? ` em ${mes}` : ""}`;
   }
 
-  /** Nome acessível do link da próxima conta: "Ver na lista" sozinho seria ambíguo entre linhas. */
+  /**
+   * Nome acessível do link da próxima conta: começa pelo texto visível "Ver na lista" (WCAG 2.5.3/
+   * label in name) e acrescenta a descrição para distinguir as linhas no leitor de tela.
+   */
   rotuloDoLinkDaProxima(item: ProximaConta): string {
-    return `Ver ${item.descricao} na lista de lançamentos`;
+    return `Ver na lista: ${item.descricao}`;
   }
 
   /**
@@ -281,8 +298,9 @@ export class ResumoFinanceiroComponent implements OnInit {
    */
   filtrosDaProxima(item: ProximaConta): Record<string, string> {
     const filtros: Record<string, string> = { de: item.data, ate: item.data, tipo: item.tipo };
-    if (item.contaId !== null) filtros["contaId"] = String(item.contaId);
-    if (item.categoriaId !== null) filtros["categoriaId"] = String(item.categoriaId);
+    // `!= null` cobre `null` explícito e a chave omitida (o DTO pode não enviar o campo).
+    if (item.contaId != null) filtros["contaId"] = String(item.contaId);
+    if (item.categoriaId != null) filtros["categoriaId"] = String(item.categoriaId);
     return filtros;
   }
 

@@ -578,15 +578,18 @@ profundidade de subagentes = 1); o orquestrador do modo Desktop chamou os dois d
 - **22 testes frontend novos:** 17 do `ResumoFinanceiroComponent`, 2 do
   `ResumoFinanceiroService`, 2 do `financas.routes.spec` (`/financas/resumo` e a flag desligada) e 1
   do `FinancasNavComponent` (`/financas/resumo` ativo); comparação **397 → 419 Karma**.
+- **Rodada 1 de correções (revisão/auditoria, 2026-11-30):** `bash scripts/verify-premium.sh` **full
+  verde**; **434 Karma** (419 + 15 líquidos) e backend **559 H2** inalterado. Detalhes na §13.6.
 - `--postgres` **não se aplica** (nenhuma alteração de backend/banco/migration); backend e
   Tarefas/Admin/shell seguem como na `-api`.
 
 ### 13.4 Decisões da parte
 
-`docs/auto/DECISOES-F1.md` D257–D261: resumo em `/financas/resumo` com a entrada do módulo em
+`docs/auto/DECISOES-F1.md` D257–D262: resumo em `/financas/resumo` com a entrada do módulo em
 `contas` e o item Resumo no nav (D257); composição da tela e proibição de soma no cliente (D258);
 links para a lista filtrada da F1-T06 (D259); leitura pura/W4/shape inválido (D260); evidência e
-pendências (D261).
+pendências (D261); hardening do shape na rodada 1 — nulos × omitidos, datas do domínio, tetos
+10/1.000 e label in name (D262).
 
 ### 13.5 Pendências desta parte
 
@@ -599,3 +602,44 @@ pendências (D261).
   teto `2^53-1` continuam com a **F1-T10/owner** (D155/D165/D248); no cliente, valor fora do
   intervalo seguro vira `—` (mesmo padrão da F1-T05).
 - **Flag em produção:** continua desligada por padrão até a `F1-T07-mobile` (D231/D241).
+- **Foco após erro/retry (baixo, dívida consciente — dono F1-T10):** o botão "Tentar novamente" e o
+  card de erro saem do DOM quando a carga seguinte começa/sucede, então o foco cai no `body`; o mesmo
+  vale para o card que some durante uma atualização. **Motivo de adiar:** a correção exige escolher o
+  alvo (título do resumo, região viva ou próximo controle) e usar `ViewChild`/`afterNextRender` em
+  todos os estados; não há impacto de segurança, dado ou contrato, e a tela continua operável pelo
+  teclado. Corrigir junto da revisão de acessibilidade/performance do dashboard na **F1-T10**.
+- **`[queryParams]` chamando método (baixo, dívida consciente — dono F1-T10):**
+  `filtrosDaCategoria`, `filtrosDaProxima` e `filtrosDoMes` devolvem um objeto novo a cada detecção de
+  mudanças, e cada `RouterLink` compara/reprocessa a URL a cada CD. **Motivo de adiar:** o volume da
+  tela é pequeno (até 10 próximas + categorias do mês) e não há regressão funcional; memoizar em
+  campos derivados/getters estáveis pertence à revisão de performance do dashboard (p95) da
+  **F1-T10**, junto da consulta única/índice.
+
+### 13.6 Correções da revisão/auditoria (rodada 1, 2026-11-30)
+
+- **A11y (WCAG 2.5.3 — label in name):** o nome acessível do link da próxima conta passou a ser
+  `Ver na lista: {descrição}`; o texto visível "Ver na lista" abre o nome e continua sendo substring
+  dele. O teste fixa o novo nome e a relação texto visível × nome acessível.
+- **Shape — nulos × omitidos:** `cor`, `contaId`, `contaNome`, `categoriaId` e `categoriaNome` aceitam
+  `null` explícito **ou** chave ausente (`== null`/`!= null`) no validador e em `filtrosDaProxima`,
+  mantendo os fallbacks "Conta não informada"/"Sem categoria" e sem filtro vazio na URL. Testes: um
+  caso com `null` e outro com todos os opcionais omitidos (inclusive `cor`).
+- **Shape — datas e tetos:** `hoje`, `mesInicio`, `mesFim` e `item.data` são validados por
+  `dataApiValida` (calendário real, sem `Date`); data inválida ou com caractere de controle/bidi cai
+  em "formato inesperado" com retry. `proximasContas` respeita o teto do contrato (10) e
+  `despesasPorCategoria` tem teto defensivo de 1.000; o excedente é rejeitado no shape. `formatarData`
+  mostra `—` para valor inválido (nunca a string crua).
+- **Testes de shape:** o caso único virou tabela — `despesasPorCategoria` nula, próxima conta vazia,
+  `tipo=TRANSFERENCIA`, `valorCentavos` como texto, categoria sem `centavos`, item nulo, `hoje` com
+  bidi, `data` com controle, mês impossível, 11 próximas e 1.001 categorias —, com caso de retry
+  após shape inválido e o teto de 10 aceito.
+- **Nomes das RNs:** os títulos dos testes que cobrem as regras passam a citar `(RN-015/D243)`,
+  `(RN-011)`, `(RN-080)` e `(RN-001)`, no padrão das telas de contas/lançamentos.
+- **Copy:** o bloco "Previsto no fim do mês" diz explicitamente "só contas ativas" e o hint das
+  arquivadas fala em "realizado e previsto acima", removendo a ambiguidade com o bloco das arquivadas.
+- **Dívidas conscientes (F1-T10):** foco após erro/retry e `[queryParams]` chamando método ficam
+  registrados na §13.5 com o motivo; não foram corrigidos nesta rodada.
+- **Evidência:** **434 Karma** (419 + 15 líquidos: a tabela de 11 casos substituiu o caso único e
+  acrescentou retry, campos omitidos, `cor` omitida, `formatarData` e teto de 10 aceito) e
+  `bash scripts/verify-premium.sh` **full verde**; backend **559 H2** inalterado. Nenhum teste
+  existente enfraquecido e nenhuma mudança de contrato/produção.

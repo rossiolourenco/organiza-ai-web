@@ -54,7 +54,7 @@
           <dd>{{ saldoTotal }}</dd>
         </div>
         <div>
-          <dt>Previsto no fim do mês ({{ fimDoMesFormatado }})</dt>
+          <dt>Previsto no fim do mês ({{ fimDoMesFormatado }}), só contas ativas</dt>
           <dd>{{ saldoPrevisto }}</dd>
         </div>
       </dl>
@@ -65,8 +65,8 @@
           <span>Fora do total: <strong class="valor" aria-live="polite">{{ saldoArquivadas }}</strong></span>
         </div>
         <p class="hint">
-          O total acima considera só as contas ativas. O saldo das arquivadas aparece à parte, como o
-          servidor devolveu; a tela não soma os dois blocos.
+          O realizado e o previsto acima consideram só as contas ativas. O saldo das arquivadas
+          aparece à parte, como o servidor devolveu; a tela não soma os dois blocos.
         </p>
       </div>
     </section>

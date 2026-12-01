@@ -3164,3 +3164,32 @@
 - **Motivo:** cobre contrato, estados, W4, acessibilidade, links, negativo/zero e a prova de que a tela não soma;
   o gate completo é o do repositório e nenhum teste existente foi alterado para baixo (as únicas mudanças em
   testes existentes foram a contagem/ordem do nav e o novo cenário de rota).
+
+## Correções da revisão/auditoria da F1-T08-web (rodada 1, 2026-11-30)
+
+### D262 — Shape do resumo: omitidos × nulos, datas do domínio, tetos e label in name
+- **Contexto:** a revisão aprovou com ressalvas e a auditoria não teve achado bloqueante/alto/médio; restaram
+  baixos: (i) o `aria-label` do link "Ver na lista" não continha o texto visível (WCAG 2.5.3); (ii) o validador
+  só aceitava `null` explícito para `cor`/`contaId`/`contaNome`/`categoriaId`/`categoriaNome`, embora o modelo
+  permita nulo — uma resposta que omite a chave caía em "formato inesperado"; (iii) `hoje`/`mesInicio`/`mesFim`
+  e `item.data` não eram validados pelo calendário e as listas não tinham teto; (iv) o caso único de shape era
+  raso; (v) os títulos não citavam as RNs; (vi) o hint do previsto não dizia "só contas ativas".
+- **Opções:** para os opcionais, (a) manter `=== null` e exigir a chave sempre no JSON; (b) aceitar `null` e
+  omitido (`== null`/`!= null`), mantendo os fallbacks; (c) remover a validação do shape. Para datas/tetos,
+  (a) confiar na API; (b) validar `hoje`/mês/`item.data` com `dataApiValida` (domínio, sem `Date`) e impor
+  10/1.000; (c) só formatar com fallback.
+- **Escolha:** (b) nos dois. Campos opcionais usam `== null`/`!= null` no validador e em `filtrosDaProxima`,
+  mantendo "Conta não informada"/"Sem categoria" e sem filtro vazio; datas passam por `dataApiValida` e lista
+  acima de 10 (contrato) ou 1.000 (teto defensivo) é rejeitada; `formatarData` devolve `—` para inválido. O
+  link usa `aria-label` = `Ver na lista: {descrição}`, com o texto visível "Ver na lista" no início (WCAG
+  2.5.3). O copy do previsto ganhou "só contas ativas".
+- **Motivo:** (a) rejeitaria uma resposta JSON legítima (Jackson pode omitir nulos) e derrubaria a tela por
+  diferença de serialização; (c) tiraria a defesa A4 contra resposta truncada. Validar o calendário na borda
+  impede que `2026-11-31`, bidi ou controle virem data na tela; os tetos limitam o custo de uma resposta
+  corrompida (10 é o contrato; 1.000 é folga sobre o volume real). O label in name é requisito de
+  acessibilidade e o teste novo fixa a relação. **Dívidas conscientes para a F1-T10 (baixas):** foco após
+  erro/retry (o elemento focado sai do DOM e o foco cai no `body`) e `[queryParams]` chamando método (objeto
+  novo a cada CD) — a correção exige decisão de alvo de foco/memoização e revisão de performance junto do p95,
+  sem impacto de segurança/dado/contrato.
+- **Evidência:** **434 Karma** (419 + 15 líquidos), `bash scripts/verify-premium.sh` full verde e backend
+  **559 H2** inalterado; nenhum teste existente enfraquecido.

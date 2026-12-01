@@ -70,6 +70,61 @@ function resumoDe(alteracoes: Partial<ResumoFinanceiro> = {}): ResumoFinanceiro 
   };
 }
 
+/** Lista de próximas contas com `quantidade` itens distintos, para provar o teto do contrato (10). */
+function proximasDe(quantidade: number): ProximaConta[] {
+  return Array.from({ length: quantidade }, (_, indice) => ({ ...proximaDespesa, id: indice + 1 }));
+}
+
+/** Lista de categorias com `quantidade` itens distintos, para provar o teto defensivo (1.000). */
+function categoriasDe(quantidade: number): DespesaPorCategoria[] {
+  return Array.from({ length: quantidade }, (_, indice) => ({
+    categoriaId: indice + 1,
+    nome: `Categoria ${indice + 1}`,
+    cor: null,
+    centavos: 1,
+  }));
+}
+
+/** Tabela de respostas fora do contrato da §8: cada caso precisa cair no erro com retry, sem quebrar. */
+const casosDeShapeInvalido: Array<{ descricao: string; resposta: unknown }> = [
+  { descricao: "despesasPorCategoria nula", resposta: { ...resumoDe(), despesasPorCategoria: null } },
+  { descricao: "próxima conta vazia", resposta: resumoDe({ proximasContas: [{} as ProximaConta] }) },
+  {
+    descricao: "tipo de transferência",
+    resposta: resumoDe({
+      proximasContas: [{ ...proximaDespesa, tipo: "TRANSFERENCIA" as ProximaConta["tipo"] }],
+    }),
+  },
+  {
+    descricao: "valor em texto",
+    resposta: resumoDe({
+      proximasContas: [{ ...proximaDespesa, valorCentavos: "5000" as unknown as number }],
+    }),
+  },
+  {
+    descricao: "categoria sem centavos",
+    resposta: resumoDe({
+      despesasPorCategoria: [
+        { categoriaId: 7, nome: "Moradia", cor: null } as unknown as DespesaPorCategoria,
+      ],
+    }),
+  },
+  {
+    descricao: "item nulo na lista",
+    resposta: resumoDe({ despesasPorCategoria: [null as unknown as DespesaPorCategoria] }),
+  },
+  { descricao: "hoje com caractere bidi", resposta: resumoDe({ hoje: "2026-11-29\u202e" }) },
+  {
+    descricao: "data da próxima com caractere de controle",
+    resposta: resumoDe({
+      proximasContas: [{ ...proximaDespesa, data: "2026-11-30\u0007" }],
+    }),
+  },
+  { descricao: "mês final impossível", resposta: resumoDe({ mesFim: "2026-11-31" }) },
+  { descricao: "mais de 10 próximas contas", resposta: resumoDe({ proximasContas: proximasDe(11) }) },
+  { descricao: "mais de 1.000 categorias", resposta: resumoDe({ despesasPorCategoria: categoriasDe(1001) }) },
+];
+
 describe("ResumoFinanceiroComponent", () => {
   let fixture: ComponentFixture<ResumoFinanceiroComponent>;
   let componente: ResumoFinanceiroComponent;
@@ -122,12 +177,14 @@ describe("ResumoFinanceiroComponent", () => {
     return new URL(link.getAttribute("href") ?? "", "http://localhost").searchParams;
   }
 
-  it("carrega ao abrir e mostra os valores e as datas do servidor formatados (RF-060)", async () => {
+  it("carrega ao abrir e mostra os valores e as datas do servidor formatados (RF-060/RN-011/RN-080)", async () => {
     await montar();
 
     expect(consultar).toHaveBeenCalledTimes(1);
     expect(texto()).toContain("Hoje é 29/11/2026");
     expect(texto()).toContain("Mês de 01/11/2026 a 30/11/2026");
+    expect(texto()).toContain("Previsto no fim do mês (30/11/2026), só contas ativas");
+    expect(texto()).toContain("O realizado e o previsto acima consideram só as contas ativas");
     expect(texto()).toContain("R$ 1.234,56");
     expect(texto()).toContain("R$ 210,00");
     expect(texto()).toContain("R$ 1.150,00");
@@ -142,7 +199,7 @@ describe("ResumoFinanceiroComponent", () => {
     expect(texto()).toContain("novembro de 2026");
   });
 
-  it("não soma os blocos de saldo, as categorias nem recalcula o resultado no cliente (ADR-0003)", async () => {
+  it("não soma os blocos de saldo, as categorias nem recalcula o resultado no cliente (ADR-0003/RN-001/RN-015/D243)", async () => {
     await montar(
       of(
         resumoDe({
@@ -196,7 +253,7 @@ describe("ResumoFinanceiroComponent", () => {
     expect(componente.resultadoNegativo).toBeFalse();
   });
 
-  it("formata centavos ímpares (R$ 0,01) e o resultado negativo com o sinal do servidor", async () => {
+  it("formata centavos ímpares (R$ 0,01) e o resultado negativo com o sinal do servidor (RN-001)", async () => {
     await montar(
       of(
         resumoDe({
@@ -257,7 +314,10 @@ describe("ResumoFinanceiroComponent", () => {
     expect(despesa.textContent).toContain("Corrente");
     expect(despesa.textContent).toContain("- R$ 50,00");
     const linkDespesa = despesa.querySelector<HTMLAnchorElement>("a.proxima-link") as HTMLAnchorElement;
-    expect(linkDespesa.getAttribute("aria-label")).toBe("Ver Aluguel na lista de lançamentos");
+    // WCAG 2.5.3: o texto visível ("Ver na lista") abre o nome acessível e continua sendo substring dele.
+    expect((linkDespesa.textContent ?? "").trim()).toBe("Ver na lista");
+    expect(linkDespesa.getAttribute("aria-label")).toBe("Ver na lista: Aluguel");
+    expect(linkDespesa.getAttribute("aria-label")).toContain((linkDespesa.textContent ?? "").trim());
     const filtrosDespesa = parametrosDoLink(linkDespesa);
     expect(filtrosDespesa.get("de")).toBe("2026-11-30");
     expect(filtrosDespesa.get("ate")).toBe("2026-11-30");
@@ -274,7 +334,7 @@ describe("ResumoFinanceiroComponent", () => {
     expect(despesa.querySelector(".badge")?.classList.contains("warning")).toBeTrue();
   });
 
-  it("trata próxima conta sem conta/categoria e não envia filtros nulos para a URL", async () => {
+  it("trata próxima conta com conta/categoria nulas e não envia filtros vazios (RF-060.8)", async () => {
     await montar(
       of(
         resumoDe({
@@ -294,11 +354,41 @@ describe("ResumoFinanceiroComponent", () => {
     expect(texto()).toContain("Conta não informada");
     expect(texto()).toContain("Sem categoria");
 
-    const link = elemento().querySelector<HTMLAnchorElement>("a.proxima-link") as HTMLAnchorElement;
-    const parametros = parametrosDoLink(link);
+    const parametros = parametrosDoLink(elemento().querySelector("a.proxima-link") as HTMLAnchorElement);
     expect(parametros.has("contaId")).toBeFalse();
     expect(parametros.has("categoriaId")).toBeFalse();
     expect(parametros.get("de")).toBe("2026-11-30");
+  });
+
+  it("trata próxima conta com conta/categoria omitidas (campo opcional ausente) e usa os fallbacks (RF-060.8)", async () => {
+    const semVinculos = {
+      id: 91,
+      tipo: "DESPESA",
+      descricao: "Aluguel",
+      valorCentavos: 5000,
+      moeda: "BRL",
+      data: "2026-11-30",
+    } as unknown as ProximaConta;
+    await montar(of(resumoDe({ proximasContas: [semVinculos] })));
+
+    expect(texto()).toContain("Aluguel");
+    expect(texto()).toContain("Conta não informada");
+    expect(texto()).toContain("Sem categoria");
+
+    const parametros = parametrosDoLink(elemento().querySelector("a.proxima-link") as HTMLAnchorElement);
+    expect(parametros.has("contaId")).toBeFalse();
+    expect(parametros.has("categoriaId")).toBeFalse();
+    expect(parametros.get("de")).toBe("2026-11-30");
+  });
+
+  it("aceita categoria com a cor omitida (campo opcional ausente) e usa o marcador neutro", async () => {
+    const semCor = { categoriaId: 7, nome: "Moradia", centavos: 1000 } as unknown as DespesaPorCategoria;
+    await montar(of(resumoDe({ despesasPorCategoria: [semCor] })));
+
+    expect(texto()).toContain("Moradia");
+    expect(componente.corDaCategoria(semCor)).toBe("var(--surface-2)");
+    const marcador = elemento().querySelector<HTMLElement>(".swatch");
+    expect(marcador?.getAttribute("style")).toContain("var(--surface-2)");
   });
 
   it("mostra carregando antes da resposta e desabilita o Atualizar", async () => {
@@ -392,12 +482,42 @@ describe("ResumoFinanceiroComponent", () => {
     expect(gravar).not.toHaveBeenCalled();
   });
 
-  it("resposta fora do contrato vira erro com retry em vez de quebrar a tela", async () => {
-    await montar(of({ ...resumoDe(), despesasPorCategoria: null } as unknown as ResumoFinanceiro));
+  for (const caso of casosDeShapeInvalido) {
+    it(`resposta fora do contrato (${caso.descricao}) vira erro com retry em vez de quebrar a tela`, async () => {
+      await montar(of(caso.resposta as ResumoFinanceiro));
 
+      expect(texto()).toContain("A resposta do servidor veio em um formato inesperado.");
+      expect(texto()).toContain("Tentar novamente");
+      expect(texto()).not.toContain("R$ 1.234,56");
+    });
+  }
+
+  it("recarrega pelo Tentar novamente depois de uma resposta fora do contrato", async () => {
+    await montar(of({ ...resumoDe(), despesasPorCategoria: null } as unknown as ResumoFinanceiro));
     expect(texto()).toContain("A resposta do servidor veio em um formato inesperado.");
-    expect(texto()).toContain("Tentar novamente");
-    expect(texto()).not.toContain("R$ 1.234,56");
+
+    consultar.and.returnValue(of(resumoDe()));
+    clicar("Tentar novamente");
+
+    expect(consultar).toHaveBeenCalledTimes(2);
+    expect(texto()).toContain("R$ 1.234,56");
+    expect(texto()).not.toContain("formato inesperado");
+  });
+
+  it("aceita o teto do contrato de 10 próximas contas (RF-060.8)", async () => {
+    await montar(of(resumoDe({ proximasContas: proximasDe(10) })));
+
+    expect(elemento().querySelectorAll(".proxima-item").length).toBe(10);
+    expect(texto()).not.toContain("formato inesperado");
+  });
+
+  it("exibe — para data inválida em vez da string crua, sem usar Date (RN-080)", async () => {
+    await montar();
+
+    expect(componente.formatarData("2026-11-29")).toBe("29/11/2026");
+    expect(componente.formatarData("2026-11-31")).toBe("—");
+    expect(componente.formatarData("2026-11-29\u202e")).toBe("—");
+    expect(componente.formatarData(null)).toBe("—");
   });
 
   it("moeda fora da escala e valor fora do intervalo seguro são exibidos como —, sem quebrar (F4-T03)", async () => {

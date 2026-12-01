@@ -494,6 +494,15 @@ _Última atualização: 2026-11-30_
   `bash scripts/verify-premium.sh` full verde (backend 559 H2 inalterado + `package` + `tsc`/build). Sem
   backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec §13;
   decisões D257–D261. A parte `-mobile` continua pendente e a tarefa fica 🟨.
+- Correções da revisão/auditoria da **F1-T08-web** (rodada 1, 2026-11-30): link da próxima conta com
+  `Ver na lista: {descrição}` (WCAG 2.5.3, texto visível no início do nome acessível), validador
+  aceitando `null` **ou** campo omitido em `cor`/conta/categoria (fallbacks e filtros preservados),
+  `hoje`/`mesInicio`/`mesFim`/`item.data` validados por `dataApiValida` e `formatarData` com `—`, tetos
+  de 10 próximas/1.000 categorias, tabela de 11 casos de shape + retry/teto aceito, títulos com
+  RN-015/D243, RN-011, RN-080 e RN-001 e copy "só contas ativas" no previsto. **434 Karma** (419 + 15
+  líquidos); gate full verde com backend **559 H2** inalterado. Foco após erro/retry e `[queryParams]`
+  por método ficam como dívida consciente da **F1-T10** (spec §13.5). Sem backend/migration/dependência
+  e sem arquivo de Tarefas/Admin/shell. Spec §13.6, decisão D262.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -672,6 +681,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
 | 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **397 Karma verdes** (376 + 17 da entrega + 4 da rodada 1) e gate completo (`bash scripts/verify-premium.sh`) verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D242) |
 | 2026-11-30 | F1-T08-web: tela `/financas/resumo` sobre `GET /api/financas/resumo` (só formatação, sem somar; blocos ativas/arquivadas, previsto, receitas/despesas/resultado, categorias por raiz e próximas contas com link para a lista filtrada da F1-T06); `/financas` continua abrindo `contas` (D27) e o nav ganhou Resumo (D257); W4/401, shape inválido e retry; **397 → 419 Karma** (22 novos) e gate full verde; sem backend/migration/dependência | spec F1-T08 §13, DECISOES-F1 (D257–D261) |
+| 2026-11-30 | F1-T08-web (rodada 1): label in name no link da próxima conta, `null`/omitido no shape, `dataApiValida` + tetos 10/1.000, `formatarData` com `—` e tabela de 11 casos de shape + retry; **434 Karma**; foco após erro/retry e `[queryParams]` por método como dívida consciente da F1-T10 | spec F1-T08 §13.5/§13.6, DECISOES-F1 (D262) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -680,8 +690,13 @@ _Última atualização: 2026-11-30_
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
   lançamentos e avaliar consulta única/índice, `REPEATABLE READ` e o teto `2^53-1` na **F1-T10/owner**
   (D155/D165/D248); o N+1 do lote da F1-T06 não é usado pelo dashboard e segue com a F1-T10 (D249). A
-  **`-web` foi entregue em 2026-11-30** (spec F1-T08 §13; D257–D261) e a `-mobile` do resumo continua pendente;
+  **`-web` foi entregue em 2026-11-30** (spec F1-T08 §13; D257–D262) e a `-mobile` do resumo continua pendente;
   `/saldos` e Tarefas/Admin intactos; threat model R22.
+- **F1-T08-web — dívidas conscientes (baixas, dono F1-T10):** foco após erro/retry (o botão "Tentar
+  novamente"/card focado sai do DOM e o foco cai no `body`) e `[queryParams]` chamando
+  `filtrosDaCategoria`/`filtrosDaProxima`/`filtrosDoMes` (objeto novo a cada detecção de mudanças). Motivo:
+  exigem decisão de alvo de foco/memoização e revisão de performance junto do p95 do dashboard; sem impacto
+  de segurança, dado ou contrato. Registro na spec F1-T08 §13.5/§13.6 (D262).
 - **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
   conta/categoria/moeda/arquivamento, então uma sessão velha pode receber 404/409 enganoso em vez de
   `CONFLITO_CONCORRENCIA`; a transferência já confere logo após carregar o par (D129). Corrigir junto da F1-T06 (lista/
