@@ -365,10 +365,12 @@ decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10;
   422 `TRANSFERENCIA_MESMA_CONTA`/`MOEDAS_DIFERENTES` e foco no campo marcado), `transferencias.spec.ts` (consolidação
   e propriedade de 200 rodadas), `transferencia.service.spec.ts` (método/URL/`Idempotency-Key` e JSON — evita 415)
   e `financas.routes.spec.ts` (as quatro telas, flag on/off; `/financas` continua abrindo `contas`).
-- [x] **F1-T08 (web):** `resumo.component.spec.ts` (17: carga/valores e datas do servidor, prova de que nada é
-  somado com fixture incoerente, zero, centavo ímpar/negativo, categorias/cor/link, próximas/sinal/link, conta e
-  categoria nulas, loading, resposta antiga descartada, 5xx/retry, 4xx/`message`, 401/W4 sem storage, shape inválido,
-  moeda fora da escala/valor inseguro = `—`, HTML do servidor não interpretado, a11y e `aria-live`),
+- [x] **F1-T08 (web):** `resumo.component.spec.ts` (32 = 17 da entrega + 15 da rodada: carga/valores e datas do
+  servidor, prova de que nada é somado com fixture incoerente, zero, centavo ímpar/negativo, categorias/cor/link,
+  próximas/sinal/link, conta e categoria nulas **ou omitidas**, loading, resposta antiga descartada, 5xx/retry,
+  4xx/`message`, 401/W4 sem storage, shape inválido em tabela (datas com controle/bidi, listas acima dos tetos
+  10/1.000, item inválido) com retry, `formatarData` = `—` para data inválida, moeda fora da escala/valor inseguro
+  = `—`, HTML do servidor não interpretado, a11y/`aria-live` e o nome acessível "Ver na lista: …" com o texto visível),
   `resumo-financeiro.service.spec.ts` (2: GET sem parâmetros/`Idempotency-Key` e propagação de erro) e o nav com
   Resumo; `/financas/resumo` e a flag desligada cobertos em `financas.routes.spec.ts`.
 - [x] **F1-T06 (API):** consulta paginada/filtrada com cursor e busca, histórico sem PII e ações em lote atômicas —

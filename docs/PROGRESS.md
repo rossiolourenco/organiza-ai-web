@@ -493,7 +493,7 @@ _Última atualização: 2026-11-30_
   novos** (17 do componente, 2 do serviço, 2 de rota e 1 do nav) e **419 Karma verdes**; gate
   `bash scripts/verify-premium.sh` full verde (backend 559 H2 inalterado + `package` + `tsc`/build). Sem
   backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec §13;
-  decisões D257–D261. A parte `-mobile` continua pendente e a tarefa fica 🟨.
+  decisões D257–D261 (+D262 na rodada 1). A parte `-mobile` continua pendente e a tarefa fica 🟨.
 - Correções da revisão/auditoria da **F1-T08-web** (rodada 1, 2026-11-30): link da próxima conta com
   `Ver na lista: {descrição}` (WCAG 2.5.3, texto visível no início do nome acessível), validador
   aceitando `null` **ou** campo omitido em `cor`/conta/categoria (fallbacks e filtros preservados),
@@ -544,8 +544,9 @@ _Última atualização: 2026-11-30_
     anteriores.
 12. **F1-T08-web** — concluída em 2026-11-30 (`organiza-ai-web`): tela `/financas/resumo` sobre o contrato da
     spec §8, só formatação e sem somar (blocos de ativas/arquivadas, previsto, receitas/despesas/resultado,
-    despesas por raiz e próximas contas com link para a lista filtrada da F1-T06), W4 e estados de erro.
-    Evidência na spec F1-T08 §13; decisões D257–D261. A próxima parte é a `-mobile` (#13).
+    despesas por raiz e próximas contas com link para a lista filtrada da F1-T06), W4 e estados de erro. A rodada 1
+    endureceu shape/datas/tetos e o nome acessível, com **434 Karma**. Evidência na spec F1-T08 §13; decisões
+    D257–D262. A próxima parte é a `-mobile` (#13).
 13. **F1-T08-mobile** (`organiza-ai`): o mesmo resumo na aba Resumo, sobre o mesmo contrato.
 14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` estão
     escritos e ignorados no ambiente (Ryuk/Colima); `bash scripts/verify-premium.sh --postgres` no job
@@ -680,7 +681,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-web (revisão rodada 1): trap de Tab trata título/foco externo como antes do primeiro; back/forward preserva o texto e a URL inválida é canonicalizada com `replaceUrl`; 404 de conta/categoria do link descarta o recorte e recarrega uma vez; histórico sem `grupoId` desabilitado; `errors[categoriaId]` do 409 do lote preservado; `@let` nos campos do histórico; 401 em leitura limpa listas/seleção e fecha o diálogo; `Retry-After` limitado a 0–3600; **risco aceito R21** para `?texto=` no access log (dono infra/F1-T10) | reviewer/security-auditor, spec F1-T06 §13, DECISOES-F1 (D204–D213) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
 | 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **397 Karma verdes** (376 + 17 da entrega + 4 da rodada 1) e gate completo (`bash scripts/verify-premium.sh`) verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D242) |
-| 2026-11-30 | F1-T08-web: tela `/financas/resumo` sobre `GET /api/financas/resumo` (só formatação, sem somar; blocos ativas/arquivadas, previsto, receitas/despesas/resultado, categorias por raiz e próximas contas com link para a lista filtrada da F1-T06); `/financas` continua abrindo `contas` (D27) e o nav ganhou Resumo (D257); W4/401, shape inválido e retry; **397 → 419 Karma** (22 novos) e gate full verde; sem backend/migration/dependência | spec F1-T08 §13, DECISOES-F1 (D257–D261) |
+| 2026-11-30 | F1-T08-web: tela `/financas/resumo` sobre `GET /api/financas/resumo` (só formatação, sem somar; blocos ativas/arquivadas, previsto, receitas/despesas/resultado, categorias por raiz e próximas contas com link para a lista filtrada da F1-T06); `/financas` continua abrindo `contas` (D27) e o nav ganhou Resumo (D257); W4/401, shape inválido e retry; **397 → 419 Karma** (22 novos) e gate full verde; sem backend/migration/dependência | spec F1-T08 §13, DECISOES-F1 (D257–D262) |
 | 2026-11-30 | F1-T08-web (rodada 1): label in name no link da próxima conta, `null`/omitido no shape, `dataApiValida` + tetos 10/1.000, `formatarData` com `—` e tabela de 11 casos de shape + retry; **434 Karma**; foco após erro/retry e `[queryParams]` por método como dívida consciente da F1-T10 | spec F1-T08 §13.5/§13.6, DECISOES-F1 (D262) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 

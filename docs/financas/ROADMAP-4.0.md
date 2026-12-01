@@ -333,10 +333,12 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (F1-T06). A entrada do módulo continua em `contas` (D27): a rota é aditiva e o `app-financas-nav` ganhou **Resumo**
 > como primeiro item (D257); shell/seletor/bottom nav não mudam. Estados de carga/erro/retry/401, resposta fora do
 > §8 vira erro com retry, 401 descarta o resumo e nada vai ao storage (W4), "Atualizar" descarta resposta antiga.
-> **22 testes novos** (17 do componente, 2 do serviço, 2 de rota e 1 do nav) e **419 Karma verdes**; gate full
-> `bash scripts/verify-premium.sh` verde (backend 559 H2 inalterado + `package` + `tsc`/build). Sem
-> backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua `false` por padrão. Spec §13;
-> decisões D257–D261. A `-mobile` continua pendente e a tarefa fica 🟨.
+> **22 testes novos** (17 do componente, 2 do serviço, 2 de rota e 1 do nav) e **419 Karma verdes**; a rodada 1
+> endureceu o shape (datas por `dataApiValida`, tetos 10/1.000, campos omitidos), o nome acessível do link
+> (WCAG 2.5.3) e a cópia do previsto, com **434 Karma** (419 + 15) e gate full verde (backend 559 H2 inalterado +
+> `package` + `tsc`/build). Sem backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua
+> `false` por padrão. Spec §13; decisões D257–D262. A `-mobile` continua pendente e a tarefa fica 🟨; foco
+> pós-erro/retry e `[queryParams]` por método ficam como dívida baixa da F1-T10 (spec §13.5).
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
