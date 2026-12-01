@@ -139,7 +139,8 @@ formulário completo; o rápido oferece só receita/despesa.
 - [ ] **CA-web-1** — `Alt+N` na tela prepara o rápido: tipo despesa, data de hoje, pendente,
   descrição/valor vazios, foco na descrição e dica anunciada; nada é enviado ao servidor até o submit.
 - [ ] **CA-web-2** — `?novo=1` abre a tela com o rápido preparado e a URL é canonicalizada sem
-  `novo`; `novo` com valor diferente de `1` não ativa o rápido.
+  `novo`; `novo` com valor diferente de `1` não ativa o rápido; se a pessoa já digitou antes da
+  primeira carga concluir, o preparo é descartado sem resetar o rascunho.
 - [ ] **CA-web-3** — conta/categoria padrão vêm da última criação simples bem-sucedida (só ativas e
   da natureza), com fallback para a única conta ativa; sem padrão válido, o campo fica vazio e a
   validação existente pede a escolha.
@@ -393,3 +394,16 @@ D269 (comportamento do rápido na rodada 1) e D270 (evidência da rodada 1), em
 - Nenhum teste existente foi enfraquecido: o único ajuste foi o cenário que fixava o descarte do
   rascunho de transferência, reescrito para o comportamento correto (preservar) e coberto por um
   teste próprio de rascunho de criação simples sendo substituído.
+
+### 12.9 Verificação final (rodada 2) e ajustes pós-revisão (2026-12-01)
+
+- **`reviewer`, verificação final — APROVADO.** Os 2 médios e os baixos B1/B2 estão fechados com teste
+  nomeado; sem bloqueante/alto/médio remanescente.
+- **Nits aplicados nesta verificação:** o teste do atalho passou a exigir `defaultPrevented === true`
+  quando o rápido age (prova positiva do CA-web-4); `sairDoLancamentoRapido` limpa o
+  `preparoRapidoPendente` (uma saída explícita não reabre o rápido numa recarga posterior); a dica do
+  rápido ficou neutra ("tipo, data de hoje e pendente já preenchidos") para não dizer "despesa" quando
+  a pessoa troca para Receita; o CA-web-2 passou a citar o descarte sem reset sobre rascunho digitado.
+- **Gate final do orquestrador:** `bash scripts/verify-premium.sh` **full verde** (backend **559 H2** +
+  `package` + `tsc`/build + **450 Karma**, 0 falhas); `--postgres` não se aplica. A contagem de Karma
+  não muda (ajuste de asserção, sem teste novo).

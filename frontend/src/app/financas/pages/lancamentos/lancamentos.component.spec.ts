@@ -2931,8 +2931,9 @@ describe("LancamentosFinanceirosComponent", () => {
       // teste próprio em RF-090.1/D269).
       preencher({ tipo: "DESPESA", descricao: "Rascunho", valorCentavos: 1000, contaId: 12, categoriaId: 34 });
 
-      atalhoRapido();
+      const evento = atalhoRapido();
 
+      expect(evento.defaultPrevented).toBeTrue();
       expect(componente.entradaRapida).toBeTrue();
       expect(componente.form.controls.tipo.value).toBe("DESPESA");
       expect(componente.form.controls.descricao.value).toBe("");

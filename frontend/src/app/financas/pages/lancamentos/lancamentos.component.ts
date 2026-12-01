@@ -1224,6 +1224,9 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
   /** Sai do rápido sem perder o que foi digitado: devolve o seletor completo (transferência/ajuste). */
   sairDoLancamentoRapido(): void {
     this.entradaRapida = false;
+    // A saída explícita cancela um `?novo=1` que ainda não foi aplicado (ex.: 1ª carga falhou): a próxima recarga
+    // não deve reabrir o rápido por cima da escolha da pessoa (D269).
+    this.preparoRapidoPendente = false;
     this.campoTipo?.nativeElement.focus();
   }
 
