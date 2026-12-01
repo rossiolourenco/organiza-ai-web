@@ -2901,11 +2901,12 @@
 
 ### D240 — Evidência de testes e gate da parte
 - **Contexto:** a tela toca dinheiro, exibição e edição; a evidência precisa ser verificável.
-- **Escolha:** 17 testes novos (3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de
-  `agruparLancamentos` e 11 do componente: exibição/sinal, criação positiva/negativa pendente, idempotência,
-  edição, 409, exclusão, lote, filtro, 422 da direção e W4) e **393 Karma verdes**; gate completo
-  `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` + `tsc`/build/Karma); `--postgres` não se
-  aplica (sem backend/banco).
+- **Escolha:** 21 testes novos (3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de
+  `agruparLancamentos` e 15 do componente — 11 da entrega: exibição/sinal, criação positiva/negativa pendente,
+  idempotência, edição, 409, exclusão, lote, filtro, 400 da direção e W4; 4 da rodada 1: validação local/dica da
+  direção, direção nula neutra + histórico por nome do registro, “data do ajuste” e 401 em ação) e **397 Karma
+  verdes**; gate completo `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` +
+  `tsc`/build/Karma); `--postgres` não se aplica (sem backend/banco).
 - **Motivo:** cada comportamento novo tem teste nomeado e nenhum teste existente foi alterado para baixo.
 
 ### D241 — A D231 fecha para o web; a flag continua desligada até a `-mobile`
@@ -2914,3 +2915,19 @@
 - **Escolha:** a exigência da D231 está atendida para o **web**; `app.modulos.financas.habilitado` continua `false` por
   padrão e só pode ser ligada em produção depois da `F1-T07-mobile` (mesma regra dos clientes).
 - **Motivo:** manter as duas superfícies (web e app) coerentes antes de expor o tipo novo em produção.
+
+### D242 — Correções da revisão/auditoria da F1-T07-web (rodada 1)
+- **Contexto:** `reviewer` APROVADO COM RESSALVAS e `security-auditor` SEM ACHADO BLOQUEANTE/ALTO; as ressalvas foram
+  status do erro da direção, referência de decisão, fonte única da direção, acessibilidade do histórico/dica, direção
+  nula na exibição, predicado do lote, alinhamento do placeholder, texto da data, 401 nas ações e documentação.
+- **Escolha:** o 400 (não 422) da direção ficou provado com `problema(400, …)` no componente e corrigido em §14.3/D240;
+  o teste de `historico-lancamento.spec.ts` cita D237; o template renderiza as opções a partir de `direcoesAjuste`
+  (fonte única) e o controle ganhou validador `POSITIVO|NEGATIVO` com **mensagem local** em `erroDirecao`; o
+  `aria-label` do histórico usa `nomeDoRegistro`; a dica da direção tem `id` e entra no `aria-describedby` quando não
+  há erro (o erro tem prioridade); `direcaoAjuste` nulo exibe valor neutro, badge sem classe de receita/despesa e
+  “Ajuste de saldo”; `podeEntrarNoLote` é o predicado único do lote; `.selecao-vazia` tem a largura do checkbox;
+  `erroData` diz “data do ajuste”; `tratarErroDeAcao`/`tratarErroDeAcaoTransferencia`/`tratarErroDoLote` chamam
+  `tratarNaoAutenticado` no 401, que zera também filtros/busca/`urlAtual`, confirmações e focos pendentes. Threat
+  model (W4/W12/§9.1), PROGRESS e a spec §8.2/§14.3 foram atualizados. **397 Karma verdes** (393 + 4).
+- **Motivo:** fechar as ressalvas com comportamento testado e documentação coerente, sem mudar contrato, backend,
+  migration, gating ou dependência.

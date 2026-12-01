@@ -155,8 +155,11 @@ como quiser. O `GET /api/financas/lancamentos/{id}` individual também devolve o
 - **`pagoEm` opcional** (nulo = pendente), como a transferência; o cliente de ajuste imediato envia `pagoEm` =
   `data` (ou hoje).
 - **Replay com `Location`** no envelope da idempotência (mesmo mecanismo da F1-T01/T03).
-- **Rota individual de lançamento recusa o ajuste** com 422 `AJUSTE_EM_ROTA_PROPRIA` (mesma decisão da
-  transferência, D123) para manter um único caminho de edição/exclusão.
+- **GET individual devolve o ajuste; a rota individual de lançamento só recusa a escrita.** `GET
+  /api/financas/lancamentos/{id}` (e a lista/consulta) devolvem o ajuste normalmente; `PUT`/`DELETE` na rota
+  individual de lançamento o recusam com 422 `AJUSTE_EM_ROTA_PROPRIA` (mesma decisão da transferência, D123), porque a
+  edição/exclusão tem um único caminho: `/api/financas/ajustes/{id}`.
+- **`moeda` é opcional no request** (ausente = moeda da conta); o cliente web a omite, como no lançamento (D76).
 - **Sem rota/tabela/política/`GRANT` novo:** `direcao_ajuste` é uma coluna aditiva; as 4 políticas e o privilégio da
   V011 já cobrem a linha inteira.
 
@@ -385,9 +388,11 @@ testes de leitura/lote/bordas/conta arquivada (D227–D230); compatibilidade do 
 
 - `bash scripts/verify-premium.sh` (gate **completo**) **verde**: backend H2 inalterado (**531 testes**) +
   `package`, `tsc --noEmit` sem erros, build Angular concluído (com o WARNING de budget de 650 kB já conhecido) e
-  **393 testes Karma, 0 falhas** (376 anteriores + 17 novos: 3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do
-  domínio de histórico, 1 de `agruparLancamentos` e 11 do componente — exibição/sinal, criação positiva e negativa
-  pendente, idempotência, edição pela rota própria, 409, exclusão, lote, filtro, 422 da direção e W4).
+  **397 testes Karma, 0 falhas** (376 anteriores + 17 da entrega + 4 da rodada 1: 3 de `AjusteSaldoService`, 1 do
+  domínio de filtros, 1 do domínio de histórico, 1 de `agruparLancamentos` e 15 do componente — exibição/sinal,
+  direção nula neutra, criação positiva e negativa pendente, idempotência, edição pela rota própria, 409, exclusão,
+  lote, filtro, 400 da direção com foco, validação local/dica da direção, “data do ajuste”, 401 em ação com limpeza
+  de estado e W4).
 - `--postgres` não se aplica (nenhum arquivo de `backend/` ou `database/` foi alterado).
 - Validação humana no navegador continua pendente (não há como fazê-la no modo autônomo).
 

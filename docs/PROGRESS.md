@@ -445,10 +445,16 @@ _Última atualização: 2026-11-30_
   `Idempotency-Key` por envio; sem categoria/moeda no corpo) e o ajuste passou a ser **exibido com o sinal da
   direção**, “Sem categoria”, filtro `tipo=AJUSTE` (select e URL) e linha sem checkbox — fora de “Selecionar todos” e
   do lote. Edição/exclusão usam a **rota própria** `/api/financas/ajustes/{id}` com `versao`/409, confirmação e foco;
-  o histórico mostra `direcaoAjuste`. **17 testes novos** e **393 Karma verdes**; gate completo
+  o histórico mostra `direcaoAjuste`. **17 testes novos** na entrega e **393 Karma verdes**; gate completo
   `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` + build Angular). Sem
   backend/migration/dependência; a flag continua `false` por padrão e só pode ser ligada após a
   `-mobile` (D241). Spec §14; decisões D233–D241.
+- Correções da revisão/auditoria da **F1-T07-web** (rodada 1, 2026-11-30): 400 (não 422) da direção provado no
+  componente; opções da direção vêm de `DIRECOES_AJUSTE` com validador local e mensagem; dica ligada por
+  `aria-describedby` e erro com prioridade; histórico distingue ajuste/lançamento pelo nome do registro; direção nula
+  exibida de forma neutra; predicado único `podeEntrarNoLote`; placeholder do checkbox alinhado; “data do ajuste”;
+  401 em ação/exclusão/lote chama `tratarNaoAutenticado`, que zera filtros/busca/`urlAtual`, confirmações e focos.
+  Threat model (W4/W12/§9.1), PROGRESS e spec §8.2/§14.3 atualizados. **397 Karma verdes** (393 + 4). Decisão D242.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -615,7 +621,7 @@ _Última atualização: 2026-11-30_
 | 2026-11-30 | F1-T06-web: lista migrada para `/consulta` (cursor keyset, filtros de período/conta/categoria/status/tipo/texto, "carregar mais" sem repetir), seleção múltipla com lote atômico, diálogo de histórico por perna e filtros estruturados na URL (texto em memória); **365 Karma** no gate full e nenhum arquivo de backend/migration/Tarefas/Admin | spec F1-T06 §13, DECISOES-F1 (D196–D203) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): trap de Tab trata título/foco externo como antes do primeiro; back/forward preserva o texto e a URL inválida é canonicalizada com `replaceUrl`; 404 de conta/categoria do link descarta o recorte e recarrega uma vez; histórico sem `grupoId` desabilitado; `errors[categoriaId]` do 409 do lote preservado; `@let` nos campos do histórico; 401 em leitura limpa listas/seleção e fecha o diálogo; `Retry-After` limitado a 0–3600; **risco aceito R21** para `?texto=` no access log (dono infra/F1-T10) | reviewer/security-auditor, spec F1-T06 §13, DECISOES-F1 (D204–D213) |
 | 2026-11-30 | F1-T06-web (revisão rodada 1): **376 testes Karma verdes** no gate full (365 + 11); nenhum teste existente enfraquecido; Tarefas/Admin/shell e backend intactos | spec F1-T06 §13, DECISOES-F1 (D214) |
-| 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **393 Karma verdes** (376 + 17) e gate `--frontend` verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D241) |
+| 2026-11-30 | F1-T07-web: ajuste de saldo no formulário da tela de lançamentos (direção, valor, data, conta, descrição; `pagoEm` nulo = pendente; `Idempotency-Key`), exibição com sinal/“Sem categoria”, filtro `tipo=AJUSTE`, linha fora do lote e edição/exclusão por `/ajustes/{id}` com `versao`/409; **397 Karma verdes** (376 + 17 da entrega + 4 da rodada 1) e gate completo (`bash scripts/verify-premium.sh`) verde; sem backend/migration/dependência, flag continua desligada até a `-mobile` | spec F1-T07 §14, DECISOES-F1 (D233–D242) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
