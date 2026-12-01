@@ -1073,6 +1073,107 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     }
 
     @Test
+    @DisplayName("F1-T08 — resumo no PostgreSQL: fluxos, categoria raiz, próximas contas e isolamento")
+    void resumoFinanceiroNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+
+        var corrente = criarComChave("/financas/contas", Map.of(
+            "nome", "Corrente resumo PG", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        var antiga = criarComChave("/financas/contas", Map.of(
+            "nome", "Antiga resumo PG", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, corrente.status, corrente.body == null ? "" : corrente.body.toString());
+        assertEquals(201, antiga.status, antiga.body == null ? "" : antiga.body.toString());
+        long contaCorrente = corrente.body.get("id").asLong();
+        long contaAntiga = antiga.body.get("id").asLong();
+
+        long despesa = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        long receita = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'RECEITA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        var filha = criarComChave("/financas/categorias", Map.of(
+            "nome", "Filha resumo PG", "natureza", "DESPESA", "categoriaPaiId", despesa,
+            "cor", "#123456"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, filha.status, filha.body == null ? "" : filha.body.toString());
+        long filhaId = filha.body.get("id").asLong();
+
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "RECEITA", "descricao", "Receita resumo PG", "valorCentavos", 30000,
+            "data", "2026-11-05", "pagoEm", "2026-11-05", "contaId", contaCorrente,
+            "categoriaId", receita), a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Despesa paga resumo PG", "valorCentavos", 1000,
+            "data", "2026-11-20", "pagoEm", "2026-11-20", "contaId", contaCorrente,
+            "categoriaId", despesa), a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Despesa pendente resumo PG", "valorCentavos", 5000,
+            "data", "2026-11-30", "contaId", contaCorrente, "categoriaId", despesa),
+            a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Despesa filha resumo PG", "valorCentavos", 3000,
+            "data", "2026-11-10", "contaId", contaCorrente, "categoriaId", filhaId),
+            a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "RECEITA", "descricao", "Receita curta resumo PG", "valorCentavos", 1000,
+            "data", "2026-11-30", "contaId", contaCorrente, "categoriaId", receita),
+            a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Despesa de dezembro resumo PG", "valorCentavos", 2000,
+            "data", "2026-12-05", "contaId", contaCorrente, "categoriaId", despesa),
+            a.token, UUID.randomUUID().toString()).status);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "RECEITA", "descricao", "Receita antiga resumo PG", "valorCentavos", 500,
+            "data", "2026-11-15", "pagoEm", "2026-11-15", "contaId", contaAntiga,
+            "categoriaId", receita), a.token, UUID.randomUUID().toString()).status);
+        assertEquals(200, call("POST", "/financas/contas/" + contaAntiga + "/arquivar", null, a.token).status);
+
+        var resumo = call("GET", "/financas/resumo", null, a.token);
+        assertEquals(200, resumo.status, resumo.body == null ? "" : resumo.body.toString());
+        assertEquals("2026-11-29", resumo.body.get("hoje").asString());
+        assertEquals("2026-11-01", resumo.body.get("mesInicio").asString());
+        assertEquals("2026-11-30", resumo.body.get("mesFim").asString());
+        assertEquals("BRL", resumo.body.get("moeda").asString());
+        assertEquals(129000, resumo.body.get("saldoTotalCentavos").asLong(),
+            "100000 + 30000 - 1000; a arquivada fica fora");
+        assertEquals(500, resumo.body.get("saldoArquivadasCentavos").asLong());
+        assertEquals(122000, resumo.body.get("saldoPrevistoFimMesCentavos").asLong(),
+            "129000 - 5000 - 3000 (pendentes até 30/11) + 1000 (receita pendente)");
+        assertEquals(30500, resumo.body.get("receitasMesCentavos").asLong());
+        assertEquals(9000, resumo.body.get("despesasMesCentavos").asLong());
+        assertEquals(21500, resumo.body.get("resultadoMesCentavos").asLong());
+
+        JsonNode categorias = resumo.body.get("despesasPorCategoria");
+        assertEquals(1, categorias.size(), "a filha soma na raiz e só a raiz aparece");
+        assertEquals(despesa, categorias.get(0).get("categoriaId").asLong());
+        assertEquals(9000, categorias.get(0).get("centavos").asLong());
+
+        JsonNode proximas = resumo.body.get("proximasContas");
+        assertEquals(3, proximas.size());
+        assertEquals("2026-11-30", proximas.get(0).get("data").asString());
+        assertEquals("DESPESA", proximas.get(0).get("tipo").asString());
+        assertEquals(5000, proximas.get(0).get("valorCentavos").asLong());
+        assertEquals("2026-11-30", proximas.get(1).get("data").asString());
+        assertEquals("RECEITA", proximas.get(1).get("tipo").asString());
+        assertEquals("2026-12-05", proximas.get(2).get("data").asString());
+        assertEquals("DESPESA", proximas.get(2).get("tipo").asString());
+
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        var resumoB = call("GET", "/financas/resumo", null, b.token);
+        assertEquals(200, resumoB.status);
+        assertEquals(0, resumoB.body.get("saldoTotalCentavos").asLong());
+        assertEquals(0, resumoB.body.get("despesasMesCentavos").asLong());
+        assertEquals(0, resumoB.body.get("despesasPorCategoria").size());
+        assertEquals(0, resumoB.body.get("proximasContas").size());
+    }
+
+    @Test
     @DisplayName("D53/CA5 — duas criações concorrentes da mesma raiz no PostgreSQL: uma 201, a outra 409")
     void duasCriacoesConcorrentesDeRaizIgualNoPostgreSQL() throws Exception {
         var a = conta("Senha-teste-2026");

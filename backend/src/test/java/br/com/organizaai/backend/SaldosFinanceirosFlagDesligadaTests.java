@@ -21,8 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * F1-T05/CA-flag — com a flag desligada, {@code /api/financas/saldos} responde o mesmo 404 de rota inexistente,
- * inclusive no método errado, e não cria espaço (ADR-0011, R7).
+ * F1-T05/F1-T08 CA-flag — com a flag desligada, {@code /api/financas/saldos} e
+ * {@code /api/financas/resumo} respondem o mesmo 404 de rota inexistente, inclusive no método errado, e não
+ * criam espaço (ADR-0011, R7).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "spring.datasource.url=jdbc:h2:mem:saldos_flag_desligada;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
@@ -97,6 +98,21 @@ class SaldosFinanceirosFlagDesligadaTests {
         // Rota só GET: POST seria 405 do RequestMappingHandlerMapping (antes do interceptor).
         assertNaoEncontrado(call("POST", "/financas/saldos", Map.of("data", "2026-12-31"), conta.token),
             "/api/financas/saldos", "POST");
+
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from espacos where dono_usuario_id = ?", Integer.class, conta.id),
+            "o guard roda antes do controller e não cria espaço");
+    }
+
+    @Test
+    @DisplayName("F1-T08/CA-flag — /resumo responde o mesmo 404 e não cria espaço")
+    void rotaDeResumoBloqueada() throws Exception {
+        Conta conta = conta();
+
+        assertNaoEncontrado(call("GET", "/financas/resumo", null, conta.token),
+            "/api/financas/resumo", "GET");
+        assertNaoEncontrado(call("POST", "/financas/resumo", Map.of(), conta.token),
+            "/api/financas/resumo", "POST");
 
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from espacos where dono_usuario_id = ?", Integer.class, conta.id),

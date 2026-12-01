@@ -97,6 +97,63 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
                                                     @Param("dataSaldoInicial") LocalDate dataSaldoInicial,
                                                     @Param("limite") LocalDate limite);
 
+    /**
+     * Soma das receitas e das despesas por <b>competência</b> no período, para o resumo do dashboard
+     * (RF-060, F1-T08). Só os dois tipos entram: transferência não é receita/despesa (RN-022) e o
+     * ajuste é correção de saldo (RN-012), então nenhum dos dois aparece nos fluxos. Pagos e pendentes
+     * entram, como a leitura do mês; o filtro usa o índice {@code (espaco_id, data)} da V011.
+     */
+    @Query("""
+        select l.tipo as tipo, sum(l.valorCentavos) as total
+          from LancamentoFinanceiro l
+         where l.espacoId = :espacoId
+           and l.tipo in :tipos
+           and l.data between :inicio and :fim
+         group by l.tipo
+        """)
+    List<SomatorioTipo> somarPorTipoNoPeriodo(@Param("espacoId") Long espacoId,
+                                              @Param("inicio") LocalDate inicio,
+                                              @Param("fim") LocalDate fim,
+                                              @Param("tipos") List<TipoLancamento> tipos);
+
+    /**
+     * Soma das despesas por categoria no período, para o agrupamento do dashboard (RN-060/RN-070,
+     * F1-T08). O serviço resolve a raiz e soma as filhas; o agrupamento usa o índice
+     * {@code (espaco_id, categoria_id, data)} da V011. O tipo é parâmetro vinculado (só despesa).
+     */
+    @Query("""
+        select l.categoriaId as categoriaId, sum(l.valorCentavos) as total
+          from LancamentoFinanceiro l
+         where l.espacoId = :espacoId
+           and l.tipo = :tipo
+           and l.data between :inicio and :fim
+         group by l.categoriaId
+        """)
+    List<SomatorioCategoria> somarDespesasPorCategoriaNoPeriodo(@Param("espacoId") Long espacoId,
+                                                                @Param("inicio") LocalDate inicio,
+                                                                @Param("fim") LocalDate fim,
+                                                                @Param("tipo") TipoLancamento tipo);
+
+    /**
+     * Próximas contas do resumo: lançamentos <b>pendentes</b> de receita/despesa com competência a partir
+     * de hoje, em ordem de vencimento e com o limite do chamador (10). É uma consulta só, sem N+1; a
+     * transferência (unidade em par) e o ajuste (correção de saldo) ficam fora, como manda o escopo da
+     * F1-T08 (contas a pagar/lembretes são a F2-T09). O filtro principal é {@code (espaco_id, data)}.
+     */
+    @Query("""
+        select l
+          from LancamentoFinanceiro l
+         where l.espacoId = :espacoId
+           and l.pagoEm is null
+           and l.data >= :hoje
+           and l.tipo in :tipos
+         order by l.data asc, l.id asc
+        """)
+    List<LancamentoFinanceiro> proximasPendentes(@Param("espacoId") Long espacoId,
+                                                 @Param("hoje") LocalDate hoje,
+                                                 @Param("tipos") List<TipoLancamento> tipos,
+                                                 Pageable pageable);
+
     /** Agregado por tipo/direções; o sinal de RN-012 é aplicado pelo serviço de saldo. */
     interface SomatorioLancamento {
 
@@ -105,6 +162,22 @@ public interface LancamentoFinanceiroRepository extends JpaRepository<Lancamento
         DirecaoTransferencia getDirecao();
 
         DirecaoAjuste getDirecaoAjuste();
+
+        Long getTotal();
+    }
+
+    /** Agregado de receitas/despesas por tipo no período (F1-T08). */
+    interface SomatorioTipo {
+
+        TipoLancamento getTipo();
+
+        Long getTotal();
+    }
+
+    /** Agregado de despesas por categoria no período (F1-T08). */
+    interface SomatorioCategoria {
+
+        Long getCategoriaId();
 
         Long getTotal();
     }

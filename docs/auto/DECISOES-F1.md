@@ -2931,3 +2931,142 @@
   model (W4/W12/§9.1), PROGRESS e a spec §8.2/§14.3 foram atualizados. **397 Karma verdes** (393 + 4).
 - **Motivo:** fechar as ressalvas com comportamento testado e documentação coerente, sem mudar contrato, backend,
   migration, gating ou dependência.
+
+## F1-T08-api (2026-11-30) — resumo financeiro (RF-060)
+
+### D243 — Total do dashboard: ativas no total e arquivadas em bloco separado (fecha D164)
+- **Contexto:** a RN-015 diz que conta arquivada não soma no "saldo total" do dashboard por padrão; a F1-T05 fixou o
+  total de `/saldos` como a soma exatamente das contas devolvidas (D153) e deixou a borda da transferência com uma
+  perna arquivada para a F1-T08 (D164). As opções eram: total de todas as contas (inclui arquivadas), arquivadas em
+  bloco separado ou exclusão do par inteiro.
+- **Escolha:** `saldoTotalCentavos` = realizado de hoje das **contas ativas**, exatamente o total padrão de
+  `/api/financas/saldos`; `saldoArquivadasCentavos` = realizado de hoje das **arquivadas**, em bloco separado e fora do
+  total. Uma transferência ativa→arquivada reduz o total ativo pela perna `SAIDA` e aparece pelo valor da perna
+  `ENTRADA` no bloco das arquivadas; o par **não** é excluído e o cliente não soma os blocos. `/saldos` não muda.
+- **Motivo:** é o literal da RN-015 e a menor mudança possível no contrato da F1-T05; "total de todas as contas"
+  contradiria o "por padrão" da regra e "excluir o par inteiro" faria o saldo da conta ativa divergir do saldo real
+  dela. Os dois números do servidor deixam a borda transparente sem cálculo no cliente (D153/D164).
+
+### D244 — `GET /api/financas/resumo`, sem parâmetros e no mês civil do `hoje`
+- **Contexto:** o dashboard precisa de uma leitura única e autoritativa; a F1-T05 já devolve `hoje`/`data` e o
+  `espacos.dia_inicio_mes`/RN-061 define o mês financeiro do orçamento (F2-T07).
+- **Escolha:** rota **aditiva** `GET /api/financas/resumo`, sem query e sem corpo; `hoje` no fuso do espaço (RN-080);
+  `mesInicio`/`mesFim` são o primeiro/último dia do **mês civil** do `hoje`. Não há escolha de data/período nesta
+  versão (relatórios por período são F3). Flag, Bearer e `no-store` já valem pelo guard/filtro.
+- **Motivo:** "resumo" é o hoje do espaço; aceitar data criaria um contrato de relatório sem produto definido e
+  duplicaria a responsabilidade da F3. RN-061 é do orçamento, não do fluxo do dashboard.
+
+### D245 — Fluxos do mês por competência, pagos + pendentes, só receita/despesa; resultado no domínio
+- **Contexto:** "receitas × despesas do mês" admite caixa (`pagoEm`) ou competência (`data`), só pagos ou pagos +
+  pendentes, e a transferência/ajuste não são receita nem despesa (RN-012/RN-022). A RN-060 (orçamento) já usa
+  despesas pagas **e** pendentes da categoria e filhas no mês.
+- **Escolha:** `receitasMesCentavos`/`despesasMesCentavos` somam `data` dentro do mês, **pagas e pendentes**, somente
+  `RECEITA`/`DESPESA`; `resultadoMesCentavos = receitas − despesas` em `ResumoFinanceiro.resultadoDoMes` (pode ser
+  negativo). Transferência, ajuste, mês anterior/seguinte ficam fora. Conta arquivada e lançamento anterior à
+  `data_saldo_inicial` entram no **fluxo** (RN-014/RN-015 são regras de saldo, não de competência), documentado no §8.2.
+- **Motivo:** é a leitura do mês que o usuário vê na lista e a mesma base do orçamento (RN-060); o caixa já está no
+  saldo realizado/previsto. O resultado é fórmula financeira e fica no domínio, nunca no cliente.
+
+### D246 — Despesas por categoria raiz, com conservação da soma
+- **Contexto:** a RF-060 pede "despesas por categoria"; a RN-060 conta a categoria **e suas subcategorias** e a RN-070
+  limita a dois níveis. Mostrar cada filha separada fragmenta o gráfico e não conversa com o orçamento.
+- **Escolha:** agrupar a despesa do mês na **raiz** (raiz + filhas), com nome/cor da raiz, ordenado por valor
+  decrescente e id da raiz no empate; a soma das linhas é exatamente `despesasMesCentavos`. A resolução/soma fica em
+  `ResumoFinanceiro.agruparDespesasPorRaiz` (domínio puro), que falha alto em árvore/dado incoerente.
+- **Motivo:** o gráfico do dashboard é macro (igual ao orçamento) e a raiz tem uma linha estável; a conservação da soma
+  é testada por propriedade e evita centavo perdido/duplicado entre níveis.
+
+### D247 — "Próximas contas": pendentes futuras de receita/despesa, limite 10, sem invadir a F2-T09
+- **Contexto:** a RF-060 não define "próximas contas"; a F2-T09 é a dona de contas a pagar/receber, vencidos e
+  lembretes. A F1 não tem entidade de conta a pagar nem recorrência.
+- **Escolha:** `proximasContas` = lançamentos com `pagoEm` nulo e `data >= hoje` (o `hoje` do espaço), somente
+  `RECEITA`/`DESPESA`, em `data asc, id asc`, no máximo **10**. Vencido pendente **não** é "próxima" (entra no
+  `saldoPrevistoFimMes`); transferência e ajuste ficam fora; a lista é uma consulta única, com nome de conta/categoria
+  já carregados (sem N+1). O dashboard não cria entidade, recorrência, job ou notificação.
+- **Motivo:** responde "o que vence agora" no escopo do MVP sem antecipar o contrato da F2-T09; o limite evita payload
+  grande e a ordem de vencimento é a útil para a tela.
+
+### D248 — Reuso do cálculo de saldos duas vezes (hoje/fim do mês), com o custo registrado
+- **Contexto:** a F1-T05 calcula realizado/previsto por conta com 2–3 agregações indexadas e deixou o fator
+  "nº de contas × consultas" e a medição de p95 para a F1-T08 (D155/D164). O dashboard precisa do realizado de hoje
+  (total) e do previsto do fim do mês.
+- **Escolha:** chamar `SaldoFinanceiroService.calcular(..., incluirArquivadas=true)` **duas vezes** — `data=null`
+  (hoje do fuso) e `data=fimMes` — e separar ativas/arquivadas em Java; quando `fimMes == hoje`, reaproveitar a
+  primeira chamada (uma só). Somar em `Dinheiro` e converter estouro em falha alta. **Sem** consulta única, índice ou
+  migration agora. Custo documentado: 2 × (2–3 consultas por conta) + 3 agregações fixas + 1 leitura de categorias;
+  p95 com 10 mil lançamentos e eventual consulta única por `join`/índice ficam com a **F1-T10** (RNF-02); leitura em
+  `READ COMMITTED` como o módulo.
+- **Motivo:** reusa a fórmula e o `Clock`/fuso já testados (não duplica RN-010/011/014), mantém `/saldos` intacto e não
+  cria índice sem medição real. A borda de dois blocos (D243) exige saber a conta, o que a chamada com
+  `incluirArquivadas=true` já entrega.
+
+### D249 — O N+1 do lote da F1-T06 não é usado nem corrigido aqui
+- **Contexto:** a F1-T06 anotou o lote com 1 SELECT por item (até 100) e deixou `findByIdInAndEspacoId` para a F1-T08
+  avaliar quando o dashboard medisse o p95 (D195). O dashboard não executa o lote.
+- **Escolha:** o resumo não usa `LancamentoFinanceiroLoteService` nem carrega item por id; as próximas contas são uma
+  consulta com `Pageable(0, 10)`. Nenhum `findByIdInAndEspacoId` é adicionado nesta parte; o N+1 do lote continua com
+  a **F1-T10** (D195).
+- **Motivo:** otimizar um caminho que o dashboard não percorre seria mudança fora do escopo, sem medição.
+
+### D250 — Fórmulas no `financas.dominio` e propriedades de 200 casos
+- **Contexto:** a skill do domínio exige função pura e comparação/teste de propriedades para cálculo financeiro;
+  o dashboard tem duas fórmulas próprias (resultado do mês e agrupamento por raiz).
+- **Escolha:** `ResumoFinanceiro` (Java puro) expõe `resultadoDoMes` e `agruparDespesasPorRaiz`; somas com `Dinheiro`,
+  sem `float`, com estouro detectado e falha alta em árvore/dado incoerente. `ResumoFinanceiroPropriedadesTests`
+  roda 200 casos para conservação da soma, ordenação e `resultado + despesas = receitas`; `ResumoFinanceiroTests`
+  cobre bordas e incompatibilidade de moeda. Saldo/previsto continuam cobertos pelas propriedades da F1-T05.
+- **Motivo:** mantém a fórmula num único lugar previsível e protege as agregações contra erro de centavo, que é o
+  risco central do módulo (RN-001/ADR-0003).
+
+### D251 — DTO na borda, montagem no serviço, moeda no topo e nenhum dado interno
+- **Contexto:** a F1-T05 colocou o `SaldosResponseMapper` no pacote `service` (D162) e o teste de arquitetura proíbe
+  `dto → service`; o dashboard tem três DTOs novos.
+- **Escolha:** `ResumoFinanceiroResponse`, `DespesaCategoriaResponse` e `ProximaContaResponse` no `dto`, montados por
+  `ResumoFinanceiroResponseMapper` no `service`; `ResumoDoEspaco` interno carrega `Dinheiro`/primitivos, nunca entidade.
+  `moeda` no topo cobre todos os valores (uma moeda por espaço até F4-T03); o item de próxima conta repete `moeda`
+  porque é um lançamento. Datas ISO, centavos inteiros, sem `espacoId`/dono/IP/UA/`versao`/`Location`/trilha.
+- **Motivo:** mantém a direção `controller → service → dto` e o padrão das F1-T03/T05/T06; o cliente não precisa de
+  uma segunda chamada para nome de conta/categoria.
+
+### D252 — Sem entrada a validar; dado gravado/estouro vira 500 genérico
+- **Contexto:** a rota não tem query/body; os únicos erros possíveis são autenticação/flag e dado do banco.
+- **Escolha:** moeda/agregado/categoria/lançamento de próxima conta incoerente e estouro de `long` viram
+  `IllegalStateException` com o original **suprimido** (500 `ERRO_INTERNO` com `correlationId`, sem detalhe/valor),
+  como D160/D161/D165; nenhum 400/422 de entrada é inventado. 401 sem token e 404 com a flag desligada seguem o
+  guard. O `GET` não consome o rate limit de escritas (DD-02).
+- **Motivo:** fail closed e Problem Details sem detalhe interno (ADR-0007); um 4xx diria ao cliente para corrigir uma
+  requisição que não tem campo errado.
+
+### D253 — Sem migration/índice/entidade/dependência e sem ADR; threat model ganha R22
+- **Contexto:** o dashboard é leitura sobre `contas_financeiras`, `categorias_financeiras` e `lancamentos`, que já
+  têm RLS/GRANT e índices (V009/V010/V011). A tarefa não muda schema nem arquitetura, mas cria uma agregação nova
+  sem rate limit de leitura.
+- **Escolha:** nenhuma migration, tabela, view, índice, entidade ou dependência; nenhum arquivo de Tarefas/Admin/
+  núcleo. **Sem ADR** — as escolhas são de contrato/consulta e estão na spec §8 e nestas decisões (AI-GUIDELINES §1.5/
+  ADR-0002). O `THREAT-MODEL.md` ganhou **R22** (resumo agregado sem rate limit de leitura, dono F1-T10).
+- **Motivo:** os índices atuais cobrem as consultas (período por `espaco_id/data`, categoria + data, conta + data) e
+  criar índice/migration sem medição contraria o "menor mudança" e o processo manual de migrations; ADR não é
+  necessário para leitura aditiva.
+
+### D254 — Evidência: 26 testes H2 novos, gate do backend e PostgreSQL no CI
+- **Contexto:** a parte toca dinheiro/leitura e a condição de merge inclui PostgreSQL; o ambiente local não tem
+  Docker funcional (Ryuk/Colima).
+- **Escolha:** **26 testes H2 novos** — 6 `ResumoFinanceiroTests`, 3 `ResumoFinanceiroPropriedadesTests` (200 casos
+  cada), 7 `ResumoFinanceiroServiceTests`, 9 `ResumoFinanceiroApiTests` e 1 no
+  `SaldosFinanceirosFlagDesligadaTests` —, total **557 H2, 0 falhas/erros/skips**; `bash
+  scripts/verify-premium.sh --backend` verde. Dois cenários PostgreSQL escritos (`resumoFinanceiroNoPostgreSQL` no
+  fluxo e `resumoAgregadosPorEspaco` sob RLS); `bash scripts/verify-premium.sh --postgres` executou **45 testes e
+  ignorou todos** pelo Ryuk/Colima — **condição de merge no CI** (`web-postgres`), como nas tarefas anteriores.
+- **Motivo:** cobre contrato, bordas, isolamento, flag, fuso/mês, estouro/dado incoerente e as propriedades exigidas
+  para cálculo financeiro; o `--postgres` local não pode ser declarado verde quando o relatório marca `skipped`.
+
+### D255 — Handoff: clientes, F1-T10 e a flag
+- **Contexto:** a API está pronta, mas `-web`/`-mobile` ainda não consomem o resumo; a performance real e a
+  representação de valores enormes nos clientes têm dono posterior; a flag de Finanças continua desligada até a
+  `F1-T07-mobile` (D231/D241).
+- **Escolha/registro:** `-web`/`-mobile` implementam a tela sobre a §8 (só formatação, sem somar blocos); p95 com 10
+  mil lançamentos, consulta única/índice novo, `REPEATABLE READ` e o teto `2^53-1` ficam com a **F1-T10/owner**
+  (D155/D165/D248); o N+1 do lote da F1-T06 não foi usado nem corrigido aqui (D249) e segue com a F1-T10; os cenários
+  PG são condição de merge no CI. A API é aditiva: `/saldos` e os demais contratos não mudaram.
+- **Motivo:** entregar a leitura autoritativa agora sem antecipar decisões de produto/performance que exigem dados
+  reais e sem mudar o gating dos clientes.

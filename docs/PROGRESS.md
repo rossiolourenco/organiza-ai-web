@@ -28,7 +28,10 @@ _Última atualização: 2026-11-30_
   histórico) e a parte `-mobile` fica pendente. A **F1-T07** entregou o ajuste de saldo na API
   (`POST/PUT/DELETE /api/financas/ajustes`, `tipo=AJUSTE` e `direcaoAjuste` na lista) e na tela de lançamentos
   (modo “Ajuste de saldo”, sinal pela direção, filtro e edição/exclusão pela rota própria); a parte `-mobile` fica
-  pendente.
+  pendente. A **F1-T08-api** entregou o resumo financeiro do dashboard (`GET /api/financas/resumo`, RF-060): saldo
+  das ativas + blocos das arquivadas, previsto do fim do mês, receitas × despesas do mês/resultado, despesas por
+  categoria raiz e próximas contas pendentes (limite 10), reusando os saldos da F1-T05; `-web`/`-mobile` ficam
+  pendentes.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -455,6 +458,22 @@ _Última atualização: 2026-11-30_
   exibida de forma neutra; predicado único `podeEntrarNoLote`; placeholder do checkbox alinhado; “data do ajuste”;
   401 em ação/exclusão/lote chama `tratarNaoAutenticado`, que zera filtros/busca/`urlAtual`, confirmações e focos.
   Threat model (W4/W12/§9.1), PROGRESS e spec §8.2/§14.3 atualizados. **397 Karma verdes** (393 + 4). Decisão D242.
+- Concluída em 2026-11-30 (modo autônomo): **F1-T08-api** — resumo financeiro (RF-060). `GET /api/financas/resumo`
+  (somente leitura, sem query/corpo) devolve `hoje`/`mesInicio`/`mesFim` no fuso do espaço, `saldoTotalCentavos`
+  das contas **ativas** (idêntico ao total padrão de `/saldos`), `saldoArquivadasCentavos` em bloco separado
+  (RN-015/D243), `saldoPrevistoFimMesCentavos` ancorado no realizado de hoje (RN-011), `receitasMesCentavos` ×
+  `despesasMesCentavos` por competência/pagas + pendentes e `resultadoMesCentavos = receitas − despesas`
+  (RN-001/022), `despesasPorCategoria[]` pela raiz (RN-060/RN-070) com soma igual às despesas e
+  `proximasContas[]` pendentes futuras de receita/despesa (ordem `data,id`, limite 10; F2-T09 fica com contas a
+  pagar/lembretes). Cálculo de resultado/agrupamento no `financas.dominio` puro (`ResumoFinanceiro`), saldos
+  reusados do `SaldoFinanceiroService` (duas chamadas — hoje/fim do mês; uma quando `fimMes == hoje`) e três
+  agregações JPQL parametrizadas filtrando `espaco_id`; DTO na borda + mapper no serviço, moeda no topo, nenhum
+  `espacoId`/trilha/lock. **26 testes H2 novos** (6 de domínio, 3 de propriedades × 200 casos, 7 de serviço, 9 HTTP,
+  1 da flag) e **557 H2 verdes**, gate `bash scripts/verify-premium.sh --backend` verde; `--postgres` executou os
+  **45 testes e ignorou todos** (Ryuk/Colima) — condição de merge no CI (`web-postgres`), com os dois cenários novos
+  escritos. Sem migration, entidade, índice ou dependência; `/saldos`/Tarefas/Admin intactos. Spec
+  `docs/specs/F1-T08-resumo-financeiro.md`; decisões D243–D255; threat model R22; `-web`/`-mobile` pendentes;
+  a tarefa fica 🟨.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -465,6 +484,7 @@ _Última atualização: 2026-11-30_
 - **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
 - **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
+- **F1-T08** — `-api` concluída em 2026-11-30; `-web`/`-mobile` pendentes (roadmap 🟨).
 
 ## Próximas tarefas
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
@@ -493,6 +513,14 @@ _Última atualização: 2026-11-30_
 11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
     no job `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas
     anteriores.
+12. **F1-T08-web** (`organiza-ai-web`): tela de resumo consumindo `GET /api/financas/resumo` (contrato da spec §8) —
+    bloque total ativas + arquivadas sem somar, previsto, receitas/despesas/resultado, despesas por raiz e próximas
+    contas com link para a lista filtrada (F1-T06); só formatação pt-BR, W4 e estados de erro.
+13. **F1-T08-mobile** (`organiza-ai`): o mesmo resumo na aba Resumo, sobre o mesmo contrato.
+14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` estão
+    escritos e ignorados no ambiente (Ryuk/Colima); `bash scripts/verify-premium.sh --postgres` no job
+    `web-postgres` é condição de merge. Medir p95 com 10 mil lançamentos e avaliar consulta única/índice/
+    `REPEATABLE READ`/teto `2^53-1` na F1-T10 (D155/D165/D248); o N+1 do lote segue com a F1-T10 (D249).
 
 ## Decisões recentes
 
@@ -625,6 +653,12 @@ _Última atualização: 2026-11-30_
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
+- **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
+  `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
+  rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
+  lançamentos e avaliar consulta única/índice, `REPEATABLE READ` e o teto `2^53-1` na **F1-T10/owner**
+  (D155/D165/D248); o N+1 do lote da F1-T06 não é usado pelo dashboard e segue com a F1-T10 (D249). `-web`/`-mobile`
+  do resumo pendentes; `/saldos` e Tarefas/Admin intactos; threat model R22.
 - **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
   conta/categoria/moeda/arquivamento, então uma sessão velha pode receber 404/409 enganoso em vez de
   `CONFLITO_CONCORRENCIA`; a transferência já confere logo após carregar o par (D129). Corrigir junto da F1-T06 (lista/

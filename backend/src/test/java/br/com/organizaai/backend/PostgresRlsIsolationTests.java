@@ -983,6 +983,49 @@ abstract class PostgresRlsIsolationTests {
     }
 
     @Test
+    @DisplayName("F1-T08 — as agregações do resumo só somam lançamento do espaço em contexto (FORCE + política)")
+    void resumoAgregadosPorEspaco() throws Exception {
+        Fixtures f = fixtures();
+        long contaA;
+        long contaB;
+        long categoriaA;
+        long categoriaB;
+        try (Connection admin = DriverManager.getConnection(urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            contaA = inserirConta(admin, f.espacoA(), "Conta do resumo A");
+            categoriaA = inserirCategoria(admin, f.espacoA(), null, "Categoria do resumo A", "DESPESA");
+            contaB = inserirConta(admin, f.espacoB(), "Conta do resumo B");
+            categoriaB = inserirCategoria(admin, f.espacoB(), null, "Categoria do resumo B", "DESPESA");
+            inserirLancamento(admin, f.espacoA(), contaA, categoriaA, "Despesa do resumo A 1");
+            inserirLancamento(admin, f.espacoA(), contaA, categoriaA, "Despesa do resumo A 2");
+            inserirLancamento(admin, f.espacoB(), contaB, categoriaB, "Despesa do resumo B");
+        }
+        // Mesma forma das consultas do resumo (período por tipo e próximas pendentes): a RLS precisa limitar o
+        // conjunto antes de somar/contar. Um id de outro espaço devolve zero, nunca o valor alheio.
+        String despesasDoMes = "select coalesce(sum(valor_centavos), 0) from lancamentos"
+            + " where tipo = 'DESPESA' and data >= DATE '2026-11-01' and data <= DATE '2026-11-30'";
+        String proximas = "select count(*) from lancamentos where pago_em is null"
+            + " and data >= DATE '2026-11-29' and tipo in ('RECEITA', 'DESPESA')";
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioA());
+            definir(app, "app.espaco_id", f.espacoA());
+            assertEquals(2000, numero(app, despesasDoMes), "duas despesas do próprio espaço");
+            assertEquals(2, numero(app, proximas), "as pendentes do próprio espaço");
+            assertEquals(0, numero(app, "select count(*) from lancamentos where categoria_id = "
+                + categoriaB), "categoria de outro espaço não entra na agregação");
+        });
+
+        emTransacao(app -> {
+            definir(app, "app.usuario_id", f.usuarioB());
+            definir(app, "app.espaco_id", f.espacoB());
+            assertEquals(1000, numero(app, despesasDoMes));
+            assertEquals(1, numero(app, proximas));
+            assertEquals(0, numero(app, "select coalesce(sum(valor_centavos), 0) from lancamentos"
+                + " where categoria_id = " + categoriaA));
+        });
+    }
+
+    @Test
     @DisplayName("F1-T07 — ajustes: leitura/escrita só no espaço em contexto (FORCE + política)")
     void ajustesPorEspaco() throws Exception {
         Fixtures f = fixtures();
