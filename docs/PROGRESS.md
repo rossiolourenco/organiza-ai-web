@@ -940,6 +940,10 @@ _Última atualização: 2026-11-30_
   `—` para valor não seguro, ver F1-T01-web). A leitura converte estouro de dado gravado em 500 (D165), mas o teto
   de contrato (proposta `2^53-1`), a migração de contas acima dele e o texto dos clientes ficam para a
   **F1-T10/owner**; não foi aplicado na verificação para não mudar o contrato da F1-T01.
+- **F1-T07-web — flake de `CategoriasFinanceirasApiTests` (baixo, ambiente):** um full intermediário do executor
+  teve **17 falhas (200→404)** nessa classe, não reproduzidas em `--backend` nem nos dois full seguintes (executor e
+  orquestrador); a parte é só frontend e não tocou backend. Se reaparecer, investigar ordem/estado de contexto sem
+  afrouxar asserção (dono F1-T10/CI).
 
 ## Notas para a próxima sessão
 - Ciclo: `/proxima-tarefa` → `/spec` (no web) → `/feature <ID>-<parte>` → `/testar` → `/review` → `/wrap-up`. Ordem das partes: API → Web → Mobile.
