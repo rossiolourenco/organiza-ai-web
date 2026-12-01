@@ -274,10 +274,12 @@ os dados de B; A continua 93500/93500 e 7000 de despesa.
 ### 12.4 PostgreSQL sob RLS
 
 Novo `fluxoE2EIsolamentoSobRlsNoPostgreSQL` em `PostgresIntegrationTests`: inicia a aplicação secundária com
-`DB_USERNAME=organiza_ai_app` e relógio fixo, valida `current_user`, cria A/B, exercita contas/categorias/
-lançamentos/transferência/ajuste, confere saldos (130500/128500; Corrente 80500/78500) e resumo (130500/130500,
-pendente de 20/12 fora do mês), prova os 404 de B sobre os recursos de A e, com o role restrito em transação,
-confirma contagens por espaço e `UPDATE` por id alheio em **0 linhas** (`FORCE` + política), com A intacto.
+`DB_USERNAME=organiza_ai_app`, valida `current_user`, cria A/B, exercita contas/categorias/lançamentos/
+transferência/ajuste, confere saldos (130500/128500; Corrente 80500/78500) e resumo (130500 ativo, arquivadas 0,
+previsto 130500 e uma próxima conta) e prova os 404 de B sobre os recursos de A. As datas do cenário são de **2020**
+e a pendência é de **2999**, então os valores independem da data da máquina (não precisa de relógio fixo na aplicação
+secundária). Com o role restrito em transação, confirma contagens por espaço e `UPDATE` por id alheio em **0 linhas**
+(`FORCE` + política), com A intacto.
 
 ### 12.5 Evidência
 

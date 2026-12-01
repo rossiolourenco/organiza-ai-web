@@ -3340,11 +3340,14 @@
   secundária com `organiza_ai_app`; (b) MockMvc; (c) teste de navegador/Selenium.
 - **Escolha:** (a). `FinanceiroE2EApiTests` e `FinanceiroIsolamentoApiTests` usam `HttpClient`, `@Sql` do espelho H2
   da V008 e `RelogioAjustavel` fixo (2026-11-29T12:00Z). No PG, o `fluxoE2EIsolamentoSobRlsNoPostgreSQL` reusa o
-  padrão da F0-T06 (`SpringApplicationBuilder` + `RelogioFixoDoFluxoE2E`), valida `current_user` e prova a RLS com
-  `emTransacao`. Nenhuma biblioteca, driver ou helper novo.
+  padrão da F0-T06 (`SpringApplicationBuilder` + aplicação secundária como `organiza_ai_app`), valida `current_user`
+  e prova a RLS com `emTransacao`; as datas do cenário ficam em **2020** (pagamentos) e **2999** (pendência), então
+  saldos/resumo são iguais em qualquer data e a aplicação secundária não precisa de um relógio de teste próprio.
+  Nenhuma biblioteca, driver ou helper novo.
 - **Motivo:** o caminho HTTP real cobre filtros, CORS, Problem Details, rate limit e serialização, que MockMvc não
-  exercita por inteiro; (c) exigiria infraestrutura/dependência e não roda no gate atual. O relógio fixo remove a
-  dependência da data da máquina (RN-080) e o PG com o role restrito é a única prova real da RLS.
+  exercita por inteiro; (c) exigiria infraestrutura/dependência e não roda no gate atual. O relógio fixo no H2 remove
+  a dependência da data da máquina (RN-080); no PG, as datas de 2020/2999 fazem o mesmo sem tocar no contexto
+  secundário, e a RLS com o role restrito é a única prova real de isolamento.
 
 ### D273 — Isolamento: 404 idêntico ao inexistente, sem vazar valores, com estado/trilha intactos
 - **Contexto:** cada tarefa já tinha um teste de isolamento para o próprio recurso; falta a varredura de todas as

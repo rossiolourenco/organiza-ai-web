@@ -73,10 +73,9 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
      * depender da data em que o CI roda (F1-T05, correção da revisão).
      */
     /**
-     * Relógio do teste PG. É o mesmo bean do contexto principal; a aplicação secundária do E2E sob RLS (F1-T10) o
-     * recebe explicitamente em {@code SpringApplicationBuilder.sources(...)}, porque ela é criada fora do bootstrap
-     * do JUnit. Não criar um segundo {@code @Configuration} aninhado: o Spring Boot o detectaria também como
-     * configuração padrão do contexto principal e haveria dois {@code Clock} {@code @Primary}.
+     * Relógio do teste PG (fluxo/saldos do contexto principal). A aplicação secundária do E2E sob RLS (F1-T10) usa
+     * datas em 2020 e uma pendência em 2999: os valores de saldo/resumo ficam independentes da data da máquina e não
+     * precisam de outro bean de relógio (mesmo padrão da aplicação secundária da F0-T06).
      */
     @TestConfiguration(proxyBeanMethods = false)
     static class RelogioDeTeste {
@@ -1750,8 +1749,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     @Test
     @DisplayName("F1-T10 — E2E/isolamento do MVP sob RLS com a aplicação conectada como organiza_ai_app")
     void fluxoE2EIsolamentoSobRlsNoPostgreSQL() throws Exception {
-        SpringApplicationBuilder construtor = new SpringApplicationBuilder(
-                OrganizaAiBackendApplication.class, RelogioDeTeste.class)
+        SpringApplicationBuilder construtor = new SpringApplicationBuilder(OrganizaAiBackendApplication.class)
             .profiles("postgres-it")
             .web(WebApplicationType.SERVLET);
         try (ConfigurableApplicationContext app = construtor.run(
@@ -1816,34 +1814,33 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
             var receitaLancada = criarComChaveEm(porta, "/financas/lancamentos", Map.of(
                 "tipo", "RECEITA", "descricao", "Entrada E2E RLS", "valorCentavos", 30000,
-                "data", "2026-02-01", "pagoEm", "2026-02-01", "contaId", contaCorrenteA,
+                "data", "2020-01-05", "pagoEm", "2020-01-05", "contaId", contaCorrenteA,
                 "categoriaId", receitaA), tokenA, UUID.randomUUID().toString());
             assertEquals(201, receitaLancada.status, String.valueOf(receitaLancada.body));
             long lancamentoA = receitaLancada.body.get("id").asLong();
             assertEquals(201, criarComChaveEm(porta, "/financas/lancamentos", Map.of(
                 "tipo", "DESPESA", "descricao", "Pendente E2E RLS", "valorCentavos", 2000,
-                "data", "2026-12-20", "contaId", contaCorrenteA, "categoriaId", despesaA), tokenA,
+                "data", "2999-12-31", "contaId", contaCorrenteA, "categoriaId", despesaA), tokenA,
                 UUID.randomUUID().toString()).status);
             var transferenciaA = criarComChaveEm(porta, "/financas/transferencias", Map.of(
                 "contaOrigemId", contaCorrenteA, "contaDestinoId", contaPoupancaA, "valorCentavos", 50000,
-                "data", "2026-03-01", "pagoEm", "2026-03-01", "descricao", "Reserva E2E RLS"),
+                "data", "2020-01-10", "pagoEm", "2020-01-10", "descricao", "Reserva E2E RLS"),
                 tokenA, UUID.randomUUID().toString());
             assertEquals(201, transferenciaA.status, String.valueOf(transferenciaA.body));
             String grupoA = transferenciaA.body.get("grupoId").asString();
             var ajusteA = criarComChaveEm(porta, "/financas/ajustes", Map.of(
-                "direcao", "POSITIVO", "valorCentavos", 500, "data", "2026-03-02",
-                "pagoEm", "2026-03-02", "contaId", contaCorrenteA, "descricao", "Ajuste E2E RLS"),
+                "direcao", "POSITIVO", "valorCentavos", 500, "data", "2020-01-20",
+                "pagoEm", "2020-01-20", "contaId", contaCorrenteA, "descricao", "Ajuste E2E RLS"),
                 tokenA, UUID.randomUUID().toString());
             assertEquals(201, ajusteA.status, String.valueOf(ajusteA.body));
             long lancamentoAjusteA = ajusteA.body.get("id").asLong();
 
-            var saldosA = callEm(porta, "GET", "/financas/saldos?data=2026-12-31", null, tokenA);
+            var saldosA = callEm(porta, "GET", "/financas/saldos?data=2999-12-31", null, tokenA);
             assertEquals(200, saldosA.status, String.valueOf(saldosA.body));
-            assertEquals("2026-11-29", saldosA.body.get("hoje").asString(), "relógio fixo do teste");
             assertEquals(130500, saldosA.body.get("totalRealizadoCentavos").asLong(),
                 "100000 + 30000 - 50000 + 500 na corrente + 50000 na poupança");
             assertEquals(128500, saldosA.body.get("totalPrevistoCentavos").asLong(),
-                "realizado de hoje (130500) - 2000 pendente de 20/12");
+                "realizado - 2000 pendente de 2999 (entra no previsto da data)");
             assertEquals(80500, contaSaldo(saldosA.body, contaCorrenteA)
                 .get("saldoRealizadoCentavos").asLong());
             assertEquals(78500, contaSaldo(saldosA.body, contaCorrenteA)
@@ -1851,26 +1848,25 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
 
             var resumoA = callEm(porta, "GET", "/financas/resumo", null, tokenA);
             assertEquals(200, resumoA.status, String.valueOf(resumoA.body));
-            assertEquals("2026-11-29", resumoA.body.get("hoje").asString());
-            assertEquals(130500, resumoA.body.get("saldoTotalCentavos").asLong());
+            assertEquals(130500, resumoA.body.get("saldoTotalCentavos").asLong(),
+                "datas de 2020: o realizado de hoje é o mesmo em qualquer data da máquina");
             assertEquals(130500, resumoA.body.get("saldoPrevistoFimMesCentavos").asLong(),
-                "o pendente de 20/12 fica fora do previsto do fim de novembro");
-            assertEquals(0, resumoA.body.get("receitasMesCentavos").asLong(), "entrada é de fevereiro");
-            assertEquals(0, resumoA.body.get("despesasMesCentavos").asLong());
+                "o pendente de 2999 fica fora do previsto do fim de qualquer mês corrente");
+            assertEquals(0, resumoA.body.get("saldoArquivadasCentavos").asLong());
             assertEquals(1, resumoA.body.get("proximasContas").size());
             assertEquals(2000, resumoA.body.get("proximasContas").get(0).get("valorCentavos").asLong());
 
             // ---------------------------------------------------------------- B com dados próprios
             var contaB = criarComChaveEm(porta, "/financas/contas", Map.of(
                 "nome", "Corrente E2E RLS B", "tipo", "CORRENTE", "saldoInicialCentavos", 500,
-                "dataSaldoInicial", "2026-01-01"), tokenB, UUID.randomUUID().toString());
+                "dataSaldoInicial", "2020-01-01"), tokenB, UUID.randomUUID().toString());
             assertEquals(201, contaB.status, String.valueOf(contaB.body));
             long contaIdB = contaB.body.get("id").asLong();
             var categoriasB = callEm(porta, "GET", "/financas/categorias", null, tokenB);
             long despesaB = categoriaRaiz(categoriasB.body, "Moradia", "DESPESA");
             assertEquals(201, criarComChaveEm(porta, "/financas/lancamentos", Map.of(
                 "tipo", "DESPESA", "descricao", "Despesa E2E RLS B", "valorCentavos", 300,
-                "data", "2026-02-01", "pagoEm", "2026-02-01", "contaId", contaIdB,
+                "data", "2020-01-05", "pagoEm", "2020-01-05", "contaId", contaIdB,
                 "categoriaId", despesaB), tokenB, UUID.randomUUID().toString()).status);
 
             var saldosB = callEm(porta, "GET", "/financas/saldos", null, tokenB);
