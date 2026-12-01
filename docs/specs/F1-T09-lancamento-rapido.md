@@ -97,6 +97,10 @@ completo; o rápido oferece só receita/despesa.
 - **Transferência e ajuste fora do rápido:** o rápido cria só receita/despesa. Enquanto ativo, o
   seletor de tipo não oferece `TRANSFERENCIA`/`AJUSTE`; "Usar formulário completo" restaura as
   opções e o fluxo normal (F1-T04/F1-T07), sem perder o que já foi digitado.
+- **Rascunho do formulário:** fora de edição, o rápido substitui o conteúdo do formulário de criação
+  (descrição, valor, observação e seleções) como um "novo lançamento". Para não descartar digitação
+  por acidente, o atalho só dispara fora de campos editáveis e é ignorado durante edição/
+  transferência/ajuste; o link `?novo=1` é uma ação explícita.
 - **Memória, não storage:** a conta/categoria lembradas vivem em campos do componente e são
   atualizadas **somente após uma criação simples bem-sucedida**. Não vão para
   `localStorage`/`sessionStorage`/URL/cookies; o 401 limpa a memória, o formulário e a chave (W4).

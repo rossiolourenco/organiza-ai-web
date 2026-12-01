@@ -3248,11 +3248,12 @@
   diálogo de histórico aberto. `?novo=1` lê o snapshot antes da canonicalização dos filtros (a chave `novo` é
   removida pela normalização da F1-T06) e o preparo é aplicado depois da primeira carga (contas/categorias). A dica
   fica em `role="status"` (texto) com o botão "Usar formulário completo" fora da região viva; o texto da página
-  anuncia o atalho.
+  anuncia o atalho. Fora de edição, o atalho substitui o rascunho do formulário de criação como um "novo"; como só
+  dispara fora de campos editáveis, a substituição é uma ação explícita (o `?novo=1` também é).
 - **Motivo:** (b) colidiria com a navegação por letras de leitores de tela e com a digitação; (c) não atenderia ao
   "atalho no web" e seria menos eficiente. Ignorar campos editáveis preserva "ã" e "õ" no macOS; a tecla física
   funciona em ABNT2/US. O listener explícito com remoção documenta o ciclo de vida e é o caminho que o teste
-  exercita (o `@HostListener` de documento não se mostrou confiável no ambiente de teste).
+  exercita. O diálogo de histórico continua com `@HostListener`; os dois listeners coexistem.
 
 ### D267 — Idempotência, 401/W4 e erros reusados
 - **Contexto:** o rápido é uma criação normal e não pode ganhar um segundo caminho de escrita.
