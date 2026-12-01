@@ -901,8 +901,12 @@ abstract class PostgresRlsIsolationTests {
             trilhaB = inserirTrilha(admin, f.espacoB(), f.usuarioB(), lancamentoB, antiga,
                 "203.0.113.82", "Agente do outro dono", "{\"descricao\":\"antes B\"}",
                 "{\"descricao\":\"depois B\"}");
-            // Outro DONO no espaço do titular (F4): o espaço sobrevive e a trilha/lançamento ficam sem o titular.
-            vinculo(admin, f.espacoA(), f.usuarioB(), "DONO");
+            // Outro DONO sem espaço próprio no espaço do titular (F4): o espaço sobrevive e a trilha/lançamento
+            // ficam sem o titular. O novo dono não pode ser B, que já é dono do próprio espaço
+            // (`uk_espacos_dono_usuario` da V006 permite um espaço por dono); C existe justamente sem espaço.
+            assertEquals(0, numero(admin, "select count(*) from espacos where dono_usuario_id = " + f.usuarioC()),
+                "o novo dono não pode ter espaço próprio (uk_espacos_dono_usuario)");
+            vinculo(admin, f.espacoA(), f.usuarioC(), "DONO");
             conteudoA = texto(admin, "select " + conteudo + " from auditoria_financeira where id = " + trilhaA);
             conteudoB = texto(admin, "select " + conteudo + " from auditoria_financeira where id = " + trilhaB);
         }
@@ -911,7 +915,7 @@ abstract class PostgresRlsIsolationTests {
             definir(app, "app.usuario_id", f.usuarioA());
             definir(app, "app.espaco_id", f.espacoA());
             definir(app, "app.transferencia_posse", f.espacoA());
-            assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioB()
+            assertEquals(1, executar(app, "update espacos set dono_usuario_id = " + f.usuarioC()
                 + " where id = " + f.espacoA()), "posse transferida ao outro DONO (mesma marca da exclusão)");
             assertEquals(1, executar(app, "delete from espaco_membros where espaco_id = " + f.espacoA()
                 + " and usuario_id = " + f.usuarioA()), "o titular sai do vínculo");

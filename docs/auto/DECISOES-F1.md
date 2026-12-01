@@ -3553,3 +3553,73 @@
 - **Motivo:** nenhuma asserção existente foi enfraquecida — as vacuosas foram trocadas por asserções no elemento
   certo e o resto ganhou 1 teste; o que a tela não faz virou dívida com dono/gatilho em vez de exigência falsa.
   **462 Karma** (461 + 1) e gate full verde; nenhum arquivo de backend/banco/dependência/CI e a flag segue `false`.
+
+## F1 — paridade PostgreSQL (2026-12-01) — investigação das 4 falhas do gate `--postgres`
+
+### D286 — Ajuste NEGATIVO pago: o `PUT` de substituição completa precisa receber `pagoEm`
+- **Contexto:** `ajustesPersistemComDirecaoIdempotenciaEIsolamentoNoPostgreSQL` esperava realizado `98000` e recebeu
+  `100000`. O `POST` criava o ajuste pago, mas o `PUT` do cenário enviava só direção/descrição/valor/data/conta/
+  `versao`; o DTO de atualização documenta substituição completa (RF-014/RC-06 da F1-T03) e `pagoEm` nulo **volta
+  para pendente**. O serviço faz exatamente isso (`AjusteSaldoService.aplicar` → `CamposLancamento.dataOpcional`), e o
+  H2 prova o contrato em `AjustesSaldoApiTests` ("pagoEm nulo volta para pendente"). Um ajuste pendente entra no
+  previsto (RN-011), não no realizado (RN-010).
+- **Opções:** (a) mudar a produção para preservar `pagoEm` quando omitido; (b) completar o corpo do `PUT` no teste
+  com `pagoEm`; (c) trocar a asserção para o previsto.
+- **Escolha:** (b). O cenário diz "ajuste NEGATIVO **pago**" e o contrato de substituição completa é intencional.
+- **Motivo:** (a) mudaria a semântica de `PUT` de todos os lançamentos/ajustes e contradiria a spec/RC-06; (c)
+  esvaziaria a prova do realizado. Nenhuma linha de produção foi alterada; o teste passou a exercitar o contrato
+  real.
+
+### D287 — E2E sob RLS: a âncora do saldo inicial é a RN-014, não a data da máquina
+- **Contexto:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` esperava `130500` e recebeu `100000` (só o saldo inicial).
+  As contas de A nasceram com `dataSaldoInicial=2026-01-01`, mas todos os lançamentos do cenário são de **2020**
+  (receita 05/01, transferência 10/01, ajuste 20/01) e a poupança recebe a perna de 2020. A RN-014 determina que
+  lançamento com `data`/`pagoEm` anterior ao saldo inicial **não entra** em nenhum saldo; os lançamentos de B já
+  usavam `dataSaldoInicial=2020-01-01` e por isso B passava.
+- **Opções:** (a) remover a âncora `data >= dataSaldoInicial` da consulta; (b) mudar as contas de A para
+  `2020-01-01`; (c) mudar as datas dos lançamentos para 2026.
+- **Escolha:** (b), com comentário no teste apontando a RN-014.
+- **Motivo:** (a) quebraria a RN-014, o CA4 da F1-T05 e a comparação com `CalculadoraSaldo`; (c) reintroduziria a
+  dependência da data da máquina que o cenário PG quer evitar. O comportamento de produção está correto e coberto
+  pelo H2 (`FinanceiroE2EApiTests` usa datas posteriores à âncora).
+
+### D288 — Categoria com filhas e lançamentos: a RC-05 vem antes da RC-07
+- **Contexto:** `lancamentosFinanceirosPersistemComAuditoriaECascadeNoPostgreSQL` esperava
+  `CATEGORIA_COM_LANCAMENTOS` e recebeu `CATEGORIA_COM_SUBCATEGORIAS`. O teste escolhia a primeira raiz `DESPESA`
+  semeada (`Moradia`, com 5 filhas) e criava o lançamento nela. O serviço confere subcategorias antes de lançamentos
+  porque a RC-05 proíbe exclusão em cascata silenciosa; a spec F1-T02 fixa `CATEGORIA_COM_SUBCATEGORIAS` para raiz
+  com qualquer filha (ativa ou arquivada). O H2 usa categoria criada na hora, sem filhas, por isso passa. O cenário
+  agora cria a categoria sem filhas **e** reafirma a RC-05 e o `RESTRICT` da FK autorreferente da V010 por SQL
+  direto, para a paridade PG não perder essa guarda.
+- **Opções:** (a) inverter a ordem das checagens na produção; (b) criar no teste uma categoria própria sem filhas;
+  (c) escolher a raiz `Outros`, que não tem filhas.
+- **Escolha:** (b). O cenário quer provar o bloqueio por **lançamento**; uma categoria recém-criada isola a regra.
+- **Motivo:** (a) mudaria a mensagem de um caso que continua bloqueado e contrariaria a RC-05; (c) dependeria da
+  posição da raiz no catálogo semeado. Nenhuma linha de produção foi alterada.
+
+### D289 — Posse transferida na exclusão de conta: um espaço por dono (`uk_espacos_dono_usuario`)
+- **Contexto:** `exclusaoDeContaAnulaAutoriaSobRlsComRoleRestrito` quebrava com `duplicate key
+  uk_espacos_dono_usuario` ao transferir a posse do espaço de A para B. As fixtures criam B já como dono do próprio
+  espaço (`espacos.dono_usuario_id UNIQUE`, V006: "um usuário tem um espaço pessoal"), então a segunda posse é
+  impossível por schema. As fixtures também criam C, sem espaço, que é o caso válido para "outro DONO".
+- **Opções:** (a) remover a constraint única; (b) usar C como novo dono no cenário; (c) apagar o espaço de B antes.
+- **Escolha:** (b), com comentário no teste. O cenário continua provando o que a A1/LGPD quer: o espaço sobrevive,
+  a autoria vira `NULL` pela FK e o espaço de B não é tocado.
+- **Motivo:** (a) é mudança de schema/ADR e quebraria a regra de um espaço pessoal por usuário; (c) destruiria o
+  isolamento do cenário. **Risco registrado para a F4:** `ExclusaoContaFinancas` escolhe o `DONO` mais antigo; se
+  esse DONO já tiver espaço próprio, o `UPDATE` violará a mesma constraint. Compartilhamento de espaço precisa de
+  decisão de produto/ADR (posse compartilhada ou mais de um espaço por dono) antes da F4-T01. Não é alcançável na
+  F1 porque não há convite/compartilhamento exposto.
+
+### D290 — Evidência: flag de Finanças no perfil `postgres-it` e gate PostgreSQL executado
+- **Contexto:** os testes PG de Finanças ficavam 404 porque a flag `app.modulos.financas.habilitado` estava
+  desligada no perfil. A mudança local do dono (`backend/src/test/resources/application-postgres-it.properties`,
+  `app.modulos.financas.habilitado=true`) foi incluída no commit; é perfil de teste, não produção.
+- **Registro:** `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock TESTCONTAINERS_RYUK_DISABLED=true bash
+  scripts/verify-premium.sh --postgres` (máquina local; no CI o job `web-postgres` usa o Docker do runner) →
+  `Tests run: 46, Failures: 0, Errors: 0, Skipped: 0`, `PostgreSQL 17 validado em container isolado`;
+  `bash scripts/verify-premium.sh --backend` → **562 H2**, 0 falhas/erros/ignorados. Nenhum teste foi
+  enfraquecido: só dados/expectativas dos quatro cenários mudaram, e a produção não foi tocada.
+- **Motivo:** com a flag ligada o gate PG passou a executar o contrato financeiro inteiro e revelou as quatro
+  inconsistências de dados dos testes; a execução local fecha a evidência que estava pendente por ambiente e o CI
+  (`web-postgres`) continua sendo a condição de merge.

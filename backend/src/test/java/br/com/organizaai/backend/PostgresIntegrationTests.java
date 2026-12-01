@@ -642,9 +642,15 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
         assertEquals(201, contaCriada.status, contaCriada.body == null ? "" : contaCriada.body.toString());
         long contaA = contaCriada.body.get("id").asLong();
-        long categoriaA = jdbc.queryForObject(
-            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
-                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        // Categoria própria, sem filhas: o conjunto padrão tem raízes com subcategorias e o 409 de exclusão
+        // devolveria CATEGORIA_COM_SUBCATEGORIAS (RC-05 da F1-T02), que não é o cenário desta prova
+        // (RC-07 da F1-T03).
+        var categoriaCriada = criarComChave("/financas/categorias", Map.of(
+            "nome", "Categoria dos lançamentos", "natureza", "DESPESA"), a.token,
+            UUID.randomUUID().toString());
+        assertEquals(201, categoriaCriada.status,
+            categoriaCriada.body == null ? "" : categoriaCriada.body.toString());
+        long categoriaA = categoriaCriada.body.get("id").asLong();
 
         String chave = UUID.randomUUID().toString();
         Map<String, Object> corpo = Map.of(
@@ -683,6 +689,20 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         var categoriaBloqueada = call("DELETE", "/financas/categorias/" + categoriaA, null, a.token);
         assertEquals(409, categoriaBloqueada.status);
         assertEquals("CATEGORIA_COM_LANCAMENTOS", categoriaBloqueada.body.get("code").asString());
+
+        // A raiz padrão com filhas continua provando a RC-05 (409 CATEGORIA_COM_SUBCATEGORIAS, da F1-T02) e o
+        // RESTRICT da FK autorreferente da V010 no banco: o DELETE direto também é recusado, sem cascata silenciosa.
+        long raizComFilhas = jdbc.queryForObject(
+            "select c.id from categorias_financeiras c where c.espaco_id = ? and c.natureza = 'DESPESA'"
+                + " and c.categoria_pai_id is null and exists (select 1 from categorias_financeiras f"
+                + " where f.categoria_pai_id = c.id) order by c.id limit 1", Long.class, espacoA);
+        var categoriaComFilhas = call("DELETE", "/financas/categorias/" + raizComFilhas, null, a.token);
+        assertEquals(409, categoriaComFilhas.status);
+        assertEquals("CATEGORIA_COM_SUBCATEGORIAS", categoriaComFilhas.body.get("code").asString());
+        var restricaoDaRaiz = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("delete from categorias_financeiras where id = ?", raizComFilhas));
+        assertTrue(causaProfunda(restricaoDaRaiz).contains("fk_categorias_financeiras_pai"),
+            causaProfunda(restricaoDaRaiz));
 
         // A FK composta recusa conta/categoria de outro espaço mesmo por SQL direto (a RLS não participa do INSERT).
         var b = conta("Senha-teste-2026");
@@ -898,9 +918,11 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA));
 
+        // O PUT é substituição completa: sem `pagoEm` o ajuste voltaria a pendente (RF-014/RC-06 da F1-T03) e não
+        // reduziria o realizado. O cenário quer o ajuste NEGATIVO pago, então a data de pagamento precisa ir no corpo.
         var atualizado = call("PUT", "/financas/ajustes/" + ajusteId, Map.of(
             "direcao", "NEGATIVO", "descricao", "Ajuste PG editado", "valorCentavos", 2000,
-            "data", "2026-12-05", "contaId", contaA, "versao", 0), a.token);
+            "data", "2026-12-05", "pagoEm", "2026-12-05", "contaId", contaA, "versao", 0), a.token);
         assertEquals(200, atualizado.status, atualizado.body == null ? "" : atualizado.body.toString());
         assertEquals("NEGATIVO", atualizado.body.get("direcaoAjuste").asString());
         assertEquals(1, atualizado.body.get("versao").asInt());
@@ -1797,12 +1819,14 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             long despesaA = categoriaRaiz(categoriasA.body, "Moradia", "DESPESA");
 
             // ---------------------------------------------------------------- fluxo E2E de A
+            // RN-014: as datas do fluxo são de 2020; a âncora do saldo inicial precisa ser anterior a elas,
+            // senão nenhum lançamento entra no saldo e o teste contradiz a própria regra de negócio.
             var correnteA = criarComChaveEm(porta, "/financas/contas", Map.of(
                 "nome", "Corrente E2E RLS", "tipo", "CORRENTE", "saldoInicialCentavos", 100000,
-                "dataSaldoInicial", "2026-01-01"), tokenA, UUID.randomUUID().toString());
+                "dataSaldoInicial", "2020-01-01"), tokenA, UUID.randomUUID().toString());
             var poupancaA = criarComChaveEm(porta, "/financas/contas", Map.of(
                 "nome", "Poupanca E2E RLS", "tipo", "POUPANCA", "saldoInicialCentavos", 0,
-                "dataSaldoInicial", "2026-01-01"), tokenA, UUID.randomUUID().toString());
+                "dataSaldoInicial", "2020-01-01"), tokenA, UUID.randomUUID().toString());
             assertEquals(201, correnteA.status, String.valueOf(correnteA.body));
             assertEquals(201, poupancaA.status, String.valueOf(poupancaA.body));
             long contaCorrenteA = correnteA.body.get("id").asLong();

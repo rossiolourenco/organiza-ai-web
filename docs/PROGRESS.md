@@ -593,6 +593,16 @@ _Última atualização: 2026-12-01_
   `loadChildren` + `canActivate: [financasGuard]`. **12 testes novos** e **462 Karma**; `§3.6`→`§6`,
   `§8.3`→`§8.9` e `P8/§6.5`→§6.5 do `THREAT-MODEL.md` corrigidos; `localStorage.usuario` (nome/e-mail) registrado
   como PII da decisão R1/P8. Sem backend, migration, dependência ou CI; flag `false`.
+- Correções em 2026-12-01 (paridade PostgreSQL da F1, modo autônomo): com a flag de Finanças ligada no perfil
+  `postgres-it` (mudança do dono incluída no commit), o gate `--postgres` passou a executar os **46 testes** e
+  revelou quatro inconsistências **de dados dos testes**, não de produção: (1) `PUT` do ajuste sem `pagoEm` volta
+  a pendente por contrato (RC-06) e o cenário queria o ajuste pago; (2) o E2E sob RLS usava contas com
+  `dataSaldoInicial=2026-01-01` e lançamentos de 2020, que a RN-014 exclui dos saldos; (3) a raiz `Moradia` do
+  conjunto padrão tem filhas, então a RC-05 responde `CATEGORIA_COM_SUBCATEGORIAS` antes da RC-07; (4) a
+  transferência de posse usava B, que já é dono do próprio espaço (`uk_espacos_dono_usuario`), e passou a usar C
+  (sem espaço). Nenhuma linha de produção foi alterada e nenhum teste foi enfraquecido. **`--postgres` 46/46** e
+  **`--backend` 562 H2**, 0 falhas/erros/ignorados. Risco da F4 registrado: transferir posse a um DONO que já tem
+  espaço viola a constraint única — decisão de produto/ADR antes do compartilhamento. Decisões D286–D290.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -623,28 +633,27 @@ _Última atualização: 2026-12-01_
    2026-11-29.
 6. **F1-T05-mobile**: saldo por conta e previsto na data no app, consumindo o mesmo contrato e usando a tela web da
    spec F1-T05 §13 como referência (o `hoje`/`data` vêm do servidor; só formatar).
-7. **`--postgres`/CA-isolamento da F1-T05:** rodar `bash scripts/verify-premium.sh --postgres` no CI/Docker
-   (job `web-postgres`) antes do merge — os 40 cenários ficaram ignorados no ambiente (Ryuk/Colima).
+7. **`--postgres`/CA-isolamento da F1-T05:** o gate completo (46 cenários, incluindo os 40 desta tarefa) passou
+   **46/46** localmente em 2026-12-01; o job `web-postgres` do CI continua sendo a condição de merge.
 8. **F1-T06-mobile** (`organiza-ai`): a mesma consulta (pull to refresh + carregar mais), filtros em bottom sheet,
    ações em lote na seleção e histórico em tela própria, usando a spec F1-T06 §8 e a tela web da §13 como referência.
-9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) está escrito e roda no job
-   `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas anteriores.
+9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) roda no job `web-postgres`; o gate
+   local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge.
 10. **F1-T07-mobile** (`organiza-ai`): idem no app, sobre o contrato da spec F1-T07 §8 — formulário de ajuste com
     direção/valor/data/conta/descrição, `Idempotency-Key` por envio, edição/exclusão por `/ajustes/{id}`, exibição
     com sinal, filtro `tipo=AJUSTE` e ajuste fora do lote, usando a tela web da spec §14 como referência.
-11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) está escrito e roda
-    no job `web-postgres`; `bash scripts/verify-premium.sh --postgres` é condição de merge, como nas tarefas
-    anteriores.
+11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) roda no job
+    `web-postgres`; o gate local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge.
 12. **F1-T08-web** — concluída em 2026-11-30 (`organiza-ai-web`): tela `/financas/resumo` sobre o contrato da
     spec §8, só formatação e sem somar (blocos de ativas/arquivadas, previsto, receitas/despesas/resultado,
     despesas por raiz e próximas contas com link para a lista filtrada da F1-T06), W4 e estados de erro. A rodada 1
     endureceu shape/datas/tetos e o nome acessível, com **434 Karma**. Evidência na spec F1-T08 §13; decisões
     D257–D262. A próxima parte é a `-mobile` (#13).
 13. **F1-T08-mobile** (`organiza-ai`): o mesmo resumo na aba Resumo, sobre o mesmo contrato.
-14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` estão
-    escritos e ignorados no ambiente (Ryuk/Colima); `bash scripts/verify-premium.sh --postgres` no job
-    `web-postgres` é condição de merge. Medir p95 com 10 mil lançamentos e avaliar consulta única/índice/
-    `REPEATABLE READ`/teto `2^53-1` na F1-T10 (D155/D165/D248); o N+1 do lote segue com a F1-T10 (D249).
+14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` rodam no job
+    `web-postgres`; o gate local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge. Medir p95
+    com 10 mil lançamentos e avaliar consulta única/índice/`REPEATABLE READ`/teto `2^53-1` na F1-T10
+    (D155/D165/D248); o N+1 do lote segue com a F1-T10 (D249).
 15. **F1-T09-mobile** (`organiza-ai`): botão "+" na aba de Finanças e o fluxo de lançamento rápido no app,
     usando a spec F1-T09 §12 como referência (despesa/data de hoje/pendente, conta/categoria lembradas em
     memória, foco imediato e Enter/salvar; sem transferência/ajuste no rápido).
@@ -662,9 +671,9 @@ _Última atualização: 2026-12-01_
     espaço segue com API/produto (D282). A próxima parte é a `-mobile` (#18).
 18. **F1-T10-mobile** (`organiza-ai`) — fluxo do MVP no aparelho, build/ATS, sem saldo em `AsyncStorage`, 401 nas
     chamadas diretas e guarda de build; conclusão da `F1-T10-mobile`.
-19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento estão
-    escritos e ignorados no ambiente (Ryuk/Colima; 46 no gate). `bash scripts/verify-premium.sh --postgres` no job
-    `web-postgres` é condição de merge; o relatório precisa sair com `skipped="0"`.
+19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento rodam no
+    job `web-postgres`; o gate local passou **46/46** com `skipped="0"` em 2026-12-01 e o CI continua sendo a
+    condição de merge.
 20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P15 (rota legada,
     teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
     Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**), privacidade/termos, R14/pinning e gaps mobile
