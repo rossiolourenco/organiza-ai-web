@@ -24,6 +24,7 @@ type CampoConhecido = { campo: string; rotulo: string };
 /** Ordem visual dos campos; `versao` e metadados técnicos ficam de fora. */
 const CAMPOS_CONHECIDOS: readonly CampoConhecido[] = [
   { campo: "tipo", rotulo: "Tipo" },
+  { campo: "direcaoAjuste", rotulo: "Direção do ajuste" },
   { campo: "descricao", rotulo: "Descrição" },
   { campo: "valorCentavos", rotulo: "Valor" },
   { campo: "moeda", rotulo: "Moeda" },

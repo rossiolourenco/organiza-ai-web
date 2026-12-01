@@ -47,6 +47,12 @@ import {
 } from "../../dominio/transferencias";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import {
+  AjusteSaldoAtualizacao,
+  AjusteSaldoCriacao,
+  DIRECOES_AJUSTE,
+  DirecaoAjuste,
+} from "../../models/ajuste-saldo";
+import {
   AcaoLoteLancamento,
   AcaoLoteLancamentoRequest,
   EventoHistoricoLancamento,
@@ -65,6 +71,7 @@ import {
 } from "../../models/lancamento-financeiro";
 import { TransferenciaCriacao, TransferenciaAtualizacao } from "../../models/transferencia";
 import { SessionService } from "../../../services/session.service";
+import { AjusteSaldoService } from "../../services/ajuste-saldo.service";
 import { CategoriaFinanceiraService } from "../../services/categoria-financeira.service";
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
 import {
@@ -111,6 +118,7 @@ function dataCalendario(controle: AbstractControl): ValidationErrors | null {
 
 interface FormularioLancamento {
   tipo: FormControl<TipoLancamentoFinanceiro>;
+  direcaoAjuste: FormControl<DirecaoAjuste>;
   descricao: FormControl<string>;
   valorCentavos: FormControl<number | null>;
   data: FormControl<string | null>;
@@ -141,16 +149,16 @@ interface FormularioLote {
 
 /**
  * Lançamentos financeiros no web (`/financas/lancamentos`, F1-T03-web; transferências na F1-T04-web; consulta,
- * lote e histórico na F1-T06-web).
+ * lote e histórico na F1-T06-web; ajuste de saldo na F1-T07-web).
  *
  * A lista usa `GET /lancamentos/consulta` (cursor keyset, filtros e limite), com "carregar mais" sem perder o
  * que já foi lido. Filtros estruturados ficam na URL (o texto de busca fica só em memória); a seleção múltipla
  * aplica as ações em lote da RF-033 somente a lançamentos simples — transferência é uma unidade de duas pernas e
- * é editada/excluída em par. O histórico lê a trilha sem IP/UA (RN-112). O formulário de criação/edição mantém o
- * contrato da F1-T03/F1-T04: `Idempotency-Key` por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como
- * status (nulo = pendente). O espaço vem da sessão no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é
- * inteiro de centavos + moeda: a tela só coleta e formata; o sinal vem do tipo (RN-012), a transferência não recebe
- * sinal e nenhum saldo/total é calculado aqui (F1-T05).
+ * é editada/excluída em par, e o ajuste tem rota própria (`/ajustes/{id}`), fora do lote. O histórico lê a trilha
+ * sem IP/UA (RN-112). O formulário de criação/edição mantém o contrato da F1-T03/F1-T04/F1-T07: `Idempotency-Key`
+ * por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status (nulo = pendente). O espaço vem da sessão
+ * no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de centavos + moeda: a tela só coleta e
+ * formata; o sinal vem do tipo (RN-012) — no ajuste, da direção — e nenhum saldo/total é calculado aqui (F1-T05).
  */
 @Component({
   selector: "app-lancamentos-financeiros",
@@ -164,7 +172,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
     DESPESA: "Despesa",
     RECEITA: "Receita",
     TRANSFERENCIA: "Transferência",
+    AJUSTE: "Ajuste de saldo",
   };
+
+  /** Opções de direção do ajuste, na ordem da tela. */
+  readonly direcoesAjuste = DIRECOES_AJUSTE;
 
   lancamentos: LancamentoFinanceiro[] = [];
   contas: ContaFinanceira[] = [];
@@ -211,6 +223,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   readonly usuarioId: number | null;
 
   @ViewChild("campoTipo") private campoTipo?: ElementRef<HTMLSelectElement>;
+  @ViewChild("campoDirecao") private campoDirecao?: ElementRef<HTMLSelectElement>;
   @ViewChild("campoDescricao") private campoDescricao?: ElementRef<HTMLInputElement>;
   @ViewChild(CampoDinheiroComponent) private campoDinheiro?: CampoDinheiroComponent;
   @ViewChild("campoData") private campoData?: CampoDataComponent;
@@ -325,6 +338,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
       nonNullable: true,
       validators: [Validators.required],
     }),
+    direcaoAjuste: new FormControl<DirecaoAjuste>("POSITIVO", { nonNullable: true }),
     descricao: new FormControl("", {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(MAX_DESCRICAO), Validators.pattern(DESCRICAO_VALIDA)],
@@ -406,6 +420,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   constructor(
     private lancamentoService: LancamentoFinanceiroService,
     private transferenciaService: TransferenciaService,
+    private ajusteService: AjusteSaldoService,
     private contaService: ContaFinanceiraService,
     private categoriaService: CategoriaFinanceiraService,
     private route: ActivatedRoute,
@@ -495,15 +510,23 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return agruparLancamentos(this.lancamentos);
   }
 
-  /** Tipos oferecidos: a transferência em edição é a única opção; lançamento comum não vira transferência (D136). */
+  /** Tipos oferecidos: a transferência/o ajuste em edição é a única opção; lançamento comum não muda de recurso. */
   get tiposDisponiveis(): readonly TipoLancamentoFinanceiro[] {
     if (this.transferenciaEditando) return ["TRANSFERENCIA"];
-    return this.lancamentoEditando ? TIPOS_LANCAMENTO : TIPOS_LANCAMENTO_FINANCEIRO;
+    if (this.lancamentoEditando) {
+      return this.lancamentoEditando.tipo === "AJUSTE" ? ["AJUSTE"] : TIPOS_LANCAMENTO;
+    }
+    return TIPOS_LANCAMENTO_FINANCEIRO;
   }
 
   /** O formulário está no modo transferência (F1-T04). */
   get ehTransferencia(): boolean {
     return this.form.controls.tipo.value === "TRANSFERENCIA";
+  }
+
+  /** O formulário está no modo ajuste de saldo (F1-T07). */
+  get ehAjuste(): boolean {
+    return this.form.controls.tipo.value === "AJUSTE";
   }
 
   /**
@@ -574,9 +597,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return (controle.invalid && controle.touched) || !!this.erroDoFiltro("texto");
   }
 
-  /** Lançamentos simples carregados que podem entrar no lote (transferência é uma unidade em par). */
+  /** Lançamentos simples carregados que podem entrar no lote (transferência e ajuste têm rota própria). */
   get lancamentosSelecionaveis(): LancamentoFinanceiro[] {
-    return this.lancamentos.filter((lancamento) => lancamento.tipo !== "TRANSFERENCIA");
+    return this.lancamentos.filter(
+      (lancamento) => lancamento.tipo !== "TRANSFERENCIA" && lancamento.tipo !== "AJUSTE",
+    );
   }
 
   get quantidadeSelecionada(): number {
@@ -689,11 +714,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   /**
    * Categorias oferecidas: as da natureza do tipo, ativas, mais a arquivada já usada pelo lançamento em edição
-   * (RF-09/RN-070/RN-071). Raízes e filhas são aceitas; a pai só aparece como caminho no rótulo. A transferência não
-   * tem categoria (RN-022), então a lista fica vazia nesse modo.
+   * (RF-09/RN-070/RN-071). Raízes e filhas são aceitas; a pai só aparece como caminho no rótulo. A transferência e o
+   * ajuste não têm categoria (RN-022/RF-014.2), então a lista fica vazia nesses modos.
    */
   get categoriasDisponiveis(): CategoriaFinanceira[] {
-    if (this.ehTransferencia) return [];
+    if (this.ehTransferencia || this.ehAjuste) return [];
     const tipo = this.form.controls.tipo.value;
     const atual = this.lancamentoEditando?.categoriaId ?? null;
     return this.categorias.filter(
@@ -701,13 +726,22 @@ export class LancamentosFinanceirosComponent implements OnInit {
     );
   }
 
-  /** Prévia do valor: assinada pelo tipo, neutra na transferência; só formatação do inteiro de centavos. */
+  /** Rótulo da direção do ajuste na tela e no histórico (RF-014.1). */
+  rotuloDaDirecaoAjuste(direcao: DirecaoAjuste | null): string {
+    return direcao === "NEGATIVO" ? "Saída" : "Entrada";
+  }
+
+  /** Prévia do valor: assinada pelo tipo (ou pela direção do ajuste); neutra na transferência. */
   get valorPreview(): string | null {
     const valor = this.form.controls.valorCentavos.value;
     if (valor === null || !Number.isSafeInteger(valor) || valor <= 0) return null;
     try {
       const formatado = formatarCentavos(valor, this.moeda);
-      return this.ehTransferencia ? formatado : `${this.form.controls.tipo.value === "RECEITA" ? "+" : "-"} ${formatado}`;
+      if (this.ehTransferencia) return formatado;
+      const positivo = this.ehAjuste
+        ? this.form.controls.direcaoAjuste.value === "POSITIVO"
+        : this.form.controls.tipo.value === "RECEITA";
+      return `${positivo ? "+" : "-"} ${formatado}`;
     } catch {
       return null;
     }
@@ -725,7 +759,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   /**
-   * Aviso de RN-014: lançamento anterior à `dataSaldoInicial` da conta é aceito e não entra no saldo (F1-T05).
+   * Aviso de RN-014: lançamento/ajuste anterior à `dataSaldoInicial` da conta é aceito e não entra no saldo (F1-T05).
    * A comparação é lexicográfica em `AAAA-MM-DD` — datas civis válidas, sem `Date`/fuso — e **não bloqueia** o envio.
    * Não se aplica à transferência, que não tem categoria e move o saldo das duas contas (F1-T05).
    */
@@ -736,11 +770,20 @@ export class LancamentosFinanceirosComponent implements OnInit {
     if (!conta || !data || !dataApiValida(data)) return null;
     if (data >= conta.dataSaldoInicial) return null;
     const formatada = formatarDataApi(conta.dataSaldoInicial) ?? conta.dataSaldoInicial;
-    return `Esta data é anterior ao saldo inicial da conta (${formatada}). O lançamento é aceito, mas não entra no saldo.`;
+    const registro = this.ehAjuste ? "O ajuste" : "O lançamento";
+    return `Esta data é anterior ao saldo inicial da conta (${formatada}). ${registro} é aceito, mas não entra no saldo.`;
   }
 
   get erroTipo(): string | null {
     return this.erroDoServidor("tipo");
+  }
+
+  get erroDirecao(): string | null {
+    return this.erroDoServidor("direcao");
+  }
+
+  get direcaoInvalida(): boolean {
+    return !!this.erroDoServidor("direcao");
   }
 
   get erroDescricao(): string | null {
@@ -838,7 +881,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   get erroCategoria(): string | null {
-    if (this.ehTransferencia) return null;
+    if (this.ehTransferencia || this.ehAjuste) return null;
 
     const servidor = this.erroDoServidor("categoriaId");
     if (servidor) return servidor;
@@ -885,12 +928,16 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return formatarDataApi(lancamento.data) ?? lancamento.data;
   }
 
-  /** Valor com o sinal de exibição do tipo; a transferência é neutra e não recebe `+`/`-` (RN-022). */
+  /** Valor com o sinal de exibição do tipo/direção; a transferência é neutra (RN-012/RN-022). */
   formatarValor(lancamento: LancamentoFinanceiro): string {
     try {
       const formatado = formatarCentavos(lancamento.valorCentavos, lancamento.moeda);
       if (lancamento.tipo === "TRANSFERENCIA") return formatado;
-      return `${lancamento.tipo === "RECEITA" ? "+" : "-"} ${formatado}`;
+      const positivo =
+        lancamento.tipo === "AJUSTE"
+          ? lancamento.direcaoAjuste !== "NEGATIVO"
+          : lancamento.tipo === "RECEITA";
+      return `${positivo ? "+" : "-"} ${formatado}`;
     } catch {
       return "—";
     }
@@ -907,8 +954,20 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   nomeDaCategoria(lancamento: LancamentoFinanceiro): string {
+    if (lancamento.tipo === "AJUSTE") return "Sem categoria";
     const categoria = this.categoriaDoLancamento(lancamento);
     return categoria ? this.caminhoDaCategoria(categoria) : "—";
+  }
+
+  /** Rótulo do tipo na lista; no ajuste, a direção é parte do nome (entrada/saída). */
+  rotuloDoLancamento(lancamento: LancamentoFinanceiro): string {
+    if (lancamento.tipo !== "AJUSTE") return this.rotuloDoTipo(lancamento.tipo);
+    return `Ajuste de ${lancamento.direcaoAjuste === "NEGATIVO" ? "saída" : "entrada"}`;
+  }
+
+  /** Nome genérico do registro nos nomes acessíveis ("ajuste" ou "lançamento"). */
+  nomeDoRegistro(lancamento: LancamentoFinanceiro): string {
+    return lancamento.tipo === "AJUSTE" ? "ajuste" : "lançamento";
   }
 
   contaArquivada(lancamento: LancamentoFinanceiro): boolean {
@@ -1066,11 +1125,12 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return this.selecionados.has(lancamento.id);
   }
 
-  /** Transferência não entra no lote (é uma unidade em par); o teto de 100 bloqueia novas seleções. */
+  /** Transferência (unidade em par) e ajuste (rota própria) não entram no lote; o teto de 100 bloqueia novas. */
   selecaoDesabilitada(lancamento: LancamentoFinanceiro): boolean {
     return (
       this.acoesBloqueadas ||
       lancamento.tipo === "TRANSFERENCIA" ||
+      lancamento.tipo === "AJUSTE" ||
       (this.limiteSelecaoAtingido && !this.selecionados.has(lancamento.id))
     );
   }
@@ -1130,7 +1190,12 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
   itensSelecionados(): { id: number; versao: number }[] {
     return this.lancamentos
-      .filter((lancamento) => lancamento.tipo !== "TRANSFERENCIA" && this.selecionados.has(lancamento.id))
+      .filter(
+        (lancamento) =>
+          lancamento.tipo !== "TRANSFERENCIA" &&
+          lancamento.tipo !== "AJUSTE" &&
+          this.selecionados.has(lancamento.id),
+      )
       .map((lancamento) => ({ id: lancamento.id, versao: lancamento.versao }));
   }
 
@@ -1500,6 +1565,8 @@ export class LancamentosFinanceirosComponent implements OnInit {
       }
       case "tipo":
         return this.rotuloDoTipo(String(valor));
+      case "direcaoAjuste":
+        return this.rotuloDaDirecaoAjuste(valor === "NEGATIVO" ? "NEGATIVO" : "POSITIVO");
       case "moeda":
         return String(valor);
       default:
@@ -1693,12 +1760,20 @@ export class LancamentosFinanceirosComponent implements OnInit {
       this.salvarEdicaoTransferencia();
       return;
     }
+    if (this.lancamentoEditando?.tipo === "AJUSTE") {
+      this.salvarEdicaoAjuste();
+      return;
+    }
     if (this.lancamentoEditando) {
       this.salvarEdicao();
       return;
     }
     if (this.ehTransferencia) {
       this.salvarCriacaoTransferencia();
+      return;
+    }
+    if (this.ehAjuste) {
+      this.salvarCriacaoAjuste();
       return;
     }
     this.salvarCriacao();
@@ -1717,6 +1792,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.form.controls.tipo.enable({ emitEvent: false });
     this.form.reset({
       tipo: lancamento.tipo,
+      direcaoAjuste: lancamento.direcaoAjuste ?? "POSITIVO",
       descricao: lancamento.descricao,
       valorCentavos: lancamento.valorCentavos,
       data: lancamento.data,
@@ -1727,6 +1803,8 @@ export class LancamentosFinanceirosComponent implements OnInit {
       categoriaId: lancamento.categoriaId,
       observacao: lancamento.observacao ?? "",
     });
+    // O ajuste mantém o recurso: só a rota própria o edita e o tipo não vira receita/despesa (D233).
+    if (lancamento.tipo === "AJUSTE") this.form.controls.tipo.disable({ emitEvent: false });
   }
 
   /** Edita a transferência como unidade: origem/destino/valor/data/`pagoEm`/descrição e o tipo travado (D136). */
@@ -1781,6 +1859,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   excluir(lancamento: LancamentoFinanceiro): void {
+    if (lancamento.tipo === "AJUSTE") {
+      this.executarAcao(lancamento, "Ajuste excluído.", (id) => this.ajusteService.excluir(id), true);
+      return;
+    }
     this.executarAcao(lancamento, "Lançamento excluído.", (id) => this.lancamentoService.excluir(id), true);
   }
 
@@ -1860,6 +1942,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
       });
   }
 
+  private salvarCriacaoAjuste(): void {
+    const dados = this.dadosDoAjuste();
+    if (!dados) return;
+
+    this.salvando = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+
+    const chave = this.chaveDoEnvio(dados);
+    this.ajusteService
+      .criar(dados, chave)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => this.concluirSalvamento("Ajuste criado."),
+        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, false),
+      });
+  }
+
   private salvarEdicao(): void {
     const lancamento = this.lancamentoEditando;
     const dados = this.dadosDaAtualizacao();
@@ -1894,6 +1995,25 @@ export class LancamentosFinanceirosComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => this.concluirSalvamento("Transferência atualizada."),
+        error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, true),
+      });
+  }
+
+  private salvarEdicaoAjuste(): void {
+    const ajuste = this.lancamentoEditando;
+    const dados = this.dadosDaAtualizacaoAjuste();
+    if (!ajuste || !dados) return;
+
+    this.salvando = true;
+    this.erro = null;
+    this.feedback = null;
+    this.errosServidor = {};
+
+    this.ajusteService
+      .atualizar(ajuste.id, dados)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => this.concluirSalvamento("Ajuste atualizado."),
         error: (erro: HttpErrorResponse) => this.tratarErroDeEscrita(erro, true),
       });
   }
@@ -2031,7 +2151,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     if (!this.validarFormulario()) return null;
 
     const valores = this.form.getRawValue();
-    if (valores.tipo === "TRANSFERENCIA") return null;
+    if (valores.tipo !== "RECEITA" && valores.tipo !== "DESPESA") return null;
 
     const valor = valores.valorCentavos;
     if (valor === null || !Number.isSafeInteger(valor) || valor <= 0 || valor > TETO_CENTAVOS) {
@@ -2121,6 +2241,54 @@ export class LancamentosFinanceirosComponent implements OnInit {
     return { ...dados, versao: transferencia.versao };
   }
 
+  /**
+   * Corpo do ajuste: direção, valor, data, `pagoEm`, conta, descrição e observação. Sem categoria (RF-014.2), sem
+   * `moeda` (vem da conta) e sem ids de espaço/usuário. A magnitude é positiva; o sinal vem da direção.
+   */
+  private dadosDoAjuste(): AjusteSaldoCriacao | null {
+    if (!this.validarFormulario()) return null;
+
+    const valores = this.form.getRawValue();
+    const valor = valores.valorCentavos;
+    if (valor === null || !Number.isSafeInteger(valor) || valor <= 0 || valor > TETO_CENTAVOS) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+    if (valores.contaId === null) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+    if (!valores.data || !dataApiValida(valores.data)) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+
+    const pagoEm = valores.pago ? valores.pagoEm : null;
+    if (valores.pago && (!pagoEm || !dataApiValida(pagoEm))) {
+      this.invalidar("Confira os campos destacados.");
+      return null;
+    }
+
+    return {
+      direcao: valores.direcaoAjuste,
+      descricao: valores.descricao.trim(),
+      valorCentavos: valor,
+      data: valores.data,
+      pagoEm,
+      contaId: valores.contaId,
+      observacao: valores.observacao.trim() ? valores.observacao.trim() : null,
+    };
+  }
+
+  private dadosDaAtualizacaoAjuste(): AjusteSaldoAtualizacao | null {
+    const ajuste = this.lancamentoEditando;
+    if (!ajuste) return null;
+
+    const dados = this.dadosDoAjuste();
+    if (!dados) return null;
+    return { ...dados, versao: ajuste.versao };
+  }
+
   /** Bloqueia o envio de um formulário inválido, marcando tudo e levando o foco ao primeiro campo com erro (D38). */
   private validarFormulario(): boolean {
     if (this.form.invalid) {
@@ -2145,9 +2313,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   /**
-   * Foco no primeiro campo com erro, na ordem da tela: tipo (só o servidor o marca) → descrição → valor → data →
+   * Foco no primeiro campo com erro, na ordem da tela: tipo → direção do ajuste → descrição → valor → data →
    * pagamento → conta → destino → categoria → observação. Considera os campos válidos localmente mas marcados pelo
-   * servidor (`errors[]`), que é o caso dos 422 da transferência (CA-web-9/D139).
+   * servidor (`errors[]`), que é o caso dos 422 da transferência/do ajuste (CA-web-9/D139).
    *
    * @returns `true` quando algum campo recebeu o foco (o aviso só é focado quando nenhum campo foi).
    */
@@ -2157,6 +2325,10 @@ export class LancamentosFinanceirosComponent implements OnInit {
 
     if (controles.tipo.invalid || marcado("tipo")) {
       this.campoTipo?.nativeElement.focus();
+      return true;
+    }
+    if (this.ehAjuste && (controles.direcaoAjuste.invalid || marcado("direcao"))) {
+      this.campoDirecao?.nativeElement.focus();
       return true;
     }
     if (controles.descricao.invalid || marcado("descricao")) {
@@ -2183,7 +2355,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
       this.campoContaDestino?.nativeElement.focus();
       return true;
     }
-    if (!this.ehTransferencia && (controles.categoriaId.invalid || marcado("categoriaId"))) {
+    if (!this.ehTransferencia && !this.ehAjuste && (controles.categoriaId.invalid || marcado("categoriaId"))) {
       this.campoCategoria?.nativeElement.focus();
       return true;
     }
@@ -2213,6 +2385,7 @@ export class LancamentosFinanceirosComponent implements OnInit {
     this.form.controls.tipo.enable({ emitEvent: false });
     this.form.reset({
       tipo: "DESPESA",
+      direcaoAjuste: "POSITIVO",
       descricao: "",
       valorCentavos: null,
       data: dataHojeApi(),
@@ -2226,8 +2399,9 @@ export class LancamentosFinanceirosComponent implements OnInit {
   }
 
   /**
-   * Ajusta os validadores ao tipo escolhido: a transferência não tem categoria e exige a conta de destino, diferente
-   * da origem (RN-022/D133); despesa/receita seguem exigindo categoria.
+   * Ajusta os validadores ao tipo escolhido: a transferência não tem categoria e exige a conta de destino,
+   * diferente da origem (RN-022/D133); o ajuste não tem categoria nem destino (RF-014.2/D133); despesa/receita
+   * seguem exigindo categoria.
    */
   private aplicarTipo(tipo: TipoLancamentoFinanceiro): void {
     const categoria = this.form.controls.categoriaId;
@@ -2238,6 +2412,11 @@ export class LancamentosFinanceirosComponent implements OnInit {
       categoria.setValue(null, { emitEvent: false });
       destino.setValidators([Validators.required, (controle: AbstractControl) => this.validarDestino(controle)]);
       destino.setValue(this.transferenciaEditando ? destino.value : null, { emitEvent: false });
+    } else if (tipo === "AJUSTE") {
+      categoria.clearValidators();
+      categoria.setValue(null, { emitEvent: false });
+      destino.clearValidators();
+      destino.setValue(null, { emitEvent: false });
     } else {
       categoria.setValidators([Validators.required]);
       destino.clearValidators();

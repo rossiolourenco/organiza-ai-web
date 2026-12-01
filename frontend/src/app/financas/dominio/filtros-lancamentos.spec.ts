@@ -71,6 +71,14 @@ describe("filtros de lançamentos", () => {
     });
   });
 
+  it("aceita AJUSTE como tipo válido na URL e na serialização (F1-T07/D237)", () => {
+    const filtros = lerFiltrosDaUrl(url({ tipo: "AJUSTE" }));
+
+    expect(filtros.tipo).toBe("AJUSTE");
+    expect(filtrosParaUrl(filtros)).toEqual({ tipo: "AJUSTE" });
+    expect(filtrosAtivos(filtros)).toBeTrue();
+  });
+
   it("só põe os filtros estruturados na URL e nunca o texto de busca", () => {
     const filtros = {
       de: "2026-11-01",

@@ -7,6 +7,7 @@ import { of } from "rxjs";
 import { financasGuard } from "./financas.guard";
 import { FINANCAS_ROUTES } from "./financas.routes";
 import { ModulosService } from "../services/modulos.service";
+import { AjusteSaldoService } from "./services/ajuste-saldo.service";
 import { CategoriaFinanceiraService } from "./services/categoria-financeira.service";
 import { ContaFinanceiraService } from "./services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "./services/lancamento-financeiro.service";
@@ -70,6 +71,10 @@ describe("rotas de Finanças", () => {
         },
         {
           provide: TransferenciaService,
+          useValue: { criar: () => of({}), atualizar: () => of({}), excluir: () => of(undefined) },
+        },
+        {
+          provide: AjusteSaldoService,
           useValue: { criar: () => of({}), atualizar: () => of({}), excluir: () => of(undefined) },
         },
       ],

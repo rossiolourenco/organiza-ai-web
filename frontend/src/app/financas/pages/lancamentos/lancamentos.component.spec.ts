@@ -5,6 +5,7 @@ import { BehaviorSubject, Subject, of, throwError } from "rxjs";
 
 import { dataHojeApi } from "../../dominio/data";
 import { TransferenciaConsolidada } from "../../dominio/transferencias";
+import { AjusteSaldoCriacao } from "../../models/ajuste-saldo";
 import { CategoriaFinanceira } from "../../models/categoria-financeira";
 import {
   ConsultaLancamentosResponse,
@@ -20,6 +21,7 @@ import { CategoriaFinanceiraService } from "../../services/categoria-financeira.
 import { ContaFinanceiraService } from "../../services/conta-financeira.service";
 import { LancamentoFinanceiroService } from "../../services/lancamento-financeiro.service";
 import { SessionService } from "../../../services/session.service";
+import { AjusteSaldoService } from "../../services/ajuste-saldo.service";
 import { TransferenciaService } from "../../services/transferencia.service";
 import { LancamentosFinanceirosComponent } from "./lancamentos.component";
 
@@ -115,6 +117,7 @@ const almoco: LancamentoFinanceiro = {
   categoriaId: 34,
   grupoTransferenciaId: null,
   direcaoTransferencia: null,
+  direcaoAjuste: null,
   observacao: "Restaurante",
   versao: 0,
   criadoEm: "2026-11-29T15:04:05Z",
@@ -133,6 +136,7 @@ const salario: LancamentoFinanceiro = {
   categoriaId: 36,
   grupoTransferenciaId: null,
   direcaoTransferencia: null,
+  direcaoAjuste: null,
   observacao: null,
   versao: 2,
   criadoEm: "2026-11-05T09:00:00Z",
@@ -151,6 +155,7 @@ const lancamentoAntigo: LancamentoFinanceiro = {
   categoriaId: 37,
   grupoTransferenciaId: null,
   direcaoTransferencia: null,
+  direcaoAjuste: null,
   observacao: null,
   versao: 1,
   criadoEm: "2026-10-01T10:00:00Z",
@@ -189,6 +194,7 @@ const pernaSaida: LancamentoFinanceiro = {
   categoriaId: null,
   grupoTransferenciaId: grupoTransferencia,
   direcaoTransferencia: "SAIDA",
+  direcaoAjuste: null,
   observacao: null,
   versao: 3,
   criadoEm: "2026-11-20T10:00:00Z",
@@ -212,6 +218,35 @@ const transferenciaApi: Transferencia = {
   pagoEm: "2026-11-20",
   descricao: "Para a poupança",
   versao: 3,
+};
+
+const ajustePositivo: LancamentoFinanceiro = {
+  id: 95,
+  tipo: "AJUSTE",
+  direcaoAjuste: "POSITIVO",
+  descricao: "Correção do saldo inicial",
+  valorCentavos: 5000,
+  moeda: "BRL",
+  data: "2026-11-30",
+  pagoEm: "2026-11-30",
+  contaId: 12,
+  categoriaId: null,
+  grupoTransferenciaId: null,
+  direcaoTransferencia: null,
+  observacao: null,
+  versao: 1,
+  criadoEm: "2026-11-30T10:00:00Z",
+  atualizadoEm: "2026-11-30T10:00:00Z",
+};
+
+const ajusteNegativoPendente: LancamentoFinanceiro = {
+  ...ajustePositivo,
+  id: 96,
+  direcaoAjuste: "NEGATIVO",
+  descricao: "Saque esquecido",
+  valorCentavos: 1250,
+  data: "2026-11-28",
+  pagoEm: null,
 };
 
 const eventoAlteracao: EventoHistoricoLancamento = {
@@ -273,7 +308,8 @@ function problema(status: number, corpo: Record<string, unknown> = {}): HttpErro
 
 /** Valores parciais do formulário tipado do componente (usado para dirigir a tela sem o DOM). */
 interface ValoresFormulario {
-  tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA";
+  tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA" | "AJUSTE";
+  direcaoAjuste?: "POSITIVO" | "NEGATIVO";
   descricao?: string;
   valorCentavos?: number | null;
   data?: string | null;
@@ -305,6 +341,9 @@ describe("LancamentosFinanceirosComponent", () => {
   let criarTransferencia: jasmine.Spy;
   let atualizarTransferencia: jasmine.Spy;
   let excluirTransferencia: jasmine.Spy;
+  let criarAjuste: jasmine.Spy;
+  let atualizarAjuste: jasmine.Spy;
+  let excluirAjuste: jasmine.Spy;
   let rota: ReturnType<typeof rotaFalsa>;
 
   async function montar(
@@ -337,6 +376,9 @@ describe("LancamentosFinanceirosComponent", () => {
     criarTransferencia = jasmine.createSpy("criarTransferencia").and.returnValue(of(transferenciaApi));
     atualizarTransferencia = jasmine.createSpy("atualizarTransferencia").and.returnValue(of(transferenciaApi));
     excluirTransferencia = jasmine.createSpy("excluirTransferencia").and.returnValue(of(undefined));
+    criarAjuste = jasmine.createSpy("criarAjuste").and.returnValue(of(ajustePositivo));
+    atualizarAjuste = jasmine.createSpy("atualizarAjuste").and.returnValue(of(ajustePositivo));
+    excluirAjuste = jasmine.createSpy("excluirAjuste").and.returnValue(of(undefined));
     rota = rotaFalsa(paramsUrl);
 
     await TestBed.configureTestingModule({
@@ -350,6 +392,7 @@ describe("LancamentosFinanceirosComponent", () => {
           useValue: { consultar, historico, acoesEmLote, criar, atualizar, excluir },
         },
         { provide: TransferenciaService, useValue: { criar: criarTransferencia, atualizar: atualizarTransferencia, excluir: excluirTransferencia } },
+        { provide: AjusteSaldoService, useValue: { criar: criarAjuste, atualizar: atualizarAjuste, excluir: excluirAjuste } },
         { provide: ContaFinanceiraService, useValue: { listar: listarContas } },
         { provide: CategoriaFinanceiraService, useValue: { listar: listarCategorias } },
       ],
@@ -402,7 +445,7 @@ describe("LancamentosFinanceirosComponent", () => {
     contaId?: number | null;
     categoriaId?: number | null;
     status?: "PAGO" | "PENDENTE" | null;
-    tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA" | null;
+    tipo?: "RECEITA" | "DESPESA" | "TRANSFERENCIA" | "AJUSTE" | null;
     texto?: string;
   }): void {
     componente.filtrosForm.patchValue(valores);
@@ -469,6 +512,25 @@ describe("LancamentosFinanceirosComponent", () => {
       pagoEm: "2026-11-20",
       contaId: 12,
       contaDestinoId: 15,
+    });
+  }
+
+  function preencherAjusteNovo(
+    direcao: "POSITIVO" | "NEGATIVO" = "POSITIVO",
+    extra: Partial<ValoresFormulario> = {},
+  ): void {
+    preencher({
+      tipo: "AJUSTE",
+      direcaoAjuste: direcao,
+      descricao: "Correção do saldo inicial",
+      valorCentavos: 5000,
+      data: "2026-11-30",
+      pago: true,
+      pagoEm: "2026-11-30",
+      contaId: 12,
+      categoriaId: null,
+      observacao: "",
+      ...extra,
     });
   }
 
@@ -2371,6 +2433,237 @@ describe("LancamentosFinanceirosComponent", () => {
 
       expect(componente.historicoLancamento?.id).toBe(pernaEntrada.id);
       expect(historico).toHaveBeenCalledWith(pernaEntrada.id, undefined, null);
+    });
+  });
+
+  describe("ajustes de saldo (F1-T07-web)", () => {
+    it("exibe o ajuste com o sinal da direção, sem categoria e fora da seleção do lote (D235/D237)", async () => {
+      await montar({
+        lancamentos: [almoco, ajustePositivo, ajusteNegativoPendente],
+        contas: [contaCorrente],
+      });
+
+      expect(texto()).toContain("Correção do saldo inicial");
+      expect(texto()).toContain("Ajuste de entrada");
+      expect(texto()).toContain("+ R$ 50,00");
+      expect(texto()).toContain("Saque esquecido");
+      expect(texto()).toContain("Ajuste de saída");
+      expect(texto()).toContain("- R$ 12,50");
+      expect(texto()).toContain("Sem categoria");
+      expect(texto()).toContain("Pendente");
+      expect(texto()).toContain("3 lançamentos carregados");
+
+      // O ajuste não tem checkbox e nunca entra no lote: só o lançamento simples é selecionável.
+      expect(
+        elemento().querySelector('input[aria-label="Selecionar lançamento Correção do saldo inicial"]'),
+      ).toBeNull();
+      expect(componente.lancamentosSelecionaveis.map((lancamento) => lancamento.id)).toEqual([71]);
+      expect(elemento().querySelectorAll(".lancamento-item.ajuste").length).toBe(2);
+    });
+
+    it("cria o ajuste com direção, contrato e Idempotency-Key, sem categoria nem moeda (RF-014/D233)", async () => {
+      await montar();
+      preencherAjusteNovo("POSITIVO");
+
+      expect(componente.tiposDisponiveis).toContain("AJUSTE");
+      expect(componente.ehAjuste).toBeTrue();
+      expect(componente.valorPreview).toBe("+ R$ 50,00");
+      expect(elemento().querySelector("#lancamento-categoria")).toBeNull();
+      expect(elemento().querySelector("#lancamento-direcao")).not.toBeNull();
+      expect(texto()).toContain("Novo ajuste");
+
+      enviar();
+
+      expect(criar).not.toHaveBeenCalled();
+      expect(criarAjuste).toHaveBeenCalledTimes(1);
+      const [dados, chave] = criarAjuste.calls.mostRecent().args as [AjusteSaldoCriacao, string];
+      expect(dados).toEqual({
+        direcao: "POSITIVO",
+        descricao: "Correção do saldo inicial",
+        valorCentavos: 5000,
+        data: "2026-11-30",
+        pagoEm: "2026-11-30",
+        contaId: 12,
+        observacao: null,
+      });
+      expect((dados as unknown as Record<string, unknown>)["moeda"]).toBeUndefined();
+      expect((dados as unknown as Record<string, unknown>)["categoriaId"]).toBeUndefined();
+      expect((dados as unknown as Record<string, unknown>)["espacoId"]).toBeUndefined();
+      expect(typeof chave).toBe("string");
+      expect((chave as string).length).toBeGreaterThanOrEqual(16);
+      expect(texto()).toContain("Ajuste criado.");
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
+      expect(componente.form.controls.direcaoAjuste.value).toBe("POSITIVO");
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("cria o ajuste negativo como pendente quando não foi pago (RN-010/RN-014)", async () => {
+      await montar();
+      preencherAjusteNovo("NEGATIVO", { pago: false, pagoEm: null });
+
+      expect(componente.valorPreview).toBe("- R$ 50,00");
+      enviar();
+
+      const [dados] = criarAjuste.calls.mostRecent().args as [AjusteSaldoCriacao, string];
+      expect(dados.direcao).toBe("NEGATIVO");
+      expect(dados.pagoEm).toBeNull();
+    });
+
+    it("reusa a Idempotency-Key na retentativa do ajuste e renova após o sucesso (RN-100)", async () => {
+      await montar();
+      preencherAjusteNovo();
+      criarAjuste.and.returnValue(throwError(() => problema(500)));
+
+      enviar();
+      enviar();
+
+      expect(criarAjuste.calls.count()).toBe(2);
+      const primeira = criarAjuste.calls.argsFor(0)[1] as string;
+      expect(criarAjuste.calls.argsFor(1)[1]).toBe(primeira);
+
+      criarAjuste.and.returnValue(of(ajustePositivo));
+      enviar();
+      preencherAjusteNovo();
+      enviar();
+
+      expect(criarAjuste.calls.count()).toBe(4);
+      expect(criarAjuste.calls.argsFor(3)[1]).not.toBe(primeira);
+    });
+
+    it("edita o ajuste pela rota própria, com a versão lida e o tipo travado (D236/RN-103)", async () => {
+      await montar({ lancamentos: [ajustePositivo], contas: [contaCorrente] });
+
+      clicar("Editar");
+
+      expect(componente.form.controls.tipo.value).toBe("AJUSTE");
+      expect(componente.form.controls.tipo.disabled).toBeTrue();
+      expect(componente.tiposDisponiveis).toEqual(["AJUSTE"]);
+      expect(componente.form.controls.direcaoAjuste.value).toBe("POSITIVO");
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+      expect(texto()).toContain("Editar ajuste");
+
+      preencher({ direcaoAjuste: "NEGATIVO", descricao: "Saque esquecido" });
+      enviar();
+
+      expect(atualizar).not.toHaveBeenCalled();
+      expect(atualizarAjuste).toHaveBeenCalledTimes(1);
+      const [id, dados] = atualizarAjuste.calls.mostRecent().args as [
+        number,
+        AjusteSaldoCriacao & { versao: number },
+      ];
+      expect(id).toBe(95);
+      expect(dados).toEqual({
+        direcao: "NEGATIVO",
+        descricao: "Saque esquecido",
+        valorCentavos: 5000,
+        data: "2026-11-30",
+        pagoEm: "2026-11-30",
+        contaId: 12,
+        observacao: null,
+        versao: 1,
+      });
+      expect((dados as unknown as Record<string, unknown>)["moeda"]).toBeUndefined();
+      expect(texto()).toContain("Ajuste atualizado.");
+      expect(texto()).toContain("Novo lançamento");
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("em 409 na edição do ajuste sai da edição e recarrega preservando a mensagem (RN-103/D113)", async () => {
+      await montar({ lancamentos: [ajustePositivo], contas: [contaCorrente] });
+      atualizarAjuste.and.returnValue(
+        throwError(() =>
+          problema(409, {
+            code: "CONFLITO_CONCORRENCIA",
+            message: "O ajuste foi alterado por outra sessão. Recarregue e tente novamente.",
+          }),
+        ),
+      );
+
+      clicar("Editar");
+      preencher({ descricao: "Saque esquecido" });
+      enviar();
+
+      expect(componente.lancamentoEditando).toBeNull();
+      expect(texto()).toContain("O ajuste foi alterado por outra sessão. Recarregue e tente novamente.");
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("exclui o ajuste pela rota própria, com confirmação e foco no título (D236)", async () => {
+      await montar({ lancamentos: [ajustePositivo], contas: [contaCorrente] });
+
+      clicar("Excluir");
+      expect(excluirAjuste).not.toHaveBeenCalled();
+      expect(botao("Confirmar").getAttribute("aria-label")).toBe(
+        "Confirmar exclusão de ajuste Correção do saldo inicial",
+      );
+
+      clicar("Confirmar");
+
+      expect(excluirAjuste).toHaveBeenCalledOnceWith(95);
+      expect(excluir).not.toHaveBeenCalled();
+      expect(texto()).toContain("Ajuste excluído.");
+      expect(document.activeElement).toBe(elemento().querySelector("#titulo-lista-lancamentos") as HTMLElement);
+      expect(consultar).toHaveBeenCalledTimes(2);
+    });
+
+    it("mantém o ajuste fora de 'Selecionar todos' e das ações em lote (D235)", async () => {
+      await montar({ lancamentos: [almoco, ajustePositivo] });
+
+      componente.alternarTodos({ target: { checked: true } } as unknown as Event);
+      fixture.detectChanges();
+
+      expect(Array.from(componente.selecionados)).toEqual([almoco.id]);
+      expect(componente.itensSelecionados()).toEqual([{ id: almoco.id, versao: almoco.versao }]);
+    });
+
+    it("filtra pelo tipo AJUSTE e mantém o recorte na URL (D237)", async () => {
+      await montar();
+      const router = TestBed.inject(Router);
+      const navegar = spyOn(router, "navigate").and.resolveTo(true);
+
+      preencherFiltros({ tipo: "AJUSTE" });
+      aplicarFiltros();
+
+      expect((consultar.calls.mostRecent().args[0] as FiltrosLancamentos).tipo).toBe("AJUSTE");
+      expect(navegar).toHaveBeenCalledWith(
+        [],
+        jasmine.objectContaining({ queryParams: { tipo: "AJUSTE" } }),
+      );
+    });
+
+    it("mostra o 422 da direção no select e foca o campo (ADR-0007)", async () => {
+      await montar();
+      criarAjuste.and.returnValue(
+        throwError(() =>
+          problema(422, {
+            code: "DADOS_INVALIDOS",
+            message: "Dados inválidos.",
+            errors: [{ campo: "direcao", mensagem: "Direção inválida. Use POSITIVO ou NEGATIVO." }],
+          }),
+        ),
+      );
+      preencherAjusteNovo();
+
+      enviar();
+
+      expect(texto()).toContain("Direção inválida. Use POSITIVO ou NEGATIVO.");
+      expect(componente.direcaoInvalida).toBeTrue();
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-direcao") as HTMLElement);
+    });
+
+    it("não grava o valor do ajuste em localStorage/sessionStorage (W4)", async () => {
+      const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
+      localStorage.clear();
+      sessionStorage.clear();
+      await montar();
+      preencherAjusteNovo();
+
+      enviar();
+
+      expect(criarAjuste).toHaveBeenCalledTimes(1);
+      expect(gravar).not.toHaveBeenCalled();
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
     });
   });
 });

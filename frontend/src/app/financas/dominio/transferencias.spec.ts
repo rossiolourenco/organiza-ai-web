@@ -25,9 +25,10 @@ function lancamento(
     data: "2026-11-20",
     pagoEm: null,
     contaId: 12,
-    categoriaId: tipo === "TRANSFERENCIA" ? null : 34,
+    categoriaId: tipo === "TRANSFERENCIA" || tipo === "AJUSTE" ? null : 34,
     grupoTransferenciaId: null,
     direcaoTransferencia: null,
+    direcaoAjuste: tipo === "AJUSTE" ? "POSITIVO" : null,
     observacao: null,
     versao: 0,
     criadoEm: "2026-11-20T10:00:00Z",
@@ -55,6 +56,16 @@ function perna(
 describe("agruparLancamentos", () => {
   beforeEach(() => {
     proximoId = 1;
+  });
+
+  it("mantém o ajuste de saldo como uma linha própria, sem consolidar com transferência (F1-T07)", () => {
+    const ajuste = lancamento("AJUSTE", { descricao: "Correção do saldo", direcaoAjuste: "NEGATIVO" });
+
+    const linhas = agruparLancamentos([ajuste]);
+
+    expect(linhas.length).toBe(1);
+    expect(linhas[0].tipo).toBe("LANCAMENTO");
+    expect(linhas[0].tipo === "LANCAMENTO" && linhas[0].lancamento.direcaoAjuste).toBe("NEGATIVO");
   });
 
   it("mantém lançamentos simples e consolida o par na posição da primeira perna (RF-03/D134)", () => {

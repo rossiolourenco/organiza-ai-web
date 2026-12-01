@@ -55,6 +55,7 @@ export interface DadosLancamentoHistorico {
   pagoEm?: unknown;
   contaId?: unknown;
   categoriaId?: unknown;
+  direcaoAjuste?: unknown;
   observacao?: unknown;
   versao?: unknown;
   [campo: string]: unknown;

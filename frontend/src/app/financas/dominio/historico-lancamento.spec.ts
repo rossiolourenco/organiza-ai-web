@@ -95,4 +95,28 @@ describe("histórico de lançamento", () => {
       ),
     ).toEqual([]);
   });
+
+  it("mostra a direção do ajuste na criação e quando ela muda (F1-T07/D239)", () => {
+    const criado = camposDoEvento(
+      evento({
+        operacao: "CRIAR",
+        depois: { tipo: "AJUSTE", direcaoAjuste: "POSITIVO", valorCentavos: 5000 },
+      }),
+    );
+    const alterado = camposDoEvento(
+      evento({
+        antes: { tipo: "AJUSTE", direcaoAjuste: "POSITIVO" },
+        depois: { tipo: "AJUSTE", direcaoAjuste: "NEGATIVO" },
+      }),
+    );
+
+    expect(criado).toEqual([
+      { campo: "tipo", rotulo: "Tipo", antes: null, depois: "AJUSTE" },
+      { campo: "direcaoAjuste", rotulo: "Direção do ajuste", antes: null, depois: "POSITIVO" },
+      { campo: "valorCentavos", rotulo: "Valor", antes: null, depois: 5000 },
+    ]);
+    expect(alterado).toEqual([
+      { campo: "direcaoAjuste", rotulo: "Direção do ajuste", antes: "POSITIVO", depois: "NEGATIVO" },
+    ]);
+  });
 });

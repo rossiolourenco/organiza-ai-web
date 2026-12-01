@@ -27,7 +27,7 @@ export interface ParametrosUrl {
 }
 
 const STATUS_VALIDOS: readonly StatusLancamento[] = ["PAGO", "PENDENTE"];
-const TIPOS_VALIDOS: readonly TipoLancamentoFinanceiro[] = ["RECEITA", "DESPESA", "TRANSFERENCIA"];
+const TIPOS_VALIDOS: readonly TipoLancamentoFinanceiro[] = ["RECEITA", "DESPESA", "TRANSFERENCIA", "AJUSTE"];
 
 /**
  * Lê os filtros da URL aplicando a mesma validação de borda do contrato.

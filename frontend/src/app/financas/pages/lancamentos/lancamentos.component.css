@@ -114,6 +114,11 @@
   border-style: dashed;
 }
 
+/* Ajuste também é uma linha própria, mas com origem na correção do saldo (F1-T07). */
+.lancamento-item.ajuste {
+  border-style: dotted;
+}
+
 .transferencia-hint {
   margin: 0 0 12px;
 }
