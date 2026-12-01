@@ -472,8 +472,8 @@ _Última atualização: 2026-11-30_
   1 da flag) e **557 H2 verdes**, gate `bash scripts/verify-premium.sh --backend` verde; `--postgres` executou os
   **45 testes e ignorou todos** (Ryuk/Colima) — condição de merge no CI (`web-postgres`), com os dois cenários novos
   escritos. Sem migration, entidade, índice ou dependência; `/saldos`/Tarefas/Admin intactos. Spec
-  `docs/specs/F1-T08-resumo-financeiro.md`; decisões D243–D255; threat model R22; `-web`/`-mobile` pendentes;
-  a tarefa fica 🟨.
+  `docs/specs/F1-T08-resumo-financeiro.md`; decisões D243–D255 (+D256 na rodada 1); threat model R22;
+  `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 - Correções da rodada 1 da **F1-T08-api** (2026-11-30): aritmética do cenário PostgreSQL corrigida
   (`receitasMes=31500`, `resultadoMes=22500`); `ResumoFinanceiroService` passou a ler categorias e contas
   **depois** das três consultas de lançamento (conta via `findByEspacoIdOrderByNomeAsc`, totais ainda de

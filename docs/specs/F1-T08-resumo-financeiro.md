@@ -346,7 +346,7 @@ Execução em 2026-11-30: preenchida na §12 (gate do executor e `--postgres` co
 
 ## 11. Questões em aberto
 
-Nenhuma. As escolhas foram fechadas no modo autônomo (D243–D255 em `docs/auto/DECISOES-F1.md`):
+Nenhuma. As escolhas foram fechadas no modo autônomo (D243–D256 em `docs/auto/DECISOES-F1.md`):
 escopo só `-api`; `GET /api/financas/resumo` sem parâmetros; total ativo + bloco de arquivadas
 (RN-015/D243); previsto pelo F1-T05; fluxos por competência, pagos + pendentes, sem
 transferência/ajuste; categorias pela raiz; próximas pendentes futuras, limite 10; sem migration/
@@ -441,13 +441,13 @@ transferência/ajuste; categorias pela raiz; próximas pendentes futuras, limite
 
 ### 12.4 Decisões da parte
 
-`docs/auto/DECISOES-F1.md` D243–D255: total ativo + arquivadas em bloco separado (D243); rota sem
+`docs/auto/DECISOES-F1.md` D243–D256: total ativo + arquivadas em bloco separado (D243); rota sem
 parâmetros e mês civil (D244); fluxos por competência/pagos + pendentes/só receita-despesa e resultado
 no domínio (D245); categorias pela raiz (D246); próximas pendentes futuras, limite 10, sem F2-T09
 (D247); reuso das duas chamadas de saldo e custo registrado (D248); N+1 do lote fora do escopo (D249);
 propriedades de 200 casos (D250); DTO/mapper/moeda no topo (D251); dado gravado/estouro em 500 (D252);
 sem migration/índice/dependência/ADR e threat model R22 (D253); evidência/testes e gate (D254);
-pendências/handoff (D255).
+pendências/handoff (D255); mapas de conta/categoria depois das consultas de lançamento (D256).
 
 ### 12.5 Pendências desta parte
 
@@ -489,6 +489,11 @@ profundidade de subagentes = 1); o orquestrador do modo Desktop chamou os dois d
   teste enfraquecido e nenhuma mudança em Tarefas/Admin/núcleo.
 - **`--postgres`:** continua **condição de merge no CI** (`web-postgres`); o ambiente local não roda
   Testcontainers (Ryuk/Colima). O `.auto/revisao.md` registra a tentativa original do executor.
+- **Verificação final (rodada 2) — APROVADO COM RESSALVAS.** Bloqueante e médio **fechados**: aritmética do
+  cenário PG (31500/9000/22500) e mapas de conta/categoria lidos depois das três consultas de lançamento
+  (D256, provado por `InOrder`; resta só a corrida destrutiva, com o snapshot da F1-T10). Ressalvas
+  remanescentes apenas de documentação (contagens do roadmap/D254, faixa D243–D256 e precisão da garantia
+  do D256) e o endurecimento da asserção para `categoria 7`; nenhum achado funcional.
 
 ### 12.7 Gate final do executor (2026-11-30)
 
@@ -501,3 +506,7 @@ profundidade de subagentes = 1); o orquestrador do modo Desktop chamou os dois d
 - Comparação em 2026-11-30: **559 H2** (531 antes da entrega + 26 da entrega + 2 da rodada 1 de
   correções: 1 de serviço e 1 de domínio); **45 PG** (43 antes + 2 novos, condição de merge);
   nenhum teste existente enfraquecido, Tarefas/Admin/núcleo sem alteração e nenhuma migration.
+- **Gate final do orquestrador (2026-11-30, HEAD `0daf04c` + docs/asserção desta verificação):**
+  `bash scripts/verify-premium.sh` **full verde** (backend **559 H2**, 0 falhas/erros/skips + `package`
+  + `tsc`/build + **397 Karma**, 0 falhas); `--postgres` executou **45 e ignorou todos** (Ryuk/Colima) —
+  condição de merge no CI (`web-postgres`), como nas tarefas anteriores.

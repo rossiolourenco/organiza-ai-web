@@ -316,11 +316,13 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `proximasContas[]` pendentes futuras de receita/despesa em `data/id` (limite 10; F2-T09 fica com contas a
 > pagar/lembretes). `ResumoFinanceiro` no domínio puro (`resultadoDoMes`/`agruparDespesasPorRaiz`), saldos reusados
 > do `SaldoFinanceiroService` (duas chamadas — hoje/fim do mês, uma quando o mês acaba hoje) e três agregações
-> parametrizadas com `espaco_id`; DTO na borda, moeda no topo, sem `espacoId`/trilha/lock. **26 testes H2 novos** e
-> **557 H2 verdes**; `--postgres` executou **45 testes PG e ignorou todos** (Ryuk/Colima) — condição de merge no CI
-> (`web-postgres`), com `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` escritos. Sem
+> parametrizadas com `espaco_id`; DTO na borda, moeda no topo, sem `espacoId`/trilha/lock. **28 testes H2 novos** (26
+> da entrega + 2 da rodada 1) e **559 H2 verdes**; `--postgres` executou **45 testes PG e ignorou todos**
+> (Ryuk/Colima) — condição de merge no CI (`web-postgres`), com `resumoFinanceiroNoPostgreSQL` e
+> `resumoAgregadosPorEspaco` escritos. A rodada 1 corrigiu a aritmética do cenário PG (receitas/resultado
+> 31500/22500) e a ordem de leitura de conta/categoria para não dar 500 em concorrência benigna (D256). Sem
 > migration/entidade/índice/dependência; `/saldos`/Tarefas/Admin intactos. Spec `docs/specs/F1-T08-resumo-financeiro.md`;
-> decisões D243–D255; threat model R22. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
+> decisões D243–D256; threat model R22. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

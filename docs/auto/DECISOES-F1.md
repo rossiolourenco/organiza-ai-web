@@ -3052,10 +3052,12 @@
 ### D254 — Evidência: 26 testes H2 novos, gate do backend e PostgreSQL no CI
 - **Contexto:** a parte toca dinheiro/leitura e a condição de merge inclui PostgreSQL; o ambiente local não tem
   Docker funcional (Ryuk/Colima).
-- **Escolha:** **26 testes H2 novos** — 6 `ResumoFinanceiroTests`, 3 `ResumoFinanceiroPropriedadesTests` (200 casos
-  cada), 7 `ResumoFinanceiroServiceTests`, 9 `ResumoFinanceiroApiTests` e 1 no
+- **Escolha:** **26 testes H2 novos na entrega** — 6 `ResumoFinanceiroTests`, 3 `ResumoFinanceiroPropriedadesTests`
+  (200 casos cada), 7 `ResumoFinanceiroServiceTests`, 9 `ResumoFinanceiroApiTests` e 1 no
   `SaldosFinanceirosFlagDesligadaTests` —, total **557 H2, 0 falhas/erros/skips**; `bash
-  scripts/verify-premium.sh --backend` verde. Dois cenários PostgreSQL escritos (`resumoFinanceiroNoPostgreSQL` no
+  scripts/verify-premium.sh --backend` verde. A rodada 1 da revisão acrescentou **2 testes** (1 de serviço para a
+  corrida benigna e 1 de domínio para a mensagem de log), levando a **28 novos / 559 H2** (D256).
+  Dois cenários PostgreSQL escritos (`resumoFinanceiroNoPostgreSQL` no
   fluxo e `resumoAgregadosPorEspaco` sob RLS); `bash scripts/verify-premium.sh --postgres` executou **45 testes e
   ignorou todos** pelo Ryuk/Colima — **condição de merge no CI** (`web-postgres`), como nas tarefas anteriores.
 - **Motivo:** cobre contrato, bordas, isolamento, flag, fuso/mês, estouro/dado incoerente e as propriedades exigidas
@@ -3081,9 +3083,13 @@
   `proximasPendentes`) e só então ler as categorias (`findByEspacoId`) e as contas
   (`ContaFinanceiraRepository.findByEspacoIdOrderByNomeAsc`). Os totais/lista da RN-015 continuam vindo de
   `hojeSaldos`; a leitura de contas serve só para resolver `contaId → nome` das próximas. As FKs `RESTRICT` de
-  `lancamentos` impedem apagar conta/categoria em uso, então todo id retornado pelas consultas de lançamento
-  existe quando o mapa é lido. Custo fixo passa a 3 agregações + 1 leitura de categorias + 1 leitura de contas
-  (D248).
+  `lancamentos` impedem apagar conta/categoria **em uso**, então todo id retornado pelas consultas de lançamento
+  existe quando o mapa é lido. A garantia vale **enquanto o lançamento existe**: apagar o lançamento e, em seguida,
+  a conta/categoria antes das leituras 6/7 é a corrida **destrutiva**, que o snapshot/`REPEATABLE READ` da
+  **F1-T10** cobre (D255/spec §12.5), não esta ordem. Custo fixo passa a 3 agregações + 1 leitura de categorias +
+  1 leitura de contas (D248).
+- **Recontagem após a rodada 1:** **559 H2** (531 antes da entrega + 26 da entrega + 2 desta rodada: 1 de serviço
+  para a corrida benigna e 1 de domínio para a mensagem de log), conforme D254; 0 falhas/erros/skips.
 - **Motivo:** elimina o 500 de concorrência normal sem mudar o contrato de sucesso nem a semântica dos totais, e
   mantém o caminho sem N+1. Alternativas (ignorar ids ausentes, consultar por id no laço ou tratar a corrida como
   dado corrompido) esconderiam dado legítimo ou criariam N+1/falha falsa. O teste de serviço novo cobre o caso com
