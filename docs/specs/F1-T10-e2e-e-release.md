@@ -407,7 +407,8 @@ resposta é servida por `HttpTestingController`, então o teste prova o **contra
    sem `novo`; `?novo=0` não prepara (lido só no `ngOnInit`, D269).
 7. **Lote e 401/W4** — seleciona dois lançamentos, `MARCAR_PAGO` com `{acao,pagoEm,itens[{id,versao}]}` e **sem**
    `Idempotency-Key`, recarrega e mostra "2 lançamentos marcados como pagos."; no 401 da consulta a tela descarta
-   listas/filtros/seleção/memória, mostra a mensagem de sessão, não deixa "Mercado" na tela e não gravou em storage.
+   listas/filtros/seleção (e a memória do rápido é limpa pelo mesmo handler), mostra a mensagem de sessão, não deixa
+   "Mercado" na tela e não gravou em storage.
 8. **Saldos e resumo** — saldos padrão `R$ 3.945,00`/`R$ 2.295,00` (sem somar `R$ 15,00` da arquivada); ao ligar
    "Incluir arquivadas" o servidor devolve `R$ 3.960,00`/`R$ 2.310,00` e o bloco da conta arquivada aparece; o resumo
    mostra exatamente `396000/1500/231000/300000/176500/123500`, as raízes na ordem Moradia/Alimentação/Saúde, as

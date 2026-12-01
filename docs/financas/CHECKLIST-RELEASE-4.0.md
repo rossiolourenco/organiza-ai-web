@@ -165,9 +165,10 @@
   deploy 4.0.
 - [x] **8.3 Carga, vazio, erro/retry e 401 automatizados.** Contas/rotas: carga e vazio no cenário 1, erro 500 com
   "Tentar novamente" recarregando a lista; categorias e lançamentos com estados vazios; resumo com carga/erro/retry e
-  foco (`resumo.component.spec.ts`); lançamentos com 401 descartando lista/filtros/seleção e memória do rápido
-  (W4) no cenário 7; nada é gravado em `localStorage`/`sessionStorage` (spy de `Storage.prototype.setItem` em contas
-  e lançamentos). Evidência: `financas-mvp.e2e.spec.ts` cenários 1 e 7; specs de contas/categorias/lançamentos/resumo.
+  foco (`resumo.component.spec.ts`); lançamentos com 401 descartando lista/filtros/seleção (e a memória do rápido
+  pelo mesmo handler, coberta nas specs da F1-T09) no cenário 7; nada é gravado em `localStorage`/`sessionStorage`
+  (spy de `Storage.prototype.setItem` em contas e lançamentos). Evidência: `financas-mvp.e2e.spec.ts` cenários 1 e 7;
+  specs de contas/categorias/lançamentos/resumo.
 - [ ] **8.4 401 real e storage no navegador.** W16/W17 do roteiro: `authInterceptor` limpando sessão e navegando
   para o login, nenhum valor/nome/saldo em `localStorage`/`sessionStorage` (só token/`usuario`/preferência de
   módulo). Evidência: print do DevTools → Application e da tela de sessão expirada. Dono: web/QA. **Gatilho:** 8.2.

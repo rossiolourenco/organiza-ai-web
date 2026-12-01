@@ -602,13 +602,14 @@ pendências (D261); hardening do shape na rodada 1 — nulos × omitidos, datas 
   teto `2^53-1` continuam com a **F1-T10/owner** (D155/D165/D248); no cliente, valor fora do
   intervalo seguro vira `—` (mesmo padrão da F1-T05).
 - **Flag em produção:** continua desligada por padrão até a `F1-T07-mobile` (D231/D241).
-- **Foco após erro/retry (baixo, dívida consciente — dono F1-T10):** o botão "Tentar novamente" e o
-  card de erro saem do DOM quando a carga seguinte começa/sucede, então o foco cai no `body`; o mesmo
-  vale para o card que some durante uma atualização. **Motivo de adiar:** a correção exige escolher o
+- **Foco após erro/retry (baixo, dívida consciente — dono F1-T10; fechada na F1-T10-web em 2026-12-01, spec
+  F1-T10 §13.5/D281):** o botão "Tentar novamente" e o card de erro saem do DOM quando a carga seguinte
+  começa/sucede, então o foco cai no `body`; o mesmo vale para o card que some durante uma atualização. **Motivo de adiar:** a correção exige escolher o
   alvo (título do resumo, região viva ou próximo controle) e usar `ViewChild`/`afterNextRender` em
   todos os estados; não há impacto de segurança, dado ou contrato, e a tela continua operável pelo
   teclado. Corrigir junto da revisão de acessibilidade/performance do dashboard na **F1-T10**.
-- **`[queryParams]` chamando método (baixo, dívida consciente — dono F1-T10):**
+- **`[queryParams]` chamando método (baixo, dívida consciente — dono F1-T10; fechada na F1-T10-web em 2026-12-01,
+  spec F1-T10 §13.5/D281):**
   `filtrosDaCategoria`, `filtrosDaProxima` e `filtrosDoMes` devolvem um objeto novo a cada detecção de
   mudanças, e cada `RouterLink` compara/reprocessa a URL a cada CD. **Motivo de adiar:** o volume da
   tela é pequeno (até 10 próximas + categorias do mês) e não há regressão funcional; memoizar em
