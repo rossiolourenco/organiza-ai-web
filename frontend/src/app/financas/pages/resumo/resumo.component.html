@@ -4,7 +4,7 @@
   <div class="page-head">
     <div>
       <span class="eyebrow">FINANÇAS · RESUMO</span>
-      <h1 class="page-title">Resumo</h1>
+      <h1 class="page-title" #tituloResumo tabindex="-1">Resumo</h1>
       <p class="page-sub">
         Saldo, mês e próximas contas em uma leitura. Os valores vêm calculados do servidor; esta tela só
         formata centavos e datas.
@@ -17,12 +17,12 @@
 
   @if (carregando && !resumo) {
     <section class="card" aria-labelledby="titulo-carregando">
-      <h2 class="card-title" id="titulo-carregando">Carregando resumo</h2>
+      <h2 class="card-title" id="titulo-carregando" #tituloCarregando tabindex="-1">Carregando resumo</h2>
       <p class="loading" role="status">Buscando seus números no servidor…</p>
     </section>
   } @else if (erroDeCarga) {
     <section class="card" aria-labelledby="titulo-erro-resumo">
-      <h2 class="card-title" id="titulo-erro-resumo">Não foi possível carregar o resumo</h2>
+      <h2 class="card-title" id="titulo-erro-resumo" #tituloErro tabindex="-1">Não foi possível carregar o resumo</h2>
       <div class="erro-lista">
         <p class="small muted" role="alert">{{ erro }}</p>
         <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>

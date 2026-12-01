@@ -458,6 +458,75 @@ describe("ResumoFinanceiroComponent", () => {
     expect(texto()).toContain("Tentar novamente");
   });
 
+  it("foca o erro no DOM e devolve o foco ao carregando e ao título no retry, sem parar no body (WCAG 2.4.3)", async () => {
+    await montar(throwError(() => problema(500)));
+
+    const tituloErro = elemento().querySelector<HTMLElement>("#titulo-erro-resumo");
+    expect(tituloErro?.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(tituloErro);
+
+    const segunda = new Subject<ResumoFinanceiro>();
+    consultar.and.returnValue(segunda.asObservable());
+    clicar("Tentar novamente");
+
+    const tituloCarregando = elemento().querySelector<HTMLElement>("#titulo-carregando");
+    expect(document.activeElement).toBe(tituloCarregando);
+
+    segunda.next(resumoDe());
+    segunda.complete();
+    fixture.detectChanges();
+
+    expect(document.activeElement).toBe(elemento().querySelector("h1"));
+    expect(texto()).toContain("R$ 1.234,56");
+  });
+
+  it("foca o título no sucesso de uma atualização com conteúdo (WCAG 2.4.3)", async () => {
+    await montar();
+
+    expect(document.activeElement).not.toBe(elemento().querySelector("h1"));
+    clicar("Atualizar");
+
+    expect(document.activeElement).toBe(elemento().querySelector("h1"));
+  });
+
+  it("materializa os filtros dos links na resposta e devolve sempre o mesmo objeto (dívida F1-T08)", async () => {
+    await montar();
+
+    const categoria = resumoDe().despesasPorCategoria[0];
+    const proxima = resumoDe().proximasContas[0];
+    const doMes = componente.filtrosDoMes;
+    const daCategoria = componente.filtrosDaCategoria(categoria);
+    const daProxima = componente.filtrosDaProxima(proxima);
+
+    expect(daCategoria).toEqual({
+      de: "2026-11-01",
+      ate: "2026-11-30",
+      tipo: "DESPESA",
+      categoriaId: "7",
+    });
+    expect(daProxima).toEqual({
+      de: "2026-11-30",
+      ate: "2026-11-30",
+      tipo: "DESPESA",
+      contaId: "12",
+      categoriaId: "8",
+    });
+    expect(doMes).toEqual({ de: "2026-11-01", ate: "2026-11-30" });
+
+    // Duas detecções de mudanças não recriam os objetos (o `[queryParams]` não reprocessa a URL a cada CD).
+    fixture.detectChanges();
+    fixture.detectChanges();
+    expect(componente.filtrosDoMes).toBe(doMes);
+    expect(componente.filtrosDaCategoria(categoria)).toBe(daCategoria);
+    expect(componente.filtrosDaProxima(proxima)).toBe(daProxima);
+
+    // Sem resumo (401), o objeto vazio congelado também é estável.
+    consultar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+    clicar("Atualizar");
+    expect(componente.filtrosDaCategoria(categoria)).toEqual({});
+    expect(componente.filtrosDaCategoria(categoria)).toBe(componente.filtrosDaCategoria(categoria));
+  });
+
   it("no 401 descarta o resumo da memória e não deixa valor financeiro na tela (W4)", async () => {
     const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
     localStorage.clear();

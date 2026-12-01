@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from "@angular/common/http";
-import { Component, DestroyRef, OnInit, inject } from "@angular/core";
+import { Component, DestroyRef, ElementRef, OnInit, ViewChild, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { RouterLink } from "@angular/router";
 
@@ -38,6 +38,14 @@ const MESES = [
   "novembro",
   "dezembro",
 ] as const;
+
+/**
+ * Objeto único devolvido quando ainda não há filtros materializados.
+ *
+ * Congelado e reaproveitado para o `[queryParams]` dos links ser estável entre detecções de mudanças, mesmo antes da
+ * primeira resposta (dívida da F1-T08, fechada aqui).
+ */
+const FILTROS_SEM_VALOR: Record<string, string> = Object.freeze({});
 
 function numeroInteiro(valor: unknown): valor is number {
   return typeof valor === "number" && Number.isInteger(valor);
@@ -141,6 +149,49 @@ export class ResumoFinanceiroComponent implements OnInit {
 
   /** Descarta resposta de uma carga antiga quando outra já foi disparada (Atualizar/retry). */
   private geracaoCarga = 0;
+
+  /** Título da tela: recebe o foco quando uma atualização/retry termina com sucesso (WCAG 2.4.3). */
+  @ViewChild("tituloResumo") private tituloResumo?: ElementRef<HTMLElement>;
+
+  /**
+   * Título do card de erro focável (`tabindex="-1"`): entra no DOM no lugar do "carregando"/do conteúdo e recebe o
+   * foco quando a falha aparece, para o leitor de tela anunciar a mensagem em vez de o foco cair no `body`.
+   */
+  @ViewChild("tituloErro")
+  private set tituloErro(ref: ElementRef<HTMLElement> | undefined) {
+    if (!ref || !this.focoPendenteNoErro) return;
+    this.focoPendenteNoErro = false;
+    ref.nativeElement.focus();
+  }
+
+  /**
+   * Título do card de "carregando" focável: recebe o foco quando o retry começa, porque o card de erro (e o botão
+   * "Tentar novamente" focado) sai do DOM nesse momento. O sucesso seguinte leva o foco ao título da tela.
+   */
+  @ViewChild("tituloCarregando")
+  private set tituloCarregando(ref: ElementRef<HTMLElement> | undefined) {
+    if (!ref || !this.focoPendenteNoCarregando) return;
+    this.focoPendenteNoCarregando = false;
+    ref.nativeElement.focus();
+  }
+
+  /** Pedido de foco pendente no erro, consumido pelo setter do `ViewChild`. */
+  private focoPendenteNoErro = false;
+
+  /** Pedido de foco pendente no "carregando" do retry, consumido pelo setter do `ViewChild`. */
+  private focoPendenteNoCarregando = false;
+
+  /** Foco no título quando a carga termina; aplicado direto no `next` porque o `h1` está sempre montado. */
+  private focoPendenteNoTitulo = false;
+
+  /** Filtros do mês materializados na resposta; objeto estável para o `[queryParams]` não recriar a URL a cada CD. */
+  private filtrosDoMesAtual: Record<string, string> = FILTROS_SEM_VALOR;
+
+  /** Filtros por categoria raiz, materializados na resposta (chave: `categoriaId`). */
+  private filtrosPorCategoria = new Map<number, Record<string, string>>();
+
+  /** Filtros por próxima conta, materializados na resposta (chave: `id`). */
+  private filtrosPorProxima = new Map<number, Record<string, string>>();
 
   private readonly destroyRef = inject(DestroyRef);
 
@@ -280,42 +331,39 @@ export class ResumoFinanceiroComponent implements OnInit {
    * Filtros da lista de lançamentos (F1-T06) para a despesa de uma categoria raiz no mês.
    *
    * O filtro de `categoriaId` de raiz já inclui as filhas (RF-02), então o número do resumo bate com a
-   * lista. Só filtros estruturados vão para a URL; nenhum texto de busca (W4/D196).
+   * lista. Só filtros estruturados vão para a URL; nenhum texto de busca (W4/D196). O objeto é o materializado
+   * na resposta (não é recriado a cada detecção de mudanças), então o `RouterLink` não reprocessa a URL atoa.
    */
   filtrosDaCategoria(item: DespesaPorCategoria): Record<string, string> {
-    if (!this.resumo) return {};
-    return {
-      de: this.resumo.mesInicio,
-      ate: this.resumo.mesFim,
-      tipo: "DESPESA",
-      categoriaId: String(item.categoriaId),
-    };
+    return this.filtrosPorCategoria.get(item.categoriaId) ?? FILTROS_SEM_VALOR;
   }
 
   /**
    * Filtros da lista para uma próxima conta: o dia, o tipo e a conta/categoria quando o contrato as
-   * trouxer. Sem `status`, para o lançamento continuar visível depois de pago.
+   * trouxer. Sem `status`, para o lançamento continuar visível depois de pago. Materializados na resposta.
    */
   filtrosDaProxima(item: ProximaConta): Record<string, string> {
-    const filtros: Record<string, string> = { de: item.data, ate: item.data, tipo: item.tipo };
-    // `!= null` cobre `null` explícito e a chave omitida (o DTO pode não enviar o campo).
-    if (item.contaId != null) filtros["contaId"] = String(item.contaId);
-    if (item.categoriaId != null) filtros["categoriaId"] = String(item.categoriaId);
-    return filtros;
+    return this.filtrosPorProxima.get(item.id) ?? FILTROS_SEM_VALOR;
   }
 
-  /** Filtros do mês para o link "Ver lançamentos do mês" (competência do resumo). */
+  /** Filtros do mês para o link "Ver lançamentos do mês" (competência do resumo), materializados na resposta. */
   get filtrosDoMes(): Record<string, string> {
-    if (!this.resumo) return {};
-    return { de: this.resumo.mesInicio, ate: this.resumo.mesFim };
+    return this.filtrosDoMesAtual;
   }
 
   /** Reconsulta o resumo; a resposta de uma carga antiga é descartada pela geração. */
   carregar(): void {
     const geracao = ++this.geracaoCarga;
+    const recuperando = this.erroDeCarga || this.erro !== null;
+    const atualizando = this.resumo !== null;
     this.carregando = true;
     this.erro = null;
     this.erroDeCarga = false;
+    // O card de erro (e o "Tentar novamente" focado) sai do DOM no retry: o "carregando" recebe o foco e o título
+    // recebe no sucesso. Numa atualização com conteúdo, o botão "Atualizar" fica desabilitado e perde o foco; o
+    // título anuncia o resultado. A primeira carga não rouba o foco de ninguém (WCAG 2.4.3).
+    if (recuperando) this.focoPendenteNoCarregando = true;
+    if (recuperando || atualizando) this.focoPendenteNoTitulo = true;
 
     this.resumoService
       .consultar()
@@ -326,13 +374,22 @@ export class ResumoFinanceiroComponent implements OnInit {
           // Resposta fora do contrato (§8) não vira valor na tela: cai no erro com retry.
           if (!respostaDeResumoValida(resposta)) {
             this.resumo = null;
+            this.limparFiltros();
             this.carregando = false;
             this.erroDeCarga = true;
             this.erro = "A resposta do servidor veio em um formato inesperado.";
+            this.prepararFocoNoErro();
             return;
           }
+          this.focoPendenteNoCarregando = false;
+          this.focoPendenteNoErro = false;
           this.resumo = resposta;
+          this.gravarFiltros(resposta);
           this.carregando = false;
+          if (this.focoPendenteNoTitulo) {
+            this.focoPendenteNoTitulo = false;
+            this.tituloResumo?.nativeElement.focus();
+          }
         },
         error: (erro: HttpErrorResponse) => {
           if (geracao !== this.geracaoCarga) return;
@@ -342,11 +399,52 @@ export class ResumoFinanceiroComponent implements OnInit {
           }
           // Não deixa número antigo sob um erro novo: o card mostra a falha e oferece retry.
           this.resumo = null;
+          this.limparFiltros();
           this.carregando = false;
           this.erroDeCarga = true;
           this.erro = traduzirErroApi(erro).mensagem;
+          this.prepararFocoNoErro();
         },
       });
+  }
+
+  /** Materializa uma vez os filtros dos links; os getters devolvem estes objetos até a próxima resposta. */
+  private gravarFiltros(resumo: ResumoFinanceiro): void {
+    this.filtrosDoMesAtual = { de: resumo.mesInicio, ate: resumo.mesFim };
+    this.filtrosPorCategoria = new Map(
+      resumo.despesasPorCategoria.map((item) => [
+        item.categoriaId,
+        {
+          de: resumo.mesInicio,
+          ate: resumo.mesFim,
+          tipo: "DESPESA",
+          categoriaId: String(item.categoriaId),
+        },
+      ]),
+    );
+    this.filtrosPorProxima = new Map(
+      resumo.proximasContas.map((item) => {
+        const filtros: Record<string, string> = { de: item.data, ate: item.data, tipo: item.tipo };
+        // `!= null` cobre `null` explícito e a chave omitida (o DTO pode não enviar o campo).
+        if (item.contaId != null) filtros["contaId"] = String(item.contaId);
+        if (item.categoriaId != null) filtros["categoriaId"] = String(item.categoriaId);
+        return [item.id, filtros];
+      }),
+    );
+  }
+
+  /** Descarta os filtros materializados junto com o resumo (erro/401/resposta fora do contrato). */
+  private limparFiltros(): void {
+    this.filtrosDoMesAtual = FILTROS_SEM_VALOR;
+    this.filtrosPorCategoria = new Map();
+    this.filtrosPorProxima = new Map();
+  }
+
+  /** Cancela um foco pendente de sucesso/carregando e pede o foco no card de erro quando ele entrar no DOM. */
+  private prepararFocoNoErro(): void {
+    this.focoPendenteNoCarregando = false;
+    this.focoPendenteNoTitulo = false;
+    this.focoPendenteNoErro = true;
   }
 
   /**
@@ -356,6 +454,10 @@ export class ResumoFinanceiroComponent implements OnInit {
   private tratarNaoAutenticado(erro: HttpErrorResponse): void {
     ++this.geracaoCarga;
     this.resumo = null;
+    this.limparFiltros();
+    this.focoPendenteNoErro = false;
+    this.focoPendenteNoCarregando = false;
+    this.focoPendenteNoTitulo = false;
     this.carregando = false;
     this.erroDeCarga = false;
     this.erro = traduzirErroApi(erro).mensagem;
