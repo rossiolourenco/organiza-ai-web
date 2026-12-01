@@ -474,6 +474,13 @@ _Última atualização: 2026-11-30_
   escritos. Sem migration, entidade, índice ou dependência; `/saldos`/Tarefas/Admin intactos. Spec
   `docs/specs/F1-T08-resumo-financeiro.md`; decisões D243–D255; threat model R22; `-web`/`-mobile` pendentes;
   a tarefa fica 🟨.
+- Correções da rodada 1 da **F1-T08-api** (2026-11-30): aritmética do cenário PostgreSQL corrigida
+  (`receitasMes=31500`, `resultadoMes=22500`); `ResumoFinanceiroService` passou a ler categorias e contas
+  **depois** das três consultas de lançamento (conta via `findByEspacoIdOrderByNomeAsc`, totais ainda de
+  `hojeSaldos`), fechando o 500 de corrida benigna (D256) com teste de serviço por `InOrder`; mensagens de
+  agregado negativo sem valor em centavos (teste de regressão); testes H2 de isolamento (pendente futura em A)
+  e de virada de ano 31/12→01/01; spec §7/§8.2/§12 e javadoc do controller documentam o bootstrap do espaço no
+  primeiro GET. **559 H2 verdes**; `--postgres` segue como condição de merge no CI. Decisão D256.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a

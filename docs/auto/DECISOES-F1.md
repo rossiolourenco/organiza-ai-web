@@ -2993,8 +2993,9 @@
 - **Escolha:** chamar `SaldoFinanceiroService.calcular(..., incluirArquivadas=true)` **duas vezes** — `data=null`
   (hoje do fuso) e `data=fimMes` — e separar ativas/arquivadas em Java; quando `fimMes == hoje`, reaproveitar a
   primeira chamada (uma só). Somar em `Dinheiro` e converter estouro em falha alta. **Sem** consulta única, índice ou
-  migration agora. Custo documentado: 2 × (2–3 consultas por conta) + 3 agregações fixas + 1 leitura de categorias;
-  p95 com 10 mil lançamentos e eventual consulta única por `join`/índice ficam com a **F1-T10** (RNF-02); leitura em
+  migration agora. Custo documentado: 2 × (2–3 consultas por conta) + 3 agregações fixas + 1 leitura de categorias +
+  1 leitura de contas; as duas leituras são feitas **depois** das três consultas de lançamento (D256). p95 com 10
+  mil lançamentos e eventual consulta única por `join`/índice ficam com a **F1-T10** (RNF-02); leitura em
   `READ COMMITTED` como o módulo.
 - **Motivo:** reusa a fórmula e o `Clock`/fuso já testados (não duplica RN-010/011/014), mantém `/saldos` intacto e não
   cria índice sem medição real. A borda de dois blocos (D243) exige saber a conta, o que a chamada com
@@ -3070,3 +3071,20 @@
   PG são condição de merge no CI. A API é aditiva: `/saldos` e os demais contratos não mudaram.
 - **Motivo:** entregar a leitura autoritativa agora sem antecipar decisões de produto/performance que exigem dados
   reais e sem mudar o gating dos clientes.
+
+### D256 — Mapas de conta/categoria lidos depois das consultas de lançamento (correção da rodada 1)
+- **Contexto:** a rodada 1 do `reviewer` apontou que `ResumoFinanceiroService` montava `contasPorId` (do cálculo de
+  saldos de hoje) e `categoriasPorId` **antes** de `proximasPendentes`. Uma conta/categoria criada por outra
+  requisição com um lançamento pendente entre as consultas não estaria nesses mapas e `proximaConta`/
+  `agruparDespesasPorRaiz` falhariam com 500 — uma corrida benigna, não dado corrompido.
+- **Escolha:** executar primeiro as três consultas de lançamentos (somas por tipo, somas por categoria e
+  `proximasPendentes`) e só então ler as categorias (`findByEspacoId`) e as contas
+  (`ContaFinanceiraRepository.findByEspacoIdOrderByNomeAsc`). Os totais/lista da RN-015 continuam vindo de
+  `hojeSaldos`; a leitura de contas serve só para resolver `contaId → nome` das próximas. As FKs `RESTRICT` de
+  `lancamentos` impedem apagar conta/categoria em uso, então todo id retornado pelas consultas de lançamento
+  existe quando o mapa é lido. Custo fixo passa a 3 agregações + 1 leitura de categorias + 1 leitura de contas
+  (D248).
+- **Motivo:** elimina o 500 de concorrência normal sem mudar o contrato de sucesso nem a semântica dos totais, e
+  mantém o caminho sem N+1. Alternativas (ignorar ids ausentes, consultar por id no laço ou tratar a corrida como
+  dado corrompido) esconderiam dado legítimo ou criariam N+1/falha falsa. O teste de serviço novo cobre o caso com
+  `InOrder`, e o teste H2 de isolamento passou a incluir uma pendente futura no espaço A.

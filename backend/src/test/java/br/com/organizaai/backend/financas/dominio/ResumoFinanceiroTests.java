@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -107,6 +108,26 @@ class ResumoFinanceiroTests {
             () -> ResumoFinanceiro.agruparDespesasPorRaiz(null, Map.of()));
         assertThrows(IllegalStateException.class,
             () -> ResumoFinanceiro.agruparDespesasPorRaiz(raizSozinha, null));
+    }
+
+    @Test
+    @DisplayName("Segurança — mensagem do agregado negativo cita a categoria, nunca o valor em centavos")
+    void mensagemDeAgregadoNegativoNaoExpoeValor() {
+        long valorNegativo = -987654321L;
+        List<ResumoFinanceiro.CategoriaDaArvore> arvore = List.of(raiz(7, "Moradia"));
+
+        IllegalStateException agrupamento = assertThrows(IllegalStateException.class,
+            () -> ResumoFinanceiro.agruparDespesasPorRaiz(arvore, Map.of(7L, Dinheiro.de(valorNegativo, BRL))));
+        assertFalse(agrupamento.getMessage().contains(String.valueOf(valorNegativo)),
+            "o valor em centavos não pode vazar para a mensagem/log: " + agrupamento.getMessage());
+        assertTrue(agrupamento.getMessage().contains("7"), "o id da categoria continua no contexto");
+
+        IllegalStateException linha = assertThrows(IllegalStateException.class,
+            () -> new ResumoFinanceiro.DespesaCategoria(7L, "Moradia", "#112233",
+                Dinheiro.de(valorNegativo, BRL)));
+        assertFalse(linha.getMessage().contains(String.valueOf(valorNegativo)),
+            "o valor em centavos não pode vazar para a mensagem/log: " + linha.getMessage());
+        assertTrue(linha.getMessage().contains("7"), "o id da categoria continua no contexto");
     }
 
     @Test

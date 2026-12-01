@@ -273,6 +273,11 @@ class ResumoFinanceiroApiTests {
             "20000 + 1000 - 500 da arquivada, em bloco separado (RN-015)");
         assertEquals(115000, resposta.body.get("saldoPrevistoFimMesCentavos").asLong(),
             "realizado de hoje 120000 - pendente de 30/11 (5000); a de 05/12 fica fora");
+        var saldosFimMes = call("GET", "/financas/saldos?data=2026-11-30", null, dono.token);
+        assertEquals(200, saldosFimMes.status);
+        assertEquals(resposta.body.get("saldoPrevistoFimMesCentavos").asLong(),
+            saldosFimMes.body.get("totalPrevistoCentavos").asLong(),
+            "o previsto do dashboard é o total previsto padrão de /saldos no fim do mês");
         assertEquals(31000, resposta.body.get("receitasMesCentavos").asLong(),
             "30000 da ativa + 1000 da arquivada, competência de novembro");
         assertEquals(15500, resposta.body.get("despesasMesCentavos").asLong(),
@@ -316,6 +321,9 @@ class ResumoFinanceiroApiTests {
             "7000 + 3000 + 2000; dezembro e a transferência ficam fora");
         assertEquals(23000, resposta.body.get("resultadoMesCentavos").asLong());
         assertEquals(2, resposta.body.get("despesasPorCategoria").size());
+        assertEquals(moradia, resposta.body.get("despesasPorCategoria").get(0).get("categoriaId").asLong(),
+            "ordem do contrato: valor desc (10000 antes de 2000)");
+        assertEquals(alimentacao, resposta.body.get("despesasPorCategoria").get(1).get("categoriaId").asLong());
         JsonNode moradiaResumo = categoriaNoResumo(resposta.body, moradia);
         assertEquals("Moradia T08", moradiaResumo.get("nome").asString());
         assertEquals("#AABBCC", moradiaResumo.get("cor").asString());
@@ -424,12 +432,30 @@ class ResumoFinanceiroApiTests {
     @DisplayName("RN-080 — o mês segue o hoje do servidor: 31/12 e 29/02/2028 (bissexto)")
     void mesSegueOHojeDoServidor() throws Exception {
         Conta dono = conta();
+        long conta = criarConta(dono, "Corrente virada", 0, "2026-01-01");
+        long receita = categoriaPadrao(dono, "RECEITA");
+        long despesa = categoriaPadrao(dono, "DESPESA");
+        lancar(dono, "RECEITA", 777, "2026-12-31", "2026-12-31", conta, receita, "Receita de dezembro");
+        lancar(dono, "DESPESA", 555, "2027-01-01", "2027-01-01", conta, despesa, "Despesa de janeiro");
         try {
             relogio.ajustar("2026-12-31T12:00:00Z");
             var dezembro = resumo(dono);
             assertEquals("2026-12-31", dezembro.body.get("hoje").asString());
             assertEquals("2026-12-01", dezembro.body.get("mesInicio").asString());
             assertEquals("2026-12-31", dezembro.body.get("mesFim").asString());
+            assertEquals(777, dezembro.body.get("receitasMesCentavos").asLong(),
+                "só o lançamento de 31/12/2026 entra no mês de dezembro");
+            assertEquals(0, dezembro.body.get("despesasMesCentavos").asLong(),
+                "o lançamento de 01/01/2027 fica no mês seguinte");
+
+            relogio.ajustar("2027-01-15T12:00:00Z");
+            var janeiro = resumo(dono);
+            assertEquals("2027-01-15", janeiro.body.get("hoje").asString());
+            assertEquals("2027-01-01", janeiro.body.get("mesInicio").asString());
+            assertEquals(0, janeiro.body.get("receitasMesCentavos").asLong(),
+                "o lançamento de 31/12/2026 fica no mês anterior");
+            assertEquals(555, janeiro.body.get("despesasMesCentavos").asLong(),
+                "só o lançamento de 01/01/2027 entra no mês de janeiro");
 
             relogio.ajustar("2028-02-29T12:00:00Z");
             var bissexto = resumo(dono);
@@ -447,7 +473,9 @@ class ResumoFinanceiroApiTests {
         Conta a = conta();
         long contaA = criarConta(a, "Corrente A", 100000, "2026-01-01");
         long despesa = categoriaPadrao(a, "DESPESA");
+        long receita = categoriaPadrao(a, "RECEITA");
         lancar(a, "DESPESA", 70000, "2026-11-05", "2026-11-05", contaA, despesa, "Despesa A");
+        lancar(a, "RECEITA", 1234, "2026-12-10", null, contaA, receita, "Receber de A");
 
         Conta b = conta();
         criarConta(b, "Corrente B", 300, "2026-01-01");
@@ -457,14 +485,17 @@ class ResumoFinanceiroApiTests {
 
         assertEquals(30000, respostaA.body.get("saldoTotalCentavos").asLong());
         assertEquals(70000, respostaA.body.get("despesasMesCentavos").asLong());
-        assertEquals(0, respostaA.body.get("proximasContas").size(),
-            "o cenário de A não tem pendente futura");
+        assertEquals(1, respostaA.body.get("proximasContas").size(),
+            "a pendente futura de A é uma próxima conta");
+        assertEquals("Receber de A", respostaA.body.get("proximasContas").get(0).get("descricao").asString());
         assertEquals(300, respostaB.body.get("saldoTotalCentavos").asLong(),
             "o lançamento de A não entra no total de B");
         assertEquals(0, respostaB.body.get("despesasMesCentavos").asLong());
         assertEquals(0, respostaB.body.get("despesasPorCategoria").size());
-        assertEquals(0, respostaB.body.get("proximasContas").size());
+        assertEquals(0, respostaB.body.get("proximasContas").size(),
+            "a pendente futura de A não aparece nas próximas contas de B");
         assertFalse(respostaB.body.toString().contains("Despesa A"));
+        assertFalse(respostaB.body.toString().contains("Receber de A"));
     }
 
     @Test

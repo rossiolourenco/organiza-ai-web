@@ -12,6 +12,7 @@ import br.com.organizaai.backend.financas.model.ContaFinanceira;
 import br.com.organizaai.backend.financas.model.LancamentoFinanceiro;
 import br.com.organizaai.backend.financas.model.TipoLancamento;
 import br.com.organizaai.backend.financas.repository.CategoriaFinanceiraRepository;
+import br.com.organizaai.backend.financas.repository.ContaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository.SomatorioCategoria;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository.SomatorioTipo;
@@ -21,10 +22,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Resumo financeiro do dashboard (RF-060, F1-T08).
@@ -49,9 +51,19 @@ import java.util.Map;
  * {@code data, id} e limite {@value #LIMITE_PROXIMAS_CONTAS}. É o recorte da F1-T08; o módulo de contas a
  * pagar/receber com lembretes é a F2-T09. Não há N+1: conta e categoria vêm dos mapas já carregados.</p>
  *
+ * <p><b>Ordem das consultas (concorrência benigna):</b> os mapas de conta e categoria são carregados
+ * <b>depois</b> das três consultas de lançamentos (somas por tipo, somas por categoria e próximas
+ * pendentes). Um lançamento criado por outra requisição entre as consultas só pode apontar para conta e
+ * categoria que já existiam (as FKs {@code RESTRICT} impedem apagá-las em uso), então a leitura posterior
+ * as encontra e o resumo resolve os nomes em vez de falhar com 500. A conta é lida por
+ * {@link ContaFinanceiraRepository#findByEspacoIdOrderByNomeAsc(Long)} (o {@code hojeSaldos} continua
+ * fornecendo só os totais e a lista da RN-015). Custo fixo: 3 agregações + 1 leitura de categorias + 1
+ * leitura de contas.</p>
+ *
  * <p><b>Falha alta (D160/D161/D165):</b> moeda/agregado/categoria/estouro de valor <b>gravado</b> é estado
  * de servidor, não entrada do cliente; o serviço converte em {@link IllegalStateException} (500 genérico com
- * correlação) com o original suprimido, nunca 4xx de entrada nem número errado.</p>
+ * correlação) com o original suprimido, nunca 4xx de entrada nem número errado. As mensagens carregam no
+ * máximo o id da conta/categoria, nunca o valor em centavos (que iria ao log).</p>
  */
 @Service
 public class ResumoFinanceiroService {
@@ -64,13 +76,16 @@ public class ResumoFinanceiroService {
 
     private final SaldoFinanceiroService saldos;
     private final LancamentoFinanceiroRepository lancamentos;
+    private final ContaFinanceiraRepository contas;
     private final CategoriaFinanceiraRepository categorias;
     private final ContextoEspacoRls contextoRls;
 
     public ResumoFinanceiroService(SaldoFinanceiroService saldos, LancamentoFinanceiroRepository lancamentos,
-                                   CategoriaFinanceiraRepository categorias, ContextoEspacoRls contextoRls) {
+                                   ContaFinanceiraRepository contas, CategoriaFinanceiraRepository categorias,
+                                   ContextoEspacoRls contextoRls) {
         this.saldos = saldos;
         this.lancamentos = lancamentos;
+        this.contas = contas;
         this.categorias = categorias;
         this.contextoRls = contextoRls;
     }
@@ -93,12 +108,12 @@ public class ResumoFinanceiroService {
             ? hojeSaldos : saldos.calcular(usuarioId, espacoId, mesFim, true);
         Moeda moeda = hojeSaldos.moeda();
 
-        Map<Long, ContaFinanceira> contasPorId = new LinkedHashMap<>();
+        Set<Long> contasDoSaldo = new HashSet<>();
         Dinheiro saldoTotal = Dinheiro.zero(moeda);
         Dinheiro saldoArquivadas = Dinheiro.zero(moeda);
         for (SaldosDoEspaco.SaldoDeConta saldo : hojeSaldos.contas()) {
             ContaFinanceira conta = saldo.conta();
-            if (conta == null || conta.getId() == null || contasPorId.put(conta.getId(), conta) != null) {
+            if (conta == null || conta.getId() == null || !contasDoSaldo.add(conta.getId())) {
                 throw new IllegalStateException("Conta repetida ou sem id no resumo financeiro.");
             }
             if (conta.arquivada()) {
@@ -131,6 +146,23 @@ public class ResumoFinanceiroService {
             }
             Dinheiro resultadoMes = ResumoFinanceiro.resultadoDoMes(receitasMes, despesasMes);
 
+            Map<Long, Dinheiro> despesasPorCategoria = new LinkedHashMap<>();
+            for (SomatorioCategoria soma : lancamentos.somarDespesasPorCategoriaNoPeriodo(espacoId,
+                mesInicio, mesFim, TipoLancamento.DESPESA)) {
+                if (soma == null || soma.getCategoriaId() == null || soma.getTotal() == null) {
+                    throw new IllegalStateException("Agregado de despesa por categoria incompleto.");
+                }
+                despesasPorCategoria.merge(soma.getCategoriaId(), Dinheiro.de(soma.getTotal(), moeda),
+                    Dinheiro::somar);
+            }
+
+            List<LancamentoFinanceiro> proximas = lancamentos.proximasPendentes(espacoId, hoje,
+                TIPOS_RECEITA_DESPESA, PageRequest.of(0, LIMITE_PROXIMAS_CONTAS));
+
+            // Só depois das três consultas de lançamentos: um lançamento criado por outra requisição entre
+            // elas aponta para conta/categoria que já existia (FK RESTRICT impede apagá-la em uso) e a
+            // leitura seguinte a encontra. Carregar os mapas antes deixaria o resumo sensível a essa corrida
+            // benigna e um lançamento recém-criado viraria 500.
             List<CategoriaFinanceira> todasCategorias = categorias.findByEspacoId(espacoId);
             Map<Long, CategoriaFinanceira> categoriasPorId = new LinkedHashMap<>();
             List<CategoriaDaArvore> arvore = new ArrayList<>(todasCategorias.size());
@@ -147,20 +179,19 @@ public class ResumoFinanceiroService {
                     categoria.getNome(), categoria.getCor()));
             }
 
-            Map<Long, Dinheiro> despesasPorCategoria = new LinkedHashMap<>();
-            for (SomatorioCategoria soma : lancamentos.somarDespesasPorCategoriaNoPeriodo(espacoId,
-                mesInicio, mesFim, TipoLancamento.DESPESA)) {
-                if (soma == null || soma.getCategoriaId() == null || soma.getTotal() == null) {
-                    throw new IllegalStateException("Agregado de despesa por categoria incompleto.");
+            Map<Long, ContaFinanceira> contasPorId = new LinkedHashMap<>();
+            for (ContaFinanceira conta : contas.findByEspacoIdOrderByNomeAsc(espacoId)) {
+                if (conta == null || conta.getId() == null || conta.getNome() == null
+                    || conta.getNome().isBlank()) {
+                    throw new IllegalStateException("Conta inválida no resumo financeiro.");
                 }
-                despesasPorCategoria.merge(soma.getCategoriaId(), Dinheiro.de(soma.getTotal(), moeda),
-                    Dinheiro::somar);
+                if (contasPorId.put(conta.getId(), conta) != null) {
+                    throw new IllegalStateException("Conta repetida no resumo financeiro: " + conta.getId());
+                }
             }
+
             List<DespesaCategoria> porCategoria =
                 ResumoFinanceiro.agruparDespesasPorRaiz(arvore, despesasPorCategoria);
-
-            List<LancamentoFinanceiro> proximas = lancamentos.proximasPendentes(espacoId, hoje,
-                TIPOS_RECEITA_DESPESA, PageRequest.of(0, LIMITE_PROXIMAS_CONTAS));
             List<ResumoDoEspaco.ProximaConta> proximasContas = new ArrayList<>(proximas.size());
             for (LancamentoFinanceiro lancamento : proximas) {
                 proximasContas.add(proximaConta(lancamento, contasPorId, categoriasPorId));

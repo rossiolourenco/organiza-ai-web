@@ -66,7 +66,7 @@ nova** e sem mudar o contrato de `/saldos`.
 | RF-060.7 | `despesasPorCategoria[]` = despesas do mês agrupadas pela **categoria raiz** (raiz + filhas, RN-060/RN-070), com `categoriaId`, `nome`, `cor` e `centavos`; a soma bate com `despesasMesCentavos` | Must |
 | RF-060.8 | `proximasContas[]` = lançamentos **pendentes** de receita/despesa com `data >= hoje`, em `data asc, id asc`, no máximo **10**; transferências e ajustes ficam fora | Must |
 | RF-060.9 | `hoje`, `mesInicio` e `mesFim` vêm do servidor no fuso do espaço (RN-080); o cliente não calcula data | Must |
-| RF-060.10 | Flag desligada → mesmo 404 de rota inexistente; sem token → 401; nenhuma escrita, trilha, chave ou consumo do rate limit de escritas | Must |
+| RF-060.10 | Flag desligada → mesmo 404 de rota inexistente; sem token → 401; nenhuma escrita financeira/trilha/chave nem consumo do rate limit de escritas (o primeiro GET cria o espaço pessoal/categorias padrão — bootstrap herdado de `/espaco` e `/saldos`; com a flag desligada nada é criado) | Must |
 | RF-060.11 | Nenhuma rota/tela de Tarefas/Admin/núcleo muda; `/api/financas/saldos` mantém o contrato da F1-T05; sem dependência nova | Must |
 | RF-060.12 | Erro de dado gravado (moeda, agregado, categoria desaparecida, estouro) vira 500 genérico com correlação, nunca 4xx de entrada | Must |
 
@@ -110,7 +110,10 @@ nova** e sem mudar o contrato de `/saldos`.
   "próxima" (entra no previsto); contas a pagar/receber com lembretes, recorrência e notificação são a
   **F2-T09** — o dashboard não cria entidade nem agenda nada.
 - **Leitura pura:** sem `Idempotency-Key`, `Location`, trilha, `versao` ou lock; o `GET` não consome o
-  rate limit de escritas (DD-02). Nenhuma linha é gravada.
+  rate limit de escritas (DD-02). Nenhuma linha financeira é gravada e nenhuma trilha é criada. O
+  **primeiro** GET do usuário executa o bootstrap do espaço (espaço pessoal + categorias padrão) via
+  `EspacoPessoalService.garantirPessoal`, herdado de `/espaco`, `/saldos` e das demais rotas do módulo;
+  com a flag desligada o guard responde 404 antes do controller e nada é criado.
 
 ## 5. Fora de escopo
 
@@ -164,7 +167,8 @@ nova** e sem mudar o contrato de `/saldos`.
   `application/problem+json` no erro; sem `versao`/`Location`/trilha.
 - [ ] **CA-performance** — O serviço chama o cálculo de saldos **duas** vezes (hoje e fim do mês) e
   cada agregação **uma**; quando o fim do mês é o próprio hoje, uma chamada; nenhuma consulta carrega
-  lançamentos além das até 10 próximas contas.
+  lançamentos além das até 10 próximas contas; depois das três consultas de lançamento lê categorias e
+  contas do espaço (uma consulta cada) para resolver nomes e agrupamento.
 - [ ] **CA-postgres** — Fluxo completo e isolamento no PostgreSQL 17 com `ddl-auto=validate`, e a
   agregação do resumo filtrada pela RLS com o role `organiza_ai_app`; **condição de merge no CI**
   (`web-postgres`) se o ambiente local não tiver Docker.
@@ -176,14 +180,18 @@ nova** e sem mudar o contrato de `/saldos`.
 - **Segurança/permissões:** Bearer obrigatório (401 sem token), rota sob `/api/financas/**` e sob o
   guard da flag; `espaco_id`/`usuario_id` só da sessão; todas as consultas filtram o espaço e a RLS é a
   segunda camada; nenhum parâmetro de entrada (sem idor de espaço/data); `Cache-Control: no-store` já
-  aplicado pelo `AutorizacaoFilter`.
+  aplicado pelo `AutorizacaoFilter`. O primeiro GET cria o espaço pessoal/categorias padrão pelo
+  bootstrap herdado (`EspacoPessoalService.garantirPessoal`), sem escrita financeira/trilha; com a flag
+  desligada o guard responde 404 e nada é criado.
 - **Dados pessoais e retenção:** o resumo expõe só valores agregados do próprio espaço e até 10
   lançamentos pendentes (descrição/categoria/conta) que o usuário já vê na lista; nenhuma PII nova;
   nenhum valor/descrição em log; nada é persistido ou copiado para storage.
 - **Performance:** custo estimado = 2 chamadas ao cálculo de saldos (hoje e fim do mês) com **2–3
   consultas agregadas por conta** (F1-T05/D155) + 3 agregações fixas (receitas/despesas, despesas por
-  categoria, próximas) + 1 leitura de categorias; com `fimMes == hoje`, 1 chamada. Nenhuma consulta
-  carrega lançamentos (exceto as ≤10 próximas). Índices: `(espaco_id, data)` para o período e
+  categoria, próximas) + 1 leitura de categorias + 1 leitura de contas, **as duas últimas depois das
+  três consultas de lançamento** (a leitura de contas fornece só os nomes; os totais continuam vindo de
+  `hojeSaldos`); com `fimMes == hoje`, 1 chamada. Nenhuma consulta carrega lançamentos (exceto as ≤10
+  próximas). Índices: `(espaco_id, data)` para o período e
   `(espaco_id, categoria_id, data)` para categorias (V011); `(espaco_id, conta_id, data)` para o saldo
   (V011). A medição de p95 com 10 mil lançamentos (RNF-02) e eventual consulta única/índice novo ficam
   com a **F1-T10**; não se inventa número agora.
@@ -192,7 +200,10 @@ nova** e sem mudar o contrato de `/saldos`.
   clientes continua com a **F1-T10/owner**, como na F1-T05.
 - **Consistência:** `READ COMMITTED` como o resto do módulo; cada número é consistente, mas uma
   escrita concorrente entre as consultas pode deixar o conjunto levemente heterogêneo; o cliente
-  recarrega. Foto única (`REPEATABLE READ`) fica registrada para a F1-T10 (D155).
+  recarrega. Os mapas de conta/categoria são lidos **depois** das três consultas de lançamento, então
+  um lançamento criado por outra requisição entre elas encontra a conta/categoria já existente (as FKs
+  `RESTRICT` impedem removê-las em uso) e o resumo resolve os nomes em vez de falhar com 500. Foto única
+  (`REPEATABLE READ`) fica registrada para a F1-T10 (D155).
 - **Compatibilidade:** rota **aditiva**, sem alterar `/saldos`, `/lancamentos`, `/contas`,
   `/categorias`, `/transferencias` ou `/ajustes`; Tarefas/Admin/núcleo intactos; sem dependência nova.
 - **Observabilidade:** 4xx não é erro interno; dado corrompido/estouro vira 500 `ERRO_INTERNO` com
@@ -268,13 +279,20 @@ erros `application/problem+json`. Nenhum id de espaço/usuário/data vem do clie
   para os clientes não somarem os blocos.
 - **Próximas contas:** `data >= hoje`, `pagoEm` nulo, só receita/despesa, `data asc, id asc`, máximo
   **10**; é uma lista de leitura, não o módulo da F2-T09. A `descricao` é a do lançamento; `contaNome`
-  e `categoriaNome` vêm de dados já carregados (sem N+1).
+  e `categoriaNome` vêm de uma leitura de categorias e uma de contas feitas **depois** das três
+  consultas de lançamento (sem N+1) — a conta é lida por `findByEspacoIdOrderByNomeAsc` e os totais de
+  saldo continuam vindo de `hojeSaldos`. Assim, um lançamento recém-criado por outra requisição
+  encontra a conta/categoria já visível e não vira 500 por corrida benigna.
 - **Moeda:** só no topo (`moeda`), porque há uma moeda por espaço até a F4-T03; todo campo
   `*Centavos` está nela. O item de próxima conta repete `moeda` porque é um lançamento do espaço, mas
   todos os valores são da mesma moeda.
-- **Sem `versao`/`Location`/trilha:** leitura pura. Nomes em português sem acento (ADR-0004).
+- **Sem `versao`/`Location`/trilha:** leitura pura, sem escrita financeira nem trilha. O **primeiro**
+  GET executa o bootstrap herdado do módulo (espaço pessoal + categorias padrão via
+  `EspacoPessoalService.garantirPessoal`); com a flag desligada o guard responde 404 e nada é criado.
+  Nomes em português sem acento (ADR-0004).
 - **Erros:** não há entrada a validar nesta rota; moeda/agregado/categoria/estouro de dado gravado
-  viram 500 genérico com correlação, sem detalhe interno (D160/D161/D165).
+  viram 500 genérico com correlação, sem detalhe interno (D160/D161/D165). As mensagens de falha citam
+  no máximo o id da conta/categoria — nunca o valor em centavos (que iria ao log).
 
 ## 9. Impacto por camada
 
@@ -287,7 +305,9 @@ erros `application/problem+json`. Nenhum id de espaço/usuário/data vem do clie
   - `financas.service.ResumoFinanceiroService` (`@Transactional(readOnly = true)`, contexto de RLS):
     reusa `SaldoFinanceiroService.calcular(..., incluirArquivadas=true)` para `hoje` e `fimMes`
     (uma chamada quando `fimMes == hoje`), separa ativas/arquivadas, agrega fluxos/categorias/próximas
-    e converte estouro em falha alta; `ResumoDoEspaco` interno e `ResumoFinanceiroResponseMapper`.
+    e converte estouro em falha alta. Depois das três consultas de lançamento lê as categorias
+    (`findByEspacoId`) e as contas (`findByEspacoIdOrderByNomeAsc`) para resolver nomes/agrupamento;
+    `ResumoDoEspaco` interno e `ResumoFinanceiroResponseMapper`.
   - `financas.controller.ResumoFinanceiroController` (`GET /api/financas/resumo`) e DTOs
     `ResumoFinanceiroResponse`/`DespesaCategoriaResponse`/`ProximaContaResponse`.
   - **Sem migration**, entidade, dependência, trilha ou alteração de Tarefas/Admin/núcleo.
@@ -306,15 +326,17 @@ erros `application/problem+json`. Nenhum id de espaço/usuário/data vem do clie
 |---|---|---|---|
 | Resultado = receitas − despesas, inclusive negativo/zero e estouro | Domínio | JUnit + propriedades | RN-001/ADR-0003 |
 | Agrupamento por raiz (raiz + filhas), conservação da soma, ordem desc e dado incoerente | Domínio | JUnit + propriedades (200 casos) | RN-060/RN-070 |
-| Duas chamadas de saldo (hoje/fim do mês), uma quando iguais; agregações uma vez cada | Serviço | unitário (Mockito) | CA-performance/F1-T05 |
-| Fuso/mês civil do `hoje`, 29/02/2028 e 31/12, arquivadas separadas | Serviço | unitário (`Clock`/mocks) | RN-080/RN-015 |
+| Duas chamadas de saldo (hoje/fim do mês), uma quando iguais; agregações uma vez cada; contas/categorias lidas depois das consultas | Serviço | unitário (Mockito/`InOrder`) | CA-performance/F1-T05 |
+| Conta/categoria criada depois do cálculo de saldos resolve nas próximas sem 500 | Serviço | unitário (Mockito) | RF-060.8 |
+| Fuso/mês civil do `hoje`, 29/02/2028, 31/12 e virada 31/12→01/01, arquivadas separadas | Serviço/API | unitário (`Clock`) + HTTP H2 | RN-080/RN-015 |
+| Mensagem de agregado negativo não contém o valor em centavos | Domínio | JUnit | Segurança/log |
 | Estouro de soma/categoria desaparecida/moeda corrompida → falha alta (500) | Serviço | unitário | D160/D165 |
 | Contrato completo, totais e previsto, fluxos, categorias e próximas | API | JUnit HTTP H2 | RF-060/§8 |
 | Arquivada e transferência com perna arquivada; total igual ao `/saldos` padrão | API | HTTP H2 | RN-015/D243 |
 | Pendente atrasada/futura, pago futuro, mês anterior/seguinte, transferência/ajuste fora | API | HTTP H2 | RN-011/RN-012/RN-022 |
 | Mês segue o `hoje` do servidor (relógio fixo) e datas ISO | API | HTTP H2 | RN-080/CA-contrato |
 | Limite de 10 próximas em ordem, categorias sem despesa ausentes | API | HTTP H2 | RF-060.7/8 |
-| Isolamento por código (espaço B não entra em nenhum bloco) | API | HTTP H2 | ADR-0005 |
+| Isolamento por código (espaço B não entra em nenhum bloco, inclusive nas próximas futuras) | API | HTTP H2 | ADR-0005 |
 | Flag desligada → 404 idêntico; sem token → 401; sem espaço criado | API | HTTP H2 | ADR-0011 |
 | Fluxo completo e isolamento no PostgreSQL 17 com `validate` | Banco | Testcontainers | CA-postgres |
 | Agregação do resumo sob RLS com `organiza_ai_app` | Banco | Testcontainers | ADR-0006 |
@@ -348,14 +370,20 @@ transferência/ajuste; categorias pela raiz; próximas pendentes futuras, limite
   `SaldoFinanceiroService.calcular(..., incluirArquivadas=true)` sem data (hoje do fuso, RN-080) e no fim
   do mês (uma chamada quando `fimMes == hoje`); separa ativas (`saldoTotal`) e arquivadas
   (`saldoArquivadas`) — RN-015/D243 —, projeta `saldoPrevistoFimMes` só das ativas (RN-011), agrega os
-  fluxos (só `RECEITA`/`DESPESA`, pagos + pendentes, sem transferência/ajuste — RN-022/RN-012), chama o
-  agrupamento do domínio e monta as próximas contas com os nomes já carregados (sem consulta extra).
-  Estouro de valor gravado vira `IllegalStateException` (500 com correlação; original suprimido —
-  D160/D161/D165). `ResumoDoEspaco` interno + `ResumoFinanceiroResponseMapper`.
+  fluxos (só `RECEITA`/`DESPESA`, pagos + pendentes, sem transferência/ajuste — RN-022/RN-012) e só
+  **depois das três consultas de lançamento** lê as categorias e as contas
+  (`findByEspacoIdOrderByNomeAsc`) para o agrupamento e os nomes das próximas; os totais de saldo
+  continuam vindo de `hojeSaldos`. Assim um lançamento criado por outra requisição entre as consultas
+  encontra conta/categoria já existentes (FK `RESTRICT`) e não vira 500 por corrida benigna. Estouro de
+  valor gravado vira `IllegalStateException` (500 com correlação; original suprimido — D160/D161/D165).
+  `ResumoDoEspaco` interno + `ResumoFinanceiroResponseMapper`.
 - **Borda:** `GET /api/financas/resumo` (somente leitura, sem query/corpo), DTOs
   `ResumoFinanceiroResponse`/`DespesaCategoriaResponse`/`ProximaContaResponse`; moeda no topo, datas ISO,
   centavos inteiros e nenhum `espacoId`/dono/`versao`/`Location`/trilha. Flag/Bearer/`no-store` já valem
-  pelo guard e pelo filtro; o GET não consome o rate limit de escritas (DD-02).
+  pelo guard e pelo filtro; o GET não consome o rate limit de escritas (DD-02). Nenhuma escrita
+  financeira/trilha; o **primeiro** GET cria o espaço pessoal/categorias padrão pelo bootstrap herdado
+  (`EspacoPessoalService.garantirPessoal`, como `/espaco` e `/saldos`), e com a flag desligada o guard
+  responde 404 antes do controller sem criar nada.
 - **Sem migration, entidade, índice ou dependência nova; nenhuma alteração em Tarefas/Admin/núcleo e
   nenhum efeito em `/saldos`.**
 
@@ -375,9 +403,10 @@ transferência/ajuste; categorias pela raiz; próximas pendentes futuras, limite
 - [x] **CA6/RF-060.8** — próximas pendentes de hoje/amanhã/próximo mês em `data asc`, limite 10,
   receita inclusa; vencida, transferência e ajuste fora.
 - [x] **CA-limite** — saldo inicial negativo, centavos ímpares, 1 centavo, 29/02/2028 e 31/12 no
-  `mesFim`, mês em que hoje é o último dia (reaproveita a chamada) e espaço sem despesa.
-- [x] **CA-isolamento** — conta/lançamento/categoria de outro espaço não entram em nenhum bloco (H2;
-  cenário de RLS escrito para o PostgreSQL).
+  `mesFim`, virada de ano (31/12 e 01/01 em meses distintos), mês em que hoje é o último dia
+  (reaproveita a chamada) e espaço sem despesa.
+- [x] **CA-isolamento** — conta/lançamento/categoria de outro espaço não entram em nenhum bloco nem nas
+  próximas contas, inclusive uma pendente futura (H2; cenário de RLS escrito para o PostgreSQL).
 - [x] **CA-flag** — `GET`/`POST` em `/api/financas/resumo` com a flag desligada respondem o mesmo 404 de
   rota inexistente e não criam espaço.
 - [x] **CA-contrato** — campos/datas/centavos do §8, sem `espacoId`/dono/`versao`; `Content-Type`
@@ -402,6 +431,12 @@ transferência/ajuste; categorias pela raiz; próximas pendentes futuras, limite
   `skipped="0"`. **Condição de merge:** rodar no CI (`job web-postgres`), como nas tarefas anteriores.
 - `bash scripts/verify-premium.sh` **completo verde** (`OK: gate Web/Admin concluído (full)`): backend
   **557 H2** + `package` + `tsc`/build Angular + Karma (**397**, nenhum arquivo de frontend alterado).
+- **Rodada 1 de correções (revisão, 2026-11-30):** backend **559 H2** (557 + 1 de serviço para a corrida
+  benigna + 1 de domínio para a mensagem de log), 0 falhas/erros/skips; frontend inalterado (397 Karma).
+  O cenário `resumoFinanceiroNoPostgreSQL` teve a aritmética corrigida para 31500/22500 e os demais
+  números conferidos contra o fixture (saldo 129000, arquivadas 500, previsto 122000, despesas e
+  categorias 9000, próximas 3 em ordem). `--postgres` continua **condição de merge no CI**
+  (`web-postgres`): os 45 testes PostgreSQL seguem ignorados no ambiente (Ryuk/Colima).
 - Gate completo e veredito dos revisores: ver §12.7 e §12.6.
 
 ### 12.4 Decisões da parte
@@ -432,18 +467,37 @@ pendências/handoff (D255).
 
 ### 12.6 Revisão
 
-A revisão por `reviewer`/`security-auditor` **não foi executada dentro do executor**: o ambiente de
-subagentes limita a profundidade a 1 (`Subagent depth limit reached (1)`), então o orquestrador do modo
-Desktop chama os dois depois desta parte e as correções entram como novo commit. O `.auto/revisao.md`
-registra a tentativa e a evidência de gate. Na autoavaliação do executor não há achado bloqueante/alto
-conhecido; riscos residuais estão na §12.5 e em R22.
+A revisão por `reviewer`/`security-auditor` **não foi executada dentro do executor** (limite de
+profundidade de subagentes = 1); o orquestrador do modo Desktop chamou os dois depois da entrega.
+
+- **`reviewer`, rodada 1 — REPROVADO.** 1 **bloqueante**: expectativa errada do cenário
+  `resumoFinanceiroNoPostgreSQL` (`receitasMesCentavos`/`resultadoMesCentavos` esperavam 30500/21500;
+  o fixture dá **31500/22500**). 1 **médio**: `ResumoFinanceiroService` montava os mapas de conta e
+  categoria antes de `proximasPendentes`, então uma conta/categoria criada com lançamento pendente
+  entre as consultas não estava no mapa e o resumo falhava com 500 em concorrência normal. Baixos:
+  valor financeiro na mensagem de exceção que vai ao log, cobertura de isolamento de
+  `proximasPendentes` no H2, virada de ano, “leitura pura” × bootstrap do espaço, import/ordem/mocks.
+- **`security-auditor`, rodada 1 — SEM ACHADO BLOQUEANTE/ALTO.** Baixos: valor em mensagem de
+  exceção/log; cobertura de isolamento/virada de ano; doc do bootstrap do espaço.
+- **Correções da rodada 1:** asserções do PG corrigidas e demais números conferidos contra o fixture;
+  mapas de conta/categoria lidos **depois** das três consultas de lançamento (conta por
+  `findByEspacoIdOrderByNomeAsc`, totais ainda de `hojeSaldos`; D256/D248) com teste de serviço por
+  `InOrder`; mensagens de agregado negativo só com `categoriaId` e teste de regressão; isolamento H2
+  com pendente futura em A; virada 31/12→01/01 provada nos dois meses; bootstrap documentado no
+  controller e na spec; import `HashMap` removido, totais dos mocks alinhados à soma das contas, ordem
+  de `despesasPorCategoria` e `saldoPrevistoFimMes` × `/saldos?data=mesFim` asseridos no HTTP. Nenhum
+  teste enfraquecido e nenhuma mudança em Tarefas/Admin/núcleo.
+- **`--postgres`:** continua **condição de merge no CI** (`web-postgres`); o ambiente local não roda
+  Testcontainers (Ryuk/Colima). O `.auto/revisao.md` registra a tentativa original do executor.
 
 ### 12.7 Gate final do executor (2026-11-30)
 
-- `bash scripts/verify-premium.sh` **full verde**: backend **557 H2** (0 falhas/erros/skips) + `package`
-  + `tsc`/build Angular + **397 Karma**, 0 falhas (nenhum arquivo de frontend alterado).
-- `bash scripts/verify-premium.sh --backend` verde na árvore da entrega; `--postgres` executou **45
-  testes e todos foram ignorados** (Ryuk/Colima), como registrado na §12.3 — **condição de merge no
-  CI** (`web-postgres`).
-- Comparação em 2026-11-30: **557 H2** (531 antes + 26 novos); **45 PG** (43 antes + 2 novos);
+- `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): backend
+  **559 H2** (0 falhas/erros/skips) + `package` + `tsc`/build Angular + **397 Karma** (nenhum arquivo de
+  frontend alterado na rodada).
+- `bash scripts/verify-premium.sh --backend` verde na árvore final (`OK: backend compilado e testado`);
+  `--postgres` segue **ignorado no ambiente** (Ryuk/Colima: os 45 testes PostgreSQL, incluindo os dois
+  cenários desta tarefa, ficam para o CI) — **condição de merge no CI** (`web-postgres`), como na §12.3.
+- Comparação em 2026-11-30: **559 H2** (531 antes da entrega + 26 da entrega + 2 da rodada 1 de
+  correções: 1 de serviço e 1 de domínio); **45 PG** (43 antes + 2 novos, condição de merge);
   nenhum teste existente enfraquecido, Tarefas/Admin/núcleo sem alteração e nenhuma migration.

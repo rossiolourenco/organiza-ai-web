@@ -59,8 +59,9 @@ public final class ResumoFinanceiro {
                 throw new IllegalStateException("Despesa por categoria exige o total.");
             }
             if (total.negativo()) {
+                // Mensagem sem o valor: o erro pode ir ao log e valor financeiro não vai para log.
                 throw new IllegalStateException(
-                    "Despesa por categoria não pode ser negativa: " + total.centavos() + " centavos.");
+                    "Despesa por categoria não pode ser negativa: categoria " + categoriaId + ".");
             }
         }
     }
@@ -130,8 +131,9 @@ public final class ResumoFinanceiro {
                 throw new IllegalStateException("Despesa por categoria sem categoria ou sem valor.");
             }
             if (valor.negativo()) {
+                // Só o id: valor financeiro nunca vai para a mensagem (e daí para o log).
                 throw new IllegalStateException(
-                    "Despesa por categoria não pode ser negativa: " + categoriaId + "=" + valor.centavos() + ".");
+                    "Despesa por categoria não pode ser negativa: categoria " + categoriaId + ".");
             }
             CategoriaDaArvore categoria = porId.get(categoriaId);
             if (categoria == null) {

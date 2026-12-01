@@ -1144,9 +1144,13 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(500, resumo.body.get("saldoArquivadasCentavos").asLong());
         assertEquals(122000, resumo.body.get("saldoPrevistoFimMesCentavos").asLong(),
             "129000 - 5000 - 3000 (pendentes até 30/11) + 1000 (receita pendente)");
-        assertEquals(30500, resumo.body.get("receitasMesCentavos").asLong());
+        // Aritmética do fixture (competência de novembro, pagas + pendentes, sem transferência):
+        // receitas = 30000 (05/11 paga) + 1000 (30/11 pendente) + 500 (15/11 paga na conta arquivada) =
+        // 31500; despesas = 1000 (20/11 paga) + 5000 (30/11 pendente) + 3000 (10/11 na filha) = 9000;
+        // resultado = 31500 - 9000 = 22500.
+        assertEquals(31500, resumo.body.get("receitasMesCentavos").asLong());
         assertEquals(9000, resumo.body.get("despesasMesCentavos").asLong());
-        assertEquals(21500, resumo.body.get("resultadoMesCentavos").asLong());
+        assertEquals(22500, resumo.body.get("resultadoMesCentavos").asLong());
 
         JsonNode categorias = resumo.body.get("despesasPorCategoria");
         assertEquals(1, categorias.size(), "a filha soma na raiz e só a raiz aparece");

@@ -11,11 +11,14 @@ import br.com.organizaai.backend.financas.model.NaturezaCategoria;
 import br.com.organizaai.backend.financas.model.TipoConta;
 import br.com.organizaai.backend.financas.model.TipoLancamento;
 import br.com.organizaai.backend.financas.repository.CategoriaFinanceiraRepository;
+import br.com.organizaai.backend.financas.repository.ContaFinanceiraRepository;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository.SomatorioCategoria;
 import br.com.organizaai.backend.financas.repository.LancamentoFinanceiroRepository.SomatorioTipo;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.data.domain.PageRequest;
 
 import java.time.Instant;
@@ -27,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -49,6 +53,7 @@ class ResumoFinanceiroServiceTests {
 
     private final SaldoFinanceiroService saldos = mock(SaldoFinanceiroService.class);
     private final LancamentoFinanceiroRepository lancamentos = mock(LancamentoFinanceiroRepository.class);
+    private final ContaFinanceiraRepository contas = mock(ContaFinanceiraRepository.class);
     private final CategoriaFinanceiraRepository categorias = mock(CategoriaFinanceiraRepository.class);
     private final ContextoEspacoRls contexto = new ContextoEspacoRls(null) {
         @Override
@@ -60,8 +65,14 @@ class ResumoFinanceiroServiceTests {
         }
     };
 
+    @BeforeEach
+    void contasVaziasPorPadrao() {
+        // Cada cenário diz quais contas o repositório devolve; o padrão é o espaço vazio.
+        when(contas.findByEspacoIdOrderByNomeAsc(ESPACO)).thenReturn(List.of());
+    }
+
     private ResumoFinanceiroService servico() {
-        return new ResumoFinanceiroService(saldos, lancamentos, categorias, contexto);
+        return new ResumoFinanceiroService(saldos, lancamentos, contas, categorias, contexto);
     }
 
     private static ContaFinanceira conta(long id, String nome, boolean arquivada) {
@@ -145,11 +156,11 @@ class ResumoFinanceiroServiceTests {
         SaldosDoEspaco hojeSaldos = new SaldosDoEspaco(hoje, hoje, BRL,
             List.of(saldo(corrente, 120000, 90000), saldo(antiga, 21000, 21000),
                 saldo(poupanca, 5000, 4000)),
-            Dinheiro.de(125000, BRL), Dinheiro.de(94000, BRL));
+            Dinheiro.de(146000, BRL), Dinheiro.de(115000, BRL));
         SaldosDoEspaco fimSaldos = new SaldosDoEspaco(hoje, fim, BRL,
             List.of(saldo(corrente, 130000, 115000), saldo(antiga, 21000, 21000),
                 saldo(poupanca, 5000, 3000)),
-            Dinheiro.de(135000, BRL), Dinheiro.de(118000, BRL));
+            Dinheiro.de(156000, BRL), Dinheiro.de(139000, BRL));
         when(saldos.calcular(USUARIO, ESPACO, null, true)).thenReturn(hojeSaldos);
         when(saldos.calcular(USUARIO, ESPACO, fim, true)).thenReturn(fimSaldos);
 
@@ -157,6 +168,7 @@ class ResumoFinanceiroServiceTests {
             List.of(TipoLancamento.RECEITA, TipoLancamento.DESPESA)))
             .thenReturn(List.of(somatorioTipo(TipoLancamento.RECEITA, 30000L),
                 somatorioTipo(TipoLancamento.DESPESA, 15000L)));
+        when(contas.findByEspacoIdOrderByNomeAsc(ESPACO)).thenReturn(List.of(corrente, antiga, poupanca));
         when(categorias.findByEspacoId(ESPACO)).thenReturn(List.of(
             categoria(7L, "Moradia", null), categoria(8L, "Aluguel", 7L), categoria(9L, "Alimentação", null)));
         when(lancamentos.somarDespesasPorCategoriaNoPeriodo(ESPACO, LocalDate.of(2026, 11, 1), fim,
@@ -173,7 +185,8 @@ class ResumoFinanceiroServiceTests {
         assertEquals(LocalDate.of(2026, 11, 1), resumo.mesInicio());
         assertEquals(fim, resumo.mesFim());
         assertEquals(BRL, resumo.moeda());
-        assertEquals(125000, resumo.saldoTotal().centavos(), "120000 da Corrente + 5000 da Poupanca");
+        assertEquals(125000, resumo.saldoTotal().centavos(),
+            "120000 da Corrente + 5000 da Poupanca, das contas e não do total do mock (146000)");
         assertEquals(21000, resumo.saldoArquivadas().centavos(), "arquivada fora do total (RN-015)");
         assertEquals(118000, resumo.saldoPrevistoFimMes().centavos(),
             "previsto do fim do mês só das ativas: 115000 + 3000");
@@ -201,7 +214,17 @@ class ResumoFinanceiroServiceTests {
             TipoLancamento.DESPESA);
         verify(lancamentos).proximasPendentes(ESPACO, hoje,
             List.of(TipoLancamento.RECEITA, TipoLancamento.DESPESA), PageRequest.of(0, 10));
+        verify(contas).findByEspacoIdOrderByNomeAsc(ESPACO);
         verify(categorias).findByEspacoId(ESPACO);
+        InOrder depoisDosLancamentos = inOrder(lancamentos, categorias, contas);
+        depoisDosLancamentos.verify(lancamentos).somarPorTipoNoPeriodo(ESPACO,
+            LocalDate.of(2026, 11, 1), fim, List.of(TipoLancamento.RECEITA, TipoLancamento.DESPESA));
+        depoisDosLancamentos.verify(lancamentos).somarDespesasPorCategoriaNoPeriodo(ESPACO,
+            LocalDate.of(2026, 11, 1), fim, TipoLancamento.DESPESA);
+        depoisDosLancamentos.verify(lancamentos).proximasPendentes(ESPACO, hoje,
+            List.of(TipoLancamento.RECEITA, TipoLancamento.DESPESA), PageRequest.of(0, 10));
+        depoisDosLancamentos.verify(categorias).findByEspacoId(ESPACO);
+        depoisDosLancamentos.verify(contas).findByEspacoIdOrderByNomeAsc(ESPACO);
     }
 
     @Test
@@ -334,5 +357,46 @@ class ResumoFinanceiroServiceTests {
                 LocalDate.of(2026, 11, 30), "BRL")));
 
         assertThrows(IllegalStateException.class, () -> servico().calcular(USUARIO, ESPACO));
+    }
+
+    @Test
+    @DisplayName("Corrida benigna — conta/categoria criadas depois dos saldos resolvem nas próximas contas")
+    void proximaContaCriadaDepoisDosSaldosResolveNome() {
+        LocalDate hoje = LocalDate.of(2026, 11, 29);
+        LocalDate fim = LocalDate.of(2026, 11, 30);
+        ContaFinanceira corrente = conta(1L, "Corrente", false);
+        ContaFinanceira nova = conta(2L, "Conta nova", false);
+        SaldosDoEspaco hojeSaldos = new SaldosDoEspaco(hoje, hoje, BRL,
+            List.of(saldo(corrente, 0, 0)), Dinheiro.zero(BRL), Dinheiro.zero(BRL));
+        SaldosDoEspaco fimSaldos = new SaldosDoEspaco(hoje, fim, BRL,
+            List.of(saldo(corrente, 0, 0)), Dinheiro.zero(BRL), Dinheiro.zero(BRL));
+        when(saldos.calcular(USUARIO, ESPACO, null, true)).thenReturn(hojeSaldos);
+        when(saldos.calcular(USUARIO, ESPACO, fim, true)).thenReturn(fimSaldos);
+        when(lancamentos.somarPorTipoNoPeriodo(any(), any(), any(), any())).thenReturn(List.of());
+        when(lancamentos.somarDespesasPorCategoriaNoPeriodo(any(), any(), any(), any()))
+            .thenReturn(List.of());
+        when(lancamentos.proximasPendentes(any(), any(), any(), any())).thenReturn(List.of(
+            lancamento(92L, TipoLancamento.DESPESA, "Aluguel novo", 1500, 2L, 7L,
+                LocalDate.of(2026, 11, 30), "BRL")));
+        // O lançamento veio de outra requisição: a conta 2 e a categoria 7 não estavam no cálculo de
+        // saldos inicial, mas já existem (FK RESTRICT) quando os mapas são lidos depois das consultas.
+        when(categorias.findByEspacoId(ESPACO)).thenReturn(List.of(categoria(7L, "Moradia", null)));
+        when(contas.findByEspacoIdOrderByNomeAsc(ESPACO)).thenReturn(List.of(corrente, nova));
+
+        ResumoDoEspaco resumo = servico().calcular(USUARIO, ESPACO);
+
+        assertEquals(0, resumo.saldoTotal().centavos(),
+            "a conta nova não estava no cálculo de saldos e não entra no total");
+        assertEquals(1, resumo.proximasContas().size());
+        ResumoDoEspaco.ProximaConta proxima = resumo.proximasContas().getFirst();
+        assertEquals(92L, proxima.id());
+        assertEquals("Conta nova", proxima.contaNome(), "conta criada depois do cálculo de saldos");
+        assertEquals("Moradia", proxima.categoriaNome(), "categoria criada depois do cálculo de saldos");
+
+        InOrder ordem = inOrder(lancamentos, categorias, contas);
+        ordem.verify(lancamentos).proximasPendentes(ESPACO, hoje,
+            List.of(TipoLancamento.RECEITA, TipoLancamento.DESPESA), PageRequest.of(0, 10));
+        ordem.verify(categorias).findByEspacoId(ESPACO);
+        ordem.verify(contas).findByEspacoIdOrderByNomeAsc(ESPACO);
     }
 }

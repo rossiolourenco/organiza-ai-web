@@ -17,6 +17,11 @@ import org.springframework.web.bind.annotation.RestController;
  * flag ({@code /api/financas/**}); o GET não consome o rate limit de escritas (DD-02). Nenhum id de
  * espaço/usuário/data vem do cliente: o espaço é resolvido pela sessão ({@link EspacoPessoalService}) e o
  * "hoje" é o do fuso do espaço (RN-080).</p>
+ *
+ * <p><b>Bootstrap do primeiro acesso:</b> o primeiro GET do usuário cria o espaço pessoal e as categorias
+ * padrão via {@link EspacoPessoalService#garantirPessoal(Long)} — o mesmo bootstrap herdado de
+ * {@code /espaco}, {@code /saldos} e das demais rotas do módulo, sem escrita financeira nem trilha. Com a
+ * flag desligada o guard responde 404 antes do controller e nada é criado (ADR-0011).</p>
  */
 @RestController
 @RequestMapping("/api/financas/resumo")
