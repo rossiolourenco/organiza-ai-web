@@ -445,8 +445,9 @@ _Última atualização: 2026-11-30_
   `Idempotency-Key` por envio; sem categoria/moeda no corpo) e o ajuste passou a ser **exibido com o sinal da
   direção**, “Sem categoria”, filtro `tipo=AJUSTE` (select e URL) e linha sem checkbox — fora de “Selecionar todos” e
   do lote. Edição/exclusão usam a **rota própria** `/api/financas/ajustes/{id}` com `versao`/409, confirmação e foco;
-  o histórico mostra `direcaoAjuste`. **17 testes novos** e **393 Karma verdes**; gate `--frontend` verde (build
-  Angular + `tsc`). Sem backend/migration/dependência; a flag continua `false` por padrão e só pode ser ligada após a
+  o histórico mostra `direcaoAjuste`. **17 testes novos** e **393 Karma verdes**; gate completo
+  `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` + build Angular). Sem
+  backend/migration/dependência; a flag continua `false` por padrão e só pode ser ligada após a
   `-mobile` (D241). Spec §14; decisões D233–D241.
 
 ## Em andamento

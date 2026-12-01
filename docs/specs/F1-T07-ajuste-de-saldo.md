@@ -383,11 +383,11 @@ testes de leitura/lote/bordas/conta arquivada (D227–D230); compatibilidade do 
 
 ### 14.3 Execução real (2026-11-30)
 
-- `bash scripts/verify-premium.sh --frontend` **verde**: `tsc --noEmit` sem erros, build Angular concluído (com o
-  WARNING de budget de 650 kB já conhecido) e **393 testes Karma, 0 falhas** (376 anteriores + 17 novos: 3 de
-  `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de `agruparLancamentos` e 11 do
-  componente — exibição/sinal, criação positiva e negativa pendente, idempotência, edição pela rota própria, 409,
-  exclusão, lote, filtro, 422 da direção e W4).
+- `bash scripts/verify-premium.sh` (gate **completo**) **verde**: backend H2 inalterado (**531 testes**) +
+  `package`, `tsc --noEmit` sem erros, build Angular concluído (com o WARNING de budget de 650 kB já conhecido) e
+  **393 testes Karma, 0 falhas** (376 anteriores + 17 novos: 3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do
+  domínio de histórico, 1 de `agruparLancamentos` e 11 do componente — exibição/sinal, criação positiva e negativa
+  pendente, idempotência, edição pela rota própria, 409, exclusão, lote, filtro, 422 da direção e W4).
 - `--postgres` não se aplica (nenhum arquivo de `backend/` ou `database/` foi alterado).
 - Validação humana no navegador continua pendente (não há como fazê-la no modo autônomo).
 

@@ -2903,8 +2903,9 @@
 - **Contexto:** a tela toca dinheiro, exibição e edição; a evidência precisa ser verificável.
 - **Escolha:** 17 testes novos (3 de `AjusteSaldoService`, 1 do domínio de filtros, 1 do domínio de histórico, 1 de
   `agruparLancamentos` e 11 do componente: exibição/sinal, criação positiva/negativa pendente, idempotência,
-  edição, 409, exclusão, lote, filtro, 422 da direção e W4) e **393 Karma verdes**; gate
-  `bash scripts/verify-premium.sh --frontend` verde, `--postgres` não se aplica (sem backend/banco).
+  edição, 409, exclusão, lote, filtro, 422 da direção e W4) e **393 Karma verdes**; gate completo
+  `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` + `tsc`/build/Karma); `--postgres` não se
+  aplica (sem backend/banco).
 - **Motivo:** cada comportamento novo tem teste nomeado e nenhum teste existente foi alterado para baixo.
 
 ### D241 — A D231 fecha para o web; a flag continua desligada até a `-mobile`
