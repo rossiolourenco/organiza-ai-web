@@ -552,10 +552,21 @@ _Última atualização: 2026-12-01_
   `organiza_ai_app`, fluxo + RLS: saldos 130500/128500, resumo 130500, `UPDATE` por id alheio em 0 linhas). O
   `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre versão/3.3.1, migrations/roles/`ddl-auto`, RLS/`FORCE`, flag
   (D231/D241), retenção/PII e LGPD, CSP/tokens, `--postgres` no CI, dívidas P1–P11 com dono/gatilho e R14/gaps mobile
-  com dono `organiza-ai`. **3 testes H2 novos** e **1 PG**; **562 H2 verdes** e `--postgres` com **46 testes
-  ignorados** no ambiente (Ryuk/Colima) — condição de merge no CI. Sem migration, dependência, contrato ou gate
-  alterado e sem arquivo de Tarefas/Admin/frontend; `-web`/`-mobile` pendentes. Spec
-  `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D277.
+  com dono `organiza-ai`. **3 testes H2 novos** e **1 PG**; **562 H2 verdes** (linha do Maven
+  `Tests run: 608, ..., Skipped: 46` menos os 46 do PG; a contagem estática de `@Test` não conta as 32 execuções
+  herdadas de bases abstratas) e `--postgres` com **46 testes
+  ignorados** no ambiente (Ryuk/Colima) — condição de merge no CI. **Rodada 1 de correções (D278/D279):** `mesmo404`
+  exige `code` `NAO_ENCONTRADO` e compara status/`code`/`message` com o id inexistente, sem nomes **nem valores** de A;
+  o dono faz 200 nas rotas cujo sucesso não é provado (categoria/lançamento/transferência/ajuste) e o `PUT` da
+  transferência usa as duas contas de B (o mesmo corpo é criado com 201 em B); ids de A no corpo de criação → 404 sem
+  criar nada em B; a **mesma `Idempotency-Key`** cria 201 em A e em B; o E2E ganhou o bloco de **centavos ímpares**
+  (`123457` → 268543/103543, despesas 299957, resultado 43) e a trilha por `entidade`/`operacao` (2 pernas);
+  no PG o 404 alheio é comparado por `code`/`message`, o e-mail vira `@postgres.invalid` e o Javadoc duplicado foi
+  fundido; o token do login saiu da mensagem de falha; o checklist ganhou **P12–P15** (R17/R18/R10/W10), o §6.6 de
+  supply chain, o print da branch protection e a nota de que o `--postgres` valida o estado final, não a janela;
+  threat model com 23 `@Test`/46 no gate e os testes novos no §9.1. Sem migration, dependência, contrato ou gate
+  alterado e sem arquivo de Tarefas/Admin/frontend (o único arquivo de produção tocado é o Javadoc da rota legada);
+  `-web`/`-mobile` pendentes. Spec `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D279.
 
 ## Em andamento
 - **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
@@ -621,10 +632,11 @@ _Última atualização: 2026-12-01_
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento estão
     escritos e ignorados no ambiente (Ryuk/Colima; 46 no gate). `bash scripts/verify-premium.sh --postgres` no job
     `web-postgres` é condição de merge; o relatório precisa sair com `skipped="0"`.
-20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P11 (rota legada,
+20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P15 (rota legada,
     teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
-    Expo/P0 3.4, rota individual, ids do histórico), privacidade/termos, R14/pinning e gaps mobile com dono
-    `organiza-ai` (F1-T01-mobile/3.4/LGPD), 3.3.1 publicado antes do primeiro deploy 4.0 e a janela de migrations.
+    Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**), privacidade/termos, R14/pinning e gaps mobile
+    com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do primeiro deploy 4.0 e
+    a janela de migrations.
 
 ## Decisões recentes
 
@@ -764,17 +776,19 @@ _Última atualização: 2026-12-01_
 | 2026-12-01 | F1-T10-api: `CHECKLIST-RELEASE-4.0.md` verificável (versão/3.3.1, migrations/roles/`ddl-auto`, RLS/`FORCE`, flag, LGPD/privacidade, CI, dívidas P1–P11, web/mobile, R14, assinaturas) | spec F1-T10 §12.5, DECISOES-F1 (D274) |
 | 2026-12-01 | F1-T10-api: R14 (pinning) mantido **aceito até o 4.0**, com decisão final e ações no build 4.0 do `organiza-ai`; ATS/token/backup/caches/guarda de build/revisão humana do threat model mobile no §10 do checklist (dono `organiza-ai`) | THREAT-MODEL R14/§8, DECISOES-F1 (D275) |
 | 2026-12-01 | F1-T10-api: decisões de produto P1–P11 (rota legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4, rota individual, ids do histórico) registradas com opção/recomendação/dono/gatilho, **sem implementação** | CHECKLIST-RELEASE-4.0 §7, DECISOES-F1 (D276) |
-| 2026-12-01 | F1-T10-api: **3 testes H2 + 1 PG** (559 → **562 H2**; 45 → **46 PG**, ignorados no ambiente por Ryuk/Colima) e gate full verde; nenhum bug de produção, teste enfraquecido ou arquivo de Tarefas/Admin/frontend | spec F1-T10 §12.5/§12.6, DECISOES-F1 (D277) |
+| 2026-12-01 | F1-T10-api: **3 testes H2 + 1 PG** (559 → **562 H2**, linha do Maven `Tests run: 608, Skipped: 46`; 45 → **46 PG**, ignorados no ambiente por Ryuk/Colima) e gate full verde; nenhum bug de produção, teste enfraquecido ou arquivo de Tarefas/Admin/frontend | spec F1-T10 §12.5/§12.6, DECISOES-F1 (D277, D278) |
+| 2026-12-01 | F1-T10-api (rodada 1): `mesmo404` com `code` `NAO_ENCONTRADO` + valores de A, 200 do dono antes do par de 404 (categoria/lançamento/transferência/ajuste), `contaB1 → contaB2` no `PUT` alheio, ids de A no corpo das criações → 404 sem criar em B, mesma `Idempotency-Key` em A e B (201 nos dois), bloco de centavos ímpares `123457` e trilha por `entidade`/`operacao` (2 pernas); PG compara `code`/`message` e usa `@postgres.invalid`; checklist com P12–P15 (R17/R18/R10/W10), supply chain §6.6 e print da branch protection; threat model 23 `@Test`/46 no gate | reviewer/security-auditor (rodada 1), spec F1-T10 §6/§12, DECISOES-F1 (D279) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
 - **F1-T10 — `-web`/`-mobile`, `--postgres` e decisões do dono (condição de release):** a `-api` entregou o E2E do
   MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; ficam `F1-T10-web` (E2E de tela/build) e
   `F1-T10-mobile` (app/aparelho). O `--postgres` compila **46 testes**, todos ignorados no ambiente (Ryuk/Colima):
-  rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P11 (rota legada, teto `2^53-1`,
+  rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P15 (rota legada, teto `2^53-1`,
   entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP, Expo/P0 3.4,
-  rota individual, ids do histórico) e a privacidade/termos são do dono; R14/pinning e os gaps do
-  `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6; decisões D271–D277.
+  rota individual, ids do histórico, R17, R18, R10 e W10) e a privacidade/termos são do dono; a **supply chain**
+  (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
+  `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6; decisões D271–D279.
 - **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil

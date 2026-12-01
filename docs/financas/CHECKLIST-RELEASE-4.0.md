@@ -38,12 +38,17 @@
   `app.rls.exigir-usuario-restrito=true` (nunca `false` em produção).
 - [ ] **2.6** Smoke test do CRUD financeiro **antes da V007** (backend novo + V006/V008/V009–V013) e repetido
   **depois** da V007 (espaço, contas, categorias, lançamentos, transferência, ajuste e exclusão de conta), com a flag
-  ligada no ensaio.
+  ligada no ensaio. **O `--postgres` do CI valida o estado final, não a janela:** o container aplica todas as
+  migrations (V007 inclusive) antes de subir a aplicação, então a sequência "backend 4.0 → V007" desta janela só é
+  exercitada aqui, com o registro dos dois smokes.
 - [ ] **2.7** Reversão documentada: manter as estruturas aditivas e restaurar backend/clientes coordenados; não há
   script destrutivo. `NO FORCE`/`DISABLE ROW LEVEL SECURITY` só como último recurso, com registro e prazo.
-- [ ] **2.8** `TRUNCATE`/`DROP`/`DELETE` manual em tabela financeira **não** é feito como dono sem contexto: o `FORCE`
-  afeta 0 linhas em silêncio. Use a role de backup/`postgres` para inspeção e a ordem lançamentos → filhas → raízes
-  para remoção manual (`database/migrations/README.md`, nota da V010).
+- [ ] **2.8** Manutenção manual em tabela financeira é feita **fora do caminho da aplicação**, com backup da §2.1:
+  como `organiza_ai_app`, `UPDATE`/`DELETE` sem `app.espaco_id`/`app.usuario_id` no contexto casam **0 linhas em
+  silêncio** (o `FORCE` filtra as linhas, não levanta erro); **`TRUNCATE` não passa pela RLS** — por isso a V008 o
+  revoga — e **`DROP` remove a tabela**. Assim, **`TRUNCATE` e `DROP` não são feitos na janela**; inspeção e remoção
+  usam `organiza_ai_backup` (só leitura) ou `postgres` (dono) e a ordem lançamentos → filhas → raízes
+  (`database/migrations/README.md`, nota da V010). Evidência: comando e saída registrados.
 
 ## 3. RLS, isolamento e roles
 
@@ -54,7 +59,8 @@
 - [ ] **3.2** A aplicação conecta como `organiza_ai_app` (não dono, sem `BYPASSRLS`); `VerificacaoUsuarioRls` passa no
   startup; a trilha é append-only por privilégio (`REVOKE UPDATE/DELETE/TRUNCATE`, só `GRANT UPDATE (ip,user_agent)`).
 - [ ] **3.3** `--postgres` verde no CI (ver §6): fluxo E2E/isolamento sob RLS, isolamento da F0-T06, cobertura de RLS
-  nas migrations e paridade `ddl-auto=validate`.
+  nas migrations e paridade `ddl-auto=validate`. O job aplica **todas** as migrations na inicialização do container
+  (V007 inclusive) e sobe a aplicação depois: ele prova o **estado final**, não a ordem da janela (§1.4/§2.3/§2.6).
 - [ ] **3.4** Teste manual de isolamento com duas contas reais em ensaio (A não vê/altera nada de B; listas, saldos e
   resumo só com o próprio; 404 igual a inexistente).
 
@@ -83,11 +89,12 @@
   **Gatilho:** antes de ligar a flag em produção.
 - [ ] **5.3** **Tokens/sessão:** Bearer opaco com hash SHA-256, HTTPS/HSTS, `Cache-Control: no-store`, expiração e
   logout; **R1** (token no `localStorage` do web) continua decisão do dono (§6.1 do threat model) e a **CSP** (§6.5)
-  só conta como mitigação quando estiver versionada e testada. W10 (logout em outra aba) fica para a tarefa de sessão
-  do núcleo/F1-T10.
+  só conta como mitigação quando estiver versionada e testada. W10 (logout em outra aba) é a **P15** do §7
+  (tarefa de sessão do núcleo).
 - [ ] **5.4** **LGPD:** exclusão de conta testada (204 + espaço/trilha removidos); exportação é a **F3-T03** (com
   prefixo anti-fórmula, RNF-05); registro de acesso/leitura é a **F3-T07**. Nada de dado pessoal em log
-  (`server.error.include-stacktrace=never`, guarda de log financeiro).
+  (`server.error.include-stacktrace=never`, guarda de log financeiro); a **PII da trilha** (IP/UA) é a §5.1/DD-03 e o
+  risco de **valor financeiro no `PSQLException` do log de um 500** (R17) é a decisão **P12** do §7.
 - [ ] **5.5** **R13** `app.rls.exigir-usuario-restrito=true`; **R5** `X-Forwarded-For`/`real_ip` no Nginx; **R15**
   PostgreSQL sem TLS em loopback (aceito, revisão de infra); **R3** criptografia/retém do dump de backup; **R17**
   stack trace de 500 não vai ao cliente; **R21** `?texto=` no `access.log` (mitigação: `log_format` sem query ou
@@ -103,13 +110,18 @@
   na tag do `STACK.md`, `tsc`, build Angular, Karma, Admin/RBAC, backend H2 e `package`).
 - [ ] **6.2** **`--postgres` no CI** (job `web-postgres`), com Docker disponível e relatório
   `TEST-br.com.organizaai.backend.PostgresIntegrationTests.xml` com `skipped="0"`, `failures="0"` e `errors="0"`;
-  o job é **obrigatório** (branch protection) e inclui o cenário E2E/isolamento sob RLS da F1-T10.
+  o job é **obrigatório** (branch protection — anexar **print/link** da configuração do repositório mostrando
+  `web-postgres` exigido no branch `main`) e inclui o cenário E2E/isolamento sob RLS da F1-T10.
 - [ ] **6.3** Ambiente local com Ryuk/Colima que ignora o Testcontainers **não** conta como validação: registrar o
   motivo e rodar no CI/Docker. (`bash scripts/verify-premium.sh --postgres` localmente pode ficar ignorado.)
 - [ ] **6.4** Artefato da release gerado a partir do commit validado (jar + web), com hash/registro; deploy da API
   **somente depois** da 3.3.1 publicada (§1.1).
 - [ ] **6.5** Rollback ensaiado: subir o backend 3.3.1 (ou anterior) contra o banco 4.0 com estruturas aditivas e a
   flag desligada, confirmando Tarefas/Admin e o 404 de Finanças.
+- [ ] **6.6** **Supply chain:** auditoria de dependências com **bloqueio para vulnerabilidade crítica/alta** no CI
+  (Maven/OWASP ou equivalente e `npm audit --audit-level=high`), **SBOM** gerado e anexado ao artefato da release e
+  atualização automatizada (Dependabot/Renovate); workflows com `permissions:` mínimo e actions fixadas por **SHA**
+  (não por tag móvel). Dono: segurança/CI. **Gatilho:** antes do merge da fase — é mudança de CI, fora deste commit.
 
 ## 7. Dívidas registradas e decisões do dono (dono/gatilho)
 
@@ -129,6 +141,10 @@
 | P9 | Upgrade do Expo SDK (P0 do 3.4) e `normalizeServer` morto | (a) upgrade antes do 4.0; (b) 3.4/4.1 | (a) se o build 4.0 do app depender; senão (b) com data | mobile | antes do build 4.0 do app |
 | P10 | Rota individual de lançamento recusa ajuste/transferência (422) | (a) manter; (b) rota própria só para leitura | (a) manter; é o contrato aprovado | API/produto | se o app precisar de `GET` por id de transferência |
 | P11 | Cursor/id do histórico forjável e ids globais (R20) | (a) aceitar até a F4 (sem vazamento); (b) escopar ids por espaço | (a) aceitar; revisar numeração/escopo na F4 | API/F4 | F4-T01 |
+| P12 | **R17** — valor financeiro na mensagem do `PSQLException` do log de um 500 (stack trace no servidor) | (a) **aceite formal**: o log fica no servidor, `server.error.include-stacktrace=never` e nenhum detalhe vai ao cliente (Problem Details); (b) **sanitizar o stack trace global** do núcleo (logger/filtro que corta a mensagem do driver) | (b) se log passar a ser compartilhado/retido fora da VM ou se houver incidente com valor em log; hoje (a) basta e (b) é mudança de diagnóstico do núcleo | segurança/produto | revisão do checklist 4.0 / primeiro incidente com log fora da VM |
+| P13 | **R18** — `@RequestParam usuarioId` legado em Tarefas/Hábitos/Categorias (usuário ainda aceito do cliente) | (a) manter a borda (allowlist JSON + 403 na query divergente); (b) migrar controllers/serviços para o usuário da sessão | (b) em **tarefa própria de segurança**, coordenada com Web/Mobile (muda o contrato legado) | API/segurança | antes de um carve-out novo (ex.: importação multipart da F3-T04) |
+| P14 | **R10** — `GET /api/modulos` revela a existência de Finanças a qualquer conta ativa | (a) aceitar (não é segredo e exige sessão); (b) omitir `financas` do corpo enquanto a flag estiver `false` | (a) aceitar; a rota já exige Bearer e conta ativa | produto/API | ligar a flag em produção |
+| P15 | **W10** — logout/expiração em uma aba não encerra a sessão já carregada nas outras | (a) aceitar até a tarefa de sessão (a próxima requisição de outra aba já vai sem Bearer → 401); (b) listener de `storage`/`BroadcastChannel` que limpa o estado na hora | (b) na tarefa de sessão do núcleo, junto do W12 | web/segurança | tarefa de sessão do núcleo / 4.1 |
 
 ## 8. Web (`F1-T10-web`)
 
@@ -173,7 +189,8 @@
 - [ ] **10.7 Revisão humana do threat model mobile antes do 4.0** (item do dono na assinatura F0-T09-mobile) e
   SM1–SM14/RA1–RA7 com dono e data; nenhum `Mitigado` sem teste no app.
 - [ ] **10.8 R14/R15/R16/R19/R21/R22 e os riscos aceitos do mobile** aparecem no §5 e no §7 com dono/gatilho; o
-  threat model não pode ficar com risco “aberto no 4.0” sem esta linha.
+  threat model não pode ficar com risco “aberto no 4.0” sem esta linha. **R17/R18/R10/W10** também já têm linha no
+  §7 (**P12–P15**).
 
 ## 11. Assinaturas
 

@@ -376,13 +376,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `docs/financas/CHECKLIST-RELEASE-4.0.md` cobre versão/3.3.1, migrations V006–V013 na ordem (role/`GRANT` antes;
 > V007 depois do backend), `ddl-auto=validate`, RLS/`FORCE`/roles `organiza_ai_app`/`organiza_ai_backup`, flag
 > `false` e habilitação só após F1-T07-mobile (D231/D241), retenção/PII (DD-03/R16/F3-T07), privacidade/termos,
-> tokens/CSP/LGPD, `--postgres` no CI e as dívidas/decisões do dono P1–P11; R14/pinning e os gaps do
+> tokens/CSP/LGPD, `--postgres` no CI e as dívidas/decisões do dono P1–P15 (R17/R18/R10/W10 entraram como P12–P15);
+> R14/pinning e os gaps do
 > `THREAT-MODEL-MOBILE.md` ficam revisados com dono `organiza-ai` (§10). Nenhum bug de produção revelado (duas
 > expectativas do teste foram corrigidas ao comportamento documentado: previsto ancorado no hoje e filtro de conta/
-> categoria alheio em 404). **3 testes H2 novos** (1 E2E + 2 de isolamento) e **1 PG**; **562 H2 verdes** e
-> `--postgres` com **46 testes** compilados, todos ignorados no ambiente (Ryuk/Colima) — condição de merge no CI.
-> Sem migration, dependência, contrato ou gate alterado, e sem arquivo de Tarefas/Admin/frontend. Spec
-> `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D277. As partes `-web`/`-mobile` seguem pendentes e a tarefa
+> categoria alheio em 404). **3 testes H2 novos** (1 E2E + 2 de isolamento) e **1 PG**; **562 H2 verdes** (linha do
+> Maven `Tests run: 608, ..., Skipped: 46`: 608 − 46 do PG — a contagem estática de `@Test` não conta as 32 execuções
+> herdadas de bases abstratas) e `--postgres` com **46 testes** compilados, todos ignorados no ambiente
+> (Ryuk/Colima) — condição de merge no CI. **Rodada 1 de correções (D279):** 404 alheio exige `code`
+> `NAO_ENCONTRADO` e é comparado por status/`code`/`message` com o id inexistente, sem nomes nem valores de A;
+> caminho do dono com 200 antes do par de 404 (categoria/lançamento/transferência/ajuste) e `PUT` da transferência com
+> `contaB1 → contaB2` (o mesmo corpo é aceito em B); ids de A no corpo de criação → 404 sem criar em B; a mesma
+> `Idempotency-Key` cria 201 em A e em B; bloco de **centavos ímpares** (`123457`) com saldos/resumo exatos e trilha
+> por `entidade`/`operacao` (2 pernas); PG com `code`/`message` e `@postgres.invalid`; checklist com **P12–P15**
+> (R17/R18/R10/W10), supply chain (§6.6) e print da branch protection. Sem migration, dependência, contrato ou gate
+> alterado, e sem arquivo de Tarefas/Admin/frontend (só o Javadoc da rota legada na produção). Spec
+> `docs/specs/F1-T10-e2e-e-release.md`; decisões D271–D279. As partes `-web`/`-mobile` seguem pendentes e a tarefa
 > fica 🟨.
 
 ## Fase 2 — Planejamento (4.1)

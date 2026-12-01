@@ -3422,3 +3422,39 @@
   model mobile com dono `organiza-ai`; flag continua `false` até a F1-T07-mobile e o app novo (D231/D241).
 - **Motivo:** a contagem cresce só pelo que foi adicionado e o release fica com uma lista explícita do que falta,
   sem apresentar dívida como concluída.
+
+### D278 — Contagem H2: **562** é o número real; a contagem estática de `@Test` não serve de proxy
+- **Contexto:** a revisão da F1-T10-api levantou dúvida entre **562** (evidência do executor) e **560** (contagem
+  estática de `@Test`). Era preciso decidir o número antes de publicar spec/PROGRESS/roadmap.
+- **Opções:** (a) manter 562 com a linha do Maven como evidência e explicar a diferença; (b) baixar para 560 por
+  precaução; (c) trocar a evidência por "contagem por classe".
+- **Escolha:** (a). `cd backend && ./mvnw test -Dspring.profiles.active=local` imprime
+  `Tests run: 608, Failures: 0, Errors: 0, Skipped: 46`; descontados os **46** do `PostgresIntegrationTests`
+  (`skipped` por Ryuk/Colima), **562 executaram no H2**, 0 falhas. Os 3 testes novos seguem sendo 1 E2E + 2 de
+  isolamento (562 = 559 + 3).
+- **Motivo:** a contagem estática soma `@Test` por arquivo e **não** conta as execuções herdadas de bases abstratas
+  (576 anotações + 32 herdadas = 608; o `PostgresIntegrationTests` tem 23 `@Test` próprios e roda 46). (b) reduziria
+  um número provado por precaução sem base; (c) perderia a série histórica que o roadmap usa desde a F1-T01.
+
+### D279 — Rodada 1: 404 indistinguível mais rigoroso, referências no corpo, trilha por operação e valores ímpares
+- **Contexto:** `reviewer` (APROVADO COM RESSALVAS) e `security-auditor` (SEM ACHADO BLOQUEANTE/ALTO) apontaram
+  fragilidades de evidência: 404 comparado só por status em algumas rotas, valores de A fora da lista de vazamento,
+  `PUT` de transferência com payload que seria inválido no próprio espaço, `> 0` na trilha, ausência de valores
+  ímpares e itens de operação/segurança do checklist sem dono.
+- **Opções:** (a) corrigir tudo nos testes/docs, sem tocar em contrato/schema/gate/CI; (b) abrir tarefa nova para o
+  que exige CI (supply chain, branch protection); (c) declarar as ressalvas como dívida.
+- **Escolha:** (a) + (b) para o que é CI. `mesmo404` passa a exigir `code` **`NAO_ENCONTRADO`** e a comparar
+  status/`code`/`message` com o id inexistente, checando nomes **e valores** (`100000`/`7000`/`1000`/`500`) nos
+  campos do Problem Details; as rotas cujo sucesso não é provado em outro teste (`PUT` de
+  categoria/lançamento/transferência/ajuste) ganham uma chamada do dono com **200** antes do par de 404; o `PUT` da
+  transferência usa `contaB1 → contaB2` e o mesmo corpo é criado com 201 no espaço de B; criações com ids de A no
+  corpo (`categoriaPaiId`, `contaId`, `categoriaId`, `contaOrigemId`/`contaDestinoId`) respondem 404 e **não criam
+  nada em B**; a **mesma `Idempotency-Key`** cria 201 em A e em B; o E2E ganha o bloco de **centavos ímpares**
+  (`123457`) e a trilha passa a ser conferida por `entidade`/`operacao` (CRIAR/ALTERAR/EXCLUIR, 2 pernas); no PG o
+  404 alheio é comparado por `code`/`message` e o e-mail vira `@postgres.invalid`; o login não leva o token para a
+  mensagem de falha; o checklist ganha **P12–P15** (R17/R18/R10/W10), o item §6.6 de supply chain, o print da branch
+  protection e a nota de que o `--postgres` valida o **estado final**, não a janela; o threat model corrige a
+  contagem (23 `@Test`/46 no gate) e lista os testes novos; o Javadoc da rota legada passa a refletir a P1.
+- **Motivo:** cada item vira uma asserção verificável sem mudar contrato, schema, dependência ou CI; o que exige
+  CI/credencial (supply chain, branch protection, relatório `skipped="0"`) fica como item com dono e gatilho, que é o
+  limite do modo autônomo. Nenhum teste existente foi enfraquecido: só ganharam asserções.

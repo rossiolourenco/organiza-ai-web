@@ -304,10 +304,17 @@ decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10;
 
 ### 9.1 Existentes — provam a mitigação hoje
 
-- [x] **Isolamento e RLS (PG/CI):** `PostgresRlsIsolationTests` (**13 `@Test`**; 25 no gate com os 11 de fluxo e o
-  Spring+JPA herdados) — sem contexto zero linhas; contexto próprio lê só o próprio; contexto alheio não lê/escreve;
-  bootstrap; `INSERT` de espaço/vínculo/chave em espaço alheio → `42501`; membro não apaga/assume; transferência
-  exige marca; trilha append-only; ator do contexto; `23505` da chave.
+- [x] **Isolamento e RLS (PG/CI):** `PostgresRlsIsolationTests` (**23 `@Test`**; herdados por
+  `PostgresIntegrationTests`, que soma **46 no gate** com os 23 próprios de fluxo/Spring+JPA) — sem contexto zero
+  linhas; contexto próprio lê só o próprio; contexto alheio não lê/escreve; bootstrap; `INSERT` de espaço/vínculo/chave
+  em espaço alheio → `42501`; membro não apaga/assume; transferência exige marca; trilha append-only; ator do contexto;
+  `23505` da chave.
+- [x] **Fluxo E2E e isolamento do MVP (H2/PG):** `FinanceiroE2EApiTests` (1 teste, HTTP real no H2 com relógio fixo:
+  espaço/36 categorias → contas com idempotência e `versao` → lançamentos → transferência → ajuste → consulta/lote →
+  histórico → saldos/resumo com valores exatos → arquivamento → exclusões), `FinanceiroIsolamentoApiTests` (2: 404
+  idêntico ao inexistente em todas as rotas, referências de A no corpo e a mesma `Idempotency-Key` por espaço) e
+  `PostgresIntegrationTests.fluxoE2EIsolamentoSobRlsNoPostgreSQL` (o mesmo fluxo e o 404 de B com a aplicação
+  conectada como `organiza_ai_app`, `FORCE` + política, contagem/`UPDATE` alheio em 0 linhas).
 - [x] **Fluxo real com a role de aplicação (PG/CI):** `PostgresIntegrationTests` — `GET /api/financas/espaco` 200 e
   `DELETE /api/usuarios/conta` 204 com `current_user = organiza_ai_app` e `app.rls.exigir-usuario-restrito=true`.
 - [x] **Contexto fail closed (H2):** `ContextoEspacoRlsTests` — no-op fora de PostgreSQL, sem transação, id nulo,
