@@ -37,10 +37,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Dois espaços completos (contas, categorias, lançamentos, transferência e ajuste). O espaço B tenta, pelos
  * ids de A, todas as leituras e escritas financeiras: contas/categorias (GET, PUT, DELETE, arquivar e
  * desarquivar), lançamentos (GET/PUT/DELETE), histórico, lote (inclusive misto com um item próprio),
- * transferência (PUT/DELETE do grupo) e ajuste (PUT/DELETE). A resposta precisa ser <b>404 idêntico ao de um id
- * inexistente</b> na mesma rota (status, {@code code} e {@code message}), sem nome/descrição/valor do outro
- * espaço, e o estado e a trilha do dono não podem mudar. As listas, a consulta, os saldos e o resumo de B só
- * trazem os dados de B, com valores exatos.</p>
+ * transferência (PUT/DELETE do grupo) e ajuste (PUT/DELETE), e ainda cria conta/categoria/lançamento/
+ * transferência/ajuste com ids de A no corpo. O caminho do dono é exercitado com <b>200</b> antes de cada par de
+ * 404 cujo sucesso não é coberto por outro teste, então o 404 não pode ser explicado por payload inválido
+ * (o {@code PUT} da transferência usa as duas contas de B, que aceitariam o mesmo corpo). A resposta precisa ser
+ * <b>404 idêntico ao de um id inexistente</b> na mesma rota (status, {@code code} e {@code message}), sem
+ * nome/descrição/valor do outro espaço, e o estado e a trilha do dono não podem mudar. A mesma
+ * {@code Idempotency-Key} usada por A e por B cria um registro em cada espaço. As listas, a consulta, os saldos e
+ * o resumo de B só trazem os dados de B, com valores exatos.</p>
  *
  * <p>A RLS de verdade (o que impede a leitura mesmo com um bug de repositório) é provada no
  * {@code PostgresIntegrationTests} com o role restrito; aqui o foco é o caminho de código de ponta a ponta.</p>
@@ -90,10 +94,11 @@ class FinanceiroIsolamentoApiTests {
     record Conta(long id, String token) {
     }
 
-    /** Os dois espaços com um recurso de cada tipo em A e o mínimo em B (uma conta, uma categoria e um lançamento). */
+    /** Os dois espaços com um recurso de cada tipo em A e o mínimo em B (duas contas, uma categoria e um lançamento). */
     record Cenario(Conta a, long espacoA, long contaCorrenteA, long contaPoupancaA, long categoriaRaizA,
                    long categoriaFilhaA, long lancamentoA, String grupoTransferenciaA, long pernaSaidaA,
-                   long ajusteA, Conta b, long espacoB, long contaB, long categoriaB, long lancamentoB) {
+                   long ajusteA, Conta b, long espacoB, long contaB, long contaB2, long categoriaB,
+                   long lancamentoB) {
     }
 
     Resultado call(String method, String path, Object body, String token, String chave) throws Exception {
@@ -124,7 +129,8 @@ class FinanceiroIsolamentoApiTests {
             Map.of("nome", "DEMO Isolamento", "email", email, "senha", "Senha-atual-2026"), null).status);
         var login = call("POST", "/usuarios/login",
             Map.of("email", email, "senha", "Senha-atual-2026"), null);
-        assertEquals(200, login.status, String.valueOf(login.body));
+        // Só o status na mensagem: o corpo do login carrega o token e não pode ir para o relatório de falha.
+        assertEquals(200, login.status);
         return new Conta(login.body.get("id").asLong(), login.body.get("token").asString());
     }
 
@@ -193,10 +199,11 @@ class FinanceiroIsolamentoApiTests {
         Conta b = conta();
         long espacoB = espaco(b);
         long contaB = criarConta(b, "Corrente B", 20000);
+        long contaB2 = criarConta(b, "Poupanca B", 0);
         long categoriaB = criarCategoria(b, "Categoria B", "DESPESA", null);
         long lancamentoB = lancar(b, "DESPESA", "Despesa B", 500, "2026-11-30", null, contaB, categoriaB);
         return new Cenario(a, espacoA, contaCorrenteA, contaPoupancaA, categoriaRaizA, categoriaFilhaA,
-            lancamentoA, grupo, pernaSaida, ajusteA, b, espacoB, contaB, categoriaB, lancamentoB);
+            lancamentoA, grupo, pernaSaida, ajusteA, b, espacoB, contaB, contaB2, categoriaB, lancamentoB);
     }
 
     long espaco(Conta dono) throws Exception {
@@ -216,20 +223,106 @@ class FinanceiroIsolamentoApiTests {
 
     static void mesmo404(String contexto, Resultado alheio, Resultado inexistente) {
         assertEquals(404, alheio.status, contexto + ": " + alheio.body);
-        assertEquals(inexistente.status, alheio.status, contexto);
+        assertEquals(404, inexistente.status, contexto + " (referência): " + inexistente.body);
+        assertEquals("NAO_ENCONTRADO", alheio.body.get("code").asString(),
+            contexto + ": o 404 de recurso alheio usa o código de domínio, não um código próprio");
         assertEquals(inexistente.body.get("code").asString(), alheio.body.get("code").asString(), contexto);
         assertEquals(inexistente.body.get("message").asString(), alheio.body.get("message").asString(),
             contexto + " — o 404 não pode revelar que o recurso existe em outro espaço");
-        assertFalse(alheio.body.toString().contains("Corrente A"), contexto + ": nome de A no corpo");
-        assertFalse(alheio.body.toString().contains("Categoria A"), contexto);
-        assertFalse(alheio.body.toString().contains("Despesa A"), contexto);
-        assertFalse(alheio.body.toString().contains("Ajuste A"), contexto);
+        String corpo = corpoDoErro(alheio.body);
+        for (String nome : List.of("Corrente A", "Categoria A", "Filha A", "Despesa A", "Reserva A",
+            "Ajuste A")) {
+            assertFalse(corpo.contains(nome), contexto + ": nome de A no corpo");
+        }
+        // Valores de A (saldo inicial, despesa, transferência e ajuste): nenhum campo do erro os carrega.
+        for (String valor : List.of("100000", "7000", "1000", "500")) {
+            assertFalse(corpo.contains(valor), contexto + ": valor de A (" + valor + ") no corpo");
+        }
+        assertFalse(alheio.body.has("valorCentavos"), contexto);
+        assertFalse(alheio.body.has("saldoInicialCentavos"), contexto);
+    }
+
+    /**
+     * Campos do corpo de erro que podem carregar texto/valor — todos, menos {@code instance}/{@code type}, cujo path
+     * pedido carrega o id de A e não é vazamento.
+     */
+    static String corpoDoErro(JsonNode body) {
+        StringBuilder texto = new StringBuilder();
+        for (String campo : List.of("code", "title", "message", "detail", "status", "errors")) {
+            JsonNode valor = body.get(campo);
+            if (valor != null) {
+                texto.append(valor).append(' ');
+            }
+        }
+        return texto.toString();
+    }
+
+    int contar(String tabela, long espacoId) {
+        return jdbc.queryForObject("select count(*) from " + tabela + " where espaco_id = ?", Integer.class,
+            espacoId);
+    }
+
+    int contarContasComNome(long espacoId, String nome) {
+        return jdbc.queryForObject("select count(*) from contas_financeiras where espaco_id = ? and nome = ?",
+            Integer.class, espacoId, nome);
+    }
+
+    static JsonNode contaSaldo(JsonNode corpo, long contaId) {
+        for (JsonNode conta : corpo.get("contas")) {
+            if (conta.get("contaId").asLong() == contaId) {
+                return conta;
+            }
+        }
+        throw new AssertionError("conta " + contaId + " ausente de /saldos: " + corpo);
     }
 
     @Test
     @DisplayName("RF-100.4/100.5 — B não lê/altera/exclui conta, categoria, lançamento, histórico, transferência, ajuste nem lote de A")
     void recursosDoOutroEspacoSao404EmTodasAsRotas() throws Exception {
         Cenario c = cenario();
+
+        // ---- caminho do dono com 200 nas rotas cujo sucesso não é provado em outro teste: o 404 de B não pode
+        //      ser explicado por payload inválido (e a edição do dono não muda nome/descrição/valor do recurso).
+        var categoriaDono = call("PUT", "/financas/categorias/" + c.categoriaFilhaA(), Map.of(
+            "nome", "Filha A", "cor", "#123456", "versao", 0), c.a().token());
+        assertEquals(200, categoriaDono.status, String.valueOf(categoriaDono.body));
+        var lancamentoDono = call("PUT", "/financas/lancamentos/" + c.lancamentoA(), Map.of(
+            "tipo", "DESPESA", "descricao", "Despesa A", "valorCentavos", 7000, "data", "2026-11-05",
+            "pagoEm", "2026-11-05", "contaId", c.contaCorrenteA(), "categoriaId", c.categoriaFilhaA(),
+            "versao", 0), c.a().token());
+        assertEquals(200, lancamentoDono.status, String.valueOf(lancamentoDono.body));
+        var transferenciaDono = call("PUT", "/financas/transferencias/" + c.grupoTransferenciaA(), Map.of(
+            "contaOrigemId", c.contaCorrenteA(), "contaDestinoId", c.contaPoupancaA(), "valorCentavos",
+            1000, "data", "2026-11-10", "pagoEm", "2026-11-10", "descricao", "Reserva A", "versao", 0),
+            c.a().token());
+        assertEquals(200, transferenciaDono.status, String.valueOf(transferenciaDono.body));
+        var ajusteDono = call("PUT", "/financas/ajustes/" + c.ajusteA(), Map.of(
+            "direcao", "POSITIVO", "valorCentavos", 500, "data", "2026-11-12", "pagoEm", "2026-11-12",
+            "contaId", c.contaCorrenteA(), "descricao", "Ajuste A", "versao", 0), c.a().token());
+        assertEquals(200, ajusteDono.status, String.valueOf(ajusteDono.body));
+
+        // ---- o mesmo corpo de transferência entre as duas contas de B é aceito no espaço de B
+        var transferenciaValidaEmB = call("POST", "/financas/transferencias", Map.of(
+            "contaOrigemId", c.contaB(), "contaDestinoId", c.contaB2(), "valorCentavos", 1000,
+            "data", "2026-11-10", "pagoEm", "2026-11-10", "descricao", "Reserva B"), c.b().token(),
+            UUID.randomUUID().toString());
+        assertEquals(201, transferenciaValidaEmB.status, String.valueOf(transferenciaValidaEmB.body));
+
+        // ---- a mesma Idempotency-Key em dois espaços: um 201 em cada, sem cruzar o espaço
+        String chaveCompartilhada = UUID.randomUUID().toString();
+        var contaIdemA = call("POST", "/financas/contas", Map.of("nome", "Conta idem A", "tipo", "CORRENTE",
+            "saldoInicialCentavos", 0, "dataSaldoInicial", "2026-01-01"), c.a().token(), chaveCompartilhada);
+        var contaIdemB = call("POST", "/financas/contas", Map.of("nome", "Conta idem B", "tipo", "CORRENTE",
+            "saldoInicialCentavos", 0, "dataSaldoInicial", "2026-01-01"), c.b().token(), chaveCompartilhada);
+        assertEquals(201, contaIdemA.status, String.valueOf(contaIdemA.body));
+        assertEquals(201, contaIdemB.status, String.valueOf(contaIdemB.body));
+        assertNotEquals(contaIdemA.body.get("id").asLong(), contaIdemB.body.get("id").asLong(),
+            "RN-100/ADR-0006: a chave é única por (espaco_id, chave), não global");
+        assertEquals(1, contarContasComNome(c.espacoA(), "Conta idem A"));
+        assertEquals(1, contarContasComNome(c.espacoB(), "Conta idem B"));
+        assertEquals(0, contarContasComNome(c.espacoA(), "Conta idem B"),
+            "a criação de B não aparece no espaço de A");
+
         int trilhaAAntes = trilha(c.espacoA());
         int trilhaBAntes = trilha(c.espacoB());
 
@@ -291,22 +384,23 @@ class FinanceiroIsolamentoApiTests {
             call("GET", "/financas/lancamentos/" + c.lancamentoA() + "/historico", null, c.b().token()),
             call("GET", "/financas/lancamentos/999999/historico", null, c.b().token()));
 
-        // ---- lote: item isolado de A e item misto (o próprio + o de A) — atômico, 404
+        // ---- lote: item isolado de A e item misto (o próprio + o de A) — atômico, 404 com o mesmo contrato
+        var loteFantasma = call("POST", "/financas/lancamentos/acoes-em-lote",
+            Map.of("acao", "MARCAR_PAGO", "pagoEm", "2026-11-29", "itens", List.of(item(999999, 0))),
+            c.b().token());
         var loteSoAlheio = Map.of("acao", "MARCAR_PAGO", "pagoEm", "2026-11-29",
             "itens", List.of(item(c.lancamentoA(), 0)));
         mesmo404("lote só com item de A",
-            call("POST", "/financas/lancamentos/acoes-em-lote", loteSoAlheio, c.b().token()),
-            call("POST", "/financas/lancamentos/acoes-em-lote",
-                Map.of("acao", "MARCAR_PAGO", "pagoEm", "2026-11-29", "itens", List.of(item(999999, 0))),
-                c.b().token()));
+            call("POST", "/financas/lancamentos/acoes-em-lote", loteSoAlheio, c.b().token()), loteFantasma);
         var loteMisto = Map.of("acao", "MARCAR_PAGO", "pagoEm", "2026-11-29",
             "itens", List.of(item(c.lancamentoB(), 0), item(c.lancamentoA(), 0)));
-        assertEquals(404, call("POST", "/financas/lancamentos/acoes-em-lote", loteMisto, c.b().token())
-            .status, "a versão/404 de um item desfaz o lote inteiro (RN-103)");
+        mesmo404("lote misto (item de B + item de A)",
+            call("POST", "/financas/lancamentos/acoes-em-lote", loteMisto, c.b().token()), loteFantasma);
 
-        // ---- transferência: PUT/DELETE do grupo
-        var transferenciaInvasao = Map.of("contaOrigemId", c.contaB(), "contaDestinoId", c.contaB(),
-            "valorCentavos", 1, "data", "2026-11-01", "descricao", "Invasão", "versao", 0);
+        // ---- transferência: PUT/DELETE do grupo, com corpo que seria aceito no próprio espaço de B
+        var transferenciaInvasao = Map.of("contaOrigemId", c.contaB(), "contaDestinoId", c.contaB2(),
+            "valorCentavos", 1000, "data", "2026-11-10", "pagoEm", "2026-11-10", "descricao", "Reserva B",
+            "versao", 0);
         mesmo404("PUT transferência",
             call("PUT", "/financas/transferencias/" + c.grupoTransferenciaA(), transferenciaInvasao,
                 c.b().token()),
@@ -326,6 +420,50 @@ class FinanceiroIsolamentoApiTests {
             call("DELETE", "/financas/ajustes/" + c.ajusteA(), null, c.b().token()),
             call("DELETE", "/financas/ajustes/999999", null, c.b().token()));
 
+        // ---- ids de A no corpo de uma criação: 404 igual ao de id inexistente e nada criado em B
+        int contasB = contar("contas_financeiras", c.espacoB());
+        int categoriasB = contar("categorias_financeiras", c.espacoB());
+        int lancamentosB = contar("lancamentos", c.espacoB());
+        // POST /financas/contas não recebe id de outro espaço (o espaço vem da sessão); a criação de B fica em B,
+        // provada pela contagem e pela chave compartilhada acima.
+        var categoriaComPaiDeA = Map.of("nome", "Filha invasora", "natureza", "DESPESA",
+            "categoriaPaiId", c.categoriaRaizA());
+        mesmo404("POST categoria com pai de A",
+            call("POST", "/financas/categorias", categoriaComPaiDeA, c.b().token(),
+                UUID.randomUUID().toString()),
+            call("POST", "/financas/categorias", Map.of("nome", "Filha invasora", "natureza", "DESPESA",
+                "categoriaPaiId", 999999), c.b().token(), UUID.randomUUID().toString()));
+        var lancamentoComIdsDeA = Map.of("tipo", "DESPESA", "descricao", "Invasão", "valorCentavos", 1,
+            "data", "2026-11-01", "contaId", c.contaCorrenteA(), "categoriaId", c.categoriaFilhaA());
+        mesmo404("POST lançamento com conta/categoria de A",
+            call("POST", "/financas/lancamentos", lancamentoComIdsDeA, c.b().token(),
+                UUID.randomUUID().toString()),
+            call("POST", "/financas/lancamentos", Map.of("tipo", "DESPESA", "descricao", "Invasão",
+                "valorCentavos", 1, "data", "2026-11-01", "contaId", 999999, "categoriaId", 999999),
+                c.b().token(), UUID.randomUUID().toString()));
+        var transferenciaComContasDeA = Map.of("contaOrigemId", c.contaCorrenteA(),
+            "contaDestinoId", c.contaPoupancaA(), "valorCentavos", 1000, "data", "2026-11-10",
+            "pagoEm", "2026-11-10", "descricao", "Invasão");
+        mesmo404("POST transferência com contas de A",
+            call("POST", "/financas/transferencias", transferenciaComContasDeA, c.b().token(),
+                UUID.randomUUID().toString()),
+            call("POST", "/financas/transferencias", Map.of("contaOrigemId", 999999,
+                "contaDestinoId", 999998, "valorCentavos", 1000, "data", "2026-11-10",
+                "pagoEm", "2026-11-10", "descricao", "Invasão"), c.b().token(),
+                UUID.randomUUID().toString()));
+        var ajusteComContaDeA = Map.of("direcao", "POSITIVO", "valorCentavos", 500, "data",
+            "2026-11-12", "pagoEm", "2026-11-12", "contaId", c.contaCorrenteA(), "descricao", "Invasão");
+        mesmo404("POST ajuste com conta de A",
+            call("POST", "/financas/ajustes", ajusteComContaDeA, c.b().token(), UUID.randomUUID().toString()),
+            call("POST", "/financas/ajustes", Map.of("direcao", "POSITIVO", "valorCentavos", 500,
+                "data", "2026-11-12", "pagoEm", "2026-11-12", "contaId", 999999, "descricao", "Invasão"),
+                c.b().token(), UUID.randomUUID().toString()));
+        assertEquals(contasB, contar("contas_financeiras", c.espacoB()), "nenhuma conta criada em B");
+        assertEquals(categoriasB, contar("categorias_financeiras", c.espacoB()),
+            "a categoria com pai de A não foi criada em B");
+        assertEquals(lancamentosB, contar("lancamentos", c.espacoB()),
+            "o lançamento/transferência/ajuste recusado não entrou em B");
+
         // ---- estado e trilha de A/B intactos
         assertEquals("Corrente A", jdbc.queryForObject(
             "select nome from contas_financeiras where id = ?", String.class, c.contaCorrenteA()));
@@ -338,8 +476,9 @@ class FinanceiroIsolamentoApiTests {
             "select nome from categorias_financeiras where id = ?", String.class, c.categoriaRaizA()));
         assertEquals("Despesa A", jdbc.queryForObject(
             "select descricao from lancamentos where id = ?", String.class, c.lancamentoA()));
-        assertEquals(0, jdbc.queryForObject(
-            "select versao from lancamentos where id = ?", Integer.class, c.lancamentoA()));
+        assertEquals(1, jdbc.queryForObject(
+            "select versao from lancamentos where id = ?", Integer.class, c.lancamentoA()),
+            "a edição do próprio A avançou a versão; o 404 de B não avançou de novo");
         assertEquals(2, jdbc.queryForObject("select count(*) from lancamentos where espaco_id = ?"
             + " and grupo_transferencia_id = ?", Integer.class, c.espacoA(),
             UUID.fromString(c.grupoTransferenciaA())), "as duas pernas de A continuam no par");
@@ -349,10 +488,12 @@ class FinanceiroIsolamentoApiTests {
         assertEquals(trilhaBAntes, trilha(c.espacoB()), "a tentativa recusada não grava trilha em B");
         assertTrue(jdbc.queryForObject("select pago_em is null from lancamentos where id = ?",
             Boolean.class, c.lancamentoB()), "o lote misto não aplicou o item do próprio B");
-        assertEquals(1, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ?", Integer.class, c.espacoB()));
-        assertEquals(1, jdbc.queryForObject(
-            "select count(*) from contas_financeiras where espaco_id = ?", Integer.class, c.espacoB()));
+        assertEquals(3, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, c.espacoB()),
+            "Despesa B + as duas pernas da reserva de B");
+        assertEquals(3, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ?", Integer.class, c.espacoB()),
+            "Corrente B + Poupanca B + a Conta idem B (chave compartilhada)");
     }
 
     @Test
@@ -361,8 +502,9 @@ class FinanceiroIsolamentoApiTests {
         Cenario c = cenario();
 
         var contasB = call("GET", "/financas/contas?incluirArquivadas=true", null, c.b().token());
-        assertEquals(1, contasB.body.size());
-        assertEquals("Corrente B", contasB.body.get(0).get("nome").asString());
+        assertEquals(2, contasB.body.size(), "Corrente B + Poupanca B");
+        assertTrue(contasB.body.toString().contains("Corrente B"));
+        assertTrue(contasB.body.toString().contains("Poupanca B"));
         assertFalse(contasB.body.toString().contains("Corrente A"));
 
         var categoriasB = call("GET", "/financas/categorias?incluirArquivadas=true", null, c.b().token());
@@ -402,8 +544,9 @@ class FinanceiroIsolamentoApiTests {
 
         var saldosB = call("GET", "/financas/saldos", null, c.b().token());
         assertEquals(200, saldosB.status, String.valueOf(saldosB.body));
-        assertEquals(1, saldosB.body.get("contas").size());
-        assertEquals(c.contaB(), saldosB.body.get("contas").get(0).get("contaId").asLong());
+        assertEquals(2, saldosB.body.get("contas").size(), "Corrente B + Poupanca B");
+        assertEquals(20000, contaSaldo(saldosB.body, c.contaB()).get("saldoRealizadoCentavos").asLong());
+        assertEquals(0, contaSaldo(saldosB.body, c.contaB2()).get("saldoRealizadoCentavos").asLong());
         assertEquals(20000, saldosB.body.get("totalRealizadoCentavos").asLong());
         assertEquals(20000, saldosB.body.get("totalPrevistoCentavos").asLong(),
             "sem data, o previsto é do hoje: o pendente de 30/11 ainda não venceu");

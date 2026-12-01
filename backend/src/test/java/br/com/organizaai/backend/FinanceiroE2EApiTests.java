@@ -119,7 +119,8 @@ class FinanceiroE2EApiTests {
             Map.of("nome", "DEMO E2E", "email", email, "senha", "Senha-atual-2026"), null).status);
         var login = call("POST", "/usuarios/login",
             Map.of("email", email, "senha", "Senha-atual-2026"), null);
-        assertEquals(200, login.status, String.valueOf(login.body));
+        // Só o status na mensagem: o corpo do login carrega o token e não pode ir para o relatório de falha.
+        assertEquals(200, login.status);
         return new Conta(login.body.get("id").asLong(), login.body.get("token").asString());
     }
 
@@ -268,6 +269,12 @@ class FinanceiroE2EApiTests {
     int trilha(long espacoId) {
         return jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?",
             Integer.class, espacoId);
+    }
+
+    int trilhaDe(long espacoId, long entidadeId, String operacao) {
+        return jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and entidade_id = ? and operacao = ?",
+            Integer.class, espacoId, entidadeId, operacao);
     }
 
     @Test
@@ -614,6 +621,12 @@ class FinanceiroE2EApiTests {
             .status);
         assertEquals(404, call("GET", "/financas/lancamentos/" + lancamentoFreela, null, dono.token).status);
 
+        long pernaSaida = jdbc.queryForObject("select id from lancamentos where espaco_id = ?"
+            + " and grupo_transferencia_id = ? and direcao_transferencia = 'SAIDA'", Long.class, espacoId,
+            java.util.UUID.fromString(grupo));
+        long pernaEntrada = jdbc.queryForObject("select id from lancamentos where espaco_id = ?"
+            + " and grupo_transferencia_id = ? and direcao_transferencia = 'ENTRADA'", Long.class, espacoId,
+            java.util.UUID.fromString(grupo));
         assertEquals(204, call("DELETE", "/financas/transferencias/" + grupo, null, dono.token).status);
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and grupo_transferencia_id = ?",
@@ -651,14 +664,67 @@ class FinanceiroE2EApiTests {
         assertEquals("Aluguel de novembro",
             resumoFinal.body.get("proximasContas").get(0).get("descricao").asString());
 
+        // ---------------------------------------------------------------- centavos ímpares
+        // Um valor sem centavos redondos (123457) atravessa criação, leitura, saldos e resumo sem arredondar;
+        // o registro é removido no fim do bloco para não alterar os números finais já conferidos.
+        long lancamentoImpar = lancar(dono, "DESPESA", "Café e pão", 123457, "2026-11-29", "2026-11-29",
+            contaCorrente, mercado);
+        var buscadoImpar = call("GET", "/financas/lancamentos/" + lancamentoImpar, null, dono.token);
+        assertEquals(200, buscadoImpar.status, String.valueOf(buscadoImpar.body));
+        assertEquals(123457, buscadoImpar.body.get("valorCentavos").asLong(),
+            "centavos ímpares são gravados e devolvidos sem arredondamento");
+        assertEquals("BRL", buscadoImpar.body.get("moeda").asString());
+        var saldosImpares = call("GET", "/financas/saldos?data=2026-11-30&incluirArquivadas=true", null,
+            dono.token);
+        assertEquals(268543, contaSaldo(saldosImpares.body, contaCorrente)
+            .get("saldoRealizadoCentavos").asLong(), "392000 - 123457");
+        assertEquals(103543, contaSaldo(saldosImpares.body, contaCorrente)
+            .get("saldoPrevistoCentavos").asLong(), "227000 - 123457 (o valor é pago, entra nos dois)");
+        assertEquals(270043, saldosImpares.body.get("totalRealizadoCentavos").asLong(),
+            "268543 da corrente + 1500 do cartão arquivado");
+        assertEquals(105043, saldosImpares.body.get("totalPrevistoCentavos").asLong());
+        var resumoImpares = call("GET", "/financas/resumo", null, dono.token);
+        assertEquals(268543, resumoImpares.body.get("saldoTotalCentavos").asLong());
+        assertEquals(1500, resumoImpares.body.get("saldoArquivadasCentavos").asLong());
+        assertEquals(103543, resumoImpares.body.get("saldoPrevistoFimMesCentavos").asLong());
+        assertEquals(299957, resumoImpares.body.get("despesasMesCentavos").asLong(),
+            "176500 + 123457");
+        assertEquals(43, resumoImpares.body.get("resultadoMesCentavos").asLong(), "300000 - 299957");
+        assertEquals(168457, raizDoResumo(resumoImpares.body, "Alimentação").get("centavos").asLong(),
+            "45000 + 123457 na raiz Alimentação");
+        assertEquals(299957, resumoImpares.body.get("despesasPorCategoria").get(0).get("centavos").asLong()
+            + resumoImpares.body.get("despesasPorCategoria").get(1).get("centavos").asLong()
+            + resumoImpares.body.get("despesasPorCategoria").get(2).get("centavos").asLong(),
+            "a soma das raízes continua igual ao despesasMes com o valor ímpar");
+        assertEquals(204, call("DELETE", "/financas/lancamentos/" + lancamentoImpar, null, dono.token)
+            .status);
+        var saldosSemImpar = call("GET", "/financas/saldos?data=2026-11-30&incluirArquivadas=true", null,
+            dono.token);
+        assertEquals(392000, contaSaldo(saldosSemImpar.body, contaCorrente)
+            .get("saldoRealizadoCentavos").asLong(), "a exclusão do ímpar devolve o número exato");
+        assertEquals(176500, call("GET", "/financas/resumo", null, dono.token)
+            .body.get("despesasMesCentavos").asLong());
+
         // ---------------------------------------------------------------- autenticação e trilha
         assertEquals(401, call("GET", "/financas/resumo", null, null).status);
         assertEquals(401, call("GET", "/financas/lancamentos/" + lancamentoReceita, null, null).status);
-        assertTrue(trilha(espacoId) > 0, "toda escrita deixou trilha (ADR-0008)");
-        assertEquals(1, jdbc.queryForObject(
-            "select count(*) from auditoria_financeira where espaco_id = ? and entidade = 'LANCAMENTO_FINANCEIRO'"
-                + " and entidade_id = ? and operacao = 'CRIAR'", Integer.class, espacoId, lancamentoReceita),
-            "a criação do salário está na trilha");
+        assertEquals(1, trilhaDe(espacoId, lancamentoReceita, "CRIAR"),
+            "a criação do salário está na trilha (ADR-0008)");
+        assertEquals(1, trilhaDe(espacoId, lancamentoEnergia, "ALTERAR"),
+            "o MARCAR_PAGO da energia deixou um ALTERAR");
+        assertEquals(1, trilhaDe(espacoId, lancamentoMercado, "ALTERAR"),
+            "o MARCAR_PENDENTE do mercado deixou um ALTERAR");
+        assertEquals(1, trilhaDe(espacoId, lancamentoFreela, "EXCLUIR"), "a exclusão do freela está na trilha");
+        assertEquals(1, trilhaDe(espacoId, lancamentoAjuste, "CRIAR"), "a criação do ajuste está na trilha");
+        assertEquals(1, trilhaDe(espacoId, lancamentoAjuste, "EXCLUIR"), "a exclusão do ajuste também");
+        assertEquals(2, jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'CRIAR' and entidade_id in (?, ?)",
+            Integer.class, espacoId, pernaSaida, pernaEntrada),
+            "a transferência grava CRIAR nas duas pernas");
+        assertEquals(2, jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?"
+                + " and entidade = 'LANCAMENTO_FINANCEIRO' and operacao = 'EXCLUIR' and entidade_id in (?, ?)",
+            Integer.class, espacoId, pernaSaida, pernaEntrada),
+            "excluir o grupo grava EXCLUIR nas duas pernas");
     }
 
     private String listaDeCategorias(Conta dono) throws Exception {

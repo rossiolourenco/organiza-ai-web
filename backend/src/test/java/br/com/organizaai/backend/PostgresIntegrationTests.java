@@ -69,10 +69,6 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     private static final Path DATABASE = scriptDir();
 
     /**
-     * Mesmo relógio controlado do teste H2: os valores de `previsto` embutem `realizado(hoje)` e não podem
-     * depender da data em que o CI roda (F1-T05, correção da revisão).
-     */
-    /**
      * Relógio do teste PG (fluxo/saldos do contexto principal). A aplicação secundária do E2E sob RLS (F1-T10) usa
      * datas em 2020 e uma pendência em 2999: os valores de saldo/resumo ficam independentes da data da máquina e não
      * precisam de outro bean de relógio (mesmo padrão da aplicação secundária da F0-T06).
@@ -1769,7 +1765,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 "o E2E precisa rodar com o role restrito (RLS FORCE)");
 
             // ---------------------------------------------------------------- usuários e espaços
-            String emailA = UUID.randomUUID() + "@e2e-rls.invalid";
+            String emailA = UUID.randomUUID() + "@postgres.invalid";
             assertEquals(200, callEm(porta, "POST", "/usuarios",
                 Map.of("nome", "DEMO E2E RLS", "email", emailA, "senha", "Senha-e2e-2026"), null).status);
             var loginA = callEm(porta, "POST", "/usuarios/login",
@@ -1778,7 +1774,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             long usuarioA = loginA.body.get("id").asLong();
             String tokenA = loginA.body.get("token").asString();
 
-            String emailB = UUID.randomUUID() + "@e2e-rls.invalid";
+            String emailB = UUID.randomUUID() + "@postgres.invalid";
             assertEquals(200, callEm(porta, "POST", "/usuarios",
                 Map.of("nome", "DEMO E2E RLS B", "email", emailB, "senha", "Senha-e2e-2026"), null).status);
             var loginB = callEm(porta, "POST", "/usuarios/login",
@@ -1879,24 +1875,31 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             assertEquals(0, resumoB.body.get("proximasContas").size());
 
             // ---------------------------------------------------------------- isolamento por HTTP
-            assertEquals(404, callEm(porta, "GET", "/financas/contas/" + contaCorrenteA, null, tokenB)
-                .status, "conta de A é indistinguível de inexistente para B");
-            assertEquals(404, callEm(porta, "DELETE", "/financas/contas/" + contaCorrenteA, null, tokenB)
-                .status);
-            assertEquals(404, callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA, null, tokenB)
-                .status);
-            assertEquals(404, callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA + "/historico",
-                null, tokenB).status, "histórico de A não é legível por B");
-            assertEquals(404, callEm(porta, "DELETE", "/financas/lancamentos/" + lancamentoA, null, tokenB)
-                .status);
-            assertEquals(404, callEm(porta, "DELETE", "/financas/transferencias/" + grupoA, null, tokenB)
-                .status);
-            assertEquals(404, callEm(porta, "DELETE", "/financas/ajustes/" + lancamentoAjusteA, null, tokenB)
-                .status);
-            var filtroContaAEmB = callEm(porta, "GET",
-                "/financas/lancamentos/consulta?contaId=" + contaCorrenteA, null, tokenB);
-            assertEquals(404, filtroContaAEmB.status,
-                "conta de outro espaço no filtro é 404, não um recorte vazio");
+            // O 404 de B sobre recurso de A precisa ser idêntico ao de id inexistente (status, code e message).
+            mesmo404("GET conta", callEm(porta, "GET", "/financas/contas/" + contaCorrenteA, null, tokenB),
+                callEm(porta, "GET", "/financas/contas/999999", null, tokenB));
+            mesmo404("DELETE conta",
+                callEm(porta, "DELETE", "/financas/contas/" + contaCorrenteA, null, tokenB),
+                callEm(porta, "DELETE", "/financas/contas/999999", null, tokenB));
+            mesmo404("GET lançamento",
+                callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA, null, tokenB),
+                callEm(porta, "GET", "/financas/lancamentos/999999", null, tokenB));
+            mesmo404("GET histórico",
+                callEm(porta, "GET", "/financas/lancamentos/" + lancamentoA + "/historico", null, tokenB),
+                callEm(porta, "GET", "/financas/lancamentos/999999/historico", null, tokenB));
+            mesmo404("DELETE lançamento",
+                callEm(porta, "DELETE", "/financas/lancamentos/" + lancamentoA, null, tokenB),
+                callEm(porta, "DELETE", "/financas/lancamentos/999999", null, tokenB));
+            mesmo404("DELETE transferência",
+                callEm(porta, "DELETE", "/financas/transferencias/" + grupoA, null, tokenB),
+                callEm(porta, "DELETE", "/financas/transferencias/" + UUID.randomUUID(), null, tokenB));
+            mesmo404("DELETE ajuste",
+                callEm(porta, "DELETE", "/financas/ajustes/" + lancamentoAjusteA, null, tokenB),
+                callEm(porta, "DELETE", "/financas/ajustes/999999", null, tokenB));
+            mesmo404("consulta ?contaId= de A",
+                callEm(porta, "GET", "/financas/lancamentos/consulta?contaId=" + contaCorrenteA, null,
+                    tokenB),
+                callEm(porta, "GET", "/financas/lancamentos/consulta?contaId=999999", null, tokenB));
 
             // ---------------------------------------------------------------- RLS com o role restrito
             long espacoBancoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
@@ -1946,6 +1949,20 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 Integer.class, espacoBancoA, usuarioA),
                 "as cinco linhas de A (receita, despesa, 2 pernas e ajuste) foram criadas por A");
         }
+    }
+
+    /** 404 de recurso de outro espaço idêntico ao de id inexistente, na porta da aplicação secundária. */
+    static void mesmo404(String contexto, Resultado alheio, Resultado inexistente) {
+        assertEquals(404, alheio.status, contexto + ": " + alheio.body);
+        assertEquals(404, inexistente.status, contexto + " (referência): " + inexistente.body);
+        assertEquals("NAO_ENCONTRADO", alheio.body.get("code").asString(), contexto);
+        assertEquals(inexistente.body.get("code").asString(), alheio.body.get("code").asString(), contexto);
+        assertEquals(inexistente.body.get("message").asString(), alheio.body.get("message").asString(),
+            contexto + " — o 404 não pode revelar que o recurso existe em outro espaço");
+        assertFalse(alheio.body.toString().contains("Corrente E2E RLS"), contexto);
+        assertFalse(alheio.body.toString().contains("Entrada E2E RLS"), contexto);
+        assertFalse(alheio.body.toString().contains("Reserva E2E RLS"), contexto);
+        assertFalse(alheio.body.toString().contains("Ajuste E2E RLS"), contexto);
     }
 
     /** Criação financeira na porta explícita (aplicação secundária) com o `Idempotency-Key` obrigatório. */

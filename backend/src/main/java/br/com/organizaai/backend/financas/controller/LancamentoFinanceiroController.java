@@ -104,7 +104,8 @@ public class LancamentoFinanceiroController {
      *
      * <p>Não aceita filtros nem pagina — qualquer query é ignorada. Acima de 1.000 responde 422
      * {@code CONSULTA_MUITO_AMPLA}. A resposta traz {@code Deprecation: true} e clientes novos usam
-     * {@link #consultar}; a rota será removida quando Web/Mobile migrarem (F1-T10).</p>
+     * {@link #consultar}; a remoção acontece depois da última parte {@code -mobile} que consome a lista
+     * (P1 do {@code CHECKLIST-RELEASE-4.0.md}), nunca na mesma janela da flag.</p>
      */
     @GetMapping
     public ResponseEntity<List<LancamentoFinanceiroResponse>> listar() {
