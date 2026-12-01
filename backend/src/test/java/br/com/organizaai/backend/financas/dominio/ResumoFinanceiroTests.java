@@ -120,14 +120,16 @@ class ResumoFinanceiroTests {
             () -> ResumoFinanceiro.agruparDespesasPorRaiz(arvore, Map.of(7L, Dinheiro.de(valorNegativo, BRL))));
         assertFalse(agrupamento.getMessage().contains(String.valueOf(valorNegativo)),
             "o valor em centavos não pode vazar para a mensagem/log: " + agrupamento.getMessage());
-        assertTrue(agrupamento.getMessage().contains("7"), "o id da categoria continua no contexto");
+        assertTrue(agrupamento.getMessage().contains("categoria 7"),
+            "o id da categoria continua no contexto: " + agrupamento.getMessage());
 
         IllegalStateException linha = assertThrows(IllegalStateException.class,
             () -> new ResumoFinanceiro.DespesaCategoria(7L, "Moradia", "#112233",
                 Dinheiro.de(valorNegativo, BRL)));
         assertFalse(linha.getMessage().contains(String.valueOf(valorNegativo)),
             "o valor em centavos não pode vazar para a mensagem/log: " + linha.getMessage());
-        assertTrue(linha.getMessage().contains("7"), "o id da categoria continua no contexto");
+        assertTrue(linha.getMessage().contains("categoria 7"),
+            "o id da categoria continua no contexto: " + linha.getMessage());
     }
 
     @Test
