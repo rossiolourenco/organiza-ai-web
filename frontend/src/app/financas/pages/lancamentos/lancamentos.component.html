@@ -12,6 +12,16 @@
       </p>
     </div>
     <div class="page-actions">
+      <button
+        type="button"
+        class="btn"
+        (click)="iniciarLancamentoRapido()"
+        [disabled]="!lancamentoRapidoDisponivel"
+        aria-keyshortcuts="Alt+N"
+        title="Preenche despesa, data de hoje e a última conta/categoria (Alt+N)"
+      >
+        Lançamento rápido
+      </button>
       <button type="button" class="btn ghost" (click)="carregar()" [disabled]="acoesBloqueadas">Atualizar</button>
     </div>
   </div>
@@ -177,7 +187,7 @@
               Lançamento rápido: data de hoje e despesa já preenchidas; conta e categoria vêm da última vez, quando
               lembradas. Preencha a descrição e o valor e pressione Enter para salvar.
             </span>
-            <button type="button" class="btn ghost small" (click)="sairDoLancamentoRapido()">
+            <button type="button" class="btn ghost small" (click)="sairDoLancamentoRapido()" [disabled]="acoesBloqueadas">
               Usar formulário completo
             </button>
           </div>

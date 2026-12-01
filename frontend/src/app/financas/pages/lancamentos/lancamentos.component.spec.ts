@@ -2785,8 +2785,8 @@ describe("LancamentosFinanceirosComponent", () => {
   });
 
   describe("lançamento rápido (F1-T09-web)", () => {
-    /** Dispara `Alt+N` no alvo (documento ou campo) e atualiza a view. */
-    function atalhoRapido(alvo: EventTarget = document, extras: KeyboardEventInit = {}): void {
+    /** Dispara `Alt+N` no alvo (documento ou campo), atualiza a view e devolve o evento (para `defaultPrevented`). */
+    function atalhoRapido(alvo: EventTarget = document, extras: KeyboardEventInit = {}): KeyboardEvent {
       const evento = new KeyboardEvent("keydown", {
         key: "n",
         code: "KeyN",
@@ -2797,6 +2797,15 @@ describe("LancamentosFinanceirosComponent", () => {
       });
       alvo.dispatchEvent(evento);
       fixture.detectChanges();
+      return evento;
+    }
+
+    function botaoRapido(): HTMLButtonElement {
+      const encontrado = Array.from(elemento().querySelectorAll(".page-actions button")).find(
+        (item) => (item.textContent ?? "").trim() === "Lançamento rápido",
+      );
+      if (!encontrado) throw new Error("Botão 'Lançamento rápido' não encontrado.");
+      return encontrado as HTMLButtonElement;
     }
 
     function botaoUsarFormularioCompleto(): HTMLButtonElement {
@@ -2841,9 +2850,86 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(texto()).not.toContain("Lançamento rápido:");
     });
 
+    it("não aplica o ?novo=1 por cima do que a pessoa digitou quando a carga falha e é retentada (security B2)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] }, true, { novo: "1" });
+      expect(componente.erroDeCarga).toBeTrue();
+      expect(componente.entradaRapida).toBeFalse();
+
+      // A lista não voltou, o formulário continua montado e a pessoa começa a preencher.
+      const descricao = elemento().querySelector("#lancamento-descricao") as HTMLInputElement;
+      descricao.value = "Café";
+      descricao.dispatchEvent(new Event("input"));
+      fixture.detectChanges();
+      expect(componente.form.controls.descricao.value).toBe("Café");
+
+      listarContas.and.returnValue(of([contaCorrente]));
+      listarCategorias.and.returnValue(of([categoriaDespesa]));
+      consultar.and.returnValue(of(pagina([almoco])));
+      componente.carregar();
+      fixture.detectChanges();
+
+      // O preparo é descartado sem resetar o rascunho e sem roubar o foco.
+      expect(componente.form.controls.descricao.value).toBe("Café");
+      expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(texto()).not.toContain("Lançamento rápido:");
+      expect(document.activeElement).not.toBe(descricao);
+    });
+
+    it("preserva o rascunho de transferência/ajuste e só consome o atalho quando prepara o rápido (RF-090.1/D269)", async () => {
+      await montar({ contas: [contaCorrente, contaPoupanca], categorias: [categoriaDespesa] });
+      preencherTransferenciaNova();
+
+      const eventoTransferencia = atalhoRapido();
+      expect(eventoTransferencia.defaultPrevented).toBeFalse();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.form.controls.tipo.value).toBe("TRANSFERENCIA");
+      expect(componente.form.controls.descricao.value).toBe("Para a poupança");
+      expect(componente.form.controls.valorCentavos.value).toBe(50000);
+      expect(componente.form.controls.contaId.value).toBe(12);
+      expect(componente.form.controls.contaDestinoId.value).toBe(15);
+      expect(componente.lancamentoRapidoDisponivel).toBeFalse();
+
+      preencherAjusteNovo();
+      const eventoAjuste = atalhoRapido();
+      expect(eventoAjuste.defaultPrevented).toBeFalse();
+      expect(componente.entradaRapida).toBeFalse();
+      expect(componente.form.controls.tipo.value).toBe("AJUSTE");
+      expect(componente.form.controls.descricao.value).toBe("Correção do saldo inicial");
+      expect(componente.form.controls.valorCentavos.value).toBe(5000);
+
+      // O botão da tela é o mesmo caminho: recusa sem tocar no rascunho.
+      expect(componente.iniciarLancamentoRapido()).toBeFalse();
+      expect(componente.form.controls.tipo.value).toBe("AJUSTE");
+    });
+
+    it("oferece o botão 'Lançamento rápido' na tela, desabilitado em edição e em rascunho completo (reviewer #3)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+      expect(botaoRapido().disabled).toBeFalse();
+
+      botaoRapido().click();
+      fixture.detectChanges();
+
+      expect(componente.entradaRapida).toBeTrue();
+      expect(document.activeElement).toBe(elemento().querySelector("#lancamento-descricao") as HTMLInputElement);
+
+      componente.sairDoLancamentoRapido();
+      componente.editar(almoco);
+      fixture.detectChanges();
+      expect(botaoRapido().disabled).toBeTrue();
+      expect(componente.lancamentoEditando?.id).toBe(71);
+
+      componente.cancelarEdicao();
+      preencherTransferenciaNova();
+      expect(botaoRapido().disabled).toBeTrue();
+      expect(componente.form.controls.descricao.value).toBe("Para a poupança");
+    });
+
     it("prepara o rápido pelo atalho Alt+N com defaults, foco e dica, sem enviar nada (RF-090.1/3/6)", async () => {
       await montar({ contas: [contaCorrente, contaPoupanca], categorias: [categoriaDespesa] });
-      preencher({ tipo: "TRANSFERENCIA", descricao: "Rascunho", valorCentavos: 1000, contaId: 12, contaDestinoId: 15 });
+      // Rascunho de criação simples: o rápido o substitui como um "novo" (o de transferência/ajuste é preservado —
+      // teste próprio em RF-090.1/D269).
+      preencher({ tipo: "DESPESA", descricao: "Rascunho", valorCentavos: 1000, contaId: 12, categoriaId: 34 });
 
       atalhoRapido();
 
@@ -2875,6 +2961,32 @@ describe("LancamentosFinanceirosComponent", () => {
       atalhoRapido(document, { ctrlKey: true });
       expect(componente.entradaRapida).toBeFalse();
       expect(componente.form.controls.descricao.value).toBe("Rascunho");
+
+      // Nenhum outro modificador, repique ou evento já tratado prepara o rápido nem consome o evento.
+      for (const extras of [{ metaKey: true }, { shiftKey: true }, { repeat: true }]) {
+        const evento = atalhoRapido(document, extras);
+        expect(evento.defaultPrevented).toBeFalse();
+        expect(componente.entradaRapida).toBeFalse();
+        expect(componente.form.controls.descricao.value).toBe("Rascunho");
+      }
+      const jaTratado = new KeyboardEvent("keydown", { code: "KeyN", altKey: true, cancelable: true });
+      jaTratado.preventDefault();
+      componente.aoTeclarAtalhoRapido(jaTratado);
+      fixture.detectChanges();
+      expect(componente.entradaRapida).toBeFalse();
+
+      // Alvos editáveis que não são `input`: select, textarea e contenteditable também preservam a digitação.
+      const seletor = elemento().querySelector("#lancamento-tipo") as HTMLSelectElement;
+      const observacao = elemento().querySelector("#lancamento-observacao") as HTMLTextAreaElement;
+      const editavel = document.createElement("div");
+      editavel.contentEditable = "true";
+      elemento().appendChild(editavel);
+      for (const alvo of [seletor, observacao, editavel]) {
+        const evento = atalhoRapido(alvo);
+        expect(evento.defaultPrevented).toBeFalse();
+        expect(componente.entradaRapida).toBeFalse();
+      }
+      editavel.remove();
 
       componente.editar(almoco);
       fixture.detectChanges();
@@ -2917,6 +3029,55 @@ describe("LancamentosFinanceirosComponent", () => {
       atalhoRapido();
 
       expect(componente.form.controls.contaId.value).toBeNull();
+      expect(componente.form.controls.categoriaId.value).toBeNull();
+    });
+
+    it("troca para Receita e volta para Despesa reaplicando a categoria lembrada de cada natureza (RF-090.5)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa, categoriaReceita] });
+
+      // Semeia as duas memórias: uma criação de despesa e uma de receita.
+      preencher({ tipo: "DESPESA", descricao: "Mercado", valorCentavos: 1000, contaId: 12, categoriaId: 34 });
+      enviar();
+      preencher({ tipo: "RECEITA", descricao: "Salário", valorCentavos: 500000, contaId: 12, categoriaId: 36 });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(2);
+      criar.calls.reset();
+
+      atalhoRapido();
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
+      expect(componente.form.controls.categoriaId.value).toBe(34);
+
+      const seletor = elemento().querySelector("#lancamento-tipo") as HTMLSelectElement;
+      seletor.value = "RECEITA";
+      seletor.dispatchEvent(new Event("change"));
+      fixture.detectChanges();
+
+      // A categoria de despesa era incompatível e foi limpa; a de receita lembrada assume o campo vazio.
+      expect(componente.form.controls.tipo.value).toBe("RECEITA");
+      expect(componente.form.controls.categoriaId.value).toBe(36);
+      expect(componente.categoriasDisponiveis.map((categoria) => categoria.id)).toEqual([36]);
+
+      seletor.value = "DESPESA";
+      seletor.dispatchEvent(new Event("change"));
+      fixture.detectChanges();
+
+      expect(componente.form.controls.categoriaId.value).toBe(34);
+      expect(criar).not.toHaveBeenCalled();
+    });
+
+    it("não aplica a categoria lembrada de outra natureza (RF-090.4/5)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+      preencher({ descricao: "Mercado", valorCentavos: 1000, contaId: 12, categoriaId: 34 });
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(1);
+
+      // A categoria 34 continua existindo, mas agora é de receita: o padrão de despesa não vale mais.
+      listarCategorias.and.returnValue(of([{ ...categoriaDespesa, natureza: "RECEITA" }]));
+      componente.carregar();
+      fixture.detectChanges();
+
+      atalhoRapido();
+      expect(componente.form.controls.tipo.value).toBe("DESPESA");
       expect(componente.form.controls.categoriaId.value).toBeNull();
     });
 
@@ -2997,6 +3158,31 @@ describe("LancamentosFinanceirosComponent", () => {
       expect(criar.calls.mostRecent().args[1]).not.toBe(primeira);
       expect(dados["moeda"]).toBeUndefined();
       expect(dados["versao"]).toBeUndefined();
+    });
+
+    it("mantém a Idempotency-Key no 5xx e gera outra depois do 401 no rápido (RN-100/W4)", async () => {
+      await montar({ contas: [contaCorrente], categorias: [categoriaDespesa] });
+      atalhoRapido();
+      componente.form.controls.categoriaId.setValue(34);
+      preencher({ descricao: "Café", valorCentavos: 350 });
+
+      criar.and.returnValue(throwError(() => problema(500)));
+      enviar();
+      const chaveDaTentativa = criar.calls.mostRecent().args[1] as string;
+      enviar();
+      expect(criar.calls.mostRecent().args[1]).toBe(chaveDaTentativa);
+
+      criar.and.returnValue(throwError(() => problema(401, { code: "NAO_AUTENTICADO" })));
+      enviar();
+      expect(componente.form.controls.descricao.value).toBe("");
+      expect(componente.form.controls.contaId.value).toBeNull();
+
+      // A sessão caiu: a próxima digitação envia com uma chave nova, nunca com a da tentativa anterior.
+      preencher({ descricao: "Café", valorCentavos: 350, contaId: 12, categoriaId: 34 });
+      criar.and.returnValue(of(almoco));
+      enviar();
+      expect(criar).toHaveBeenCalledTimes(4);
+      expect(criar.calls.mostRecent().args[1]).not.toBe(chaveDaTentativa);
     });
 
     it("em 401 no rápido limpa formulário, chave, memória e não grava nada no storage (W4/CA-web-8)", async () => {

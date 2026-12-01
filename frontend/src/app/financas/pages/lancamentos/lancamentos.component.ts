@@ -173,9 +173,9 @@ interface FormularioLote {
  * por envio (RN-100), `versao` no `PUT` (RN-103) e `pagoEm` como status (nulo = pendente). O espaço vem da sessão
  * no servidor — nenhum id de espaço/usuário é enviado. Dinheiro é inteiro de centavos + moeda: a tela só coleta e
  * formata; o sinal vem do tipo (RN-012) — no ajuste, da direção — e nenhum saldo/total é calculado aqui (F1-T05).
- * O lançamento rápido (F1-T09) reusa este formulário: `Alt+N`/`?novo=1` preparam despesa, data de hoje e a
- * conta/categoria lembradas em memória, com foco na descrição; o rápido só oferece receita/despesa e a memória
- * nunca vai ao storage (W4).
+ * O lançamento rápido (F1-T09) reusa este formulário: o botão "Lançamento rápido", `Alt+N` e `?novo=1` preparam
+ * despesa, data de hoje e a conta/categoria lembradas em memória, com foco na descrição; o rápido só oferece
+ * receita/despesa e a memória nunca vai ao storage (W4).
  */
 @Component({
   selector: "app-lancamentos-financeiros",
@@ -497,15 +497,11 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
     });
 
     // A categoria pertence a uma natureza e a transferência não tem categoria: trocar o tipo ajusta validadores e
-    // limpa a seleção que deixou de ser compatível (RN-071/D133).
+    // limpa a seleção que deixou de ser compatível (RN-071/D133). No rápido, o campo que ficou vazio recebe a
+    // categoria lembrada daquela natureza — é o Carlos da RF-090.5 (receita depois da despesa).
     this.form.controls.tipo.valueChanges.pipe(takeUntilDestroyed()).subscribe((tipo) => {
       this.aplicarTipo(tipo);
-      const categoriaId = this.form.controls.categoriaId.value;
-      if (categoriaId === null) return;
-      const categoria = this.categorias.find((item) => item.id === categoriaId);
-      if (tipo === "TRANSFERENCIA" || !categoria || categoria.natureza !== tipo) {
-        this.form.controls.categoriaId.setValue(null, { emitEvent: false });
-      }
+      this.aplicarCategoriaDoTipo(tipo);
     });
 
     // A conta de origem é metade da regra "origem ≠ destino": revalidar o destino quando ela muda (RN-022).
@@ -1196,15 +1192,33 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
   // ------------------------------------------------------------------ lançamento rápido (F1-T09)
 
   /**
+   * `true` quando o rápido pode agir: sem operação em voo/recarga, sem edição, sem **rascunho** de transferência ou
+   * ajuste no formulário e sem o diálogo de histórico aberto. É a mesma condição do atalho e do botão da tela.
+   */
+  get lancamentoRapidoDisponivel(): boolean {
+    return (
+      !this.acoesBloqueadas &&
+      !this.lancamentoEditando &&
+      !this.transferenciaEditando &&
+      !this.ehTransferencia &&
+      !this.ehAjuste &&
+      !this.historicoAberto
+    );
+  }
+
+  /**
    * Prepara o formulário para o lançamento rápido: despesa, data de hoje, pendente, conta/categoria lembradas em
    * memória e foco na descrição. Reusa o formulário/validação/idempotência da tela; não cria recurso nem contrato.
    *
-   * Não age durante uma edição/transferência em andamento (para não descartar o que está em edição), com operação
-   * em voo ou com o diálogo de histórico aberto.
+   * Não age durante uma edição, com um rascunho de transferência/ajuste no formulário (para não descartar o que está
+   * sendo preenchido), com operação em voo ou com o diálogo de histórico aberto.
+   *
+   * @returns `true` quando o rápido foi preparado; o atalho só consome o evento (`preventDefault`) nesse caso.
    */
-  iniciarLancamentoRapido(): void {
-    if (this.acoesBloqueadas || this.lancamentoEditando || this.transferenciaEditando) return;
+  iniciarLancamentoRapido(): boolean {
+    if (!this.lancamentoRapidoDisponivel) return false;
     this.aplicarLancamentoRapido();
+    return true;
   }
 
   /** Sai do rápido sem perder o que foi digitado: devolve o seletor completo (transferência/ajuste). */
@@ -1215,13 +1229,13 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
 
   /**
    * `Alt+N` (tecla física N) prepara o rápido. Ignora modificadores extras, campos editáveis (para não capturar
-   * `Option+N`/a digitação), edição em andamento e o diálogo de histórico aberto.
+   * `Option+N`/a digitação) e eventos já tratados; o evento só é consumido quando o rápido realmente age, para não
+   * bloquear o atalho do navegador/leitor de tela em edição, com rascunho de transferência/ajuste ou em operação.
    */
   aoTeclarAtalhoRapido(evento: KeyboardEvent): void {
     if (evento.defaultPrevented || evento.repeat) return;
     if (!evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
     if (evento.code !== "KeyN") return;
-    if (this.historicoAberto) return;
     const alvo = evento.target;
     if (
       alvo instanceof HTMLElement &&
@@ -1229,8 +1243,8 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
     ) {
       return;
     }
+    if (!this.iniciarLancamentoRapido()) return;
     evento.preventDefault();
-    this.iniciarLancamentoRapido();
   }
 
   private aplicarLancamentoRapido(): void {
@@ -1263,10 +1277,15 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
     this.focarDescricaoRapida();
   }
 
-  /** Aplica o `?novo=1` pendente uma única vez, depois da primeira carga (com as listas de conta/categoria). */
+  /**
+   * Aplica o `?novo=1` pendente uma única vez, depois da primeira carga (com as listas de conta/categoria). Se a
+   * carga falhou/atrasou e a pessoa começou a preencher o formulário, o preparo é **descartado sem resetar nada**
+   * (nem roubar o foco): o `?novo=1` não apaga rascunho, como o atalho na edição (RF-090.1/D269).
+   */
   private aplicarPreparoRapidoPendente(): void {
     if (!this.preparoRapidoPendente) return;
     this.preparoRapidoPendente = false;
+    if (this.form.dirty || this.lancamentoEditando || this.transferenciaEditando) return;
     this.aplicarLancamentoRapido();
   }
 
@@ -2262,6 +2281,9 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
   private concluirSalvamento(mensagem: string): void {
     this.salvando = false;
     this.chavePendente = null;
+    // Um `?novo=1` que não chegou a ser aplicado (carga falhou e a pessoa digitou) não volta por cima da recarga que
+    // segue o salvamento (D269).
+    this.preparoRapidoPendente = false;
     this.lancamentoEditando = null;
     this.transferenciaEditando = null;
     this.resetarFormulario();
@@ -2650,6 +2672,25 @@ export class LancamentosFinanceirosComponent implements OnInit, OnDestroy {
 
     categoria.updateValueAndValidity({ emitEvent: false });
     destino.updateValueAndValidity({ emitEvent: false });
+  }
+
+  /**
+   * Mantém a categoria coerente com o tipo (RN-070/RN-071): a de outra natureza — ou qualquer uma na transferência/
+   * ajuste — é limpa. No rápido, o campo vazio então recebe a categoria lembrada daquela natureza (RF-090.5); o
+   * formulário completo continua sem reaplicar padrão (a memória é do rápido — D264/D269).
+   */
+  private aplicarCategoriaDoTipo(tipo: TipoLancamentoFinanceiro): void {
+    const categoria = this.form.controls.categoriaId;
+    const atual = categoria.value;
+    if (atual !== null) {
+      const escolhida = this.categorias.find((item) => item.id === atual);
+      if (tipo !== "TRANSFERENCIA" && escolhida && escolhida.natureza === tipo) return;
+      categoria.setValue(null, { emitEvent: false });
+    }
+    if (!this.entradaRapida || this.lancamentoEditando || this.transferenciaEditando) return;
+    if (tipo !== "RECEITA" && tipo !== "DESPESA") return;
+    const padrao = this.categoriaPadraoLancamentoRapido(tipo);
+    if (padrao !== null) categoria.setValue(padrao, { emitEvent: false });
   }
 
   /** Origem e destino precisam ser contas diferentes (RN-022); o servidor repete a regra com 422. */

@@ -3244,12 +3244,14 @@
   `?novo=1`; (b) atalho de uma letra (`n`); (c) só um botão na tela.
 - **Escolha:** (a). O handler é registrado no `ngOnInit`/removido no `ngOnDestroy` (listener explícito), exige
   `altKey` e ausência de `ctrl`/`meta`/`shift`, usa `event.code === "KeyN"` (independente do layout), ignora
-  `input`/`textarea`/`select`/`contenteditable`, edição/transferência/ajuste em andamento, operação em voo e o
-  diálogo de histórico aberto. `?novo=1` lê o snapshot antes da canonicalização dos filtros (a chave `novo` é
-  removida pela normalização da F1-T06) e o preparo é aplicado depois da primeira carga (contas/categorias). A dica
-  fica em `role="status"` (texto) com o botão "Usar formulário completo" fora da região viva; o texto da página
-  anuncia o atalho. Fora de edição, o atalho substitui o rascunho do formulário de criação como um "novo"; como só
-  dispara fora de campos editáveis, a substituição é uma ação explícita (o `?novo=1` também é).
+  `input`/`textarea`/`select`/`contenteditable`, a **edição** e o **rascunho de transferência/ajuste** no formulário,
+  operação em voo e o diálogo de histórico aberto — e só consome o evento quando prepara o rápido (D269).
+  `?novo=1` lê o snapshot antes da canonicalização dos filtros (a chave `novo` é
+  removida pela normalização da F1-T06) e o preparo é aplicado depois da primeira carga (contas/categorias), só se o
+  formulário ainda estiver pristine. A dica fica em `role="status"` (texto) com o botão "Usar formulário completo"
+  fora da região viva; o texto da página anuncia o atalho e há um botão "Lançamento rápido" no cabeçalho. Fora de
+  edição e sem rascunho de transferência/ajuste, o atalho substitui o rascunho do formulário de criação simples como
+  um "novo"; como só dispara fora de campos editáveis, a substituição é uma ação explícita (o `?novo=1` também é).
 - **Motivo:** (b) colidiria com a navegação por letras de leitores de tela e com a digitação; (c) não atenderia ao
   "atalho no web" e seria menos eficiente. Ignorar campos editáveis preserva "ã" e "õ" no macOS; a tecla física
   funciona em ABNT2/US. O listener explícito com remoção documenta o ciclo de vida e é o caminho que o teste
@@ -3279,3 +3281,41 @@
 - **Motivo:** cobre a abertura, os defaults, a memória, o escopo, o Enter/validação, a idempotência, o W4 e a não
   regressão sem inventar cronômetro. A meta ≤ 15 s é verificável pelo fluxo documentado (atalho + 2 campos +
   Enter), não por medição artificial.
+
+### D269 — Rodada 1: categoria por natureza, rascunho preservado, evento e `?novo=1`
+- **Contexto:** o `reviewer` apontou (médios) que a categoria de **receita** lembrada nunca era aplicada — o handler
+  de `tipo` só limpava a de despesa — e que o atalho descartava rascunho de transferência/ajuste, embora
+  spec/RF-090.1/CA-web-4/PROGRESS/ROADMAP/D266 digam "ignorado durante transferência/ajuste". O `security-auditor`
+  apontou (baixos) `preventDefault` antes dos guards e o `?novo=1` aplicado por cima do que a pessoa digitou durante
+  carga/erro+retry. Opções para o rascunho: (a) manter o descarte e ajustar a documentação; (b) preservar o rascunho
+  e alinhar a documentação ao texto já aprovado.
+- **Escolha:**
+  - **(a) Categoria por natureza:** em `aplicarCategoriaDoTipo`, depois de limpar a categoria incompatível, o rápido
+    (sem edição) aplica a lembrada **da nova natureza** quando o campo ficou vazio; o formulário completo continua
+    sem reaplicar padrão.
+  - **(b) Rascunho preservado:** `iniciarLancamentoRapido` recusa quando `ehTransferencia`/`ehAjuste` (além de
+    edição/operação/histórico) e devolve `boolean`; o atalho só chama `preventDefault` quando ele prepara o rápido.
+    O botão "Lançamento rápido" em `page-actions` é o mesmo caminho e fica desabilitado quando a ação seria recusada.
+  - **(c) `?novo=1` sem apagar rascunho:** o preparo pendente é aplicado só com o formulário pristine/fora de edição;
+    se já houve digitação, é descartado sem reset e sem foco; também é limpo no `concluirSalvamento`. O parâmetro é
+    lido só no `ngOnInit` — navegar para a mesma rota não reaplica, e o botão cobre a descoberta.
+- **Motivo:** preservar o rascunho é a opção que **menos muda o que existe** e a que cumpre o texto já aprovado
+  (RF-090.1/CA-web-4 "ignorado na edição e em rascunho de transferência/ajuste"); manter o descarte exigiria reescrever
+  requisito, CA, spec e roadmap aprovados, contra a regra do modo autônomo. Aplicar a categoria da nova natureza é o
+  que a RF-090.5 e o cenário do Carlos já prometem, sem inventar categoria nem mudar o formulário completo.
+  `preventDefault` condicional e o `?novo=1` sem reset fecham os dois achados baixos sem nova superfície: o evento
+  deixa de ser bloqueado quando o rápido não age, e nenhum rascunho é descartado por um parâmetro de UI.
+
+### D270 — Rodada 1: evidência (6 testes novos, 450 Karma, gate full)
+- **Contexto:** a rodada de correções precisa provar cada achado sem enfraquecer teste e sem tocar backend.
+- **Escolha/registro:** **6 testes novos** no describe `lançamento rápido (F1-T09-web)` — troca de natureza
+  reaplicando a categoria de cada uma; memória de categoria de outra natureza não aplicada; rascunho de
+  transferência/ajuste preservado com o evento **não** consumido; botão "Lançamento rápido" (clique/estado);
+  `?novo=1` descartado sobre rascunho depois de carga com erro; chave mantida no 5xx e renovada depois do 401 —,
+  o teste do atalho ampliado (`Meta`/`Shift`/repique/`defaultPrevented` e alvos `select`/`textarea`/`contenteditable`)
+  e o cenário do atalho que fixava o descarte do rascunho **reescrito** para o comportamento correto (rascunho de
+  criação simples substituído; o de transferência/ajuste tem teste próprio). **450 Karma** (444 + 6) e
+  `bash scripts/verify-premium.sh` **full verde** (backend **559 H2** inalterado + `package` + `tsc`/build +
+  450 Karma). O W4 do `THREAT-MODEL.md` ganhou a evidência da F1-T09.
+- **Motivo:** cada achado tem um teste nomeado (comportamento, não implementação), a contagem cresce só pelo que foi
+  adicionado e nenhum teste existente perdeu asserção — o único alterado passou a provar o comportamento aprovado.

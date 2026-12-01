@@ -340,19 +340,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `false` por padrão. Spec §13; decisões D257–D262. A `-mobile` continua pendente e a tarefa fica 🟨; foco
 > pós-erro/retry e `[queryParams]` por método ficam como dívida baixa da F1-T10 (spec §13.5).
 
-> **F1-T09 (`-web`)** concluída em 2026-12-01 (modo autônomo) — a tela **`/financas/lancamentos`** ganhou o
-> **lançamento rápido** sem modal nem backend: `Alt+N` (tecla física `N`, ignorado em campos editáveis, com
-> modificadores extras, durante edição/transferência/ajuste, com operação em voo e com o histórico aberto) e
-> `?novo=1` preparam o formulário existente com **despesa, data de hoje, pendente** (`pagoEm` nulo), conta/categoria
-> lembradas em memória (só ativas e da natureza; fallback para a única conta ativa) e foco na descrição; Enter salva
-> pelo `ngSubmit`/`Idempotency-Key` da F1-T03, com validação/foco/401/W4 reusados e memória limpa no 401/reset.
-> O rápido só oferece receita/despesa e "Usar formulário completo" devolve transferência/ajuste sem perder o
-> digitado. A URL leva só `novo=1` e é canonicalizada sem ele; nada de valor financeiro em storage. **10 testes
-> novos** e **444 Karma** (434 + 10); gate `bash scripts/verify-premium.sh` full verde (backend **559 H2**
-> inalterado + `package` + `tsc`/build). Sem backend/migration/dependência, rota nova ou arquivo de
-> Tarefas/Admin/shell; a flag continua `false`. Spec `docs/specs/F1-T09-lancamento-rapido.md`; decisões D263–D268.
-> A `-mobile` (botão "+") continua pendente e a tarefa fica 🟨; atalho global via `app-financas-nav` e data do
-> servidor no rápido ficam com a F1-T10/owner.
+> **F1-T09 (`-web`)** concluída em 2026-12-01 (modo autônomo; rodada 1 da revisão no mesmo dia) — a tela
+> **`/financas/lancamentos`** ganhou o **lançamento rápido** sem modal nem backend: `Alt+N` (tecla física `N`,
+> ignorado em campos editáveis, com modificadores extras, na edição e em **rascunho de transferência/ajuste**, com
+> operação em voo e com o histórico aberto — e só consumindo o evento quando age), `?novo=1` e o botão
+> "Lançamento rápido" preparam o formulário existente com **despesa, data de hoje, pendente** (`pagoEm` nulo),
+> conta/categoria lembradas em memória (só ativas e da natureza; fallback para a única conta ativa) e foco na
+> descrição; Enter salva pelo `ngSubmit`/`Idempotency-Key` da F1-T03, com validação/foco/401/W4 reusados e memória
+> limpa no 401/reset. O rápido só oferece receita/despesa (trocar a natureza reaplica a categoria lembrada daquela
+> natureza) e "Usar formulário completo" devolve transferência/ajuste sem perder o digitado. A URL leva só `novo=1`
+> (lido apenas no `ngOnInit`) e é canonicalizada sem ele; nada de valor financeiro em storage. **10 testes novos** e
+> **444 Karma** (434 + 10) na entrega; a rodada 1 acrescentou **6** (categoria por natureza, rascunho preservado,
+> `?novo=1` sobre rascunho, botão, chave após 401 e atalho ampliado) e fechou em **450 Karma** (444 + 6), com gate
+> `bash scripts/verify-premium.sh` full verde (backend **559 H2** inalterado + `package` + `tsc`/build). Sem
+> backend/migration/dependência, rota nova ou arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec
+> `docs/specs/F1-T09-lancamento-rapido.md` §12/§12.8; decisões D263–D270. A `-mobile` (botão "+") continua pendente e
+> a tarefa fica 🟨; atalho global via `app-financas-nav` e data do servidor no rápido ficam com a F1-T10/owner.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

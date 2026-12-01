@@ -4,7 +4,7 @@
 > `F1-T06-lista-de-lancamentos.md` e `F1-T08-resumo-financeiro.md`.
 
 - **Status:** Aprovada (modo autônomo, 2026-12-01) · parte `-web` concluída em 2026-12-01
-  (entrega na §12); `-mobile` pendente
+  (entrega na §12, correções da revisão na §12.8); `-mobile` pendente
 - **Data:** 2026-12-01 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T09 · **Fase:** 1 · **Prioridade:** P0 · **Release:** 4.0
 - **Requisitos:** PRD §4 (Eficiência — tempo médio para registrar um lançamento ≤ 15 s), RF-030/RF-031
@@ -26,13 +26,13 @@ valor. Para o lançamento do dia a dia (um almoço, uma corrida, um salário), o
 **descrição e valor**; os demais são quase sempre os mesmos da última vez.
 
 **Objetivo (web):** entregar uma forma de **lançamento rápido** que **menos muda o existente**:
-um atalho de teclado (`Alt+N`) e um link `?novo=1` na própria tela de lançamentos preparam o
-formulário existente com os padrões do dia a dia e levam o foco direto à descrição. A pessoa digita
-a descrição, o valor e pressiona **Enter** para salvar. A conta e a categoria são lembradas **só em
-memória** (a última criação simples bem-sucedida), sem storage, sem cálculo no cliente e sem
-contrato novo: o `POST /api/financas/lancamentos` da F1-T03 continua sendo a única escrita, com
-`Idempotency-Key` e sem `versao` (criação). A transferência e o ajuste continuam no formulário
-completo; o rápido oferece só receita/despesa.
+um atalho de teclado (`Alt+N`), um botão no cabeçalho e um link `?novo=1` na própria tela de
+lançamentos preparam o formulário existente com os padrões do dia a dia e levam o foco direto à
+descrição. A pessoa digita a descrição, o valor e pressiona **Enter** para salvar. A conta e a
+categoria são lembradas **só em memória** (a última criação simples bem-sucedida), sem storage, sem
+cálculo no cliente e sem contrato novo: o `POST /api/financas/lancamentos` da F1-T03 continua sendo a
+única escrita, com `Idempotency-Key` e sem `versao` (criação). A transferência e o ajuste continuam no
+formulário completo; o rápido oferece só receita/despesa.
 
 ## 2. Usuários e cenários
 
@@ -61,11 +61,11 @@ completo; o rápido oferece só receita/despesa.
 
 | ID | Requisito | Prioridade |
 |---|---|---|
-| RF-090.1 | Na tela `/financas/lancamentos`, `Alt+N` prepara o lançamento rápido; o atalho é ignorado em campos editáveis, com `Ctrl`/`Meta`/`Shift`, durante edição/transferência/ajuste, com operação em voo ou com o diálogo de histórico aberto | Must |
-| RF-090.2 | `/financas/lancamentos?novo=1` abre a tela já com o lançamento rápido preparado (link direto), e a URL é canonicalizada sem `novo` depois de aplicado | Must |
+| RF-090.1 | Na tela `/financas/lancamentos`, `Alt+N` prepara o lançamento rápido; o mesmo preparo tem um botão "Lançamento rápido" no cabeçalho (descoberta). O atalho é ignorado em campos editáveis, com `Ctrl`/`Meta`/`Shift`/repique ou evento já tratado, **na edição e em rascunho de transferência/ajuste**, com operação em voo ou com o diálogo de histórico aberto — e só consome o evento quando realmente prepara o rápido | Must |
+| RF-090.2 | `/financas/lancamentos?novo=1` abre a tela já com o lançamento rápido preparado (link direto), e a URL é canonicalizada sem `novo` depois de aplicado; o parâmetro é lido só na abertura (`ngOnInit`) e **não** se aplica sobre um rascunho já digitado (carga lenta/erro + retry) | Must |
 | RF-090.3 | O rápido prepara o formulário existente com `tipo=DESPESA`, data de hoje (`dataHojeApi`, o mesmo padrão da tela), `pago=false`/`pagoEm=null`, descrição/valor/observação vazios | Must |
 | RF-090.4 | Conta padrão: a última conta usada em uma criação simples bem-sucedida, se ainda estiver ativa; senão, a única conta ativa; senão, vazia | Must |
-| RF-090.5 | Categoria padrão: a última categoria da mesma natureza (despesa no rápido) usada em criação simples bem-sucedida, se ainda estiver ativa e da natureza do tipo; senão, vazia | Must |
+| RF-090.5 | Categoria padrão: a última categoria da mesma natureza (despesa no rápido) usada em criação simples bem-sucedida, se ainda estiver ativa e da natureza do tipo; senão, vazia. Trocar o tipo no rápido (despesa ↔ receita) limpa a categoria incompatível e **reaplica a lembrada da nova natureza** quando o campo ficou vazio | Must |
 | RF-090.6 | O foco vai para a descrição; o formulário é o mesmo (`ngSubmit`), então **Enter** salva quando os campos válidos estão preenchidos; inválido, marca e foca o primeiro campo com erro (ordem da F1-T03) | Must |
 | RF-090.7 | Enquanto o rápido está ativo, o seletor de tipo oferece só Receita/Despesa; "Usar formulário completo" sai do rápido e devolve os quatro tipos (transferência/ajuste) | Must |
 | RF-090.8 | A criação reusa `POST /api/financas/lancamentos`, `Idempotency-Key` por envio (reuso na retentativa do mesmo payload e renovação quando muda) e o tratamento de 401/409/404/422/429 da tela | Must |
@@ -87,7 +87,8 @@ completo; o rápido oferece só receita/despesa.
   nasce em despesa, mas aceita receita no seletor restrito.
 - **RN-070/RN-071:** a categoria precisa ser da natureza do tipo. O padrão lembrado só é reaplicado
   se a categoria ainda existir, estiver ativa e for da natureza do tipo; trocar o tipo limpa a
-  categoria incompatível (comportamento existente da tela).
+  categoria incompatível (comportamento existente da tela) e, **no rápido**, aplica a categoria
+  lembrada da nova natureza quando o campo ficou vazio (D269).
 - **RN-100:** a `Idempotency-Key` continua sendo gerada por envio e reusada na retentativa do mesmo
   payload; o rápido não cria uma chave nova nem envia a chave na URL.
 - **Pago/pendente:** o padrão é **pendente** (`pago=false`, `pagoEm=null`), igual ao checkbox "Já foi
@@ -101,10 +102,13 @@ completo; o rápido oferece só receita/despesa.
 - **Transferência e ajuste fora do rápido:** o rápido cria só receita/despesa. Enquanto ativo, o
   seletor de tipo não oferece `TRANSFERENCIA`/`AJUSTE`; "Usar formulário completo" restaura as
   opções e o fluxo normal (F1-T04/F1-T07), sem perder o que já foi digitado.
-- **Rascunho do formulário:** fora de edição, o rápido substitui o conteúdo do formulário de criação
-  (descrição, valor, observação e seleções) como um "novo lançamento". Para não descartar digitação
-  por acidente, o atalho só dispara fora de campos editáveis e é ignorado durante edição/
-  transferência/ajuste; o link `?novo=1` é uma ação explícita.
+- **Rascunho do formulário:** fora de edição, o rápido substitui o conteúdo do formulário de **criação
+  simples** (descrição, valor, observação e seleções) como um "novo lançamento". Para não descartar
+  digitação por acidente, o atalho é ignorado na edição e **quando o formulário está em rascunho de
+  transferência/ajuste** (o rápido não os oferece — o rascunho é preservado e o evento não é
+  consumido), e o preparo do `?novo=1` é descartado se o formulário já foi digitado antes da primeira
+  carga terminar (D269). Fora isso, o atalho e o link são ações explícitas; o botão "Lançamento
+  rápido" segue a mesma regra.
 - **Memória, não storage:** a conta/categoria lembradas vivem em campos do componente e são
   atualizadas **somente após uma criação simples bem-sucedida**. Não vão para
   `localStorage`/`sessionStorage`/URL/cookies; o 401 limpa a memória, o formulário e a chave (W4).
@@ -140,8 +144,9 @@ completo; o rápido oferece só receita/despesa.
   da natureza), com fallback para a única conta ativa; sem padrão válido, o campo fica vazio e a
   validação existente pede a escolha.
 - [ ] **CA-web-4** — o atalho é ignorado em `input`/`textarea`/`select`/`contenteditable`, com
-  `Ctrl`/`Meta`/`Shift`, durante edição/transferência/ajuste, com operação em voo e com o histórico
-  aberto; a digitação normal (inclusive `Option+N` em campo de texto) não é capturada.
+  `Ctrl`/`Meta`/`Shift`/repique ou evento já tratado, na edição e em rascunho de
+  transferência/ajuste, com operação em voo e com o histórico aberto; a digitação normal (inclusive
+  `Option+N` em campo de texto) não é capturada e o evento só é consumido quando o rápido age.
 - [ ] **CA-web-5** — Enter no formulário envia; inválido, não envia e foca descrição → valor →
   conta → categoria, como a F1-T03; o envio bem-sucedido mostra "Lançamento criado." e recarrega.
 - [ ] **CA-web-6** — enquanto o rápido está ativo, o seletor oferece só Receita/Despesa; "Usar
@@ -195,7 +200,8 @@ tela (`message`, `code`, `errors[]` → campos) e o 401 limpa o estado (W4).
     descrição (setter de `ViewChild`), restrição de tipos e saída para o formulário completo,
     limpeza no 401/reset. Reusa validação, foco de erro, idempotência e `traduzirErroApi`.
   - `pages/lancamentos/lancamentos.component.html`: dica do rápido em `role="status"` com o botão
-    "Usar formulário completo" e menção ao atalho no texto da página.
+    "Usar formulário completo", botão "Lançamento rápido" no cabeçalho (com `aria-keyshortcuts`) e
+    menção ao atalho no texto da página.
   - **Sem** serviço, modelo, rota, backend, migration ou dependência nova.
 - **Mobile (`-mobile`, pendente):** botão "+" na aba de Finanças e o mesmo fluxo no app, em outro
   repositório; esta spec e a §12 são a referência.
@@ -212,6 +218,10 @@ tela (`message`, `code`, `errors[]` → campos) e o 401 limpa o estado (W4).
 | `Alt+N` prepara o rápido com defaults e foco na descrição | Componente | Karma/Jasmine | RF-090.1/3/6 |
 | Atalho ignorado em campo editável, com modificador, em edição e com histórico aberto | Componente | Karma/Jasmine | RF-090.1/CA-web-4 |
 | Conta/categoria lembradas após criação simples; fallback de conta única; arquivada/incompatível descartada | Componente | Karma/Jasmine | RF-090.4/5/CA-web-3 |
+| Trocar o tipo no rápido reaplica a categoria lembrada da nova natureza (despesa ↔ receita) | Componente | Karma/Jasmine | RF-090.5 |
+| Atalho e botão preservam o rascunho de transferência/ajuste e não consomem o evento quando recusam | Componente | Karma/Jasmine | RF-090.1/D269 |
+| `?novo=1` descartado (sem reset/foco) quando a pessoa já digitou antes da primeira carga | Componente | Karma/Jasmine | RF-090.2/D269 |
+| Botão "Lançamento rápido" na tela prepara e fica desabilitado quando a ação seria recusada | Componente | Karma/Jasmine | RF-090.1 |
 | Tipos restritos a receita/despesa no rápido e retorno ao completo | Componente | Karma/Jasmine | RF-090.7/CA-web-6 |
 | Validação/foco (descrição → valor) e Enter salvando com os defaults | Componente | Karma/Jasmine | RF-090.6/CA-web-5 |
 | Reuso/renovação da `Idempotency-Key` no rápido | Componente | Karma/Jasmine | RN-100/CA-web-7 |
@@ -234,13 +244,15 @@ idempotência/401/W4 (D267); evidência e pendências (D268).
 ### 12.1 O que foi entregue
 
 - **Forma escolhida (D263):** o rápido é o **próprio formulário da tela de lançamentos**, preparado
-  por `Alt+N` ou pelo link `?novo=1`. Não há modal, botão flutuante, rota, serviço ou endpoint novo;
-  a tela de Tarefas/shell/nav não muda.
-- **Atalho e link:** `Alt+N` (tecla física `N`, sem `Ctrl`/`Meta`/`Shift`) prepara o rápido; é
-  ignorado dentro de `input`/`textarea`/`select`/`contenteditable`, durante edição/transferência/
-  ajuste, com operação em voo e com o diálogo de histórico aberto. `?novo=1` prepara o rápido na
-  abertura e a URL é canonicalizada sem `novo` (a normalização de filtros da F1-T06 já remove
-  chaves desconhecidas).
+  por `Alt+N`, pelo botão "Lançamento rápido" ou pelo link `?novo=1`. Não há modal, botão flutuante,
+  rota, serviço ou endpoint novo; a tela de Tarefas/shell/nav não muda.
+- **Atalho e link:** `Alt+N` (tecla física `N`, sem `Ctrl`/`Meta`/`Shift`/repique) prepara o rápido;
+  é ignorado dentro de `input`/`textarea`/`select`/`contenteditable`, na edição e em **rascunho de
+  transferência/ajuste**, com operação em voo e com o diálogo de histórico aberto — e só consome o
+  evento quando realmente prepara o rápido. `?novo=1` prepara o rápido na abertura e a URL é
+  canonicalizada sem `novo` (a normalização de filtros da F1-T06 já remove chaves desconhecidas). Um
+  botão "Lançamento rápido" no cabeçalho da tela oferece o mesmo preparo, desabilitado quando a ação
+  seria recusada (§12.8).
 - **Defaults (D264):** despesa, data de hoje (`dataHojeApi`), pendente (`pago=false`/`pagoEm=null`),
   descrição/valor/observação vazios, conta/categoria da última criação simples bem-sucedida — só se
   ainda estiverem ativas e a categoria for da natureza do tipo; fallback para a única conta ativa;
@@ -268,8 +280,8 @@ idempotência/401/W4 (D267); evidência e pendências (D268).
   diferente de `1` não ativa e a URL é canonicalizada sem `novo`.
 - [x] **CA-web-3** — conta/categoria lembradas da última criação simples, fallback de conta única,
   descarte de arquivada/incompatível e campo vazio sem padrão válido.
-- [x] **CA-web-4** — atalho ignorado em campo editável, com modificador, em edição/transferência/
-  ajuste, com operação em voo e com o histórico aberto.
+- [x] **CA-web-4** — atalho ignorado em campo editável, com modificador, na edição e em rascunho de
+  transferência/ajuste, com operação em voo e com o histórico aberto.
 - [x] **CA-web-5** — Enter envia; inválido foca descrição → valor; sucesso mostra "Lançamento
   criado.", recarrega e volta ao estado normal (foco no título do formulário).
 - [x] **CA-web-6** — tipos restritos no rápido e "Usar formulário completo" devolvendo os quatro.
@@ -291,7 +303,9 @@ idempotência/401/W4 (D267); evidência e pendências (D268).
 
 `docs/auto/DECISOES-F1.md` D263–D268: forma (a) atalho + `?novo=1` reusando o formulário (D263);
 defaults/memória e pago/pendente (D264); escopo só receita/despesa e saída para o completo (D265);
-acessibilidade/atalho (D266); idempotência/401/W4 (D267); evidência e pendências (D268).
+acessibilidade/atalho (D266); idempotência/401/W4 (D267); evidência e pendências (D268). A rodada 1
+acrescenta D269 (categoria por natureza, rascunho preservado, `preventDefault` condicional e `?novo=1`
+sem reset) e D270 (evidência: 6 testes, 450 Karma).
 
 ### 12.5 Pendências desta parte
 
@@ -302,6 +316,9 @@ acessibilidade/atalho (D266); idempotência/401/W4 (D267); evidência e pendênc
 - **Data do servidor no rápido:** o padrão continua o `hoje` do dispositivo, como o formulário
   completo (F1-T03); alinhar ao `hoje` do fuso do espaço é uma decisão da F1-T10/owner.
 - **Flag em produção:** continua desligada por padrão até a `F1-T07-mobile` (D231/D241).
+- **`?novo=1` só na abertura:** o parâmetro é lido uma única vez no `ngOnInit`; navegar para a mesma
+  rota com `?novo=1` com a tela já montada (ou voltar pelo histórico) não reaplica o preparo. O botão
+  "Lançamento rápido" no cabeçalho cobre a descoberta e o uso repetido sem recarregar (D269).
 
 ### 12.6 Revisão
 
@@ -309,13 +326,70 @@ A revisão por `reviewer`/`security-auditor` **não foi executada dentro do exec
 profundidade de subagentes = 1); o orquestrador do modo Desktop chama os dois depois da entrega. O
 veredito final fica em `.auto/revisao.md`.
 
+**Rodada 1 (2026-12-01):** `reviewer` aprovou com ressalvas (2 médios: categoria de receita lembrada
+nunca aplicada e atalho descartando rascunho de transferência/ajuste) e o `security-auditor` não teve
+achado bloqueante/alto/médio (2 baixos: `preventDefault` antes dos guards e `?novo=1` sobre rascunho).
+Todas as correções estão na §12.8, com decisões em D269/D270.
+
 ### 12.7 Gate final do executor
 
 - `bash scripts/verify-premium.sh` **full verde** (`OK: gate Web/Admin concluído (full)`): backend
   **559 H2** inalterado (0 falhas/erros/skips) + `package` + `tsc`/build + **444 Karma** (434 + 10,
-  0 falhas); `--postgres` não se aplica.
+  0 falhas); `--postgres` não se aplica. O número final, depois da §12.8, está na §12.8.3.
 - O build Angular mantém o aviso de budget inicial (663,35 kB > 650 kB) já existente no baseline; o
   diff é todo do chunk lazy de Finanças (`financas-routes`, ~188 kB) e o gate considera o aviso
   não bloqueante.
 - Comparação: **434 Karma** antes desta parte (F1-T08-web) → **444** agora; nenhum teste existente
   enfraquecido, Tarefas/Admin/shell sem alteração e nenhuma migration.
+
+### 12.8 Rodada 1 de correções (reviewer + security-auditor, 2026-12-01)
+
+#### 12.8.1 O que mudou
+
+1. **Categoria de receita lembrada (médio, RF-090.5):** o handler de `tipo.valueChanges` deixou de
+   só limpar a categoria incompatível. Em `aplicarCategoriaDoTipo`, quando o campo fica vazio e o
+   formulário está no rápido (sem edição), a categoria lembrada **da nova natureza** é aplicada —
+   despesa → receita aplica a de receita, e a volta reaplica a de despesa. O formulário completo
+   continua sem reaplicar padrão (D269).
+2. **Rascunho de transferência/ajuste preservado (médio-baixo, RF-090.1/CA-web-4):** `iniciarLancamentoRapido`
+   passou a recusar o preparo quando o formulário está em rascunho de `TRANSFERENCIA`/`AJUSTE`
+   (`ehTransferencia`/`ehAjuste`), além da edição, operação em voo e histórico aberto. O atalho, o
+   botão e a spec/PROGRESS/ROADMAP/D266 falam a mesma língua: "ignorado na edição e em rascunho de
+   transferência/ajuste". O teste do atalho foi reescrito para provar a preservação (e o rascunho de
+   criação simples continua sendo substituído, como no D263).
+3. **`preventDefault` só quando age (security B1):** `iniciarLancamentoRapido(): boolean` devolve
+   `false` quando a ação é recusada e o handler só consome o evento nesse retorno — o atalho do
+   navegador/leitor de tela não é mais bloqueado em edição/rascunho. O `historicoAberto` passou para
+   dentro do preparo (o handler ficou puro e testável).
+4. **`?novo=1` não apaga rascunho (security B2):** o preparo pendente só é aplicado se o formulário
+   estiver pristine/fora de edição; se já houve digitação (carga lenta/erro + retry), ele é
+   descartado **sem resetar** e sem roubar o foco. O pendente também é limpo no `concluirSalvamento`.
+5. **Affordance visível (reviewer #3):** botão "Lançamento rápido" em `page-actions`, com
+   `aria-keyshortcuts="Alt+N"`, desabilitado por `!lancamentoRapidoDisponivel` (operação, edição,
+   rascunho de transferência/ajuste ou histórico aberto). O `?novo=1` continua como deep link.
+6. **Nits:** "Usar formulário completo" desabilitado com `acoesBloqueadas`; o `?novo=1` só é lido no
+   `ngOnInit` (§12.5).
+7. **W4/O3:** a F1-T09 entrou na evidência do `W4` do `THREAT-MODEL.md` (memória de conta/categoria só
+   no componente, 401 limpa, nenhum storage).
+8. **Cobertura (reviewer #5):** 6 testes novos — troca de natureza reaplicando a categoria de cada
+   uma; memória de categoria de outra natureza não aplicada; rascunho de transferência/ajuste
+   preservado com o evento não consumido; botão da tela (clique/estado); `?novo=1` descartado sobre
+   rascunho depois de carga com erro; chave mantida no 5xx e renovada depois do 401 — mais o teste do
+   atalho ampliado com `Meta`/`Shift`/repique/`defaultPrevented` e alvos `select`/`textarea`/
+   `contenteditable`.
+
+#### 12.8.2 Decisões
+
+D269 (comportamento do rápido na rodada 1) e D270 (evidência da rodada 1), em
+`docs/auto/DECISOES-F1.md`.
+
+#### 12.8.3 Execução real (2026-12-01, rodada 1)
+
+- Suíte do componente: **118 Karma** verdes (`lancamentos.component.spec.ts`), incluindo os 6 testes
+  novos e o teste do atalho ampliado.
+- `bash scripts/verify-premium.sh` **full verde**: backend **559 H2** inalterado (0 falhas/erros/skips,
+  nenhum arquivo de backend tocado) + `package` + `tsc`/build + **450 Karma** (444 + 6, 0 falhas).
+- `--postgres` **não se aplica** (nenhuma alteração de backend/banco/migration).
+- Nenhum teste existente foi enfraquecido: o único ajuste foi o cenário que fixava o descarte do
+  rascunho de transferência, reescrito para o comportamento correto (preservar) e coberto por um
+  teste próprio de rascunho de criação simples sendo substituído.
