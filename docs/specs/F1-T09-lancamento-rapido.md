@@ -73,6 +73,10 @@ completo; o rápido oferece só receita/despesa.
 | RF-090.10 | Nenhum cálculo no cliente (sinal vem do tipo, centavos inteiros); nenhuma rota/tela de Tarefas/Admin/shell muda; sem backend, migration ou dependência | Must |
 | RF-090.11 | A tela anuncia o atalho e a dica do rápido em `role="status"`, com foco visível e sem capturar a digitação normal | Must |
 
+> **Nota de rastreabilidade:** o PRD não tem um RF específico para o atalho; a métrica de eficiência é o
+> §4 do PRD e a criação de receita/despesa é a RF-030/RF-031. Os IDs `RF-090.x` são requisitos de UI
+> desta sub-tarefa (web), não um RF novo do produto.
+
 ## 4. Regras de negócio
 
 - **Reuso integral da F1-T03:** o rápido não é um recurso novo nem um segundo formulário; ele apenas
