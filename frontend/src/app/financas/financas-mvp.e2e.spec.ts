@@ -58,7 +58,14 @@ const API_LANCAMENTOS = `${API_BASE}/financas/lancamentos`;
 const API_SALDOS = `${API_BASE}/financas/saldos`;
 const API_RESUMO = `${API_BASE}/financas/resumo`;
 
-const CABECALHO_UUID = /^[0-9a-f-]{32,36}$/i;
+/**
+ * Formato aceito do `Idempotency-Key`: o UUID canônico (`8-4-4-4-12`) ou, explicitamente, o fallback de 32 hex de
+ * `chaveIdempotencia` quando o ambiente não tem `crypto.randomUUID` (D37). Ancorado para não aceitar qualquer
+ * sequência de hex/hífen de 32–36 caracteres.
+ */
+const UUID_CANONICO = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const HEX_32 = "[0-9a-f]{32}";
+const CABECALHO_UUID = new RegExp(`^(?:${UUID_CANONICO}|${HEX_32})$`, "i");
 
 const CONTA_CORRENTE: ContaFinanceira = {
   id: 1,
@@ -486,13 +493,15 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
   });
 
   it("cria, arquiva e exclui conta pela tela, com Idempotency-Key e foco na confirmação", async () => {
+    // O spy entra antes do `RouterTestingHarness` e da navegação: a carga inicial também tem de provar que não grava
+    // nada em storage (W4). A escrita do `usuario` de teste no `preparar()` é o seed da sessão e sai da contagem.
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
     await preparar();
+    gravar.calls.reset();
     const contas = await harness.navigateByUrl("/financas/contas", ContasComponent);
     responderContas([]);
     responderSaldos(saldosDe([], 0, 0));
     detectar();
-
-    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
 
     contas.form.patchValue({
       nome: "Corrente",
@@ -598,9 +607,16 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
     expect(texto()).toContain("- R$ 450,00");
     expect(texto()).toContain("Aluguel");
     expect(texto()).toContain("Para a poupança");
-    expect(texto()).toContain("Corrente");
-    expect(texto()).toContain("Poupança");
-    expect(texto()).toContain("R$ 500,00");
+    // "Corrente"/"Poupança" também aparecem nos `<option>` dos filtros: a prova da consolidação é o par origem → destino
+    // **dentro da única linha da transferência**, com valor neutro (sem `+`/`-`).
+    const linhaTransferencia = elemento().querySelector<HTMLLIElement>("li.lancamento-item.transferencia");
+    expect(linhaTransferencia).not.toBeNull();
+    const textoDaTransferencia = (linhaTransferencia?.textContent ?? "").replace(/\s+/g, " ");
+    expect(textoDaTransferencia).toContain("Corrente → Poupança");
+    expect(textoDaTransferencia).toContain("R$ 500,00");
+    expect(textoDaTransferencia).not.toContain("+ R$ 500,00");
+    expect(textoDaTransferencia).not.toContain("- R$ 500,00");
+    expect(elemento().querySelectorAll("li.lancamento-item.transferencia").length).toBe(1);
     expect(texto()).toContain("Ajuste de entrada");
     expect(texto()).toContain("+ R$ 25,00");
 
@@ -688,15 +704,24 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
       descricao: "Para a poupança",
       versao: 0,
     });
+    // O par volta **pendente** (`pagoEm: null`) para provar o badge dentro da linha: o "Pendente" do `<option>` do
+    // filtro de situação não é evidência do badge.
     carregarLancamentos({
-      itens: [TRANSFERENCIA_SAIDA, TRANSFERENCIA_ENTRADA],
+      itens: [
+        { ...TRANSFERENCIA_SAIDA, pagoEm: null },
+        { ...TRANSFERENCIA_ENTRADA, pagoEm: null },
+      ],
       proximoCursor: null,
       temMais: false,
     });
     expect(texto()).toContain("Transferência criada.");
-    expect(texto()).toContain("Para a poupança");
-    expect(texto()).toContain("R$ 500,00");
-    expect(texto()).toContain("Pendente");
+    const linhaCriada = elemento().querySelector<HTMLLIElement>("li.lancamento-item.transferencia");
+    expect(linhaCriada).not.toBeNull();
+    const textoDaLinhaCriada = (linhaCriada?.textContent ?? "").replace(/\s+/g, " ");
+    expect(textoDaLinhaCriada).toContain("Para a poupança");
+    expect(textoDaLinhaCriada).toContain("Corrente → Poupança");
+    expect(textoDaLinhaCriada).toContain("R$ 500,00");
+    expect(textoDaLinhaCriada).toContain("Pendente");
 
     // Ajuste: direção própria, sem categoria, rota `/ajustes`.
     lancamentos.form.controls.tipo.setValue("AJUSTE");
@@ -810,7 +835,10 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
   });
 
   it("aplica o lote atômico pela seleção e, no 401, limpa a tela sem gravar em storage (W4)", async () => {
+    // Spy instalado antes do `RouterTestingHarness`/navegação: a carga inicial e o lote também não podem gravar (W4).
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
     await preparar();
+    gravar.calls.reset();
     const lancamentos = await harness.navigateByUrl("/financas/lancamentos", LancamentosFinanceirosComponent);
     carregarLancamentos({ itens: [MERCADO, ALUGUEL], proximoCursor: null, temMais: false });
 
@@ -849,8 +877,6 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
     expect(texto()).toContain("2 lançamentos marcados como pagos.");
     expect(lancamentos.selecionados.size).toBe(0);
 
-    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
-
     // 401 em uma leitura: o forkJoin falha e a tela descarta lista, filtros, seleção e memória do rápido (W4).
     clicar("Atualizar");
     responderContas([CONTA_CORRENTE, CONTA_POUPANCA]);
@@ -879,7 +905,10 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
   });
 
   it("mostra saldos e resumo exatamente como o servidor devolveu e navega com os filtros do mês", async () => {
+    // Spy antes do harness/navegação: nenhuma tela de saldos/resumo pode gravar em storage (W4).
+    const gravar = spyOn(Storage.prototype, "setItem").and.callThrough();
     await preparar();
+    gravar.calls.reset();
     const contas = await harness.navigateByUrl("/financas/contas", ContasComponent);
     responderContas([CONTA_CORRENTE, CONTA_CARTAO_ARQUIVADA]);
     responderSaldos(saldosDe([SALDO_CORRENTE], 394500, 229500));
@@ -953,5 +982,6 @@ describe("E2E de tela do MVP de Finanças (F1-T10-web)", () => {
     expect(texto()).toContain("Filtros ativos");
     expect(texto()).toContain("Nenhum lançamento encontrado com os filtros.");
     expect(TestBed.inject(Router).url).not.toContain("novo");
+    expect(gravar).not.toHaveBeenCalled();
   });
 });

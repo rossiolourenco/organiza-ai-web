@@ -4,6 +4,7 @@ import { Router, provideRouter } from "@angular/router";
 import { RouterTestingHarness } from "@angular/router/testing";
 import { of } from "rxjs";
 
+import { routes as rotasDoApp } from "../app.routes";
 import { financasGuard } from "./financas.guard";
 import { FINANCAS_ROUTES } from "./financas.routes";
 import { ModulosService } from "../services/modulos.service";
@@ -194,5 +195,29 @@ describe("rotas de Finanças", () => {
 
     expect(TestBed.inject(Router).url).toBe("/home");
     expect(harness.routeNativeElement?.textContent).toContain("Início");
+  });
+
+  /**
+   * Regressão do **wiring real**: o E2E e as specs acima montam uma árvore de rotas própria (`rotas()`), então uma
+   * remoção do `loadChildren`/`canActivate` em `app.routes.ts` passaria despercebida. Aqui o módulo real é importado e
+   * só a entrada é inspecionada — sem `bootstrapApplication`, sem navegação e sem carregar o app inteiro (A1).
+   */
+  it("registra /financas no app real com loadChildren e financasGuard na entrada do shell", () => {
+    const shell = rotasDoApp.find((rota) => rota.path === "" && rota.children);
+    expect(shell).toBeDefined();
+
+    const financas = shell?.children?.find((rota) => rota.path === "financas");
+    expect(financas).toBeDefined();
+    expect(financas?.component).toBeUndefined();
+    expect(typeof financas?.loadChildren).toBe("function");
+    expect(financas?.canActivate).toEqual([financasGuard]);
+    // As telas continuam vindo das rotas lazy do módulo (nenhuma duplicação no app).
+    expect(FINANCAS_ROUTES.map((rota) => rota.path)).toEqual([
+      "",
+      "resumo",
+      "contas",
+      "lancamentos",
+      "categorias",
+    ]);
   });
 });
