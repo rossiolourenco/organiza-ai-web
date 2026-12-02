@@ -70,10 +70,14 @@ shred -u /root/.organiza-admin-password
 ## 7. Backup manual
 
 ```bash
+/usr/local/bin/organiza-backup.sh --verificar   # confere dependências, chave e B2 (não gera dump)
 systemctl start organiza-ai-backup.service
 tail -5 /var/log/organiza-ai/backup.log
-ls -lh /var/backups/organiza-ai
+ls -lh /var/backups/organiza-ai                 # organiza_ai-*.dump.age (14 dias)
 ```
+
+O dump em claro não fica no disco: o script cifra com `age` e envia só o `.age` ao B2. Restauração e custódia da
+chave privada: `DEPLOY-VM-BACKUP.md` §7–§8.
 
 ## 8. Renovação TLS
 

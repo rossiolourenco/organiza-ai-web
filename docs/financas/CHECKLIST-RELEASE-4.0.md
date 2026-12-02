@@ -24,7 +24,9 @@
 
 - [ ] **2.1** Backup completo + ensaio em **cópia PostgreSQL 17** antes da janela (RNF-07: RPO ≤ 24 h, RTO ≤ 4 h).
   A role de backup `organiza_ai_backup` (`BYPASSRLS`, só leitura, fora da aplicação) e o smoke do dump com uma
-  tabela financeira estão validados (`V008`/`V009` concedem `SELECT` a ela quando existe).
+  tabela financeira estão validados (`V008`/`V009` concedem `SELECT` a ela quando existe). **DD-10 versionada na
+  F1-T14:** `docs/deploy/backup/` cifra com `age`, envia só o `.age` ao B2 e mantém 14 dias local; falta o dono
+  instalar, rodar `--verificar`/o primeiro backup e **restaurar um arquivo baixado** (guia §7) com a evidência aqui.
 - [ ] **2.2** Role **`organiza_ai_app`** criada/validada **antes** da V006/V008/V009/V010/V011: `NOSUPERUSER`,
   `NOBYPASSRLS`, não dona das tabelas; `GRANT` mínimo da §2.1 do runbook. Criar a role depois deixa as tabelas sem
   privilégio (`42501`) e induz a um `GRANT ALL` que reabre a trilha append-only.
@@ -96,9 +98,11 @@
   (`server.error.include-stacktrace=never`, guarda de log financeiro); a **PII da trilha** (IP/UA) é a §5.1/DD-03 e o
   risco de **valor financeiro no `PSQLException` do log de um 500** (R17) é a decisão **P12** do §7.
 - [ ] **5.5** **R13** `app.rls.exigir-usuario-restrito=true`; **R5** `X-Forwarded-For`/`real_ip` no Nginx; **R15**
-  PostgreSQL sem TLS em loopback (aceito, revisão de infra); **R3** criptografia/retém do dump de backup; **R17**
-  stack trace de 500 não vai ao cliente; **R21** `?texto=` no `access.log` (mitigação: `log_format` sem query ou
-  busca por POST); **R6** rate limit de 60 escritas/min é por instância (trava distribuída antes de multi-instância).
+  PostgreSQL sem TLS em loopback (aceito, revisão de infra); **R3** criptografia/retenção do dump de backup —
+  **DD-10 implementada no repositório na F1-T14** (`age` + B2 + 14 dias local/30 remoto, guia §7); falta instalar e
+  testar a restauração; **R17** stack trace de 500 não vai ao cliente; **R21** `?texto=` no `access.log`
+  (mitigação: `log_format` sem query ou busca por POST); **R6** rate limit de 60 escritas/min é por instância
+  (trava distribuída antes de multi-instância).
 - [ ] **5.6** CORS por allowlist (inclui `Idempotency-Key`), `X-Correlation-Id` só UUID válido, HSTS/`frame DENY` no
   Nginx e a API com `default-src 'none'`. Sem segredo no repositório/log/bundle.
 - [ ] **5.7** Threat model revisado e assinado (API/Web em `docs/financas/THREAT-MODEL.md`; Mobile em

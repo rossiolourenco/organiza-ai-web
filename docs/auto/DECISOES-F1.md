@@ -4168,3 +4168,115 @@
   PROGRESS/roadmap e LOG.
 - **Motivo:** fechar os itens da revisão com evidência repetível e sem enfraquecer o teste (as novas verificações só
   aumentam a cobertura).
+
+## F1-T14-api (2026-12-02) — backup criptografado (age + Backblaze B2, DD-10)
+
+> Implementa a decisão do dono **DD-10** (backup cifrado com `age`, cópia externa diária no B2 pela API S3, chave
+> privada fora da VM, retenção local de 14 dias, teste de restauração do arquivo baixado). O agente entrega os
+> artefatos e o guia; **não instala, não acessa a VM e não cria conta/bucket/chave**.
+
+### D341 — Escopo: artefatos operacionais versionados + guia + guarda estática; nada de instalação
+- **Contexto:** a DD-10 manda entregar "script + systemd + guia em `docs/DEPLOY-VM-BACKUP.md`" e o dono cria
+  conta/bucket/chave e instala. O repositório não tem VM, `age`, `rclone` nem systemd para executar o fluxo.
+- **Opções:** (a) versionar script/units/exemplos em `docs/deploy/backup/`, reescrever o guia e testar
+  estaticamente no gate; (b) só editar o guia com comandos inline; (c) instalar/rodar no host.
+- **Escolha:** (a). Mesmo padrão dos trechos de Nginx da F1-T13; o guia aponta os arquivos e o README instala.
+- **Motivo:** (b) repetiria o script inline do guia sem fonte única e sem teste; (c) o agente não tem (e não deve
+  ter) acesso à VM/produção. Nenhum arquivo de produção, migration, API ou cliente é tocado.
+
+### D342 — Ordem: dump → verificação → cifra → apaga o claro → envia só o `.age` → confere tamanho
+- **Contexto:** o R3 é "backup sem criptografia em repouso"; o dump contém todos os espaços e a trilha (PII). Se o
+  envio falhar, o `.age` local precisa sobreviver; se a cifra falhar, apagar o dump perderia o único backup.
+- **Opções:** (a) enviar o dump e cifrar depois; (b) cifrar, manter o claro local 14 dias e enviar o `.age`;
+  (c) cifrar, **apagar o claro antes do envio** e enviar só o `.age`, mantendo o `.age` se o envio falhar.
+- **Escolha:** (c). Falha de cifra mantém o dump em claro (0600) e falha o serviço com código 3; falha de envio
+  mantém o `.age` local e retorna 4 (o próximo run tenta de novo, nome por timestamp).
+- **Motivo:** (a) deixa o dado em claro sair da VM (contraria a DD-10); (b) mantém plaintext local por 14 dias, o que
+  anula a criptografia em repouso no disco da VM. O `.age` local é o backup; o B2 é a cópia externa.
+
+### D343 — Cliente do B2: `rclone` com backend S3 (`provider = Backblaze`), não o CLI `b2`
+- **Contexto:** a DD-10 diz "Backblaze B2 (API S3)". O CLI `b2` usa a API nativa; `rclone` e `aws-cli` usam S3.
+  Precisa ser um pacote instalável na VM Debian, com config 0600 e sem arrastar runtime extra para a aplicação.
+- **Opções:** (a) `rclone` (`type = s3`, `provider = Backblaze`); (b) `awscli`; (c) CLI `b2` (API nativa).
+- **Escolha:** (a). `rclone copyto` + `lsjson --stat` para conferir o tamanho; config em `/etc/organiza-ai/rclone.conf`
+  `0600`, separada do `backup.env`.
+- **Motivo:** (a) é o cliente S3 mais simples de instalar/manter sem Python e permite conferir o objeto remoto;
+  (b) adiciona runtime maior; (c) não é a API decidida (S3). Nenhum dos dois é dependência da aplicação: o dono
+  instala na VM (`age`, `rclone`, `postgresql-client`), como manda a DD-10.
+
+### D344 — Chave do `age`: gerada fora da VM; só a pública na VM; o script recusa a privada
+- **Contexto:** a DD-10 exige "chave privada só com o dono, fora da VM". Um arquivo de destinatários malformado
+  (com a chave privada ou várias chaves) faria o backup cifrar para quem não deveria — ou falhar sem aviso.
+- **Opções:** (a) `age-keygen` na VM e copiar a privada para o dono; (b) gerar na máquina do dono e instalar só a
+  pública; (c) usar `--passphrase` com senha em arquivo.
+- **Escolha:** (b): `age-keygen` na máquina do dono, `age-keygen -y` gera o `age-recipient.txt`, e o script exige
+  **exatamente uma** linha `age1...` e falha se encontrar `AGE-SECRET-KEY-`. Não usa `--passphrase`, `age-keygen`
+  nem decifra na VM.
+- **Motivo:** (a) e (c) colocam o segredo na VM (o oposto da DD-10); (b) deixa a VM capaz de cifrar sem conseguir
+  decifrar — comprometer a VM não entrega os backups. O custo é operacional: perder a chave perde os backups
+  (documentado); guardar em gerenciador de senhas + cópia offline.
+
+### D345 — Segredos em dois arquivos 0600 e exemplos só com marcadores
+- **Contexto:** a senha da role de backup e a application key do B2 são credenciais diferentes, com ciclos de vida
+  diferentes; o log não pode vazar nenhuma. O repo não pode ter valor real.
+- **Escolha:** `/etc/organiza-ai/backup.env` (`BACKUP_DB_USER`, `BACKUP_DB_PASSWORD`, `BACKUP_B2_REMOTE`) e
+  `/etc/organiza-ai/rclone.conf` (application key), ambos `0600 root:root` e verificados por `stat`; exemplos
+  versionados `backup-env.example`/`rclone.conf.example` só com `<...>`; `log`/`echo`/`falhar` sem senha.
+- **Motivo:** separar permite rotacionar só a credencial do B2 e manter o script simples; o `stat` falha fechado se
+  a permissão for afrouxada. O nome `backup-env.example` (sem `.env` no meio) evita o padrão de arquivo de segredo
+  do repositório e deixa claro que é um modelo.
+
+### D346 — Serviço `oneshot` endurecido; timer 02:30 persistente; lock no diretório de backup
+- **Contexto:** o serviço roda como root (lê segredos 0600, `pg_dump`, `age`, `rclone`). `ProtectSystem=strict`
+  torna `/run` somente leitura, então o lock antigo em `/run` não funcionaria.
+- **Escolha:** `organiza-ai-backup.service` (`Type=oneshot`, `User=root`, `UMask=0077`, `ProtectSystem=strict`,
+  `ReadWritePaths=/var/backups/organiza-ai /var/log/organiza-ai`, `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`) e
+  `organiza-ai-backup.timer` (`OnCalendar=*-*-* 02:30:00`, `Persistent=true`, `RandomizedDelaySec=300`); lock em
+  `/var/backups/organiza-ai/.backup.lock` (diretório 0700).
+- **Motivo:** sem `ReadWritePaths` o `strict` impede o dump; escrever o lock no diretório do backup mantém o
+  endurecimento sem abrir `/run`. O timer persistente cumpre o RPO ≤ 24 h após reboot.
+
+### D347 — Retenção: 14 dias local; remoto **não** apagado pelo script (lifecycle do bucket)
+- **Contexto:** a DD-10 mantém a retenção local de 14 dias e não define a remota. Um `rclone delete` no bucket
+  poderia apagar objetos por um `BACKUP_B2_REMOTE` errado; deixar sem limite retém PII e custa.
+- **Opções:** (a) o script poda o remoto por idade; (b) o bucket tem lifecycle (recomendado 30 dias) e a poda manual
+  é documentada com `--dry-run`; (c) não falar de retenção remota.
+- **Escolha:** (b). O script só poda `organiza_ai-*.dump.age`/`*.dump` local com `-mtime +14`; o guia exige a regra
+  de lifecycle no bucket (30 dias) e mostra a poda manual com `--dry-run` antes.
+- **Motivo:** (a) dá ao script poder destrutivo remoto (um path errado apaga o bucket) e ignora que o ciclo de vida
+  pertence ao provedor; (c) deixaria o custo/PII sem controle. (b) separa as responsabilidades e mantém
+  redundância maior fora do que dentro.
+
+### D348 — Falhas com código próprio, sem alerta externo nesta entrega
+- **Contexto:** o timer roda sem humano; uma falha silenciosa deixaria o release sem backup. Não há serviço de
+  alerta e criar um seria infraestrutura nova.
+- **Escolha:** códigos 1 ambiente/configuração, 2 dump, 3 integridade/cifra, 4 envio; `log` com `INICIO`, `OK` e
+  `ERRO [código]`; `--verificar` para pré-voo; a operação confere `systemctl --failed`/`journalctl`/log e um dia sem
+  `OK` é falha. Falha de cifra mantém o claro (0600) para não perder o único backup.
+- **Motivo:** o código próprio permite distinguir "credencial errada" de "dump quebrado" sem expor segredo; o
+  monitoramento ativo fica como decisão de operação (não inventar serviço/credencial).
+
+### D349 — Teste: guarda estática no gate + mutação; execução real é do dono
+- **Contexto:** sem `age`/`rclone`/systemd/VM no ambiente do agente, um teste que executasse o script não rodaria no
+  gate. O que pode regredir em silêncio é a **ordem** (cifra antes do envio), a **remoção do claro**, a **chave
+  privada** e as **unidades**.
+- **Opções:** (a) só documentar; (b) `BackupCriptografadoTests` (JUnit/H2) lendo os artefatos; (c) subir uma VM/CI
+  com `age`/rclone (infra nova).
+- **Escolha:** (b): 7 testes que exigem ordem cifra → remoção → envio, `copyto` só do `.age`, `pg_restore -l` +
+  `espacos`, `flock`, retenção 14, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`,
+  segredos `0600`, serviço/timer e o procedimento do guia. Mutação: envio do claro, `--passphrase` e chave privada
+  no README → **3 falhas distintas**, revertidas e verdes.
+- **Motivo:** (a) não impede regressão; (c) é infraestrutura nova (critério de escalonamento). (b) roda no gate H2
+  existente, custa segundos e cobre exatamente as propriedades que o repositório controla; o que depende do host
+  fica explícito como CA-dono.
+
+### D350 — Evidência, docs e estado do R3/R15
+- **Escolha:** `docs/deploy/backup/` (script, units, exemplos, README), `docs/DEPLOY-VM-BACKUP.md` reescrito
+  (§1–§12), `DEPLOY-VM-ARCHITECTURE.md`/`SECURITY.md`/`OPERATIONS.md` atualizados; spec
+  `docs/specs/F1-T14-backup-criptografado.md`; checklist §2.1/§5.5; threat model (A7, T8, I8, E8, S5, D8, R3, R15,
+  §6.4, §9.1) e roadmap. **R3 passa a "mitigado no repositório, aplicação/restauração pendentes"** — só fecha com
+  a instalação, o primeiro backup e a restauração do arquivo baixado pelo dono; **R15 fica dispensado pela DD-10**
+  (loopback), reavaliado se a topologia mudar. Evidência desta sessão: `BackupCriptografadoTests` **7/7 verdes**;
+  mutação com **3 falhas** revertida; gate full em execução (§12 da spec/PROGRESS).
+- **Motivo:** evidência honesta; versionar o script não é o mesmo que aplicá-lo, e o R3 envolve custódia de chave e
+  um teste de restauração que o agente não tem como executar.

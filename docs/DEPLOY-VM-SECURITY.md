@@ -88,6 +88,7 @@ inline no `index.html`.
 - Sem MFA.
 - Sem WAF, IDS/IPS ou fail2ban dedicado; UFW limita SSH.
 - Rate limit por instância/banco, não distribuído.
-- Backup na mesma VM (sem offsite).
+- Backup local de 14 dias cifrado com `age` e cópia externa diária no Backblaze B2 (DD-10); a instalação no host e o
+  teste de restauração do arquivo baixado são do dono (`DEPLOY-VM-BACKUP.md` §7).
 - Firewall real da aplicação desabilitado.
 - Certbot `renew --dry-run` foi concluído com sucesso na segunda tentativa; certificado real válido e timer ativo.
