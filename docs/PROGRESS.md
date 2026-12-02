@@ -60,7 +60,7 @@ _Última atualização: 2026-12-02_
   checklist de release — a revisão jurídica/RIPD e a assinatura seguem com o dono.
   **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI,
   **aplicar CSP/log no Nginx (ensaio → produção)**, **instalar o backup cifrado e restaurar um arquivo baixado**,
-  **revisar/base legal/RIPD da política e assinar o checklist**.
+  **revisar a base legal/RIPD da política e assinar o checklist**.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
