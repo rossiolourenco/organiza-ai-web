@@ -2039,7 +2039,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos l join categorias_financeiras c"
                 + " on c.espaco_id = l.espaco_id and c.id = l.categoria_id"
-                + " where l.espaco_id = ? and l.starts_with(descricao, 'CARGA4.0 ')"
+                + " where l.espaco_id = ? and starts_with(l.descricao, 'CARGA4.0 ')"
                 + " and c.natureza <> case when l.tipo = 'RECEITA' then 'RECEITA' else 'DESPESA' end",
             Integer.class, espacoA), "natureza da categoria compatível com o tipo (RN-071)");
         assertEquals("BRL", jdbc.queryForObject(
@@ -2052,7 +2052,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira a where a.espaco_id = ?"
                 + " and a.entidade = 'LANCAMENTO_FINANCEIRO' and a.entidade_id in"
-                + " (select l.id from lancamentos l where l.espaco_id = ? and l.starts_with(descricao, 'CARGA4.0 '))",
+                + " (select l.id from lancamentos l where l.espaco_id = ? and starts_with(l.descricao, 'CARGA4.0 '))",
             Integer.class, espacoA, espacoA), "carga por SQL não grava trilha (a trilha é do serviço)");
 
         // RLS fail closed: sem `set_config` na transação, o INSERT direto como organiza_ai_app é recusado (42501).
@@ -2067,7 +2067,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             }
         });
         assertEquals("42501", codigoSql(semContexto), mensagemDoErro(semContexto));
-        assertEquals(1, jdbc.queryForObject(
+        assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and descricao = 'Sem contexto'",
             Integer.class, espacoA), "a linha recusada não pode existir");
 
