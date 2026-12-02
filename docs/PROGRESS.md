@@ -50,7 +50,7 @@ _Última atualização: 2026-12-02_
   limite inclusivo e teste de propriedades (ver entrega abaixo).
   A **F1-T13-web** versionou e testou a **CSP da SPA** e os **trechos de Nginx** (DD-07/DD-08):
   `docs/deploy/nginx/` (report-only × bloqueio, `log_format` sem query e `location /api/financas/`) e
-  `cd frontend && npm run build && npm run build:verificar-csp` — 63 verificações, build de produção aberto no
+  `cd frontend && npm run build && npm run build:verificar-csp` — 79 verificações, build de produção aberto no
   Chrome sob a política (ver entrega abaixo).
   **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI,
   **aplicar CSP/log no Nginx (ensaio → produção)** e as assinaturas do checklist.
@@ -800,20 +800,34 @@ _Última atualização: 2026-12-02_
   `csp-spa-report-only.conf` (**mesma** política; produção × ensaio; no bloco `server` por causa da herança do
   `add_header` — um `location` com `add_header` deixa de herdar os headers do `server`), `financas-log-sem-query.conf`
   (`log_format financas_sem_query` no contexto `http`, sem `$request`/`$request_uri`/`$args`/`$query_string`, com
-  `$uri`) e `financas-location-sem-query.conf` (`location /api/financas/` com `access_log
+  `$uri`) e `financas-location-sem-query.conf` (`location ^~ /api/financas/` com `access_log
   /var/log/nginx/financas-access.log`, `proxy_pass` **sem URI** — caminho/query chegam intactos —, mesmos headers de
   proxy e timeout; sem `rewrite`/`add_header`), mais o README dos contextos. A verificação
   `scripts/verificar-csp-financas.mjs` (`frontend/package.json` → `build:verificar-csp`) confere os trechos, o build
   de produção (sem script/estilo/handler inline, só caminhos relativos, CSS sem `@import`/URL externa/`data:` e
   `inlineCritical: false`) e o **runtime real**: sobe o `dist/` com API falsa (401) e abre `/login` no Chrome
   headless **sem CSP** (linha de base), **com a política de bloqueio versionada**, **report-only** e **controle
-  negativo `default-src 'none'`** (precisa não renderizar — prova que o header está sendo aplicado). **63
-  verificações, 0 falhas** (2026-12-02, Chrome 158.0.8127.107) e prova por mutação (`script-src 'none'` + `$args`
-  → 4 falhas, revertidas e verdes de novo). Runbook `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md`
+  negativo `default-src 'none'`** (precisa não renderizar — prova que o header está sendo aplicado). **79
+  verificações, 0 falhas** (2026-12-02, Chrome 158.0.8127.107) e prova por mutação (`script-src 'none'` + `$args` +
+  `script-src-elem`/diretiva repetida/comentário/`location` sem `^~` → 7 falhas, revertidas e verdes de novo; ver
+  rodada 1 abaixo). Runbook `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md`
   apontam os trechos e o novo log. **Sem dependência, backend, banco, migration ou mudança de contrato**; a
   verificação **não** entrou no gate (D331 — mudança de gate é do dono). **Aplicar no Nginx (report-only no ensaio,
-  bloqueio no deploy) e validar no console/`access.log` é do dono** — P6/P8 seguem condição da janela; a parte
-  `-api`/`-mobile` não se aplica. Spec `docs/specs/F1-T13-csp-e-nginx.md`; decisões D328–D333; **F1-T13 ✅**.
+  bloqueio no deploy), validar o console/`access.log` + o residual do `error.log` e os cinco headers é do dono** —
+  P6/P8 seguem condição da janela; a parte `-api`/`-mobile` não se aplica. Spec `docs/specs/F1-T13-csp-e-nginx.md`;
+  decisões D328–D340; **F1-T13 ✅**.
+- Correções em 2026-12-02 (rodada 1 da revisão/auditoria, modo autônomo): **F1-T13-web** — sem achado
+  bloqueante/alto. **M1:** o verificador passou a exigir **exatamente** as 12 diretivas (extra ou repetida reprova),
+  a proibir `script-src-elem`/`script-src-attr` e `unsafe-inline` fora de `style-src`, e a recusar mais de um header
+  CSP ativo por arquivo; **B-2:** os extratores ancoram `^add_header`/`^log_format`/`^location` e ignoram `#` (teste
+  próprio); **B-1:** o `location` virou `^~ /api/financas/` (precedência sobre `location ~`) com o pré-requisito
+  `nginx -T | grep 'location ~'` no runbook; **M2:** o residual do **`error.log`** (linha com query em 5xx/timeout/499)
+  foi registrado no runbook §5/§7, na R21 e na P6 (conferir os dois logs; suprimir perderia o detalhe do erro de
+  upstream); **B-3:** documentado que `$uri` é decodificado/normalizado (parece query, mas é path, com escape
+  padrão — sem log forging) e que `/api/financas` sem barra fica no log padrão; **B-4:** a validação pós-aplicação
+  confere CSP + HSTS + nosniff + Referrer-Policy + Permissions-Policy (herança do `add_header`); **nits:** "aplicará"
+  no threat model e limpeza dos perfis temporários do Chrome em `SIGINT`/`SIGTERM` (sem `--no-sandbox`). **79
+  verificações, 0 falhas** e mutação com **7 falhas** (revertida); gate full verde. Decisões D334–D340.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -905,10 +919,11 @@ _Última atualização: 2026-12-02_
     com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do primeiro deploy 4.0 e
     a janela de migrations.
 21. **F1-T13-web — P6/P8 (aplicação no Nginx):** a CSP da SPA e o `log_format` sem query estão **versionados e
-    testados** (`docs/deploy/nginx/`, `npm run build:verificar-csp` — 63 verificações); falta o **dono** aplicar
-    report-only no ensaio, validar o console sem violação, trocar para bloqueio no deploy e conferir o
-    `financas-access.log` com termo sintético (`docs/financas/CSP-E-NGINX.md` §4/§5). O P6/P8 do checklist só
-    fecham aí; a verificação não entrou no gate (decisão D331).
+    testados** (`docs/deploy/nginx/`, `npm run build:verificar-csp` — 79 verificações); falta o **dono** aplicar
+    report-only no ensaio, validar o console sem violação, trocar para bloqueio no deploy, conferir o
+    `financas-access.log` **e o residual do `error.log`** com termo sintético e validar os **cinco headers**
+    (`docs/financas/CSP-E-NGINX.md` §4/§5/§7). O P6/P8 do checklist só fecham aí; a verificação não entrou no gate
+    (decisão D331).
 
 ## Decisões recentes
 
@@ -1057,15 +1072,17 @@ _Última atualização: 2026-12-02_
 | 2026-12-02 | F1-T11-api: teto `2^53-1` no padrão de `@CentavosInteiros` (com `minimo` simétrico) e em `LimiteCentavos.TETO_SEGURO`; 400 `DADOS_INVALIDOS`/`VALOR_INVALIDO` por campo no saldo inicial, limite inclusivo e mensagem com a faixa; sem migration/backfill (dado legado lido como antes); tetos de R$ 100 bi do lançamento/transferência/ajuste inalterados e JSON numérico mantido | DD-05, spec F1-T11, DECISOES-F1 (D291–D298) |
 | 2026-12-02 | F1-T11-api (rodada 1): exemplo de Problem Details canônico (`type` da base de erros, `detail`/`message` de validação); T5 qualifica o teto como regra de **entrada** (agregados/dado legado = F3-T03); notas de revogação em F1-T01/F1-T03; mensagem padrão de `@CentavosInteiros` com a faixa num único ponto; `CA-postgres` desmarcado; JSON `isIntegralNumber`, os dois lados do serviço e idempotência cobertos; modelo de dados e Javadoc do setter atualizados | reviewer/security-auditor (rodada 1), spec F1-T11 §12, DECISOES-F1 (D299–D305) |
 | 2026-12-02 | F1-T13-web: CSP da SPA versionada (bloqueio × report-only com a mesma política, no `server` por causa da herança do `add_header`) e `log_format` sem query + `location /api/financas/` (contexto `http`/`server`); verificação `build:verificar-csp` confere os trechos, o build de produção sem inline/origem externa e **abre o `dist/` no Chrome sob a política**, com controle negativo e report-only — **63 verificações, 0 falhas** e mutação reprovando; sem dependência/backend/banco e sem entrar no gate | DD-07/DD-08, spec F1-T13, DECISOES-F1 (D328–D333) |
+| 2026-12-02 | F1-T13-web (rodada 1): verificador exige **exatamente** as 12 diretivas (extra/repetida e `script-src-elem`/`script-src-attr` reprovam; `unsafe-inline` só em `style-src`; um header ativo por arquivo; extratores ignoram `#`); `location ^~ /api/financas/` com `nginx -T | grep 'location ~'`; residual do **`error.log`** (query em 5xx/timeout/499) registrado em R21/P6; `$uri` decodificado/normalizado (sem log forging); validação dos cinco headers; `SIGINT` limpa perfis do Chrome — **79 verificações, 0 falhas** e mutação com 7 falhas | DD-07/DD-08, spec F1-T13 §12, DECISOES-F1 (D334–D340) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
 - **F1-T13 — aplicação da CSP e do log sem query (dono, janela de deploy):** os trechos estão **versionados e
-  testados** (`docs/deploy/nginx/`, `cd frontend && npm run build && npm run build:verificar-csp` → 63 verificações)
+  testados** (`docs/deploy/nginx/`, `cd frontend && npm run build && npm run build:verificar-csp` → 79 verificações)
   e o runbook é `docs/financas/CSP-E-NGINX.md`; **nada foi aplicado no Nginx**. Falta o dono: report-only no
-  ensaio + console sem violação, bloqueio no deploy, `nginx -t`/`reload` e conferir o `financas-access.log` sem
-  query (P6/P8 do checklist). A verificação **não** entrou no gate (D331); o `style-src 'unsafe-inline'` é
-  necessário para os estilos de componente do Angular (D328) e não habilita script.
+  ensaio + console sem violação, bloqueio no deploy, `nginx -t`/`reload`, `nginx -T | grep 'location ~'`, conferir o
+  `financas-access.log` sem query **e o residual do `error.log`** (5xx/timeout — aceito, suprimir perderia o detalhe
+  do erro) e validar os **cinco headers** (P6/P8 do checklist). A verificação **não** entrou no gate (D331); o
+  `style-src 'unsafe-inline'` é necessário para os estilos de componente do Angular (D328) e não habilita script.
 - **F1-T10 — `-mobile`, execução manual no navegador e decisões do dono (condição de release):** a `-api` entregou o
   E2E do MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; a `-web` entregou o E2E de tela
   integrado, o roteiro `E2E-WEB.md` e a §8 verificável. Ficam `F1-T10-mobile` (app/aparelho) e a execução manual do
@@ -1722,7 +1739,8 @@ _Última atualização: 2026-12-02_
 - **F1-T13-web (2026-12-02):** a CSP da SPA e o `log_format` sem query estão **versionados e testados** em
   `docs/deploy/nginx/` (`csp-spa-bloqueio.conf`, `csp-spa-report-only.conf`, `financas-log-sem-query.conf`,
   `financas-location-sem-query.conf`) e verificados por `cd frontend && npm run build && npm run
-  build:verificar-csp` (63 verificações; Chrome 158; controle negativo `default-src 'none'` e mutação). **Nada foi
-  aplicado no Nginx:** o passo do dono (report-only no ensaio → bloqueio no deploy, `nginx -t` e conferir o
-  `financas-access.log`) está em `docs/financas/CSP-E-NGINX.md` §4/§5 e nos P6/P8 do checklist. A verificação não
-  está no gate (decisão D331).
+  build:verificar-csp` (79 verificações; Chrome 158; exatamente 12 diretivas, `location ^~`, extratores sem
+  comentários; controle negativo e mutação). **Nada foi aplicado no Nginx:** o passo do dono (report-only no ensaio →
+  bloqueio no deploy, `nginx -t`/`nginx -T | grep 'location ~'`, conferir o `financas-access.log` **e o residual do
+  `error.log`**, e validar os cinco headers) está em `docs/financas/CSP-E-NGINX.md` §3–§5/§7 e nos P6/P8 do
+  checklist. A verificação não está no gate (decisão D331).

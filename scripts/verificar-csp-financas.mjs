@@ -10,9 +10,13 @@
 //
 // O que este teste prova:
 //   1. os trechos versionados em docs/deploy/nginx/ existem e têm o conteúdo exigido —
-//      política de bloqueio e report-only idênticas, sem `*`/`unsafe-eval`/host externo,
-//      `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`, e `log_format`
-//      sem `$request`/`$request_uri`/`$args`/`$query_string` (só `$uri`);
+//      política de bloqueio e report-only idênticas, **exatamente** as 12 diretivas (extra,
+//      repetida, `script-src-elem`/`script-src-attr` e `unsafe-inline` fora de `style-src`
+//      reprovam), um header CSP ativo por arquivo (comentado não conta), sem
+//      `*`/`unsafe-eval`/host externo, `frame-ancestors 'none'`, `object-src 'none'`,
+//      `base-uri 'self'`, e `log_format` sem `$request`/`$request_uri`/`$args`/
+//      `$query_string` (só `$uri`) em um `location ^~ /api/financas/` (sem `^~` reprova);
+//      os extratores ancoram `^add_header`/`^log_format`/`^location` e ignoram `#`;
 //   2. o build de produção (frontend/dist/frontend/browser) não tem script/estilo inline
 //      nem origem externa em `<script>`/`<link>`/CSS — o que quebraria sob a política;
 //   3. a SPA **roda de verdade** com a política de bloqueio servida como header HTTP:
@@ -22,6 +26,7 @@
 //
 // Sem dependências novas: só Node >= 18 (módulos nativos) e o Chrome que o projeto já
 // exige para o Karma. Chrome: `--chrome`, `CHROME_BIN` ou o caminho padrão do sistema.
+// Os perfis temporários do Chrome são removidos no fim e também em SIGINT/SIGTERM.
 // NÃO altera a aplicação, o banco ou o Nginx; NÃO faz deploy.
 
 import { spawn } from 'node:child_process';
@@ -64,6 +69,28 @@ const DIRETIVAS_EXIGIDAS = new Map([
 let verificacoes = 0;
 let falhas = 0;
 
+/** Perfis temporários do Chrome em uso (removidos também em SIGINT/SIGTERM). */
+const perfisTemporarios = new Set();
+
+function limparPerfisTemporarios() {
+  for (const perfil of perfisTemporarios) {
+    try {
+      rmSync(perfil, { recursive: true, force: true });
+    } catch {
+      // melhor esforço na saída
+    }
+  }
+  perfisTemporarios.clear();
+}
+
+for (const [sinal, codigo] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.on(sinal, () => {
+    limparPerfisTemporarios();
+    console.error(`\nInterrompido (${sinal}) — perfis temporários do Chrome removidos.`);
+    process.exit(codigo);
+  });
+}
+
 function secao(titulo) {
   console.log(`\n== ${titulo} ==`);
 }
@@ -100,23 +127,31 @@ function normalizarPolitica(politica) {
   return politica.replace(/\s+/g, ' ').trim();
 }
 
-/** Extrai o header CSP (`Content-Security-Policy` ou `-Report-Only`) de um include. */
+/** Extrai o header CSP (`Content-Security-Policy` ou `-Report-Only`) de um include (ignora comentários). */
 function extrairCsp(texto) {
-  const achado = /add_header\s+(Content-Security-Policy(?:-Report-Only)?)\s+"([^"]+)"\s+always\s*;/i.exec(texto);
+  const achado = /^add_header\s+(Content-Security-Policy(?:-Report-Only)?)\s+"([^"]+)"\s+always\s*;/im.exec(texto);
   if (!achado) return null;
   return { nome: achado[1], politica: normalizarPolitica(achado[2]) };
 }
 
-/** Converte a política em `Map<diretiva, valores[]>`. */
-function diretivasDaPolitica(politica) {
+/** Quantos `add_header Content-Security-Policy*` ativos (não comentados) existem no texto. */
+function contarHeadersCsp(texto) {
+  return [...texto.matchAll(/^add_header\s+Content-Security-Policy(?:-Report-Only)?\s+"/gim)].length;
+}
+
+/** Converte a política em diretivas, registrando nomes repetidos. */
+function analisarPolitica(politica) {
   const mapa = new Map();
+  const repetidas = [];
   for (const parte of politica.split(';')) {
     const partes = parte.trim().split(/\s+/).filter(Boolean);
     if (partes.length === 0) continue;
     const [nome, ...valores] = partes;
-    mapa.set(nome.toLowerCase(), valores);
+    const chave = nome.toLowerCase();
+    if (mapa.has(chave)) repetidas.push(chave);
+    mapa.set(chave, valores);
   }
-  return mapa;
+  return { mapa, repetidas };
 }
 
 function mesmosValores(esperados, obtidos) {
@@ -125,9 +160,9 @@ function mesmosValores(esperados, obtidos) {
   return esperados.every((valor) => conjunto.has(valor.toLowerCase()));
 }
 
-/** Extrai `{ nome, valor }` do `log_format` (concatena os segmentos entre aspas simples). */
+/** Extrai `{ nome, valor }` do `log_format` (ignora comentários; concatena os segmentos entre aspas simples). */
 function extrairLogFormat(texto) {
-  const achado = /log_format\s+([A-Za-z0-9_]+)\s+([\s\S]*?);/.exec(texto);
+  const achado = /^log_format\s+([A-Za-z0-9_]+)\s+([\s\S]*?);/im.exec(texto);
   if (!achado) return null;
   const valor = achado[2]
     .split("'")
@@ -136,14 +171,45 @@ function extrairLogFormat(texto) {
   return { nome: achado[1], valor };
 }
 
-/** Extrai o corpo do `location /api/financas/ { ... }`. */
+/** Extrai o corpo do `location ^~ /api/financas/ { ... }` (ignora comentários; exige o modificador `^~`). */
 function extrairLocation(texto) {
-  const inicio = texto.indexOf('location /api/financas/');
-  if (inicio < 0) return null;
-  const abre = texto.indexOf('{', inicio);
+  const achado = /^location\s+\^~\s+\/api\/financas\/\s*\{/im.exec(texto);
+  if (!achado) return null;
+  const abre = texto.indexOf('{', achado.index);
   const fecha = texto.indexOf('}', abre);
   if (abre < 0 || fecha < 0) return null;
   return texto.slice(abre + 1, fecha);
+}
+
+// ---------------------------------------------------------------------------------
+// 0. Extratores: âncoras e comentários (não casar `# add_header`, `# log_format`, `# location`)
+// ---------------------------------------------------------------------------------
+
+function verificarExtratores() {
+  secao('Extratores (âncoras e comentários)');
+
+  const cspComentada = '# add_header Content-Security-Policy "default-src \'none\';" always;';
+  const logComentado = "# log_format financas_sem_query '$args';";
+  const locationComentada = '# location ^~ /api/financas/ { access_log off; }';
+
+  verificar(extrairCsp(cspComentada) === null, '`# add_header` comentado é ignorado',
+    'extrator de CSP casou linha comentada');
+  verificar(extrairLogFormat(logComentado) === null, '`# log_format` comentado é ignorado',
+    'extrator de log_format casou linha comentada');
+  verificar(extrairLocation(locationComentada) === null, '`# location` comentado é ignorado',
+    'extrator de location casou linha comentada');
+  verificar(contarHeadersCsp(cspComentada) === 0, 'header CSP comentado não conta como ativo',
+    'contagem de headers CSP casou linha comentada');
+
+  // Positivos: o extrator continua funcionando quando a diretiva está ativa.
+  verificar(extrairCsp("add_header Content-Security-Policy \"default-src 'self';\" always;") !== null,
+    'extrator de CSP lê a diretiva ativa', 'extrator de CSP não lê diretiva ativa');
+  verificar(extrairLogFormat("log_format financas_sem_query '$uri $status';") !== null,
+    'extrator de log_format lê a diretiva ativa', 'extrator de log_format não lê diretiva ativa');
+  verificar(extrairLocation('location ^~ /api/financas/ {\n  proxy_pass http://127.0.0.1:8080;\n}') !== null,
+    'extrator de location lê a diretiva ativa com `^~`', 'extrator de location não lê diretiva ativa');
+  verificar(extrairLocation('location /api/financas/ {\n  proxy_pass http://127.0.0.1:8080;\n}') === null,
+    'location sem `^~` é reprovado', 'location sem `^~` passou pelo extrator');
 }
 
 // ---------------------------------------------------------------------------------
@@ -174,8 +240,30 @@ function verificarTrechosVersionados() {
     'as políticas de bloqueio e report-only são idênticas (só muda o header)',
     'as políticas de bloqueio e report-only divergem');
 
+  const headersAtivos = [
+    [ARQUIVO_BLOQUEIO, textoBloqueio],
+    [ARQUIVO_REPORT_ONLY, textoReportOnly],
+  ];
+  for (const [caminho, texto] of headersAtivos) {
+    const total = contarHeadersCsp(texto);
+    verificar(total === 1, `${relativo(caminho)} declara um único header CSP ativo`,
+      `${relativo(caminho)} tem ${total} headers CSP ativos (só um por arquivo; headers comentados não contam)`);
+  }
+
   const politica = bloqueio.politica;
-  const diretivas = diretivasDaPolitica(politica);
+  const { mapa: diretivas, repetidas } = analisarPolitica(politica);
+
+  verificar(repetidas.length === 0, 'nenhuma diretiva CSP repetida',
+    `diretivas repetidas: ${[...new Set(repetidas)].join(', ')} (o navegador aplicaria a primeira e o verificador veria a última)`);
+  const extras = [...diretivas.keys()].filter((nome) => !DIRETIVAS_EXIGIDAS.has(nome));
+  const faltando = [...DIRETIVAS_EXIGIDAS.keys()].filter((nome) => !diretivas.has(nome));
+  verificar(extras.length === 0 && faltando.length === 0,
+    'o conjunto de diretivas é exatamente o esperado (sem extras nem faltando)',
+    `diretivas fora do contrato: ${extras.join(', ') || '—'}; faltando: ${faltando.join(', ') || '—'}`);
+  for (const nome of ['script-src-elem', 'script-src-attr']) {
+    verificar(!diretivas.has(nome), `sem \`${nome}\` (script só por \`script-src\`)`,
+      `política com \`${nome}\` — pode afrouxar o \`script-src\``);
+  }
 
   for (const [nome, esperados] of DIRETIVAS_EXIGIDAS) {
     const obtidos = diretivas.get(nome);
@@ -198,6 +286,18 @@ function verificarTrechosVersionados() {
     verificar(!script.some((valor) => valor.toLowerCase() === proibido.toLowerCase()),
       `script-src sem ${proibido}`, `script-src com ${proibido}`);
   }
+  const comUnsafeInline = [...diretivas]
+    .filter(([, valores]) => valores.some((valor) => valor.toLowerCase() === "'unsafe-inline'"))
+    .map(([nome]) => nome);
+  verificar(comUnsafeInline.length === 1 && comUnsafeInline[0] === 'style-src',
+    "`unsafe-inline` só em `style-src` (estilos de componente do Angular, sem script)",
+    `\`unsafe-inline\` fora de \`style-src\`: ${comUnsafeInline.filter((nome) => nome !== 'style-src').join(', ')
+      || '(ausente do style-src)'}`);
+  const comUnsafeEval = [...diretivas]
+    .filter(([, valores]) => valores.some((valor) => valor.toLowerCase() === "'unsafe-eval'"))
+    .map(([nome]) => nome);
+  verificar(comUnsafeEval.length === 0, 'nenhuma diretiva usa `unsafe-eval`',
+    `\`unsafe-eval\` em: ${comUnsafeEval.join(', ')}`);
   verificar(!politica.includes('report-uri') && !politica.includes('report-to'),
     'sem `report-uri`/`report-to` (não há coletor nesta fase; violações do ensaio vão ao console)',
     'política com `report-uri`/`report-to` sem coletor definido');
@@ -229,8 +329,8 @@ function verificarTrechosVersionados() {
   }
 
   const location = extrairLocation(textoLocation);
-  verificar(location !== null, 'financas-location-sem-query.conf declara `location /api/financas/`',
-    'financas-location-sem-query.conf sem `location /api/financas/`');
+  verificar(location !== null, 'financas-location-sem-query.conf declara `location ^~ /api/financas/`',
+    'financas-location-sem-query.conf sem `location ^~ /api/financas/` (o `^~` garante precedência sobre `location ~`)');
   if (location) {
     const corpo = location.replace(/\s+/g, ' ');
     verificar(
@@ -487,6 +587,7 @@ function argumentosChrome(perfil, url) {
 /** Roda um cenário: Chrome headless carrega a SPA com o header CSP informado. */
 async function rodarCenario(nome, csp, chrome, base) {
   const perfil = mkdtempSync(join(tmpdir(), 'organiza-csp-'));
+  perfisTemporarios.add(perfil);
   try {
     const url = `${base}/login`;
     const resultado = await executar(chrome, argumentosChrome(perfil, url), 90_000);
@@ -500,6 +601,7 @@ async function rodarCenario(nome, csp, chrome, base) {
     }
     return { nome, renderizou, dom, codigo: resultado.codigo };
   } finally {
+    perfisTemporarios.delete(perfil);
     rmSync(perfil, { recursive: true, force: true });
   }
 }
@@ -551,6 +653,7 @@ async function principal() {
   console.log('Verificação da CSP da SPA e do access log sem query (F1-T13-web)');
   console.log(`Repositório: ${RAIZ}`);
 
+  verificarExtratores();
   const politica = verificarTrechosVersionados();
   const buildOk = verificarBuildDeProducao();
   if (politica && buildOk) await verificarRuntime(politica);

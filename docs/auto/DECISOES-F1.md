@@ -4096,3 +4096,75 @@
   build:verificar-csp` → **63 verificações, 0 falhas** (Chrome 158.0.8127.107) e mutação com 4 falhas revertidas.
 - **Motivo:** evidência honesta: versionar e testar no repositório não é o mesmo que aplicar no host; o checklist
   P6/P8 só fecha com a janela do dono.
+
+### D334 — Conjunto **exato** de diretivas e proibição de `script-src-elem`/`script-src-attr` (M1)
+- **Contexto:** o verificador conferia as 12 diretivas esperadas, mas uma **extra** (ex.: `script-src-elem
+  'unsafe-inline'`, que sobrepõe o `script-src` para `<script>`) ou uma **repetida** (o navegador aplica a primeira e
+  o `Map` guardava a última) passava com as 63 verificações verdes. O texto do runbook prometia "completas", sem
+  cobrir esses casos.
+- **Opções:** (a) manter a checagem por diretiva; (b) exigir o conjunto **exato** e reprovar repetição; (c) parsear a
+  política com um validador externo (dependência nova).
+- **Escolha:** (b). Além do conjunto exato, o teste reprova `script-src-elem`/`script-src-attr` (mensagem própria),
+  exige `unsafe-inline` **só** em `style-src` e `unsafe-eval` em nenhuma diretiva, e conta os headers CSP ativos por
+  arquivo (só um). Prova por mutação: `script-src-elem 'unsafe-inline'` + `default-src` repetida → 6 falhas estáticas
+  e o runtime bloqueando os scripts.
+- **Motivo:** (a) é exatamente o furo apontado; (c) traria dependência nova sem ganho — o parser interno cobre o
+  formato usado e falha fechado para o que não reconhece (conjunto exato).
+
+### D335 — Extratores ancorados, sem comentários, e header ativo único (B-2)
+- **Contexto:** `extrairCsp`/`extrairLogFormat`/`extrairLocation` casavam texto em qualquer posição, então uma
+  diretiva **comentada** (`# add_header …`, `# location …`) podia ser lida como ativa.
+- **Escolha:** ancorar `^add_header`/`^log_format`/`^location` (multilinha) e exigir o modificador `^~` no
+  `location`. O próprio script testa quatro casos: comentado em cada extrator não casa, e a diretiva ativa casa; um
+  bloco dedicado (`Extratores`) soma 8 verificações. Mutação: comentar o header ativo do report-only → falha
+  imediata ("sem add_header…"); `location` sem `^~` → reprovado.
+- **Motivo:** um comentário é documentação, não configuração; e o teste do próprio extrator impede que um refactor
+  volte ao regex frouxo sem sinal.
+
+### D336 — `location ^~ /api/financas/` e conferência dos `location ~` (B-1)
+- **Contexto:** um `location` de prefixo perde para `location ~` (regex) na ordem de precedência do Nginx; um regex
+  do vhost real poderia capturar `/api/financas/` e o log dedicado não seria usado. O vhost real não está no
+  repositório.
+- **Escolha:** usar `location ^~ /api/financas/` (o `^~` faz o prefixo vencer os regex) no trecho versionado; o
+  extrator só aceita `^~`; o runbook ganhou o pré-requisito `nginx -T | grep 'location ~'` antes de aplicar.
+- **Motivo:** é a forma correta de garantir a precedência sem conhecer os regex do host; a conferência cobre o que o
+  teste estático não vê.
+
+### D337 — Residual do `error.log` (M2): registrado, aceito e conferido na P6
+- **Contexto:** a DD-07 cobre o **access log**; em erro de upstream, timeout ou 499 o `error.log` do Nginx ainda
+  registra a linha inteira da requisição (com `?texto=`), porque é ali que mora o detalhe do erro.
+- **Opções:** (a) suprimir/rebaixar o nível de log; (b) registrar o residual como aceito e exigir a conferência dos
+  dois logs na P6; (c) mudar a busca para POST (contrato).
+- **Escolha:** (b). Runbook §5/§7, R21 do threat model e critério da P6 passam a dizer que a DD-07 cobre o access log
+  e que o `error.log` é residual **aceito (baixo)** — conferir os dois na janela, reavaliar se o log for
+  centralizado/exportado. O texto que tratava a DD-07 como fechada foi ajustado.
+- **Motivo:** (a) perderia o detalhe de erro de upstream — custo operacional desproporcional para um dado do próprio
+  espaço que fica na VM; (c) é mudança de contrato e não resolve o erro de upstream.
+
+### D338 — `$uri` decodificado/normalizado e caminho sem barra final (B-3)
+- **Escolha:** documentar que o `$uri` é o caminho decodificado/normalizado — pode *parecer* uma query (ex.: `%3F`
+  vira `?`), mas é o path; o escape padrão do módulo de log (`\xXX` para controle/fora de 0x20–0x7E) evita log
+  forging; `/api/financas` (sem a barra final) não casa o `location ^~` e fica no log padrão (não há rota nesse
+  caminho). Nenhuma mudança de formato.
+- **Motivo:** sem essa nota, um leitor poderia achar que a query ainda vaza (falso positivo) ou que `%0A` forja linha
+  (falso negativo).
+
+### D339 — Validação dos cinco headers e herança `http` → `server` (B-4)
+- **Contexto:** a CSP é `add_header` no `server`; um `server` que declara `add_header` **deixa de herdar** os do
+  `http` — se HSTS/nosniff/`Referrer-Policy`/`Permissions-Policy` estiverem no `http`, a CSP os deslocaria.
+- **Escolha:** o runbook §3/§4 passa a exigir a conferência dos cinco headers com `curl -sI` (CSP + HSTS +
+  `X-Content-Type-Options` + `Referrer-Policy` + `Permissions-Policy`) e a mover para o mesmo nível o que tiver
+  ficado de fora; README e spec repetem a regra. Não há como validar isso estaticamente no repositório (o vhost real
+  não está versionado).
+- **Motivo:** evita trocar um header de segurança por outro sem perceber na janela.
+
+### D340 — Nits e evidência da rodada
+- **Escolha:** no threat model, "aplicará … na janela" (§3) para a CSP ainda não aplicada; no verificador, os
+  perfis temporários do Chrome são rastreados em um `Set` e removidos em `SIGINT`/`SIGTERM` (exit 130/143), sem
+  `--no-sandbox`. Evidência: `cd frontend && npm run build:verificar-csp` → **79 verificações, 0 falhas** (Chrome
+  158.0.8127.107; 63 da entrega + 16 da rodada), mutação com **7 falhas** (diretiva extra/repetida, `script-src-elem`,
+  `unsafe-inline` fora de `style-src`, header comentado, `location` sem `^~`, runtime) revertida e verde, e gate full
+  verde. Docs: spec §3/§4/§6/§12, runbook §3–§7, README dos include, checklist P6/P8, threat model (R21/§9.1),
+  PROGRESS/roadmap e LOG.
+- **Motivo:** fechar os itens da revisão com evidência repetível e sem enfraquecer o teste (as novas verificações só
+  aumentam a cobertura).

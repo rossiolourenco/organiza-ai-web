@@ -92,8 +92,8 @@ cortados em 45/255 caracteres; nenhum valor/descrição financeira é logado.
 ## 3. Fronteiras de confiança
 
 1. **Cliente (navegador/app):** não confiável — qualquer campo, header, id ou estado local pode ser forjado.
-2. **Borda Nginx:** termina TLS, aplica HSTS/frame DENY e a **CSP da SPA versionada** (bloqueio no deploy;
-   report-only no ensaio — F1-T13-web/DD-08; aplicação na janela) e encaminha para loopback.
+2. **Borda Nginx:** termina TLS e aplica HSTS/frame DENY; **aplicará** a **CSP da SPA versionada** (bloqueio no
+   deploy; report-only no ensaio — F1-T13-web/DD-08; aplicação na janela) e encaminha para loopback.
 3. **API Spring:** confiável, mas todo dado do cliente é entrada; ela é a única que resolve usuário/espaço.
 4. **Banco PostgreSQL:** confiável; a RLS é a segunda camada e o `FORCE` alcança o dono.
 5. **Operação/DBA/backup:** privilegiada (dono, `BYPASSRLS`, acesso à VM e aos segredos).
@@ -218,7 +218,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 | R18 | Estrutura legada de `@RequestParam Long usuarioId` em Tarefas/Hábitos/Categorias: o usuário ainda é aceito do cliente, não derivado da sessão; a segurança depende da borda (query × corpo) e de futuros carve-outs | Médio | Não — mitigado pela allowlist JSON; dívida estrutural registrada | A allowlist JSON do `AutorizacaoFilter` recusa form/multipart/mídia inválida em escrita com corpo, e a query divergente é 403; porém um carve-out futuro (ex.: importação multipart) ou uma rota nova que leia `getParameter` pode reabrir a impersonação. Trocar os controllers/serviços para `request.getAttribute("usuarioAutenticado")` (e ajustar o contrato com Web/Mobile) remove a dependência da borda | **F1-T10 ou tarefa própria de segurança** (registrada em `DECISOES-F1` D107 e na spec F1-T03 §11) |
 | R19 | Busca textual da F1-T06 é full scan do espaço e a leitura não tem rate limit | Baixo | Sim (aceito) | A consulta é limitada a 100 linhas por página e o volume é pessoal; não há índice de texto nesta fase. A ferramenta de medição da F1-T12 (`scripts/carga-financas.sql` + `scripts/medir-p95-financas.mjs`) mede o pior caso com 10 mil lançamentos; a decisão de `pg_trgm`/`unaccent`/limite de leitura só sai com o número do ensaio (DD-06) | **F1-T12** (ferramenta entregue; medição no ensaio é do dono); D195 |
 | R20 | Cursor de paginação e ids do histórico são forjáveis/globais | Baixo | Sim (aceito) | O cursor é opaco mas construído de `data:id`; forjá-lo só devolve linhas do **próprio espaço** (sem vazamento). Os ids de `auditoria_financeira` são globais e o histórico os expõe; não há conteúdo de outro espaço. O autor aparece como `Usuário #id`; a **F4** revisa numeração/escopo e passa a exibir nome/apelido do autor (D213) | F4 (espaço compartilhado; D195/D213) |
-| R21 | Texto de busca (`?texto=`) pode ser registrado no `access.log` do Nginx | Baixo | Sim (aceito) | O texto não vai para a URL do SPA/bookmark/histórico do navegador (D196/W4), mas a chamada `GET /api/financas/lancamentos/consulta?texto=...` é feita pela API e o Nginx registra a query string; não há como mascarar no cliente sem mudar o contrato. O dado é do próprio espaço e o log fica no servidor. **Mitigação decidida (DD-07) e versionada na F1-T13-web:** `log_format` sem query + `access_log` dedicado em `/api/financas/` (`docs/deploy/nginx/financas-*`); o risco só fecha quando o dono aplicar na janela | **Infraestrutura/F1-T13-web** (`log_format` versionado; aplicação na janela), registrado em D204 |
+| R21 | Texto de busca (`?texto=`) pode ser registrado no `access.log` do Nginx | Baixo | Sim (aceito) | O texto não vai para a URL do SPA/bookmark/histórico do navegador (D196/W4), mas a chamada `GET /api/financas/lancamentos/consulta?texto=...` é feita pela API e o Nginx registra a query string; não há como mascarar no cliente sem mudar o contrato. O dado é do próprio espaço e o log fica no servidor. **Mitigação decidida (DD-07) e versionada na F1-T13-web:** `log_format` sem query + `access_log` dedicado em `/api/financas/` (`docs/deploy/nginx/financas-*`); o risco só fecha quando o dono aplicar na janela. **Residual (M2):** o `error.log` em 5xx/timeout/499 ainda registra a linha inteira (com a query) — suprimir exigiria baixar o nível/reescrever a mensagem e perderia o detalhe do erro de upstream; a **P6** exige conferir os dois logs e o residual fica **aceito (baixo)** enquanto o log não for centralizado/exportado | **Infraestrutura/F1-T13-web** (`log_format` versionado; aplicação + conferência do `error.log` na janela), registrado em D204 |
 | R22 | Resumo financeiro (F1-T08) agrega por conta/categoria em várias consultas de leitura, sem rate limit de leitura | Baixo | Sim (aceito) | Leitura pura, escopada ao espaço e sem carregar lançamento (exceto as ≤10 próximas); o custo cresce com o número de contas (2 chamadas ao cálculo de saldos × 2–3 agregações por conta + 3 agregações fixas) e o volume pessoal do MVP é pequeno. A medição de p95 com 10 mil lançamentos (RNF-02) e a avaliação de consulta única/limite são da F1-T12 (ferramenta entregue; o número é do dono no ensaio) | **F1-T12** (ferramenta entregue; medição no ensaio é do dono — DD-06; D155/D248) |
 
 ## 6. Itens que dependem de decisão do dono
@@ -321,13 +321,14 @@ decisão de filtros/paginação da F1-T06, para revisão no checklist da F1-T10;
   execução inofensiva); `/consulta`, `/saldos` (RN-010/011/014) e `/resumo` (RN-060) consomem a carga. A latência do
   ensaio é medida pelo dono (`scripts/medir-p95-financas.mjs`, DD-06).
 - [x] **CSP da SPA e log sem query (F1-T13-web):** `scripts/verificar-csp-financas.mjs` (W1/W2/R21, DD-07/DD-08) —
-  confere os trechos versionados em `docs/deploy/nginx/` (política de bloqueio × report-only idênticas, sem
-  `*`/`unsafe-eval`/host externo, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`; `log_format`
-  sem `$request`/`$request_uri`/`$args`/`$query_string`; `location /api/financas/` com `proxy_pass` sem URI), o
+  confere os trechos versionados em `docs/deploy/nginx/` (política de bloqueio × report-only idênticas e **exatamente**
+  as 12 diretivas, sem extra/repetida/`script-src-elem`/`script-src-attr` e `unsafe-inline` só em `style-src`, com um
+  header ativo por arquivo e extratores que ignoram comentários; `log_format` sem
+  `$request`/`$request_uri`/`$args`/`$query_string`; `location ^~ /api/financas/` com `proxy_pass` sem URI), o
   build de produção (sem script/estilo/handler inline) e o **runtime real** (Chrome headless abre `/login` do
   `dist/` sob a política de bloqueio; controle negativo `default-src 'none'` bloqueia; report-only não bloqueia) —
-  **63 verificações, 0 falhas** (D328–D333). A aplicação no host e a validação no ensaio com a flag ligada são do
-  dono (`docs/financas/CSP-E-NGINX.md` §4).
+  **79 verificações, 0 falhas** (D328–D340). A aplicação no host, a validação no ensaio com a flag ligada e a
+  conferência do residual do `error.log` (P6) são do dono (`docs/financas/CSP-E-NGINX.md` §4/§5/§7).
 - [x] **Fluxo E2E e isolamento do MVP (H2/PG):** `FinanceiroE2EApiTests` (1 teste, HTTP real no H2 com relógio fixo:
   espaço/36 categorias → contas com idempotência e `versao` → lançamentos → transferência → ajuste → consulta/lote →
   histórico → saldos/resumo com valores exatos → arquivamento → exclusões), `FinanceiroIsolamentoApiTests` (2: 404

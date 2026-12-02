@@ -584,16 +584,24 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > **trechos de Nginx para o log sem query** (DD-07/P6). Em `docs/deploy/nginx/`: `csp-spa-bloqueio.conf` e
 > `csp-spa-report-only.conf` (mesma política; produção × ensaio; no bloco `server` por causa da herança do
 > `add_header`), `financas-log-sem-query.conf` (`log_format financas_sem_query`, contexto `http`, sem
-> `$request`/`$request_uri`/`$args`/`$query_string`) e `financas-location-sem-query.conf` (`location
+> `$request`/`$request_uri`/`$args`/`$query_string`) e `financas-location-sem-query.conf` (`location ^~
 > /api/financas/`, `access_log` dedicado, `proxy_pass` sem URI — query chega intacta ao backend). A verificação
 > `scripts/verificar-csp-financas.mjs` (`cd frontend && npm run build && npm run build:verificar-csp`) confere os
 > trechos, o build de produção (sem inline/origem externa) e **abre o `dist/` no Chrome headless sob a política de
-> bloqueio**, com controle negativo (`default-src 'none'`) e report-only: **63 verificações, 0 falhas** (Chrome
-> 158.0.8127.107) e prova por mutação (4 falhas com `script-src 'none'`/`$args`). Runbook em
-> `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md` apontam os trechos. **Sem dependência, backend,
-> banco, migration ou mudança de contrato**; a verificação **não** entrou no gate (D331). **Aplicar no Nginx e
-> validar no ensaio (report-only → bloqueio) é do dono** — P6/P8 do checklist seguem condição da janela.
-> Decisões D328–D333.
+> bloqueio**, com controle negativo (`default-src 'none'`) e report-only: **79 verificações, 0 falhas** (Chrome
+> 158.0.8127.107) e prova por mutação (`script-src 'none'`, `$args`, diretiva extra/repetida, header comentado e
+> `location` sem `^~`). Runbook em `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md` apontam os trechos.
+> **Sem dependência, backend, banco, migration ou mudança de contrato**; a verificação **não** entrou no gate
+> (D331). **Aplicar no Nginx e validar no ensaio (report-only → bloqueio), conferir `error.log` e os cinco headers
+> é do dono** — P6/P8 do checklist seguem condição da janela. Decisões D328–D340.
+> **Rodada 1 (revisão/auditoria, sem achado bloqueante/alto):** o verificador passou a exigir **exatamente** as 12
+> diretivas (extra/repetida e `script-src-elem`/`script-src-attr` reprovam; `unsafe-inline` só em `style-src`; um
+> header ativo por arquivo), os extratores ignoram linhas comentadas (`^add_header`/`^log_format`/`^location`), o
+> `location` ganhou `^~` (precedência sobre `location ~`, com `nginx -T | grep 'location ~'` no runbook), o
+> **residual do `error.log`** em 5xx/timeout/499 foi registrado na R21/P6, `$uri` documentado como decodificado/
+> normalizado (sem log forging) e a validação pós-aplicação confere CSP + HSTS + nosniff + Referrer-Policy +
+> Permissions-Policy; perfis do Chrome são limpos em `SIGINT`/`SIGTERM`. **79 verificações, 0 falhas** e mutação
+> com **7 falhas**; gate full verde. Decisões D334–D340.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
