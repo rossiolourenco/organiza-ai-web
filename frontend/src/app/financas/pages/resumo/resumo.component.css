@@ -1,0 +1,218 @@
+:host {
+  display: block;
+}
+
+.loading {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  padding: 8px 0;
+}
+
+.erro-lista {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.erro-lista p {
+  margin: 0;
+}
+
+.periodo {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.periodo strong {
+  color: var(--text);
+}
+
+/* Card de saldos: ativas no total e arquivadas em bloco separado (RN-015/D243). */
+.saldos {
+  margin-bottom: 14px;
+}
+
+.saldo-totais {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.saldo-totais > div {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+}
+
+.saldo-totais dt,
+.fluxos-totais dt {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.saldo-totais dd {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.bloco-arquivadas {
+  border: 1px dashed var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+
+.bloco-arquivadas-topo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+/* Card dos fluxos do mês: receitas, despesas e resultado (pode ser negativo). */
+.fluxos {
+  margin-bottom: 14px;
+}
+
+.fluxos-totais {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 8px;
+}
+
+.fluxos-totais > div {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+
+.fluxos-totais dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.negativo {
+  color: var(--danger);
+}
+
+.categoria-list,
+.proxima-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.categoria-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  flex: 0 0 16px;
+  border: 1px solid var(--border);
+}
+
+.categoria-nome {
+  flex: 1;
+  min-width: 120px;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13.5px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.categoria-nome:hover,
+.categoria-nome:focus-visible {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.valor {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.proxima-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.proxima-topo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proxima-data {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.proxima-descricao {
+  flex: 1;
+  min-width: 130px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.conta-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.proxima-link {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.proxima-link:hover,
+.proxima-link:focus-visible {
+  text-decoration: underline;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+@media (max-width: 980px) {
+  .saldo-totais,
+  .fluxos-totais {
+    grid-template-columns: 1fr;
+  }
+}

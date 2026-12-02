@@ -55,6 +55,8 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
   @ViewChild("entrada") private entrada?: ElementRef<HTMLInputElement>;
 
   readonly idErro = `campo-dinheiro-erro-${++proximoIdentificador}`;
+  /** `id` do input interno para o `<label for>` do formulário hospedeiro. */
+  @Input() idCampo = `campo-dinheiro-${++proximoIdentificador}`;
   valor: number | null = null;
   desabilitado = false;
   tocado = false;
@@ -89,6 +91,11 @@ export class CampoDinheiroComponent implements ControlValueAccessor, OnChanges, 
       this.erroInterno = "Valor inválido.";
     }
     this.desenhar();
+  }
+
+  /** Leva o foco ao input interno (usado pelo formulário para o primeiro campo inválido). */
+  focar(): void {
+    this.entrada?.nativeElement.focus();
   }
 
   registerOnChange(fn: (valor: number | null) => void): void {

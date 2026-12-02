@@ -14,7 +14,7 @@
 - O `AutorizacaoFilter` existente continua barrando sessão inválida e conta inativa; o parâmetro legado `usuarioId` não é usado nas rotas financeiras.
 
 ## 2. Dados financeiros
-- Logs nunca contêm valores, descrições de lançamentos, e-mails completos ou tokens (`spring.jpa.show-sql=false` já em produção).
+- Logs nunca contêm valores, descrições de lançamentos, e-mails completos ou tokens (`spring.jpa.show-sql=false` já em produção); a guarda estática `LogFinanceiroGuardaTests` reprova log financeiro no pacote `financas`.
 - Exportação CSV/XLSX: prefixar com `'` células que começam com `=`, `+`, `-`, `@`.
 - Anexos (Fase 2): validar tipo real e tamanho; armazenamento privado com acesso autenticado.
 - App: dados financeiros só em memória/estado; nada de saldo ou lista de lançamentos em AsyncStorage sem decisão em ADR.
@@ -32,6 +32,9 @@
 - Base legal: execução de contrato; consentimento para marketing e uso de IA com dados.
 - Política de privacidade e termos existentes (`/privacidade`, `/termos`) **atualizados** para mencionar dados financeiros antes do 4.0.
 - Exclusão de conta (fluxo existente) remove os dados financeiros conforme `MODELO-DE-DADOS.md`.
+- **IP e user-agent da trilha são anonimizados após 6 meses** (DD-03/ADR-0012): job `@Scheduled` por espaço, com
+  grant de coluna e política de UPDATE restrita; a trilha em si (valor, descrição, operação) segue a retenção da
+  F3-T07.
 - Exportação dos dados financeiros e retenção da auditoria (F3-T07).
 - Minimização: CPF só se/quando necessário (carnê-leão).
 

@@ -30,8 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Regra: toda tabela financeira precisa de `espaco_id` (exceto `espacos`, raiz do isolamento), `ENABLE` e
  * `FORCE ROW LEVEL SECURITY`, ao menos uma `CREATE POLICY` em alguma migration e presença em
  * {@link VerificacaoUsuarioRls#TABELAS_FINANCEIRAS} (a lista que a verificação de startup usa para recusar
- * aplicação dona/BYPASSRLS). Hoje cobre `espacos`/`espaco_membros` (V006 + V007) e
- * `auditoria_financeira`/`chaves_idempotencia` (V008).</p>
+ * aplicação dona/BYPASSRLS). Hoje cobre `espacos`/`espaco_membros` (V006 + V007),
+ * `auditoria_financeira`/`chaves_idempotencia` (V008), `contas_financeiras` (V009) e `categorias_financeiras`
+ * (V010).</p>
  *
  * <p>É a rede de segurança da Fase 1: uma tabela nova com `espaco_id` que esqueça política, `FORCE` ou a lista
  * de startup reprova a suíte nomeando a tabela. O teste roda no gate `--backend` (sem PostgreSQL), como as
@@ -63,6 +64,93 @@ class RlsCoberturaMigracoesTests {
             "toda tabela da lista de startup precisa nascer em uma migration: " + tabelas.keySet());
         assertFalse(ESPACO_ID.matcher(tabelas.get("espacos")).find(),
             "espacos é a raiz do isolamento e não tem espaco_id; a cobertura dele é pela lista de startup/política");
+    }
+
+    @Test
+    @DisplayName("M5/F1-T02 — a FK do pai de categoria é composta com espaco_id (pai não cruza espaço)")
+    void categoriaTemFkCompostaPorEspaco() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("UNIQUE (ESPACO_ID, ID)"),
+            "a FK composta precisa do único (espaco_id, id) como destino");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CATEGORIA_PAI_ID)"
+                + " REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede pai de outro espaço");
+    }
+
+    @Test
+    @DisplayName("M5/F1-T03 — as FKs de lançamento para conta/categoria são compostas com espaco_id")
+    void lancamentoTemFkCompostaPorEspaco() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("UNIQUE (ESPACO_ID, ID)"),
+            "a FK composta da conta precisa do único (espaco_id, id) como destino");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CONTA_ID)"
+                + " REFERENCES CONTAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede conta de outro espaço");
+        assertTrue(ddl.contains("FOREIGN KEY (ESPACO_ID, CATEGORIA_ID)"
+                + " REFERENCES CATEGORIAS_FINANCEIRAS(ESPACO_ID, ID)"),
+            "a FK composta é a camada de banco que impede categoria de outro espaço");
+    }
+
+    @Test
+    @DisplayName("M5/F1-T03 — a exceção de PII da trilha é por coluna e limitada por idade")
+    void excecaoDePiiPorColunaEIdade() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("GRANT UPDATE (IP, USER_AGENT) ON AUDITORIA_FINANCEIRA TO ORGANIZA_AI_APP"));
+        assertFalse(ddl.contains("GRANT UPDATE ON AUDITORIA_FINANCEIRA"),
+            "a trilha não recebe UPDATE de tabela");
+        assertTrue(ddl.contains("ESPACO_ID = NULLIF(CURRENT_SETTING(''APP.ESPACO_ID'', TRUE), '''')::BIGINT"));
+        assertTrue(ddl.contains("OCORRIDO_EM < NOW() - INTERVAL ''6 MONTHS''"));
+    }
+
+    @Test
+    @DisplayName("A1/A6 — o trigger da trilha compara as colunas de forma genérica (não uma lista fixa)")
+    void triggerDaTrilhaCobreQualquerColuna() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+
+        assertTrue(ddl.contains("TO_JSONB(NEW) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID'"),
+            "a comparação genérica cobre uma coluna nova sem editar o trigger");
+        assertTrue(ddl.contains("IS DISTINCT FROM (TO_JSONB(OLD) - 'IP' - 'USER_AGENT' - 'ATOR_USUARIO_ID')"),
+            "o lado OLD usa a mesma comparação");
+        assertFalse(ddl.contains("OR NEW.ENTIDADE IS DISTINCT FROM OLD.ENTIDADE"),
+            "o trigger não pode voltar à lista fixa de colunas");
+        assertTrue(ddl.contains("NEW.ATOR_USUARIO_ID IS NOT NULL"),
+            "o ator só pode ser anulado (FK da exclusão de conta), nunca trocado");
+    }
+
+    @Test
+    @DisplayName("A4 — INSERT e UPDATE de lançamento exigem as DUAS colunas de autoria")
+    void autoriaExigidaNasDuasOperacoes() throws IOException {
+        String ddl = CategoriasBaseTests.semComentarios(migracoes())
+            .replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        String insercao = trecho(ddl, "CREATE POLICY LANCAMENTOS_INSERCAO",
+            "CREATE POLICY LANCAMENTOS_ALTERACAO");
+        String alteracao = trecho(ddl, "CREATE POLICY LANCAMENTOS_ALTERACAO",
+            "CREATE POLICY LANCAMENTOS_EXCLUSAO");
+
+        for (String politica : List.of(insercao, alteracao)) {
+            assertTrue(politica.contains("CRIADO_POR IS NULL"),
+                "criado_por precisa ser validado: " + politica);
+            assertTrue(politica.contains("ATUALIZADO_POR IS NULL"),
+                "atualizado_por precisa ser validado: " + politica);
+            assertTrue(politica.contains("APP.USUARIO_ID"),
+                "a autoria é comparada com o usuário do contexto: " + politica);
+        }
+    }
+
+    /** Recorte de um trecho entre dois marcadores (falha alto se os marcadores sumirem). */
+    private static String trecho(String texto, String inicio, String fim) {
+        int de = texto.indexOf(inicio);
+        int ate = texto.indexOf(fim);
+        assertTrue(de >= 0, "marcador inicial ausente: " + inicio);
+        assertTrue(ate > de, "marcador final ausente/depois do inicial: " + fim);
+        return texto.substring(de, ate);
     }
 
     @Test
@@ -163,7 +251,7 @@ class RlsCoberturaMigracoesTests {
 
     /** Tabelas criadas nas migrations, com o corpo da definição (sem comentários de linha). */
     static Map<String, String> tabelas(String ddl) {
-        String semComentarios = ddl.replaceAll("(?m)--.*$", " ");
+        String semComentarios = CategoriasBaseTests.semComentarios(ddl);
         Map<String, String> tabelas = new LinkedHashMap<>();
         Matcher tabela = TABELA.matcher(semComentarios);
         while (tabela.find()) {

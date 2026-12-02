@@ -1,0 +1,195 @@
+<main class="admin-content">
+  <app-financas-nav />
+
+  <div class="page-head">
+    <div>
+      <span class="eyebrow">FINANÇAS · RESUMO</span>
+      <h1 class="page-title" #tituloResumo tabindex="-1">Resumo</h1>
+      <p class="page-sub">
+        Saldo, mês e próximas contas em uma leitura. Os valores vêm calculados do servidor; esta tela só
+        formata centavos e datas.
+      </p>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn ghost" (click)="carregar()" [disabled]="carregando">Atualizar</button>
+    </div>
+  </div>
+
+  @if (carregando && !resumo) {
+    <section class="card" aria-labelledby="titulo-carregando">
+      <h2 class="card-title" id="titulo-carregando" #tituloCarregando tabindex="-1">Carregando resumo</h2>
+      <p class="loading" role="status">Buscando seus números no servidor…</p>
+    </section>
+  } @else if (erroDeCarga) {
+    <section class="card" aria-labelledby="titulo-erro-resumo">
+      <h2 class="card-title" id="titulo-erro-resumo" #tituloErro tabindex="-1">Não foi possível carregar o resumo</h2>
+      <div class="erro-lista">
+        <p class="small muted" role="alert">{{ erro }}</p>
+        <button type="button" class="btn ghost small" (click)="carregar()">Tentar novamente</button>
+      </div>
+    </section>
+  } @else if (resumo) {
+    @if (carregando) {
+      <p class="loading" role="status">Atualizando resumo…</p>
+    }
+
+    <p class="periodo">
+      Hoje é <strong>{{ hojeFormatado }}</strong> · Mês de <strong>{{ periodoDoMes }}</strong>
+    </p>
+
+    <section class="card saldos" aria-labelledby="titulo-saldos">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">SALDOS</span>
+          <h2 class="card-title" id="titulo-saldos">Quanto você tem</h2>
+          <p class="small muted">
+            Realizado em {{ hojeFormatado }} · previsto para {{ fimDoMesFormatado }}
+          </p>
+        </div>
+      </div>
+
+      <dl class="saldo-totais" aria-live="polite">
+        <div>
+          <dt>Contas ativas (realizado em {{ hojeFormatado }})</dt>
+          <dd>{{ saldoTotal }}</dd>
+        </div>
+        <div>
+          <dt>Previsto no fim do mês ({{ fimDoMesFormatado }}), só contas ativas</dt>
+          <dd>{{ saldoPrevisto }}</dd>
+        </div>
+      </dl>
+
+      <div class="bloco-arquivadas">
+        <div class="bloco-arquivadas-topo">
+          <span class="badge warning">Arquivadas</span>
+          <span>Fora do total: <strong class="valor" aria-live="polite">{{ saldoArquivadas }}</strong></span>
+        </div>
+        <p class="hint">
+          O realizado e o previsto acima consideram só as contas ativas. O saldo das arquivadas
+          aparece à parte, como o servidor devolveu; a tela não soma os dois blocos.
+        </p>
+      </div>
+    </section>
+
+    <section class="card fluxos" aria-labelledby="titulo-fluxos">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">FLUXO DO MÊS</span>
+          <h2 class="card-title" id="titulo-fluxos">
+            Receitas e despesas {{ mesDoResumo ? "de " + mesDoResumo : "do mês" }}
+          </h2>
+          <p class="small muted">{{ periodoDoMes }} · pagas e pendentes no mês, por competência.</p>
+        </div>
+        <div class="page-actions">
+          <a class="btn ghost small" [routerLink]="['/financas/lancamentos']" [queryParams]="filtrosDoMes">
+            Ver lançamentos do mês
+          </a>
+        </div>
+      </div>
+
+      <dl class="fluxos-totais" aria-live="polite">
+        <div>
+          <dt>Receitas</dt>
+          <dd>{{ receitasDoMes }}</dd>
+        </div>
+        <div>
+          <dt>Despesas</dt>
+          <dd>{{ despesasDoMes }}</dd>
+        </div>
+        <div>
+          <dt>Resultado do mês</dt>
+          <dd [class.negativo]="resultadoNegativo">{{ resultadoDoMes }}</dd>
+        </div>
+      </dl>
+      <p class="hint">
+        Resultado = receitas - despesas, calculado no servidor. O valor negativo aparece com o sinal.
+      </p>
+    </section>
+
+    <section class="grid cols-2">
+      <article class="card" aria-labelledby="titulo-categorias">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">DESPESAS DO MÊS</span>
+            <h2 class="card-title" id="titulo-categorias">Onde você gastou</h2>
+            <p class="small muted">Pela categoria raiz; cada linha soma a raiz e as subcategorias.</p>
+          </div>
+        </div>
+
+        @if (resumo.despesasPorCategoria.length === 0) {
+          <p class="small muted">Nenhuma despesa registrada no mês.</p>
+        } @else {
+          <ul class="categoria-list" aria-label="Despesas por categoria no mês">
+            @for (item of resumo.despesasPorCategoria; track item.categoriaId) {
+              <li class="categoria-item">
+                <span class="swatch" [style.background]="corDaCategoria(item)" aria-hidden="true"></span>
+                <a
+                  class="categoria-nome"
+                  [routerLink]="['/financas/lancamentos']"
+                  [queryParams]="filtrosDaCategoria(item)"
+                  [attr.aria-label]="rotuloDoLinkDaCategoria(item)"
+                >
+                  {{ item.nome }}
+                </a>
+                <strong class="valor">{{ formatarValor(item.centavos, moeda) }}</strong>
+              </li>
+            }
+          </ul>
+          <p class="hint">Os valores vêm do servidor; a tela não soma as linhas.</p>
+        }
+      </article>
+
+      <article class="card" aria-labelledby="titulo-proximas">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">PRÓXIMAS CONTAS</span>
+            <h2 class="card-title" id="titulo-proximas">O que vence a partir de hoje</h2>
+            <p class="small muted">
+              Pendentes a partir de {{ hojeFormatado }}, em ordem de vencimento (até 10).
+            </p>
+          </div>
+        </div>
+
+        @if (resumo.proximasContas.length === 0) {
+          <p class="small muted">Nenhuma conta pendente a partir de hoje.</p>
+        } @else {
+          <ul class="proxima-list" aria-label="Próximas contas pendentes">
+            @for (item of resumo.proximasContas; track item.id) {
+              <li class="proxima-item">
+                <div class="proxima-topo">
+                  <span
+                    class="badge"
+                    [class.success]="item.tipo === 'RECEITA'"
+                    [class.warning]="item.tipo === 'DESPESA'"
+                  >
+                    {{ rotuloDoTipo(item.tipo) }}
+                  </span>
+                  <span class="proxima-data">{{ formatarData(item.data) }}</span>
+                  <strong class="proxima-descricao">{{ item.descricao }}</strong>
+                  <strong class="valor">{{ formatarValorDaProxima(item) }}</strong>
+                </div>
+                <span class="conta-meta">{{ nomeDaConta(item) }} · {{ nomeDaCategoria(item) }}</span>
+                <a
+                  class="proxima-link"
+                  [routerLink]="['/financas/lancamentos']"
+                  [queryParams]="filtrosDaProxima(item)"
+                  [attr.aria-label]="rotuloDoLinkDaProxima(item)"
+                >
+                  Ver na lista
+                </a>
+              </li>
+            }
+          </ul>
+          <p class="hint">
+            O valor é o do lançamento pendente; a tela mostra "+" para receita e "-" para despesa.
+          </p>
+        }
+      </article>
+    </section>
+  } @else if (erro) {
+    <section class="card" aria-labelledby="titulo-sessao">
+      <h2 class="card-title" id="titulo-sessao">Resumo indisponível</h2>
+      <p class="small muted" role="alert">{{ erro }}</p>
+    </section>
+  }
+</main>

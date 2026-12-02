@@ -47,6 +47,8 @@ export class CampoDataComponent implements ControlValueAccessor, AfterViewInit {
   @ViewChild("entrada") private entrada?: ElementRef<HTMLInputElement>;
 
   readonly idErro = `campo-data-erro-${++proximoIdentificador}`;
+  /** `id` do input interno para o `<label for>` do formulário hospedeiro. */
+  @Input() idCampo = `campo-data-${++proximoIdentificador}`;
   valor: string | null = null;
   desabilitado = false;
   tocado = false;
@@ -59,10 +61,18 @@ export class CampoDataComponent implements ControlValueAccessor, AfterViewInit {
     this.desenhar();
   }
 
-  writeValue(valor: string | null): void {
-    // Valor fora do contrato `AAAA-MM-DD` é descartado em vez de exibido em formato ambíguo.
+  writeValue(valor: string | null | undefined): void {
+    // O erro local ("Data inválida.") só vale enquanto a digitação é inválida: qualquer escrita do formulário
+    // (reset/cancelar/valor válido) o limpa — inclusive o descarte de valor fora do contrato abaixo, para o campo
+    // não ficar vermelho e vazio. A exibição ambígua nunca acontece: o valor fora de `AAAA-MM-DD` é descartado.
     this.valor = typeof valor === "string" && dataApiValida(valor) ? valor : null;
+    this.erroInterno = null;
     this.desenhar();
+  }
+
+  /** Leva o foco ao input interno (usado pelo formulário para o primeiro campo inválido). */
+  focar(): void {
+    this.entrada?.nativeElement.focus();
   }
 
   registerOnChange(fn: (valor: string | null) => void): void {

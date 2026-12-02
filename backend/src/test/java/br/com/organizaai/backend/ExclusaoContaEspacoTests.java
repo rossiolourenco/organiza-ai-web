@@ -13,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.jdbc.Sql;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.verify;
     "app.modulos.financas.habilitado=true"
 })
 @ActiveProfiles("local")
+@Sql(scripts = "/financas/v008-h2.sql")
 class ExclusaoContaEspacoTests {
 
     @Value("${local.server.port}")
@@ -133,6 +135,30 @@ class ExclusaoContaEspacoTests {
 
         // O espaço transferido continua acessível para o novo dono.
         assertEquals(200, call("GET", "/financas/espaco", null, outroDono.token).status);
+    }
+
+    @Test
+    @DisplayName("A1/LGPD — trilha do espaço transferido sobrevive com ator nulo (FK ON DELETE SET NULL)")
+    void trilhaDoEspacoTransferidoSobreviveComAtorNulo() throws Exception {
+        var titular = conta();
+        var outroDono = conta();
+        long espacoId = call("GET", "/financas/espaco", null, titular.token).body.get("id").asLong();
+        membro(espacoId, outroDono.id, PapelEspaco.DONO, OffsetDateTime.now().plusSeconds(1));
+        jdbc.update("insert into auditoria_financeira(espaco_id, ator_usuario_id, entidade, entidade_id,"
+                + " operacao, antes, depois) values (?,?,?,?,?,?,?)",
+            espacoId, titular.id, "LANCAMENTO_FINANCEIRO", 42L, "CRIAR", null,
+            "{\"descricao\":\"Almoço preservado\"}");
+
+        assertEquals(204, call("DELETE", "/usuarios/conta",
+            Map.of("senha", "Senha-atual-2026"), titular.token).status);
+
+        assertEquals(1, jdbc.queryForObject("select count(*) from auditoria_financeira where espaco_id = ?",
+            Integer.class, espacoId), "a trilha do espaço que sobrevive não é apagada");
+        assertNull(jdbc.queryForObject("select ator_usuario_id from auditoria_financeira where espaco_id = ?",
+            Long.class, espacoId), "a FK anula o ator em vez de abortar a exclusão da conta");
+        assertEquals("{\"descricao\":\"Almoço preservado\"}", jdbc.queryForObject(
+            "select depois from auditoria_financeira where espaco_id = ?", String.class, espacoId),
+            "o conteúdo da trilha fica intacto");
     }
 
     @Test

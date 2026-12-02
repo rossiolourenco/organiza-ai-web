@@ -108,15 +108,42 @@ class JsonFinanceiroTests {
     }
 
     @Test
-    @DisplayName("RN-100 — envelope guarda status e corpo e volta a ser lido como JSON")
+    @DisplayName("RN-100 — envelope guarda status, corpo, headers e datas como texto ISO (replay idêntico)")
     void envelopeDaResposta() {
         String envelope = JsonFinanceiro.envelope(201, Map.of("id", 10));
         JsonNode lido = JsonFinanceiro.ler(envelope);
 
         assertEquals(201, lido.get("status").asInt());
         assertEquals(10, lido.get("corpo").get("id").asInt());
+        assertTrue(lido.get("headers").isObject());
+        assertEquals(0, lido.get("headers").size());
         assertFalse(JsonFinanceiro.ler(JsonFinanceiro.envelope(204, null)).get("corpo").isObject());
         assertTrue(JsonFinanceiro.ler(JsonFinanceiro.envelope(204, null)).get("corpo").isNull());
         assertEquals("null", JsonFinanceiro.canonico(null));
+
+        String comHeaders = JsonFinanceiro.envelope(201,
+            Map.of("data", java.time.LocalDate.of(2026, 11, 1),
+                "criadoEm", java.time.Instant.parse("2026-11-29T15:04:05Z")),
+            Map.of("Location", "/api/financas/contas/42"));
+        JsonNode comHeadersLido = JsonFinanceiro.ler(comHeaders);
+        assertEquals("2026-11-01", comHeadersLido.get("corpo").get("data").asString(),
+            "LocalDate no envelope precisa sair como AAAA-MM-DD");
+        assertEquals("2026-11-29T15:04:05Z", comHeadersLido.get("corpo").get("criadoEm").asString(),
+            "Instant no envelope precisa sair como ISO-8601");
+        assertEquals("/api/financas/contas/42", comHeadersLido.get("headers").get("Location").asString());
+    }
+
+    @Test
+    @DisplayName("RN-100 — headers do envelope são restritos a token HTTP e sem CR/LF")
+    void headersDoEnvelopeSaoValidados() {
+        assertEquals(Map.of("Location", "/api/financas/contas/1"),
+            JsonFinanceiro.cabecalhosValidos(Map.of("Location", "/api/financas/contas/1")));
+        assertTrue(JsonFinanceiro.cabecalhosValidos(null).isEmpty());
+        assertThrows(IllegalStateException.class,
+            () -> JsonFinanceiro.cabecalhosValidos(Map.of("Location", "/x\r\nSet-Cookie: a=b")));
+        assertThrows(IllegalStateException.class,
+            () -> JsonFinanceiro.cabecalhosValidos(Map.of("Nome Inválido", "/x")));
+        assertThrows(IllegalStateException.class,
+            () -> JsonFinanceiro.cabecalhosValidos(Map.of("Location", "x".repeat(1025))));
     }
 }

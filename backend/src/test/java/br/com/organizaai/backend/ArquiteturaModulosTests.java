@@ -75,6 +75,23 @@ class ArquiteturaModulosTests {
     }
 
     @Test
+    @DisplayName("F1-T05 — o DTO da borda não depende do serviço: a montagem fica em financas.service")
+    void dtoNaoDependeDoServico() throws IOException {
+        List<Path> dto = java(FINANCAS.resolve("dto"));
+        assertTrue(dto.size() >= 2, "esperado ao menos os DTOs de saldo: " + dto);
+
+        List<String> infratores = new ArrayList<>();
+        for (Path arquivo : dto) {
+            for (String linha : Files.readAllLines(arquivo, StandardCharsets.UTF_8)) {
+                if (linha.trim().startsWith("import br.com.organizaai.backend.financas.service.")) {
+                    infratores.add(arquivo.getFileName() + ": " + linha.trim());
+                }
+            }
+        }
+        assertTrue(infratores.isEmpty(), "o DTO não pode importar o serviço: " + infratores);
+    }
+
+    @Test
     @DisplayName("CA7 — o módulo Finanças não fica vazio (guard e flag existem no pacote do módulo)")
     void moduloFinancasPresente() throws IOException {
         List<Path> modulo = java(FINANCAS);

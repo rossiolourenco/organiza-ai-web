@@ -160,6 +160,23 @@ describe("CampoDataComponent", () => {
     ).toContain("Data inválida.");
   });
 
+  it("limpa 'Data inválida.' e o aria-invalid quando o formulário reseta o valor (regressão)", async () => {
+    await montar();
+    digitarTexto("31/02/2026");
+    sair();
+
+    expect(host().classList).toContain("campo-data-invalido");
+    expect(entrada().getAttribute("aria-invalid")).toBe("true");
+
+    hospedeiro.controle.reset();
+    fixture.detectChanges();
+
+    expect(entrada().value).toBe("");
+    expect((fixture.nativeElement as HTMLElement).querySelector("p.erro")).toBeNull();
+    expect(entrada().getAttribute("aria-invalid")).toBeNull();
+    expect(entrada().getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("emite null e limpa o erro quando o campo fica vazio", async () => {
     await montar();
     hospedeiro.controle.setValue("2026-01-01");
@@ -242,5 +259,25 @@ describe("CampoDataComponent", () => {
 
     expect(entrada().value).toBe("");
     expect(hospedeiro.controle.value).toBe("2026-13-01");
+  });
+
+  it("limpa 'Data inválida.' ao descartar valor fora do contrato na escrita (rodada 2)", async () => {
+    await montar();
+    digitarTexto("31/02/2026");
+    sair();
+
+    expect(entrada().getAttribute("aria-invalid")).toBe("true");
+    expect((fixture.nativeElement as HTMLElement).querySelector("p.erro")).not.toBeNull();
+
+    hospedeiro.controle.setValue("2026-13-01");
+    fixture.detectChanges();
+
+    // O valor fora do contrato continua sendo descartado, mas o erro local (e o vermelho) não fica órfão.
+    expect(entrada().value).toBe("");
+    expect(hospedeiro.controle.value).toBe("2026-13-01");
+    expect((fixture.nativeElement as HTMLElement).querySelector("p.erro")).toBeNull();
+    expect(entrada().getAttribute("aria-invalid")).toBeNull();
+    expect(entrada().getAttribute("aria-describedby")).toBeNull();
+    expect(host().classList).not.toContain("campo-data-invalido");
   });
 });

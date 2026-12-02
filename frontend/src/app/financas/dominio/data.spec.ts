@@ -1,4 +1,11 @@
-import { dataApiValida, formatarDataApi, lerDataApi, mascararData } from "./data";
+import {
+  dataApiValida,
+  dataHojeApi,
+  formatarDataApi,
+  formatarDataHoraApi,
+  lerDataApi,
+  mascararData,
+} from "./data";
 
 describe("dataApiValida", () => {
   it("aceita datas existentes, inclusive 29 de fevereiro bissexto", () => {
@@ -79,6 +86,41 @@ describe("lerDataApi", () => {
     for (const data of datas) {
       expect(lerDataApi(formatarDataApi(data))).withContext(data).toBe(data);
     }
+  });
+});
+
+describe("dataHojeApi", () => {
+  it("devolve a data civil local em AAAA-MM-DD, sem passar por UTC", () => {
+    expect(dataHojeApi(new Date(2026, 0, 5))).toBe("2026-01-05");
+    expect(dataHojeApi(new Date(2026, 10, 29, 23, 59, 59))).toBe("2026-11-29");
+    expect(dataHojeApi(new Date(2024, 1, 29, 0, 0, 1))).toBe("2024-02-29");
+  });
+
+  it("usa o calendário do aparelho quando não recebe data", () => {
+    const agora = new Date();
+    const esperado = `${String(agora.getFullYear()).padStart(4, "0")}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(agora.getDate()).padStart(2, "0")}`;
+
+    expect(dataHojeApi()).toBe(esperado);
+  });
+});
+
+describe("formatarDataHoraApi", () => {
+  it("formata um instante ISO no fuso do aparelho com data e hora", () => {
+    const instante = new Date(2026, 10, 30, 14, 5).toISOString();
+    const formatado = formatarDataHoraApi(instante);
+
+    expect(formatado).not.toBeNull();
+    expect(formatado).toContain("30/11/2026");
+    expect(formatado).toContain("14:05");
+  });
+
+  it("devolve null para vazio, não-string e instante inválido", () => {
+    expect(formatarDataHoraApi("")).toBeNull();
+    expect(formatarDataHoraApi("   ")).toBeNull();
+    expect(formatarDataHoraApi("2026-11-30")).toBeNull();
+    expect(formatarDataHoraApi("não é data")).toBeNull();
+    expect(formatarDataHoraApi(null)).toBeNull();
+    expect(formatarDataHoraApi(undefined)).toBeNull();
   });
 });
 

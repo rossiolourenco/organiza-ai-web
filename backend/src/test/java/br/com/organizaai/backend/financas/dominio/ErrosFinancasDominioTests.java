@@ -3,7 +3,10 @@ package br.com.organizaai.backend.financas.dominio;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -33,5 +36,42 @@ class ErrosFinancasDominioTests {
             "CHAVE_IDEMPOTENCIA_INVALIDA", 400);
         assertErro(new ChaveIdempotenciaReutilizadaException("Chave reutilizada."),
             "CHAVE_IDEMPOTENCIA_REUTILIZADA", 422);
+        assertErro(new TransferenciaMesmaContaException(), "TRANSFERENCIA_MESMA_CONTA", 422);
+        assertErro(new MoedasDiferentesException("Moedas diferentes."), "MOEDAS_DIFERENTES", 422);
+        assertErro(new TransferenciaNaoEncontradaException(), "NAO_ENCONTRADO", 404);
+        assertErro(new TransferenciaEmParException(), "TRANSFERENCIA_EM_PAR", 422);
+        assertErro(new ConsultaMuitoAmplaException(), "CONSULTA_MUITO_AMPLA", 422);
+        assertErro(new MuitasRequisicoesException(7), "MUITAS_REQUISICOES", 429);
+    }
+
+    @Test
+    @DisplayName("F1-T04/CA3/RN-005 — os erros de transferência apontam o campo do formulário")
+    void transferenciaApontaCampo() {
+        assertEquals("contaDestinoId", new TransferenciaMesmaContaException().campos().getFirst().campo());
+        assertEquals("contaDestinoId", new MoedasDiferentesException("Moedas diferentes.").campos()
+            .getFirst().campo());
+        assertTrue(new TransferenciaEmParException().campos().isEmpty());
+        assertTrue(new TransferenciaNaoEncontradaException().campos().isEmpty());
+    }
+
+    @Test
+    @DisplayName("ADR-0007/D25 — ValorInvalidoException com campo preserva o errors[] do Problem Details")
+    void valorInvalidoComCampo() {
+        var erro = new ValorInvalidoException("Nome inválido.",
+            List.of(new ErroCampo("nome", "Nome inválido.")));
+
+        assertErro(erro, "VALOR_INVALIDO", 400);
+        assertEquals(1, erro.campos().size());
+        assertEquals("nome", erro.campos().getFirst().campo());
+        assertEquals("Nome inválido.", erro.campos().getFirst().mensagem());
+        assertTrue(new ValorInvalidoException("Sem campo.").campos().isEmpty());
+    }
+
+    @Test
+    @DisplayName("F1-T06/DD-02 — MuitasRequisicoesException carrega o Retry-After positivo")
+    void muitasRequisicoesComRetryAfter() {
+        assertEquals(7, new MuitasRequisicoesException(7).retryAfterSegundos());
+        assertThrows(IllegalStateException.class, () -> new MuitasRequisicoesException(0));
+        assertThrows(IllegalStateException.class, () -> new MuitasRequisicoesException(-1));
     }
 }
