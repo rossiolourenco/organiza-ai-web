@@ -28,81 +28,142 @@
       <li><strong>Sessão e segurança:</strong> token de sessão (armazenado como hash SHA-256 no servidor),
         endereço IP e user-agent, para autenticação, prevenção a fraude e auditoria.</li>
       <li><strong>Preferências locais:</strong> tema, metas e preferências de foco mantidas no dispositivo.</li>
+      <li><strong>Dados financeiros:</strong> os registros do módulo Finanças, detalhados na seção 3.</li>
     </ul>
 
-    <h2>3. Finalidades</h2>
+    <h2>3. Dados financeiros (módulo Finanças)</h2>
+    <p>
+      A partir da versão 4.0, a mesma conta também pode registrar dados financeiros pessoais:
+    </p>
+    <ul>
+      <li><strong>Contas financeiras:</strong> nome, tipo, saldo inicial, moeda, cor, ícone, data do saldo inicial
+        e situação (ativa ou arquivada).</li>
+      <li><strong>Categorias financeiras:</strong> nome, natureza (receita ou despesa), categoria pai, cor e
+        ícone.</li>
+      <li><strong>Lançamentos:</strong> descrição, valor em centavos, data, situação (pago ou pendente), data de
+        pagamento, conta, categoria e tipo (receita, despesa, transferência ou ajuste de saldo).</li>
+      <li><strong>Transferências e ajustes:</strong> contas envolvidas, valor, data, direção e, no ajuste, o motivo
+        registrado.</li>
+      <li><strong>Trilha de auditoria:</strong> operação realizada, data e hora, valores antes e depois da alteração
+        e a conta que fez a alteração.</li>
+      <li><strong>Registros técnicos da trilha:</strong> endereço IP e user-agent, anonimizados após 6 meses
+        (seção 7).</li>
+    </ul>
+    <p>
+      Esses dados são registros informativos inseridos por você. O Organiza Aí não se conecta a bancos, não recebe
+      número de cartão nem credenciais bancárias, não movimenta dinheiro e não usa Open Finance nesta versão.
+    </p>
+
+    <h2>4. Finalidades</h2>
     <ul>
       <li>Autenticar o usuário e manter a sessão.</li>
       <li>Entregar as funcionalidades do app (tarefas, planejamento, foco, hábitos e revisão).</li>
-      <li>Sincronizar os dados entre Web e Mobile usando a mesma conta.</li>
+      <li>Entregar as funcionalidades de Finanças: registrar e exibir contas, categorias e lançamentos, calcular
+        saldos e resumos no servidor, mostrar o histórico de alterações e sincronizar os dados entre Web e
+        Mobile.</li>
+      <li>Manter a trilha de auditoria das operações financeiras e a segurança do serviço.</li>
       <li>Prevenir fraude e abuso (limite de tentativas, bloqueio temporário e auditoria).</li>
       <li>Atender obrigações legais e solicitações do titular.</li>
     </ul>
 
-    <h2>4. Bases legais</h2>
+    <h2>5. Bases legais</h2>
     <ul>
-      <li><strong>Execução de contrato</strong> (art. 7º, V, da LGPD): conta e conteúdo necessário ao serviço.</li>
-      <li><strong>Legítimo interesse</strong> (art. 7º, IX): segurança, prevenção a fraude e registros de acesso.</li>
+      <li><strong>Execução de contrato</strong> (art. 7º, V, da LGPD): conta, conteúdo necessário ao serviço,
+        registros financeiros, cálculo de saldos e resumos e sincronização entre Web e Mobile.</li>
+      <li><strong>Legítimo interesse</strong> (art. 7º, IX): segurança, prevenção a fraude, registros de acesso e
+        trilha de auditoria.</li>
       <li><strong>Consentimento</strong> (art. 7º, I): notificações locais, quando o usuário as ativa.</li>
     </ul>
 
-    <h2>5. Compartilhamento</h2>
+    <h2>6. Compartilhamento</h2>
     <p>
-      Não vendemos dados pessoais e não os compartilhamos para publicidade. O provedor de infraestrutura
-      atua como operador, processando os dados exclusivamente para hospedar e operar o serviço, no Brasil.
+      Não vendemos dados pessoais e não os compartilhamos para publicidade. Os operadores que atuam em nosso nome
+      são:
     </p>
-
-    <h2>6. Retenção</h2>
     <ul>
-      <li>Conta e conteúdo: enquanto a conta existir.</li>
-      <li>Exclusão da conta: remoção imediata dos dados; backups por até <strong>30 dias</strong>.</li>
+      <li><strong>Provedor de infraestrutura:</strong> hospeda e opera o serviço no Brasil.</li>
+      <li><strong>Backblaze B2:</strong> operador da cópia de segurança externa. Recebe o backup completo do banco
+        de dados, já criptografado, e não tem acesso à chave privada de decifração, que fica com o controlador
+        fora da infraestrutura do serviço.</li>
+    </ul>
+    <p>Não há compartilhamento com ferramentas de análise, publicidade ou inteligência artificial nesta versão.</p>
+
+    <h2>7. Retenção</h2>
+    <ul>
+      <li>Conta, conteúdo de Tarefas e dados financeiros: enquanto a conta existir.</li>
+      <li>Trilha de auditoria financeira (operação, data e hora, valores antes e depois e autoria): enquanto a
+        conta existir, para segurança e comprovação das operações.</li>
+      <li>Endereço IP e user-agent da trilha: anonimizados após <strong>6 meses</strong>.</li>
+      <li>Exclusão da conta: remoção imediata do espaço financeiro, dos dados financeiros e da trilha; as sessões
+        ativas são revogadas.</li>
+      <li>Cópias de segurança: <strong>14 dias</strong> no servidor local e até <strong>30 dias</strong> na cópia
+        externa. A exclusão nas cópias não é imediata; quando uma cópia é restaurada, as exclusões feitas depois
+        dela são reaplicadas.</li>
       <li>Logs de segurança e tentativas de login: <strong>6 meses</strong>.</li>
       <li>Sessões: até expirarem ou serem revogadas.</li>
     </ul>
 
-    <h2>7. Transferência internacional</h2>
-    <p>Os dados são armazenados e processados no Brasil, sem transferência internacional.</p>
+    <h2>8. Transferência internacional</h2>
+    <p>
+      Os dados operacionais são tratados no Brasil. A cópia de segurança criptografada pode ser armazenada na
+      região contratada do Backblaze B2 fora do Brasil, o que caracteriza transferência internacional. A cópia é
+      criptografada antes de sair do servidor e a chave privada fica com o controlador, fora da infraestrutura, e
+      não é enviada ao provedor. Não há outra transferência internacional de dados pessoais.
+    </p>
 
-    <h2>8. Segurança</h2>
+    <h2>9. Segurança</h2>
     <ul>
       <li>HTTPS/TLS em todo o tráfego.</li>
       <li>Senha com BCrypt e token de sessão armazenado apenas como hash.</li>
-      <li>Controle de acesso por usuário e registro de auditoria.</li>
+      <li>Controle de acesso por usuário e registro de auditoria, inclusive a trilha das operações financeiras.</li>
+      <li>Backup do banco criptografado antes de sair do servidor, com a chave privada mantida fora da
+        infraestrutura.</li>
+      <li>Endereço IP e user-agent da trilha anonimizados após 6 meses.</li>
     </ul>
 
-    <h2>9. Direitos do titular</h2>
+    <h2>10. Direitos do titular</h2>
     <p>
       Você pode solicitar confirmação de tratamento, acesso, correção, anonimização, portabilidade,
-      eliminação, informação sobre compartilhamentos e revogação de consentimento. O prazo de resposta é de
-      até <strong>15 dias</strong>, pelo canal <a href="mailto:{{ contato }}">{{ contato }}</a>.
+      eliminação, informação sobre compartilhamentos e revogação de consentimento. Os direitos valem também para
+      os dados financeiros. A exportação estruturada dos dados financeiros está prevista em versão futura; até
+      lá, o pedido é atendido pelo canal de contato no prazo de até <strong>15 dias</strong>.
+    </p>
+    <p>
+      Canal: <a href="mailto:{{ contato }}">{{ contato }}</a>.
     </p>
 
-    <h2>10. Exclusão da conta</h2>
+    <h2>11. Exclusão da conta</h2>
     <p>
       A exclusão pode ser feita no app, em <strong>Perfil → Segurança → Excluir minha conta</strong>, ou pela
       página <a routerLink="/excluir-conta">/excluir-conta</a>. A remoção é permanente, apaga os dados
       associados e revoga as sessões ativas.
     </p>
+    <p>
+      A exclusão remove também o espaço financeiro, as contas, categorias, lançamentos, transferências, ajustes,
+      saldos e a trilha de auditoria associados. Cópias de segurança podem reter os dados por até
+      <strong>30 dias</strong> (14 dias no servidor local e 30 dias na cópia externa), após os quais são
+      eliminadas; se uma cópia for restaurada, as exclusões feitas depois dela são reaplicadas.
+    </p>
 
-    <h2>11. Crianças e adolescentes</h2>
+    <h2>12. Crianças e adolescentes</h2>
     <p>
       O app é destinado a maiores de <strong>13 anos</strong>. Menores de 18 anos devem usar a conta com
       ciência e consentimento do responsável legal. Não coletamos intencionalmente dados de crianças.
     </p>
 
-    <h2>12. Cookies e tecnologias</h2>
+    <h2>13. Cookies e tecnologias</h2>
     <p>
       Na versão Web usamos apenas armazenamento essencial para manter a sessão. Não há cookies de
       publicidade nem ferramentas de analytics de terceiros.
     </p>
 
-    <h2>13. Alterações</h2>
+    <h2>14. Alterações</h2>
     <p>
       Esta política pode ser atualizada. A data de revisão é exibida no topo e mudanças relevantes serão
       comunicadas no app ou por e-mail.
     </p>
 
-    <h2>14. Contato</h2>
+    <h2>15. Contato</h2>
     <p>
       {{ empresa }} · CNPJ {{ cnpj }}<br />
       {{ endereco }}<br />
@@ -127,8 +188,9 @@
     <h2>2. Serviço</h2>
     <p>
       O Organiza Aí é um aplicativo de produtividade pessoal com tarefas, planejamento diário, sessões de
-      foco, hábitos e revisão semanal, com sincronização entre Web e Mobile. O serviço é fornecido por
-      {{ empresa }}, CNPJ {{ cnpj }}.
+      foco, hábitos e revisão semanal, e, a partir da versão 4.0, um módulo de finanças pessoais para registrar
+      contas, categorias, lançamentos, transferências e ajustes de saldo, consultar saldos e resumos, com
+      sincronização entre Web e Mobile. O serviço é fornecido por {{ empresa }}, CNPJ {{ cnpj }}.
     </p>
 
     <h2>3. Conta</h2>
@@ -150,55 +212,71 @@
 
     <h2>5. Seu conteúdo</h2>
     <p>
-      O conteúdo que você cria (tarefas, notas, hábitos etc.) é seu. Você concede apenas a licença
-      necessária para armazenar, sincronizar e exibir esse conteúdo com a finalidade de prestar o serviço.
-      Não usamos seu conteúdo para publicidade.
+      O conteúdo que você cria (tarefas, notas, hábitos, contas financeiras, categorias, lançamentos etc.) é seu.
+      Você concede apenas a licença necessária para armazenar, sincronizar e exibir esse conteúdo com a finalidade
+      de prestar o serviço. Não usamos seu conteúdo para publicidade.
     </p>
 
-    <h2>6. Disponibilidade e mudanças</h2>
+    <h2>6. Módulo Finanças</h2>
+    <p>
+      As informações financeiras são registros informativos inseridos por você. O Organiza Aí não é instituição
+      financeira e não presta consultoria, recomendação de investimento ou qualquer forma de aconselhamento
+      financeiro.
+    </p>
+    <ul>
+      <li>Nesta versão, o app não se conecta a bancos nem a instituições de pagamento, não recebe credenciais
+        bancárias ou número de cartão, não realiza pagamentos, transferências bancárias ou investimentos e não usa
+        Open Finance.</li>
+      <li>Você é responsável pela exatidão dos valores, datas e demais dados que registra; os saldos e resumos
+        são calculados a partir desses registros.</li>
+      <li>A exclusão da conta remove os dados financeiros do espaço, conforme a
+        <a routerLink="/privacidade">Política de Privacidade</a>.</li>
+    </ul>
+
+    <h2>7. Disponibilidade e mudanças</h2>
     <p>
       Buscamos manter o serviço disponível, mas ele pode passar por manutenções, atualizações e
       interrupções. Funcionalidades podem ser alteradas ou descontinuadas, com aviso quando possível.
     </p>
 
-    <h2>7. Gratuidade e recursos pagos</h2>
+    <h2>8. Gratuidade e recursos pagos</h2>
     <p>
       O uso atual é gratuito. Eventuais recursos pagos, se existirem, serão informados previamente no app
       ou nas lojas.
     </p>
 
-    <h2>8. Encerramento</h2>
+    <h2>9. Encerramento</h2>
     <p>
       Você pode excluir sua conta a qualquer momento em <strong>Perfil → Segurança</strong> ou pela página
       <a routerLink="/excluir-conta">/excluir-conta</a>. Podemos suspender contas que violem estes Termos,
       com aviso quando cabível.
     </p>
 
-    <h2>9. Limitação de responsabilidade</h2>
+    <h2>10. Limitação de responsabilidade</h2>
     <p>
       O app é fornecido “como está”. Na máxima extensão permitida pela lei, não nos responsabilizamos por
       perdas indiretas decorrentes de indisponibilidade, uso indevido ou perda de dados causada por fatores
       fora do nosso controle. Nada aqui limita direitos do consumidor previstos em lei.
     </p>
 
-    <h2>10. Privacidade</h2>
+    <h2>11. Privacidade</h2>
     <p>
       O tratamento de dados segue a <a routerLink="/privacidade">Política de Privacidade</a> e a LGPD.
     </p>
 
-    <h2>11. Alterações dos Termos</h2>
+    <h2>12. Alterações dos Termos</h2>
     <p>
       Estes Termos podem ser atualizados. A data de revisão é exibida no topo e mudanças relevantes serão
       comunicadas no app ou por e-mail.
     </p>
 
-    <h2>12. Lei e foro</h2>
+    <h2>13. Lei e foro</h2>
     <p>
       Aplica-se a lei brasileira. Fica eleito o foro da comarca de Belém/PA, ressalvadas as regras de
       competência do consumidor.
     </p>
 
-    <h2>13. Contato</h2>
+    <h2>14. Contato</h2>
     <p>
       {{ empresa }} · CNPJ {{ cnpj }}<br />
       {{ endereco }}<br />

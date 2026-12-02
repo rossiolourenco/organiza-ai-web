@@ -14,7 +14,7 @@ type TipoLegal = "privacidade" | "termos";
 })
 export class LegalComponent {
   readonly tipo: TipoLegal;
-  readonly atualizado = "21 de novembro de 2026";
+  readonly atualizado = "2 de dezembro de 2026";
   readonly contato = "contato@evox.net.br";
   readonly empresa = "Evox Sistemas Digitais LTDA";
   readonly cnpj = "21.543.966/0001-45";
