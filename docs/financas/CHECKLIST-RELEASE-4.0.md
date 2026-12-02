@@ -127,14 +127,17 @@
 
 > Nenhuma destas decisões foi implementada na F1-T10-api: elas estão aqui para o dono decidir. A recomendação é do
 > executor e não substitui a decisão. **Atualização de 2026-12-02:** P2 foi decidida pelo dono (DD-05) e implementada
-> na `F1-T11-api` (teto `2^53-1` no saldo inicial, 400 por campo); as demais continuam como estavam.
+> na `F1-T11-api` (teto `2^53-1` no saldo inicial, 400 por campo); as demais continuam como estavam. **P4 ganhou a
+> ferramenta na `F1-T12-api`** (`scripts/carga-financas.sql`, `scripts/carga-financas-limpar.sql` e
+> `scripts/medir-p95-financas.mjs`, runbook em `docs/financas/CARGA-E-P95.md`); a **medição no ensaio continua
+> pendente do dono** (DD-06).
 
 | # | Tema | Opções | Recomendação | Dono | Gatilho |
 |---|---|---|---|---|---|
 | P1 | Rota legada `GET /api/financas/lancamentos` (array, `Deprecation: true`, teto 1.000) | (a) manter só até o app migrar; (b) remover agora; (c) manter indefinidamente | (a) manter com `Deprecation`; remover quando `F1-T06-web` (já migrada) e `F1-T06-mobile` estiverem publicadas; nunca na mesma janela do flag | produto + mobile | última parte `-mobile` que consome a lista |
 | P2 | Teto `2^53-1` em valores/saldo inicial (D165) | (a) aceitar (JS perde precisão acima de 2^53−1); (b) recusar na borda (validação aditiva, 400); (c) trocar `valorCentavos` por string no contrato | **Decidida (DD-05) e implementada na F1-T11-api (2026-12-02):** (b) na borda e no serviço, 400 por campo, JSON numérico mantido; (c) só em versão maior | produto/API | fechada — ver spec `docs/specs/F1-T11-teto-centavos.md` |
 | P3 | Entrada do módulo `/financas` (D27: contas × resumo) | (a) manter contas; (b) abrir o resumo | (a) manter até medir uso; o resumo já é o primeiro item do nav (D257) | produto/UX | métrica de uso/F1-T10-web / 4.1 |
-| P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | medir em staging antes de ligar o flag; índice só com medição | API/perf | antes do flag em produção |
+| P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | **Ferramenta entregue na `F1-T12-api`** (2026-12-02): `scripts/carga-financas.sql` (10 mil por SQL, RLS), `scripts/carga-financas-limpar.sql` e `scripts/medir-p95-financas.mjs` (p50/p95/p99 das 6 rotas de leitura, `exit 1` acima de 300 ms), com runbook em `docs/financas/CARGA-E-P95.md`. **Falta o dono rodar no ensaio** e registrar o número; índice só se a medição passar de 300 ms. (b)/(c) continuam como opções **somente com medição** | API/perf (dono roda no ensaio) | antes do flag em produção — **medição pendente** |
 | P5 | N+1 do lote (D249) | (a) manter (≤ 100 SELECTs); (b) consolidar `findByIdInAndEspacoId` | (b) se a medição da P4 mostrar custo; hoje é aceitável no volume pessoal | API | medição da P4/lote grande |
 | P6 | `?texto=` no `access.log` (R21/D204) | (a) `log_format` sem query; (b) busca por POST; (c) aceitar | (a) na janela do Nginx; (c) só com aceite formal | infraestrutura | janela de deploy 4.0 |
 | P7 | Rate limit por instância (R6/DD-02) | (a) manter 60/min por instância; (b) trava distribuída | (a) no 4.0 (uma instância); (b) antes de multi-instância | infra/API | F2-T05/multi-instância |

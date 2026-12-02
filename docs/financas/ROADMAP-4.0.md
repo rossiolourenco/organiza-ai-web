@@ -120,7 +120,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ✅ |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ✅ |
 | F1-T11 | Teto `2^53-1` nos valores em centavos: 400 por campo na API (DD-05/P2) | ● | — | — | ✅ |
-| F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ⬜ |
+| F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ✅ |
 | F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ⬜ |
 | F1-T14 | Backup criptografado (`age`) com cópia externa diária para Backblaze B2: script, systemd e guia com teste de restauração (DD-10) | ● | — | — | ⬜ |
 | F1-T15 | Política de privacidade e termos com dados financeiros (checklist 5.2) + checklist de release atualizado com DD-04 a DD-11 | — | ● | — | ⬜ |
@@ -561,6 +561,19 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > revisão/auditoria e evidência do gate na spec/`PROGRESS`; decisões D291–D298. **Web/Mobile não têm parte** (DD-05
 > é regra da API). **566 testes H2** no `--backend` (rodada 1 da revisão somou mensagem padrão, os dois lados do
 > serviço e idempotência; D299–D305) e gate full verde; `--postgres` segue no CI como condição de merge.
+>
+> **F1-T12-api:** entregue em 2026-12-02 (modo autônomo) — a **ferramenta do P4/DD-06**: `scripts/carga-financas.sql`
+> insere **10 mil lançamentos** por SQL direto no banco do ensaio (uma transação, conta e 6 categorias `CARGA4.0`,
+> contexto de RLS `app.usuario_id`/`app.espaco_id`, guarda de dono, quantidade 1..20000 e recusa da segunda
+> execução), `scripts/carga-financas-limpar.sql` remove **só** o marcador `CARGA4.0` do espaço em contexto e
+> `scripts/medir-p95-financas.mjs` faz login e mede p50/p95/p99 das **6 rotas de leitura principais** (contas,
+> categorias, consulta, consulta com texto, saldos e resumo), com aquecimento, N repetições, limiar de 300 ms,
+> `exit 1` acima do limiar, `--autoteste` offline, relatório JSON sem PII e **recusa de produção** (`organizaai.evox.net.br`),
+> de `http://` remoto e de URL com caminho/credenciais. Runbook em `docs/financas/CARGA-E-P95.md`. O cenário
+> `cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` exercita os mesmos arquivos no PostgreSQL 17 (carga → rotas →
+> recusa → limpeza → isolamento por espaço). **Sem migration, dependência, código de produção, gate/CI ou cliente.**
+> **A medição no ensaio é do dono (DD-06) e continua pendente** — o roadmap fica ✅ pela entrega da ferramenta, mas
+> o P4 só é assinado com o número medido; `--postgres` segue condição de merge no CI.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

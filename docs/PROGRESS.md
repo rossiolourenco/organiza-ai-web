@@ -754,6 +754,25 @@ _Última atualização: 2026-12-02_
   (D299–D305): exemplo de Problem Details canônico, T5 qualificado, notas de revogação nas specs antigas, mensagem
   padrão com a faixa, CA-postgres honesto, JSON inteiro asserido, ambos os lados do serviço, idempotência e modelo
   de dados.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T12-api** — a **ferramenta do P4/DD-06** para provar o RNF-02
+  (`< 300 ms p95` com 10 mil lançamentos) no ensaio. `scripts/carga-financas.sql` cria **10 mil lançamentos por SQL**
+  numa transação, sob o contexto de RLS da API (`app.usuario_id`/`app.espaco_id`), com guarda de dono, quantidade
+  1..20000, conta `CARGA4.0 Conta` (âncora 01/01/2000 pela RN-014), 6 categorias `CARGA4.0 *`, 80% despesa/20%
+  receita, 80% pagas, centavos inteiros e o marcador `CARGA4.0 `; a segunda execução **recusa** sem gravar.
+  `scripts/carga-financas-limpar.sql` remove **só** o marcador do espaço em contexto (lançamentos → categorias →
+  conta, com `NOT EXISTS`), sem tocar dado real nem outro espaço, e é inofensiva na segunda vez.
+  `scripts/medir-p95-financas.mjs` faz um login e mede p50/p95/p99 de **6 rotas de leitura** (contas, categorias,
+  consulta, consulta com texto, saldos e resumo) com aquecimento, N repetições (5..200), limiar de 300 ms e
+  `exit 1` acima dele; `--autoteste` offline; relatório JSON sem PII; **recusa produção** (`organizaai.evox.net.br`
+  e subdomínios), `http://` remoto, caminho e credenciais na URL; nunca imprime token/e-mail/corpo. Runbook em
+  `docs/financas/CARGA-E-P95.md` (carga, medição, evidência do §7/P4, limpeza e o que fica fora). O cenário
+  `cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` (PG/CI) executa os **mesmos arquivos** com o role `organiza_ai_app` e
+  prova carga, recusa, dono errado, limpeza, isolamento por espaço e o consumo por `/consulta`, `/saldos`
+  (RN-010/011/014) e `/resumo` (RN-060). **Sem migration, dependência, código de produção, gate/CI ou cliente.**
+  `--backend` e gate full verdes; `--postgres` executou **47 ignorados** por ambiente (Docker/Colima fora) e o
+  cenário novo roda no job `web-postgres` (condição de merge). **A medição no ensaio não foi executada** (é do
+  dono, DD-06) e o `--autoteste` do Node também não (fora das permissões do agente) — pendências registradas.
+  Decisões D306–D315; spec `docs/specs/F1-T12-carga-e-p95.md`.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -771,13 +790,19 @@ _Última atualização: 2026-12-02_
   aparelho + §9.2/§9.3/§10, `--postgres` no CI e assinaturas do checklist.
 - **F1-T11** — `-api` entregue em 2026-12-02 (teto `2^53-1`, DD-05/P2); **sem partes Web/Mobile**; tarefa ✅ no
   roadmap.
+- **F1-T12** — `-api` entregue em 2026-12-02 (carga por SQL + medição de p95, DD-06/P4); **sem partes
+  Web/Mobile**; tarefa ✅ no roadmap. **A execução no ensaio é do dono:** carregar 10 mil, rodar
+  `scripts/medir-p95-financas.mjs`, registrar o número no `CHECKLIST-RELEASE-4.0.md` §7/P4 e limpar; a flag só deve
+  ser ligada com o P4 assinado (e o número acima de 300 ms abre tarefa de otimização — não foi otimizado).
 
 ## Próximas tarefas
 
 > **F1 encerrada (2026-12-02).** Os itens 1–18 abaixo foram **entregues** e ficam como histórico. O que resta é
 > fechamento do dono: executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`, §9.1/§9.2/§9.3),
-> decidir R14/§10, rodar `--postgres` no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; depois, "Fechar a fase" da
-> `AUTOMACAO.md` (commit do web, gate, push, PRs e merge).
+> decidir R14/§10, **carregar 10 mil e medir o p95 no ensaio** (`scripts/carga-financas.sql` +
+> `scripts/medir-p95-financas.mjs`, runbook `docs/financas/CARGA-E-P95.md`; P4 do checklist), rodar `--postgres`
+> no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; depois, "Fechar a fase" da `AUTOMACAO.md` (commit do web, gate,
+> push, PRs e merge).
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do

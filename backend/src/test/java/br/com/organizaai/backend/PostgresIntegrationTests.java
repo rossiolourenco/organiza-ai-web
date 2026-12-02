@@ -2153,7 +2153,11 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             assertFalse(linhaDoArquivo.startsWith("\\"),
                 "script de carga não pode ter meta-comando psql: " + linhaDoArquivo);
         }
-        assertFalse(sql.contains(":'"), "parâmetro psql não substituído em " + arquivo);
+        // Comentários podem citar o recurso do psql; a checagem vale para o SQL executável.
+        String sqlExecutavel = sql.lines()
+            .filter(linha -> !linha.trim().startsWith("--"))
+            .reduce("", (texto, linha) -> texto + linha + "\n");
+        assertFalse(sqlExecutavel.contains(":'"), "parâmetro psql não substituído em " + arquivo);
         // O arquivo tem várias instruções (BEGIN/SET/DO/INSERT/SELECT/COMMIT): o protocolo simples do PostgreSQL
         // aceita a string inteira, como o psql faz. A conexão é só deste helper.
         String url = urlJdbc() + (urlJdbc().contains("?") ? "&" : "?") + "preferQueryMode=simple";

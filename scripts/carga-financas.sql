@@ -24,8 +24,8 @@
 --   * `descricao` sempre começa com `CARGA4.0 ` — é o marcador que a limpeza usa; nenhum outro dado é tocado;
 --   * a conta da carga nasce com `data_saldo_inicial` em 01/01/2000 para todos os lançamentos entrarem nos
 --     saldos (RN-014), e as datas dos lançamentos ficam nos últimos dois anos;
---   * só SQL padrão (nenhum meta-comando do psql além de `:'parametro'`), para o mesmo arquivo ser exercitado
---     pelo teste em PostgreSQL (`PostgresIntegrationTests`) e pelo psql do ensaio.
+--   * só SQL padrão (nenhum meta-comando do psql; os parâmetros usam a variável do psql), para o mesmo arquivo
+--     ser exercitado pelo teste em PostgreSQL (`PostgresIntegrationTests`) e pelo psql do ensaio.
 -- =====================================================================================================================
 
 BEGIN;

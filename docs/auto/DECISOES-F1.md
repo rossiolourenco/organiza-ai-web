@@ -3795,3 +3795,109 @@
   setter direto não valida). **Sem mudança de comportamento.**
 - **Motivo:** o modelo é a fonte de dados para novos serviços/importações; um comentário correto evita repetir o
   furo antigo.
+
+## F1-T12-api (2026-12-02) — carga de 10 mil lançamentos por SQL e medição de p95 (P4/DD-06)
+
+### D306 — Escopo: só a parte `-api` (scripts + teste + docs), sem otimização e sem clientes
+- **Contexto:** o roadmap marca `F1-T12` com **API ●** e `—` em Web/Mobile; a decisão do dono (DD-06) manda
+  **medir** no ensaio e só otimizar se o p95 passar de 300 ms. A execução no ensaio é do dono.
+- **Opções:** (a) entregar os scripts e o teste PG; (b) adiantar índice de busca/consulta única "por garantia";
+  (c) rodar a carga/medição no ambiente do agente.
+- **Escolha:** (a). Nenhum arquivo de produção do backend, nenhuma migration, nenhum cliente e nenhum índice.
+- **Motivo:** (b) contraria a DD-06 (otimização só com medição) e muda schema/consulta sem evidência; (c) exige
+  credenciais/banco do ensaio, que o agente não tem e não deve acessar.
+
+### D307 — Carga por SQL em transação única, com marcador `CARGA4.0` e conta/categorias próprias
+- **Contexto:** a API tem rate limit de 60 escritas/min (DD-02); criar 10 mil lançamentos por HTTP levaria horas.
+  A carga precisa exercitar as consultas reais (lista, busca, saldos, resumo) sem se misturar com dado do dono.
+- **Opções:** (a) 10 mil `POST` na API; (b) `INSERT` único por SQL com `generate_series` e um marcador na
+  `descricao`; (c) `COPY` de um CSV gerado.
+- **Escolha:** (b): `INSERT … SELECT` de 10 mil linhas numa transação, com conta `CARGA4.0 Conta` (saldo inicial 0,
+  `data_saldo_inicial` 01/01/2000 para a RN-014), 6 categorias raiz `CARGA4.0 *` (4 despesa/2 receita), 80%
+  despesa/20% receita, 80% pagas, valores de R$ 1,00 a R$ 500,99 em centavos, datas nos últimos dois anos e o
+  marcador `CARGA4.0 ` como prefixo de toda `descricao`. `COPY` exigiria arquivo intermediário e não traz
+  vantagem nesse volume.
+- **Motivo:** (b) é uma instrução (rápida), determinística, revisável e escopada pelo marcador; (a) é inviável pelo
+  rate limit; (c) acrescenta um artefato para transportar e um passo a mais para errar.
+
+### D308 — Contexto de RLS explícito + guarda de dono (falha fechada)
+- **Contexto:** as tabelas financeiras têm `FORCE ROW LEVEL SECURITY` e as políticas dependem de
+  `app.usuario_id`/`app.espaco_id` na transação (ADR-0006). Sem contexto, `INSERT` falha com 42501 e `SELECT` não
+  devolve linha.
+- **Escolha:** o script faz `SET LOCAL app.usuario_id`/`app.espaco_id` (o mesmo que `ContextoEspacoRls`) e o
+  `DO` inicial exige `espaco_id`/`usuario_id` positivos, `quantidade` em 1..20000, espaço existente e
+  `dono_usuario_id = usuario_id`. A recusa é a mesma para "não existe" e "não é seu" (`Espaco % inexistente ou nao
+  pertencente ao usuario %`). O teste executa como `organiza_ai_app` (sem `BYPASSRLS`).
+- **Motivo:** o role da aplicação no ensaio faz da RLS a autoridade; a guarda de dono protege também quem rodar
+  como administrador (superusuário ignora RLS) e evita semear espaço alheio por id trocado.
+
+### D309 — Carga não idempotente por design; a limpeza é um script separado
+- **Contexto:** semear 10 mil linhas duas vezes dobraria o volume e falsearia a medição (20 mil); um
+  `ON CONFLICT`/upsert não faz sentido para linhas de volume.
+- **Escolha:** a segunda execução **aborta** com "Ja existe carga no espaco %; rode scripts/carga-financas-limpar.sql
+  antes de semear de novo." e não grava nenhuma linha (a guarda roda antes do primeiro `INSERT`). A limpeza é um
+  arquivo próprio (`carga-financas-limpar.sql`), não um `modo` no mesmo arquivo.
+- **Motivo:** um fixture de medição precisa ser explícito e repetível; recusar é melhor que duplicar em silêncio, e
+  um script de limpeza separado não pode ser disparado por engano no mesmo comando.
+
+### D310 — Limpeza escopada pelo marcador e pelo espaço, na ordem lançamentos → categorias → conta
+- **Contexto:** `lancamentos` têm FKs `RESTRICT` para conta/categoria e a trilha/auditoria é `append-only`; a
+  limpeza não pode apagar dado real nem o de outro espaço.
+- **Escolha:** `DELETE` de `lancamentos` com `espaco_id` + `descricao LIKE 'CARGA4.0 %'`; `DELETE` das categorias
+  `CARGA4.0 %` raízes com `NOT EXISTS` de lançamento; `DELETE` da conta `CARGA4.0 Conta` com `NOT EXISTS` de
+  lançamento; tudo na transação com o contexto de RLS e a guarda de dono. A saída conta removidos e confere 0.
+- **Motivo:** o marcador é a única coisa que a carga cria; a ordem respeita as FKs e o `NOT EXISTS` é a segunda
+  barreira para nunca apagar uma conta/categoria que voltou a ter lançamento. Rodar de novo remove 0 e não falha.
+
+### D311 — Medição sequencial, com aquecimento, p95 por posto mais próximo
+- **Contexto:** o RNF-02 é latência de **resposta** com volume; rodar em paralelo mediria contenção e não a
+  resposta que o usuário espera. O primeiro acesso de cada rota paga conexão/JIT e não representa a leitura.
+- **Escolha:** um login e, por rota, `aquecimento` (padrão 3) requisições descartadas + `repeticoes` (padrão 30)
+  medidas do início ao fim do corpo (`performance.now()`); p50/p95/p99 por posto mais próximo
+  (`ceil(p·n) − 1`), mínimo, máximo, média e bytes. Relatório JSON opcional com os mesmos números. Limiar padrão
+  300 ms, configurável; `exit 1` quando qualquer rota passa.
+- **Motivo:** reproduz a leitura real do cliente (uma requisição por vez), e o posto mais próximo é o critério
+  simples e auditável do p95 (sem interpolação inventada).
+
+### D312 — Recusas de segurança do script: produção, HTTP remoto, caminho/credenciais, PII
+- **Contexto:** a medição pode ser copiada/executada sem atenção; um alvo errado (produção) ou log com token
+  seria pior que não medir.
+- **Escolha:** `validarAlvo` recusa `organizaai.evox.net.br` e subdomínios, recusa `http://` fora de
+  `localhost`/`127.0.0.1`/`::1`, recusa URL com caminho/query/fragmento e com credenciais embutidas; o login não
+  imprime e-mail/senha/token; erro só cita o **caminho** da rota; o relatório não guarda token/e-mail/corpo (modo
+  `0600`). `FINANCAS_TEXTO` é limitado a 100 e o padrão é o marcador sintético `CARGA4.0` (R21).
+- **Motivo:** nenhum dado pessoal ou segredo precisa sair para medir latência; a recusa é explícita e testada no
+  `--autoteste`, e a medição nunca escreve (GETs não entram no rate limit).
+
+### D313 — Rotas medidas: as seis leituras principais do 4.0; a rota legada fica fora
+- **Contexto:** a rota `GET /api/financas/lancamentos` (array, teto 1.000) está `Deprecation: true` e será
+  removida depois da publicação dos clientes (P1/DD-04); medir a rota que sai distorceria o critério do P4.
+- **Escolha:** `contas`, `categorias`, `consulta` (1ª página, `limite=50`), `consulta?texto=CARGA4.0` (pior caso
+  da busca textual, R19), `saldos` (com `FINANCAS_DATA` opcional, RN-080) e `resumo` (R22). A rota legada fica
+  documentada como fora.
+- **Motivo:** são as rotas que o web/app 4.0 usam e onde R19/R22 se materializam; incluir uma rota fadada a sair
+  poderia bloquear a flag por um caminho que não existirá.
+
+### D314 — Teste no PostgreSQL exercita o mesmo arquivo SQL; `--autoteste` cobre a lógica offline
+- **Contexto:** `--postgres` não roda no ambiente do agente (Docker/Colima fora), então o cenário novo precisa ser
+  simples e determinístico para não quebrar o job `web-postgres`. Rodar `psql` dentro do container seria mais
+  fiel ao comando, mas adiciona dependência do cliente/imagem ao teste.
+- **Escolha:** `PostgresIntegrationTests.cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` lê o **mesmo** arquivo de
+  `scripts/`, substitui somente `:'parametro'` por literais (o que o `psql -v` faz), exige que não haja
+  meta-comando `psql`, executa a string no protocolo **simples** do driver (uma conexão `organiza_ai_app`) e
+  prova carga, recusa da repetição, dono errado, limpeza, isolamento por espaço e o consumo por `/consulta`,
+  `/saldos` e `/resumo`. O `medir-p95-financas.mjs` tem `--autoteste` offline (percentis, veredito, datas,
+  validação de alvo e rotas). **O `--autoteste` não foi executado nesta sessão:** `node` não está nas permissões
+  de shell do agente autônomo; as mesmas funções puras (percentil, resumo, data e `validarAlvo`) foram conferidas no
+  runtime JavaScript do agente, sem rede — o script em si (login/rotas) só o dono/no ensaio executa. O comando está
+  no runbook e não depende de credencial.
+- **Motivo:** o arquivo SQL é a parte arriscada (RLS, constraints, corte por marcador) e agora é testado no banco
+  real do CI; a lógica de medição é pequena, pura e tem autoteste executável pelo dono/CI de front-end.
+
+### D315 — Evidência honesta: `--postgres` pendente de CI e medição no ensaio é do dono
+- **Escolha:** rodar `--backend` e o gate full; registrar que `--postgres` executou **46 testes ignorados** por
+  ambiente (`Docker/Colima` indisponível) e que o cenário novo roda no job `web-postgres` (condição de merge);
+  registrar que a carga e a medição **não foram executadas** (DD-06: o dono roda no ensaio) e atualizar o
+  checklist §7/P4, o roadmap, o `PROGRESS.md`, o threat model (R19/R22) e o runbook `CARGA-E-P95.md`.
+- **Motivo:** a evidência de desempenho só existe com número medido no ensaio; inventar p95 ou marcar P4 como
+  cumprido sem execução contrariaria o `DEFINITION-OF-DONE.md` e a própria DD-06.
