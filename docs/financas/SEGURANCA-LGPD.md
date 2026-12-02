@@ -38,6 +38,22 @@
 - Exportação dos dados financeiros e retenção da auditoria (F3-T07).
 - Minimização: CPF só se/quando necessário (carnê-leão).
 
+### 5.1 Backups externos (DD-10) — operador, transferência e exclusão
+- O **Backblaze B2** é **operador/subprocessador** do backup: recebe o dump **completo** (todos os espaços e a
+  trilha), cifrado com `age`; a chave privada fica só com o dono, fora da VM.
+- A região do bucket é uma **transferência internacional** de dados pessoais. O dono registra a região escolhida e a
+  base contratual (cláusulas do provedor) no RIPD antes de ligar a flag.
+- **Retenção:** 14 dias local (VM) e 30 dias remoto (lifecycle do bucket, compatível com o Object Lock). O hash
+  SHA-256 de cada `.age` é guardado fora da VM para provar integridade na restauração.
+- **Exclusão nos backups não é imediata:** apagar a conta remove os dados da API/banco, mas as cópias já feitas
+  seguem até expirarem (14/30 dias). Restaurar uma cópia pode **ressuscitar** dados de conta excluída; a restauração
+  real exige reconciliação (apagar de novo o que foi excluído depois do dump) e registro no incidente.
+- **Base legal e RIPD do backup externo** (operador, transferência internacional, retenção e exclusão) são
+  **pendência do dono** (produto/jurídico) antes de ligar a flag; este documento registra o desenho, não substitui o
+  RIPD.
+- A application key da VM é **sem `deleteFiles`** e o bucket exige **Versioning + Object Lock** (condição de release);
+  o script não apaga nada no B2.
+
 ## Checklist por PR (além do `security-checklist.md`)
 - [ ] Consultas novas filtram por `espaco_id` e rodam dentro do `ContextoEspacoRls`
 - [ ] Tabela nova com `espaco_id` + política RLS + teste de isolamento (Testcontainers)
@@ -46,3 +62,4 @@
 - [ ] Erros via `ErroDominio` → Problem Details (sem detalhe interno)
 - [ ] Rotas e telas respeitam a feature flag
 - [ ] Módulo Tarefas sem regressão
+- [ ] Backup externo: operador/transferência/retenção/exclusão revisados no RIPD e application key sem `deleteFiles`

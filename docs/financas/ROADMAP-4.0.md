@@ -621,6 +621,14 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > fecha com essa evidência. Decisões D341–D350; **correções da rodada 1 (1 alto + 5 médios + baixos) em D351–D357**
 > — log do backend intocado, smoke das três tabelas (script exige schema 4.0; 3.3.1 usa dump manual), poda cedo/um
 > claro em falha, download com nome, `--no-owner --no-acl`, `--no-password`, `trap`, `unset` da senha, `100755`.
+> **Rodada 2 (segurança, D358–D365):** application key **sem `deleteFiles`** + **Versioning/Object Lock** (condição
+> de release), script só com `copyto` de um arquivo e **SHA-256** do `.age` (`*.sha256` 0600 + log, hash guardado
+> fora da VM, `sha256sum -c` antes de decifrar); LGPD do B2 (operador/transferência internacional/14-30/exclusão não
+> imediata/RIPD); restauração com `DELETE FROM sessoes`/`tentativas_login`, rotação de senhas e trigger/`GRANT`s da
+> auditoria; recusa de `AGE_SECRET_KEY`/`AGE_IDENTITY`/identidades óbvias, destinatário `root:root` e fingerprint;
+> unit endurecida (`CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`,
+> `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE`) com teste pelo valor efetivo.
+> A instalação, o bucket/chave e a restauração continuam do dono; o **T8** fica parcialmente mitigado até lá.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

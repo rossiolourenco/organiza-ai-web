@@ -5,3 +5,6 @@ BACKUP_DB_USER=organiza_ai_backup
 BACKUP_DB_PASSWORD=<segredo-da-role-de-backup>
 # Remote do rclone + bucket/prefixo do Backblaze B2 (a config fica em /etc/organiza-ai/rclone.conf, 0600).
 BACKUP_B2_REMOTE=b2:organiza-ai-backup/organiza-ai
+# Opcional: BACKUP_DIR, BACKUP_LOG, BACKUP_RETENCAO_DIAS e BACKUP_DB_HOST.
+# Precedência: este arquivo vence o ambiente do processo; o ambiente vence os padrões.
+# Host fora de loopback exige PGSSLMODE=verify-full (o dump tem todos os espaços).

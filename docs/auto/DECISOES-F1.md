@@ -4346,3 +4346,88 @@
   mesmo fora do começo da linha.
 - **Motivo:** são correções baratas de operação/robustez que não mudam o contrato nem o fluxo de cifra/envio; o teste
   de segredo ficou mais preciso (não confunde o nome da variável na mensagem com o valor).
+
+## Correções da revisão de segurança da F1-T14-api (rodada 2, 2026-12-02)
+
+> Um achado **alto** (integridade/disponibilidade da cópia remota) e médios de LGPD/restauração/hardening + baixos.
+> Nenhum teste existente foi enfraquecido; artefatos de repositório apenas (sem instalar, acessar B2 ou produção).
+
+### D358 — [ALTO] Cópia remota imutável e com least privilege
+- **Contexto:** a application key tinha leitura/escrita (poderia incluir `deleteFiles`), o bucket não exigia
+  versionamento/Object Lock e a conferência era só `Size`. Uma credencial comprometida (ou um bug) apagaria ou
+  substituiria a única cópia; o `age` não autentica o remetente, então um `.age` forjado para a chave pública seria
+  aceito.
+- **Escolha:** no guia/README/checklist, a application key da VM é **sem `deleteFiles`** (só `listFiles`/`writeFiles`;
+  `readFiles` só se o HEAD exigir) e o bucket exige **Versioning + Object Lock** com retenção compatível com o
+  lifecycle, como **condição de release**; o script **nunca** apaga/sobrescreve no B2 e só envia **um arquivo** por
+  `copyto` (o teste reprova `copy`/`sync` do diretório).
+- **Motivo:** sem imutabilidade e sem delete negado, a disponibilidade/integridade da cópia depende de uma única
+  credencial; o Object Lock/versioning mantém a versão anterior recuperável e o least privilege reduz o raio de dano.
+
+### D359 — [ALTO] SHA-256 do `.age` com hash guardado fora da VM
+- **Contexto:** `Size` não prova conteúdo e o `age` não autentica quem cifrou; substituir o objeto no B2 passaria.
+- **Escolha:** o script calcula o **SHA-256** do `.age`, grava `organiza_ai-*.dump.age.sha256` (`0600`) ao lado e
+  registra `sha256=` no log. O dono guarda o mesmo hash **fora da VM**, em canal separado; o teste de restauração
+  baixa `.age` + `.sha256`, compara com o hash off-VM e roda `sha256sum -c` **antes** de decifrar. O threat model T8
+  passa a **Parcialmente mitigado**, citando least privilege + Object Lock/versioning + hash off-VM.
+- **Motivo:** o hash off-VM é a âncora de integridade/autenticidade que não está sob o controle da VM/B2; o
+  `sha256sum -c` sozinho detecta corrupção, mas não um par `.age`/`.sha256` trocado junto.
+
+### D360 — [M3] LGPD do backup externo
+- **Contexto:** o B2 recebe o dump completo (todos os espaços e a trilha); a região é transferência internacional; a
+  retenção é 14/30 dias; a exclusão de conta não alcança cópias já feitas. O `SEGURANCA-LGPD.md` e o checklist diziam
+  "compartilhamento (não há)".
+- **Escolha:** `SEGURANCA-LGPD.md` §5.1 e checklist §5.2 passam a listar o **B2 como operador/subprocessador**, a
+  **transferência internacional** (região), a retenção 14/30, a **exclusão não imediata** nos backups (restaurar pode
+  ressuscitar dados e exige reconciliação) e a **base legal/RIPD como pendência do dono**; o texto "não há
+  compartilhamento" foi removido. O guia/README referenciam a LGPD.
+- **Motivo:** é dado pessoal saindo da infraestrutura do controlador; o inventário do operador, a transferência e a
+  retenção precisam estar no RIPD antes da flag, e a exclusão nos backups não pode ser prometida como imediata.
+
+### D361 — [M4] Restauração não reativa sessões/senhas antigas
+- **Contexto:** um dump restaurado traz `sessoes` e `tentativas_login` válidas e senhas antigas; sem limpeza, um
+  atacante com token/senha de antes volta a entrar, e um backup anterior a uma troca reabre a credencial revogada.
+- **Escolha:** §8 e o teste do §7 passam a exigir `DELETE FROM sessoes;` e `DELETE FROM tentativas_login;` para forçar
+  re-login; se o backup for anterior a uma troca, **rotacionar** senhas administrativas e segredos (role de backup,
+  application key do B2 e, se aplicável, a chave do `age`). O teste confere o trigger
+  `trg_auditoria_financeira_somente_pii` e as políticas de RLS; §8 aplica as migrations que faltarem na ordem do
+  `DEPLOY-VM-POSTGRESQL.md` §3.1 (V006→…→V013→V007, **não só a V007**) e confere trigger/`GRANT`s da auditoria.
+- **Motivo:** restaurar é um evento de segurança, não só de dados; sessão/credencial antiga é acesso concedido.
+
+### D362 — [M5] Chave privada do `age`: recusa local, dono/permissão e fingerprint
+- **Contexto:** a checagem só olhava `AGE-SECRET-KEY-` dentro do arquivo de destinatários; uma `AGE_SECRET_KEY`/
+  `AGE_IDENTITY` no ambiente ou um `*.key`/`~/.age` na VM passava, e o destinatário podia ser gravável por outro
+  usuário (trocando a chave de cifra).
+- **Escolha:** o script recusa `AGE_SECRET_KEY`, `AGE_IDENTITY`, `SOPS_AGE_KEY_FILE` e identidades óbvias
+  (`/etc/organiza-ai/*.key`, `~/.age/*`), documenta que a checagem é **local** (não prova outros caminhos), exige o
+  destinatário `root:root` sem escrita de grupo/outro e registra um **fingerprint público** (SHA-256 curto) no log.
+  O `.gitignore` ignora `*.age.key`, `age-recipient.txt`, `backup.env` e `rclone.conf`, com teste.
+- **Motivo:** o risco real é a chave privada na VM ou a troca do destinatário por um usuário não-root; o fingerprint
+  permite conferir que o backup foi cifrado para a chave certa.
+
+### D363 — [M6] Hardening da unit e teste pelo valor efetivo
+- **Contexto:** faltavam `CapabilityBoundingSet`, `PrivateDevices`, `ProtectProc`, `ProcSubset`,
+  `RestrictAddressFamilies`, `SystemCallFilter`, `LimitCORE` e `RestrictNamespaces`; o teste com `contains` não
+  detectava uma diretiva duplicada que reabrisse a proteção.
+- **Escolha:** a unit ganhou as diretivas acima (`CapabilityBoundingSet=` vazio, `RestrictNamespaces=yes`,
+  `LimitCORE=0`) e o teste interpreta o **valor efetivo** (última diretiva efetiva, ignorando comentários) para cada
+  chave; uma duplicata `PrivateDevices=no` reprova. Mantidos `pg_dump`/`age`/`rclone` com as famílias de endereço
+  TCP/UNIX, `/dev` e `/proc` mínimos.
+- **Motivo:** reduzir o impacto de uma exploração do script (sem capabilities, sem devices, core dump desligado) e
+  impedir que uma duplicata futura desfaça a proteção sem o teste perceber.
+
+### D364 — [baixos] Config, senha, host, `shred`, poda e somente `copyto`
+- **Escolha:** o `backup.env` é carregado **antes** de `DIR`/`LOG`/retenção (precedência arquivo > ambiente > padrão)
+  e sem `set -a` (só o `PGPASSWORD` é exportado e a senha é removida logo depois); `BACKUP_DB_HOST` fora de loopback
+  exige `PGSSLMODE=verify-full`; o claro é apagado com `shred -u` quando existe (best-effort documentado); a poda usa
+  `-maxdepth 1 -xdev`; a chave privada é documentada com passphrase/cópia offline; o teste exige que o **único**
+  upload seja `copyto "$CRIPTOGRAFADO"` (sem `copy`/`sync` do diretório).
+- **Motivo:** são ajustes de operação/robustez que não mudam o fluxo de cifra/envio e fecham os vetores apontados sem
+  nova dependência.
+
+### D365 — Evidência da rodada 2
+- **Escolha:** `BackupCriptografadoTests` segue **7/7** (as asserções aumentaram); `--backend` **573 H2** (566 + 7);
+  mutação nova (`rclone copy` do diretório e `PrivateDevices=no` duplicado) reprovou e foi revertida. Docs: guia,
+  README, `SEGURANCA-LGPD.md`, checklist (§2.1/§5.2/§5.5), T8/§9.1, spec, PROGRESS/roadmap. **A instalação, a
+  application key sem `deleteFiles`, o Versioning/Object Lock, o hash off-VM e a restauração continuam do dono.**
+- **Motivo:** evidência honesta; o repositório prova o desenho e as guardas, não o estado do bucket/host.

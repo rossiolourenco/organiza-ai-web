@@ -16,14 +16,22 @@ IOSchedulingClass=best-effort
 IOSchedulingPriority=7
 ExecStart=/usr/local/bin/organiza-backup.sh
 TimeoutStartSec=3600
-# Endurecimento: só /var/backups/organiza-ai e /var/log/organiza-ai são graváveis (§5 do guia).
-ProtectSystem=strict
-ProtectHome=yes
+# Endurecimento: sem capabilities, /dev e /proc mínimos, só backup/log graváveis (§5 do guia).
+CapabilityBoundingSet=
+PrivateDevices=yes
 PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
 LockPersonality=yes
+LimitCORE=0
 ReadWritePaths=/var/backups/organiza-ai /var/log/organiza-ai

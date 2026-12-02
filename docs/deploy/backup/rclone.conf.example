@@ -1,5 +1,7 @@
 # /etc/organiza-ai/rclone.conf — instalar como root:root 0600 (contém a application key do B2).
-# Backblaze B2 pela API S3 (DD-10): bucket privado + application key restrita ao bucket.
+# Backblaze B2 pela API S3 (DD-10): bucket privado + application key restrita ao bucket, com
+# listFiles/writeFiles e SEM deleteFiles. O bucket precisa de Versioning + Object Lock
+# (retenção >= lifecycle) antes de ligar a flag.
 [b2]
 type = s3
 provider = Backblaze

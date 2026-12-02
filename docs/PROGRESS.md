@@ -861,6 +861,24 @@ _Última atualização: 2026-12-02_
   `DEPLOY-VM-ARCHITECTURE.md`, `TZ=America/Sao_Paulo` na unit e teste do segredo olhando a mensagem (inclusive fora
   do começo da linha). `BackupCriptografadoTests` segue **7/7** (as asserções aumentaram; nenhum teste
   enfraquecido); `--backend` **573 H2**. Decisões D351–D357.
+- Correções em 2026-12-02 (rodada 2, segurança): **F1-T14-api** — **1 alto + médios** de integridade/disponibilidade,
+  LGPD, restauração e hardening. **Alto:** a application key do B2 passa a ser **sem `deleteFiles`**
+  (`listFiles`/`writeFiles`; `readFiles` só se o HEAD exigir), o bucket exige **Versioning + Object Lock** compatível
+  com o lifecycle (condição de release) e o script só envia **um arquivo** por `copyto` (nunca `copy`/`sync`); o
+  `.age` ganha **SHA-256** (`*.sha256` 0600 + log) e o dono guarda o hash **fora da VM** (canal separado) para o
+  `sha256sum -c` antes de decifrar — o `age` não autentica o remetente. **LGPD:** B2 como operador, transferência
+  internacional (região), retenção 14/30, exclusão não imediata (restaurar pode ressuscitar dados e exige
+  reconciliação) e base legal/RIPD pendentes no `SEGURANCA-LGPD.md` §5.1/checklist §5.2. **Restauração:** apagar
+  `sessoes`/`tentativas_login`, rotacionar senhas/segredos se o backup for antigo, conferir o trigger
+  `trg_auditoria_financeira_somente_pii` e aplicar as migrations na ordem do §3.1 (não só a V007). **Chave age:**
+  recusa `AGE_SECRET_KEY`/`AGE_IDENTITY`/`SOPS_AGE_KEY_FILE`/identidades óbvias, destinatário `root:root` sem escrita
+  de grupo/outro, fingerprint no log e `.gitignore` para `*.age.key`/`age-recipient.txt`/`backup.env`/`rclone.conf`.
+  **Unit:** `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc=invisible`, `ProcSubset=pid`,
+  `RestrictAddressFamilies`, `SystemCallFilter=@system-service`, `RestrictNamespaces`, `LimitCORE=0`, com teste pelo
+  **valor efetivo** (duplicata não reabre). **Baixos:** sem `set -a`, `BACKUP_DB_HOST` loopback/`PGSSLMODE=verify-full`,
+  `shred -u` best-effort, poda `-maxdepth 1 -xdev`, `backup.env` antes de `DIR`/retenção (precedência documentada).
+  `BackupCriptografadoTests` **7/7**; `--backend` **573 H2**; mutação nova (`rclone copy` e `PrivateDevices=no`
+  duplicado) reprovada. Decisões D358–D365.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -887,9 +905,10 @@ _Última atualização: 2026-12-02_
   ensaio, bloqueio no deploy, validar console/`access.log` e assinar P6/P8 (§4/§5 do `CSP-E-NGINX.md`).
 - **F1-T14** — `-api` entregue em 2026-12-02 (backup `age` + B2/S3, DD-10); **sem partes Web/Mobile**, API só com a
   guarda estática (nenhum código de produção; **7 testes / 573 H2** no gate). Tarefa ✅ no roadmap. **A instalação e a
-  restauração são do dono:** criar conta/bucket/application key, instalar `docs/deploy/backup/` (sem trocar o dono de
-  `/var/log/organiza-ai`), rodar `--verificar` e o primeiro backup, **baixar um `.age` e restaurar** (§7 do guia),
-  registrar no checklist §2.1/§5.5; a flag só liga depois.
+  restauração são do dono:** criar conta/bucket/application key **sem `deleteFiles`** com **Versioning + Object Lock**,
+  instalar `docs/deploy/backup/` (sem trocar o dono de `/var/log/organiza-ai`), rodar `--verificar` e o primeiro
+  backup, guardar o hash **fora da VM**, **baixar `.age` + `.sha256` e restaurar** (§7 do guia), registrar no
+  checklist §2.1/§5.5 e no RIPD (B2 operador/transferência internacional); a flag só liga depois.
 
 ## Próximas tarefas
 
@@ -1120,19 +1139,22 @@ _Última atualização: 2026-12-02_
 | 2026-12-02 | F1-T14-api: `docs/deploy/backup/` com script (dump `-Fc` da role de backup → `pg_restore -l` + smoke de `espacos`/`contas_financeiras`/`lancamentos` → **age com a chave pública antes de sair da VM** → apaga o claro → `rclone copyto` S3 do **só `.age`** → confere tamanho remoto → poda local 14 dias no início), units (oneshot endurecido, timer 02:30 America/Sao_Paulo persistente) e exemplos só com marcadores; guia reescrito com custódia da chave fora da VM e **restauração do arquivo baixado** (`age --decrypt` + `pg_restore --no-owner --no-acl` em banco isolado); sem migration/API/cliente/dependência da aplicação | DD-10, spec F1-T14, DECISOES-F1 (D341–D348, D350) |
 | 2026-12-02 | F1-T14-api (teste): `BackupCriptografadoTests` (**7 testes** H2 no gate) guarda ordem poda→cifra→remoção→envio, `copyto` só do `.age`, três tabelas, `--no-password`, `trap`, `unset`, 14 dias local, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`, `0600`, units e guia; **`--backend` 573 H2 (566 + 7)**; mutação (envio em claro, `--passphrase`, chave privada no README) → **3 falhas** revertidas | DD-10, spec F1-T14 §10/§12, DECISOES-F1 (D349) |
 | 2026-12-02 | F1-T14-api (rodada 1): **A1** log do backend não tem o dono trocado (`organiza:organiza`), **M1** smoke das três tabelas com nota pré-4.0, **M2** poda cedo/um claro, **M3** download com nome, **M4** `--no-owner --no-acl`, **M5** 573 H2; baixos (`--no-password`, trap, unset da senha, `Documentation`, `100755`, `TZ`, texto do `--verificar`/poda e teste de segredo) | reviewer (rodada 1), spec F1-T14, DECISOES-F1 (D351–D357) |
+| 2026-12-02 | F1-T14-api (rodada 2, segurança): application key **sem `deleteFiles`** + **Versioning/Object Lock** (condição de release) + script só com `copyto`; **SHA-256** do `.age` (`*.sha256` 0600 + log, hash guardado fora da VM, `sha256sum -c` antes de decifrar); LGPD do B2 (operador/transferência internacional/14-30/exclusão não imediata/RIPD); restauração com `DELETE FROM sessoes`/`tentativas_login`, rotação de senhas e trigger/`GRANT`s da auditoria; recusa de `AGE_SECRET_KEY`/`AGE_IDENTITY`/identidades óbvias, destinatário `root:root` e fingerprint; unit com `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`, `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE` e teste pelo valor efetivo; baixos (`set -a` fora, loopback/`PGSSLMODE`, `shred`, `-maxdepth 1 -xdev`, precedência do `backup.env`) | security-auditor (rodada 2), spec F1-T14, DECISOES-F1 (D358–D365) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
 - **F1-T14 — instalação do backup cifrado e restauração do arquivo baixado (dono, antes do flag):** os artefatos
-  estão **versionados e testados** (`docs/deploy/backup/`, `BackupCriptografadoTests` 7 testes + mutação com 3
-  falhas; `--backend` 573 H2) e o guia é `docs/DEPLOY-VM-BACKUP.md`; **nada foi instalado na VM** e **nenhuma
-  conta/bucket foi criada**. Falta o dono: criar o bucket privado + application key (S3), gerar a chave do `age`
-  **fora da VM** e instalar só a pública, preencher `backup.env`/`rclone.conf` `0600`, rodar `--verificar` e o
-  primeiro backup, **baixar um `.age` e restaurar** num banco isolado (§7, com `--no-owner --no-acl`) e assinar
-  §2.1/§5.5. **Não troque o dono de `/var/log/organiza-ai`** (é `organiza:organiza`; o backend perde o log).
-  **Perder a chave privada deixa os backups irrecuperáveis** (por desenho); a retenção remota depende da regra de
-  lifecycle do bucket (recomendado 30 dias) e não há alerta externo (o sinal é `systemctl --failed`/log). O R3 só
-  fecha com a restauração feita.
+  estão **versionados e testados** (`docs/deploy/backup/`, `BackupCriptografadoTests` 7 testes + mutação; `--backend`
+  573 H2) e o guia é `docs/DEPLOY-VM-BACKUP.md`; **nada foi instalado na VM** e **nenhuma conta/bucket foi criada**.
+  Falta o dono: criar o bucket privado + application key (S3, **sem `deleteFiles`**) com **Versioning + Object Lock**
+  compatível com o lifecycle, gerar a chave do `age` **fora da VM** e instalar só a pública, preencher
+  `backup.env`/`rclone.conf` `0600`, rodar `--verificar` e o primeiro backup, **guardar o hash SHA-256 do `.age` fora
+  da VM**, **baixar `.age` + `.sha256` e restaurar** num banco isolado (§7, com `sha256sum -c` +
+  `--no-owner --no-acl`, limpando `sessoes`/`tentativas_login`) e assinar §2.1/§5.5. **Não troque o dono de
+  `/var/log/organiza-ai`** (é `organiza:organiza`; o backend perde o log). **Perder a chave privada deixa os backups
+  irrecuperáveis** (por desenho); a retenção remota depende do lifecycle/Object Lock (30 dias) e não há alerta externo
+  (o sinal é `systemctl --failed`/log). O R3 e o **T8** só fecham com a imutabilidade e a restauração feitas; a
+  LGPD do B2 (operador/transferência internacional/exclusão não imediata) e o RIPD são pendência do dono.
 - **F1-T13 — aplicação da CSP e do log sem query (dono, janela de deploy):** os trechos estão **versionados e
   testados** (`docs/deploy/nginx/`, `cd frontend && npm run build && npm run build:verificar-csp` → 79 verificações)
   e o runbook é `docs/financas/CSP-E-NGINX.md`; **nada foi aplicado no Nginx**. Falta o dono: report-only no

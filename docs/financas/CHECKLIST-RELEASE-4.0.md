@@ -28,7 +28,10 @@
   existe). **DD-10 versionada na F1-T14:** `docs/deploy/backup/` cifra com `age`, envia só o `.age` ao B2 e mantém
   14 dias local (script exige schema 4.0; o backup pré-janela de 3.3.1 é `pg_dump` manual); falta o dono instalar
   (**sem trocar o dono de `/var/log/organiza-ai`**), rodar `--verificar`/o primeiro backup e **restaurar um arquivo
-  baixado** (guia §7, `pg_restore --no-owner --no-acl`) com a evidência aqui.
+  baixado** (guia §7, `sha256sum -c` + `pg_restore --no-owner --no-acl`) com a evidência aqui.
+  **Condição de release (imutabilidade/menor privilégio):** a application key da VM **sem `deleteFiles`**, bucket com
+  **Versioning + Object Lock** (retenção compatível com o lifecycle) e hash SHA-256 do `.age` guardado **fora da VM**
+  em canal separado. Sem os três, a cópia pode ser apagada/substituída e o release **não** liga a flag.
 - [ ] **2.2** Role **`organiza_ai_app`** criada/validada **antes** da V006/V008/V009/V010/V011: `NOSUPERUSER`,
   `NOBYPASSRLS`, não dona das tabelas; `GRANT` mínimo da §2.1 do runbook. Criar a role depois deixa as tabelas sem
   privilégio (`42501`) e induz a um `GRANT ALL` que reabre a trilha append-only.
@@ -88,8 +91,11 @@
   evidência `ExpurgoPiiAuditoriaTests`/PG. A retenção **completa** da trilha e a cascata `espaco_id` (R2) ficam com
   **F3-T07/F4-T01**; a PII do núcleo (`sessoes`, `auditoria_admin`, `tentativas_login` — **R16**) também com **F3-T07**.
 - [ ] **5.2** **Política de privacidade e termos mencionam dados financeiros**: quais dados (contas, lançamentos,
-  valores, datas, categorias, trilha), finalidade, base legal, retenção (PII 6 meses; trilha até F3-T07), exclusão de
-  conta (apaga espaço/trilha, DD-03), exportação (F3-T03) e compartilhamento (não há). Dono: produto/jurídico.
+  valores, datas, categorias, trilha), finalidade, base legal, retenção (PII 6 meses; trilha até F3-T07; backup 14
+  dias local/30 remoto), exclusão de conta (apaga espaço/trilha, DD-03) e exportação (F3-T03). **Backup externo:** o
+  **Backblaze B2** é **operador** (recebe o dump completo, cifrado), a região é **transferência internacional**, a
+  exclusão **não é imediata** (as cópias seguem 14/30 dias e restaurar pode ressuscitar dados, exigindo
+  reconciliação); base legal/RIPD são pendência do dono. Dono: produto/jurídico.
   **Gatilho:** antes de ligar a flag em produção.
 - [ ] **5.3** **Tokens/sessão:** Bearer opaco com hash SHA-256, HTTPS/HSTS, `Cache-Control: no-store`, expiração e
   logout; **R1** (token no `localStorage` do web) continua decisão do dono (§6.1 do `THREAT-MODEL.md`) e a **CSP**
@@ -102,9 +108,11 @@
 - [ ] **5.5** **R13** `app.rls.exigir-usuario-restrito=true`; **R5** `X-Forwarded-For`/`real_ip` no Nginx; **R15**
   PostgreSQL sem TLS em loopback (aceito, revisão de infra); **R3** criptografia/retenção do dump de backup —
   **DD-10 implementada no repositório na F1-T14** (`age` + B2 + 14 dias local/30 remoto, guia §7); falta instalar e
-  testar a restauração; **R17** stack trace de 500 não vai ao cliente; **R21** `?texto=` no `access.log`
-  (mitigação: `log_format` sem query ou busca por POST); **R6** rate limit de 60 escritas/min é por instância
-  (trava distribuída antes de multi-instância).
+  testar a restauração; **T8** (integridade/disponibilidade da cópia remota) segue **parcialmente mitigado** até a
+  application key **sem `deleteFiles`**, o bucket com **Versioning + Object Lock** e o hash SHA-256 guardado **fora
+  da VM** serem aplicados e testados — **condição de release** (§2.1); **R17** stack trace de 500 não vai ao cliente;
+  **R21** `?texto=` no `access.log` (mitigação: `log_format` sem query ou busca por POST); **R6** rate limit de 60
+  escritas/min é por instância (trava distribuída antes de multi-instância).
 - [ ] **5.6** CORS por allowlist (inclui `Idempotency-Key`), `X-Correlation-Id` só UUID válido, HSTS/`frame DENY` no
   Nginx e a API com `default-src 'none'`. Sem segredo no repositório/log/bundle.
 - [ ] **5.7** Threat model revisado e assinado (API/Web em `docs/financas/THREAT-MODEL.md`; Mobile em
