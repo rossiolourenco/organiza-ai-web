@@ -15,7 +15,7 @@ function criar(tipo: 'privacidade' | 'termos') {
 
 function texto(tipo: 'privacidade' | 'termos'): string {
   const fixture = criar(tipo);
-  return (fixture.nativeElement as HTMLElement).textContent ?? '';
+  return ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
 describe('LegalComponent', () => {
@@ -43,7 +43,7 @@ describe('LegalComponent', () => {
     expect(conteudo).toContain('Lançamentos');
     expect(conteudo).toContain('Transferências e ajustes');
     expect(conteudo).toContain('Trilha de auditoria');
-    expect(conteudo).toContain('valores antes e depois');
+    expect(conteudo).toContain('campos do registro antes e depois');
     expect(conteudo).toContain('endereço IP e user-agent');
   });
 
@@ -57,23 +57,55 @@ describe('LegalComponent', () => {
   it('identifica o operador do backup, a cifra e a transferência internacional', () => {
     const conteudo = texto('privacidade');
     expect(conteudo).toContain('Backblaze B2');
+    expect(conteudo).toContain('quando o backup externo estiver ativado');
     expect(conteudo).toContain('operador da cópia de segurança externa');
     expect(conteudo).toContain('criptografado');
+    expect(conteudo).toContain('não é enviado em claro');
     expect(conteudo).toContain('chave privada');
+    expect(conteudo).toContain('fora do Brasil');
     expect(conteudo).toContain('transferência internacional');
     expect(conteudo).not.toContain('sem transferência internacional');
     expect(conteudo).not.toContain('armazenados e processados no Brasil, sem transferência internacional');
   });
 
-  it('declara a retenção, a exclusão não imediata e a exportação', () => {
+  it('declara a retenção fiel ao que o sistema faz hoje', () => {
     const conteudo = texto('privacidade');
     expect(conteudo).toContain('6 meses');
     expect(conteudo).toContain('14 dias');
-    expect(conteudo).toContain('30 dias');
+    expect(conteudo).toContain('até 30 dias');
+    expect(conteudo).toContain('conforme o ciclo de vida configurado');
     expect(conteudo).toContain('A exclusão nas cópias não é imediata');
     expect(conteudo).toContain('as exclusões feitas depois dela são reaplicadas');
     expect(conteudo).toContain('espaço financeiro');
     expect(conteudo).toContain('exportação estruturada dos dados financeiros');
+    expect(conteudo).toContain('Tentativas de login');
+    expect(conteudo).toContain('tentativas associadas ao e-mail da conta são removidas');
+    expect(conteudo).toContain('Auditoria administrativa');
+    expect(conteudo).toContain('autoria (identificador e e-mail) é anonimizada');
+    expect(conteudo).toContain('Sessões: válidas até expirarem ou serem revogadas');
+    expect(conteudo).not.toContain('Tentativas de login e registros de segurança do acesso');
+    expect(conteudo).not.toContain('registros de segurança do acesso: 6 meses');
+  });
+
+  it('declara o armazenamento local, o token e o risco de XSS', () => {
+    const conteudo = texto('privacidade');
+    expect(conteudo).toContain('Armazenamento local');
+    expect(conteudo).toContain('token de sessão');
+    expect(conteudo).toContain('nome e e-mail do perfil');
+    expect(conteudo).toContain('até o logout/expiração');
+    expect(conteudo).toContain('proteção contra XSS');
+    expect(conteudo).toContain('cada conta acessa apenas os próprios dados e o próprio espaço financeiro');
+    expect(conteudo).toContain('HTTPS/TLS entre o app ou o navegador e a API');
+  });
+
+  it('explica a exclusão assistida com verificação e prazo', () => {
+    const conteudo = texto('privacidade');
+    expect(conteudo).toContain('verificação de identidade');
+    expect(conteudo).toContain('e-mail cadastrado');
+    expect(conteudo).toContain('prazo de até');
+    expect(conteudo).toContain('15 dias');
+    expect(conteudo).toContain('ficam registrados');
+    expect(conteudo).toContain('mudanças relevantes serão comunicadas nesta página');
   });
 
   it('delimita o módulo Finanças nos termos', () => {
@@ -84,5 +116,7 @@ describe('LegalComponent', () => {
     expect(conteudo).toContain('não realiza pagamentos');
     expect(conteudo).toContain('não usa Open Finance');
     expect(conteudo).toContain('responsável pela exatidão dos valores');
+    expect(conteudo).toContain('não inclua dados sensíveis');
+    expect(conteudo).toContain('comunicadas nesta página');
   });
 });

@@ -4529,3 +4529,66 @@
   **nenhum** arquivo de backend, banco, migration, dependência, gate ou CI no diff. `--postgres` não se aplica.
 - **Motivo:** registrar a revisão com data explícita e provar o texto por teste; a revisão jurídica/RIPD e a
   assinatura (5.2b/§11) não são substituídas por teste e continuam do dono.
+
+## Correções da auditoria da F1-T15-web (rodada 1, 2026-12-02)
+
+> **1 alto** (texto público prometia retenção que o sistema não cumpre) e médios de fidelidade/inventário/testes.
+> Nenhum arquivo de backend/banco/migration; nenhum job novo. O texto público passou a ser **verdadeiro hoje**.
+
+### D376 — [ALTO] Retenção fiel ao código: 6 meses só para a PII da trilha financeira
+- **Contexto:** a política e `/excluir-conta` diziam "tentativas de login e registros de segurança: 6 meses". O
+  código só expurga IP/UA da `auditoria_financeira` após 6 meses (DD-03/`ExpurgoPiiAuditoria`); `tentativas_login`
+  não tem expurgo por idade (só `deleteByEmailIgnoreCase` na exclusão), `auditoria_admin` mantém IP/UA e apenas
+  anonimiza o ator na exclusão, e `sessoes` só é revogada (as linhas caem pela cascata de `usuarios`).
+- **Escolha:** reescrever a retenção pública: tentativas de login mantidas enquanto a conta existir e removidas por
+  e-mail na exclusão; auditoria administrativa mantida enquanto a conta existir, com autoria anonimizada na
+  exclusão e IP/UA até a F3-T07; sessões válidas até expirar/revogar e removidas na exclusão; **6 meses somente**
+  para a PII da trilha financeira. O 5.2a fica aberto e o 5.2b lista `tentativas_login`/`auditoria_admin`/`sessoes`
+  (R16/F3-T07) como pendência do dono. Nada de backend/job novo.
+- **Motivo:** um prazo que o sistema não cumpre é informação falsa ao titular; como o expurgo do núcleo é decisão do
+  dono (F3-T07/R16), o caminho seguro é o texto refletir o comportamento real, não inventar a rotina.
+
+### D377 — B2 no presente × backup ainda não instalado; DPA/região/art. 33 na 5.2b
+- **Escolha:** o texto passa a dizer "quando o backup externo estiver ativado" e "o conteúdo não é enviado em
+  claro"; o 5.2a registra que descreve o desenho aprovado e a instalação é do dono. A 5.2b ganha **DPA/cláusulas
+  contratuais**, **região/país** e **mecanismo do art. 33 da LGPD** como itens explícitos.
+- **Motivo:** o script está versionado (F1-T14), mas nada foi instalado; afirmar o backup no presente seria promessa
+  não cumprida. A transferência internacional exige base contratual/mecanismo e registro no RIPD.
+
+### D378 — "30 dias remoto": suavizar a política e fixar o lifecycle como condição de release
+- **Contexto:** a DD-10 fixa 14 dias local; o guia recomenda 30 remotos via lifecycle, mas o bucket ainda não existe.
+- **Escolha:** a política diz "**até 30 dias, conforme o ciclo de vida configurado**"; o checklist §2.1/§5.5 fixa
+  **lifecycle de 30 dias** (incluindo versões ocultas) como condição de release; inventário e guia apontam a
+  confirmação. Nada de 30 dias como garantia antes da configuração.
+- **Motivo:** mantém a transparência sem prometer um prazo que depende do bucket/lifecycle ainda não aplicado.
+
+### D379 — Armazenamento local: token, perfil e preferências; risco de XSS
+- **Escolha:** §2, §9 e §13 declaram que o navegador guarda token de sessão, nome/e-mail do perfil e preferências
+  (tema, módulo e foco) até logout/expiração ou limpeza; o token é acessível ao JavaScript da origem e a proteção
+  contra XSS (CSP/escape) é parte da segurança. O inventário ganhou a linha correspondente (R1/DD-08/DD-09).
+- **Motivo:** a política só falava do hash no servidor e "armazenamento essencial" — omitia o token bruto e a PII de
+  perfil no `localStorage`, que são dados pessoais e um vetor de XSS conhecido (R1).
+
+### D380 — Inventário completo: idempotência, observação/snapshot, logs do Nginx, sessões e backup em claro
+- **Escolha:** incluir `chaves_idempotencia` (hash + resposta JSON, 24 h), `observacao` (texto livre até 2.000) e o
+  snapshot da trilha, `access.log`/`error.log`/`financas-access.log` (DD-07 pendente e residual R21), sessões
+  expiradas/revogadas e o dump em claro residual na falha de cifra; qualificar a linha da trilha como **financeira**.
+- **Motivo:** o inventário é a base do RIPD e precisa cobrir todo dado pessoal tratado, inclusive logs e resíduos
+  operacionais; sem isso o 5.2a não tinha lastro.
+
+### D381 — Exclusão assistida verificada, modal do Perfil e minimização no formulário
+- **Escolha:** `/excluir-conta` e a política explicam que a página **orienta** (a exclusão é no app ou pelo suporte),
+  com resposta ao **e-mail cadastrado**, **verificação de identidade**, prazo de **15 dias** e registro; o modal do
+  Perfil cita os dados financeiros e a trilha do espaço; o formulário de lançamento ganhou o hint "não inclua dados
+  sensíveis" ligado por `aria-describedby`.
+- **Motivo:** evita prometer exclusão automática por uma página pública sem autenticação e fecha os gaps de
+  transparência/minimização apontados.
+
+### D382 — Testes e evidência da rodada
+- **Escolha:** `legal.component.spec.ts` separa a retenção da trilha financeira da do núcleo, verifica o corpo do B2
+  ("fora do Brasil", "cifrado", "não é enviado em claro"), o armazenamento local/XSS, a exclusão assistida e a
+  ausência da promessa antiga; `excluir-conta.component.spec.ts` afirma **cada** dado removido; o modal do Perfil e
+  o hint do formulário ganharam casos próprios. **4 testes novos** (2 da política/termos, 1 do Perfil e 1 do
+  lançamento), **473 Karma** no total (469 + 4). Gate full e `npm test` registrados na entrega.
+- **Motivo:** os testes existentes não podiam congelar a promessa falsa; os novos só aumentam a cobertura e provam
+  o texto atual.

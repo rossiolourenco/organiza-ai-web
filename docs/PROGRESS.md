@@ -57,7 +57,9 @@ _Última atualização: 2026-12-02_
   `BackupCriptografadoTests` (7 testes) — instalação e restauração do arquivo baixado são do dono. A **F1-T15-web**
   atualizou a **política de privacidade e os termos** com os dados financeiros, o backup externo/transferência
   internacional e o escopo da 4.0, listou os dados financeiros na exclusão de conta e aplicou **DD-04 a DD-11** no
-  checklist de release — a revisão jurídica/RIPD e a assinatura seguem com o dono.
+  checklist de release; a **rodada 1 da auditoria** corrigiu o prazo de retenção do núcleo (6 meses só para a PII da
+  trilha financeira), o B2 "quando ativado", o armazenamento local/XSS e completou o inventário — a revisão
+  jurídica/RIPD (DPA/região/art. 33/R16) e a assinatura seguem com o dono.
   **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI,
   **aplicar CSP/log no Nginx (ensaio → produção)**, **instalar o backup cifrado e restaurar um arquivo baixado**,
   **revisar a base legal/RIPD da política e assinar o checklist**.
@@ -896,6 +898,18 @@ _Última atualização: 2026-12-02_
   os 2 existentes; gate full verde.
   **Sem API, banco, migration, dependência ou gate alterado.** **A revisão jurídica/base legal/RIPD e a assinatura
   (5.2b/§11) são do dono antes de ligar a flag.** Spec `docs/specs/F1-T15-privacidade-e-termos.md`; decisões D366+.
+- Correções em 2026-12-02 (rodada 1 da auditoria): **F1-T15-web** — **1 alto** e médios de fidelidade/inventário/
+  testes, sem backend, banco ou job novo. **Alto:** a política e `/excluir-conta` prometiam **6 meses** para
+  tentativas/login e registros de segurança, mas só a PII da **trilha financeira** é expurgada em 6 meses (DD-03);
+  o texto passou a refletir o código (`TentativaLoginRepository.deleteByEmailIgnoreCase`, autoria da auditoria
+  administrativa anonimizada, `sessoes` revogadas/removidas na exclusão, R16/F3-T07), o **5.2a ficou aberto** e o
+  **5.2b** lista `tentativas_login`/`auditoria_admin`/`sessoes` e o RIPD. **Médios:** B2 no presente × backup não
+  instalado ("quando ativado", DPA/região/art. 33 no 5.2b); "30 dias remoto" como "até 30 dias, conforme o ciclo de
+  vida configurado" + lifecycle de 30 dias como condição de release (§2.1/§5.5); armazenamento local (token, perfil,
+  preferências) e risco de XSS; inventário com `chaves_idempotencia` (24 h), observação/snapshot, logs do Nginx,
+  sessões e backup em claro na falha de cifra; exclusão assistida (e-mail cadastrado, verificação, 15 dias, registro)
+  e modal do Perfil; hint de minimização no formulário de lançamento. **4 testes novos/473 Karma** (2 da
+  política/termos, 1 do Perfil, 1 do lançamento) e gate full verde. Spec §13; decisões D376–D382.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -926,9 +940,10 @@ _Última atualização: 2026-12-02_
   instalar `docs/deploy/backup/` (sem trocar o dono de `/var/log/organiza-ai`), rodar `--verificar` e o primeiro
   backup, guardar o hash **fora da VM**, **baixar `.age` + `.sha256` e restaurar** (§7 do guia), registrar no
   checklist §2.1/§5.5 e no RIPD (B2 operador/transferência internacional); a flag só liga depois.
-- **F1-T15** — `-web` entregue em 2026-12-02 (privacidade/termos com dados financeiros + checklist DD-04..DD-11);
-  **sem partes API/Mobile**; tarefa ✅ no roadmap. **A revisão jurídica/base legal/RIPD e a assinatura do
-  checklist (5.2b/§11) são do dono** antes de ligar a flag; a política já está versionada e testada.
+- **F1-T15** — `-web` entregue em 2026-12-02 (privacidade/termos com dados financeiros + checklist DD-04..DD-11) e
+  **corrigida na rodada 1 da auditoria** (retenção fiel ao código, 5.2a aberto e 5.2b com R16/DPA/art. 33); **sem partes
+  API/Mobile**; tarefa ✅ no roadmap. **A revisão jurídica/base legal/RIPD e a assinatura do checklist (5.2b/§11) são
+  do dono** antes de ligar a flag; a política já está versionada e testada.
 
 ## Próximas tarefas
 
@@ -1009,10 +1024,12 @@ _Última atualização: 2026-12-02_
     instalar com `0600`/`0750`, gerar a chave do `age` **fora da VM**, rodar `--verificar` e o primeiro backup,
     **baixar um `.age` e restaurar** num banco isolado (§7) e registrar em §2.1/§5.5 do checklist. O R3 só fecha
     com essa evidência; a chave privada perdida deixa os backups irrecuperáveis.
-23. **F1-T15-web — privacidade/termos (revisão jurídica e assinatura):** o texto já está **versionado e testado**
-    (`/privacidade`, `/termos`, `/excluir-conta`; inventário `docs/privacy/data-inventory.md`). Falta o **dono**
-    validar a base legal/RIPD (incluindo o B2 como operador, a região/transferência internacional e a exclusão não
-    imediata) e assinar o checklist 5.2b/§11; sem isso o item 5.2 continua bloqueador do release.
+23. **F1-T15-web — privacidade/termos (revisão jurídica e assinatura):** o texto já está **versionado, testado e
+    corrigido após a auditoria** (`/privacidade`, `/termos`, `/excluir-conta`, Perfil e hint do lançamento;
+    inventário `docs/privacy/data-inventory.md`). Falta o **dono** validar a base legal/RIPD (incluindo o B2 como
+    operador, DPA/cláusulas, região/país, art. 33 e a exclusão não imediata), a retenção do núcleo
+    (`tentativas_login`/`auditoria_admin`/`sessoes`, R16/F3-T07) e os gaps de verificação de idade/encarregado, e
+    assinar o checklist 5.2b/§11; sem isso o item 5.2 continua bloqueador do release.
 
 ## Decisões recentes
 
@@ -1168,6 +1185,7 @@ _Última atualização: 2026-12-02_
 | 2026-12-02 | F1-T14-api (rodada 2, segurança): application key **sem `deleteFiles`** + **Versioning/Object Lock** (condição de release) + script só com `copyto`; **SHA-256** do `.age` (`*.sha256` 0600 + log, hash guardado fora da VM, `sha256sum -c` antes de decifrar); LGPD do B2 (operador/transferência internacional/14-30/exclusão não imediata/RIPD); restauração com `DELETE FROM sessoes`/`tentativas_login`, rotação de senhas e trigger/`GRANT`s da auditoria; recusa de `AGE_SECRET_KEY`/`AGE_IDENTITY`/identidades óbvias, destinatário `root:root` e fingerprint; unit com `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`, `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE` e teste pelo valor efetivo; baixos (`set -a` fora, loopback/`PGSSLMODE`, `shred`, `-maxdepth 1 -xdev`, precedência do `backup.env`) | security-auditor (rodada 2), spec F1-T14, DECISOES-F1 (D358–D365) |
 | 2026-12-02 | F1-T15-web: política/termos passam a cobrir **dados financeiros** (contas, categorias, lançamentos, transferências/ajustes, trilha e PII IP/UA em 6 meses), finalidades/bases legais, retenção (conta; backup **14/30**; exclusão não imediata com reconciliação), exclusão de conta (espaço/trilha, DD-03), exportação (F3-T03) e **B2 operador + transferência internacional** com chave fora do servidor; termos delimitam o escopo da 4.0 (**sem banco/Open Finance/movimentação/aconselhamento**, DD-11); `/excluir-conta` lista os dados financeiros; inventário interno novo; **sem backend/banco/dependência** | spec F1-T15, DECISOES-F1 (D366–D371) |
 | 2026-12-02 | F1-T15-web: checklist de release aplica **DD-04 a DD-11** (§5.2a texto × 5.2b revisão jurídica/RIPD/assinatura, §5.3/DD-09, §5.5/DD-10, §5.8/DD-11, §7.1 e P1–P16 "Decidida (DD-xx)"); threat model §6/R1 atualizado; **7 testes Karma novos/469 no total** (5 da política/termos + 2 da exclusão) e gate full verde; Tarefas/Admin/backend intactos | spec F1-T15 §12, CHECKLIST-RELEASE-4.0, DECISOES-F1 (D372–D375) |
+| 2026-12-02 | F1-T15-web (auditoria, rodada 1): **1 alto** fechado — a retenção pública deixa de prometer 6 meses para tentativas/login/registros do núcleo e passa a refletir o código (6 meses só para a PII da trilha financeira; tentativas removidas por e-mail na exclusão, autoria da auditoria administrativa anonimizada, sessões até expirar/revogar, R16/F3-T07); 5.2a aberto e 5.2b com R16/DPA-região-art. 33/verificação de idade/DPO; B2 "quando ativado", backup "até 30 dias conforme o lifecycle" (30 como condição de release), armazenamento local/XSS, inventário com idempotência/logs Nginx/observação/snapshot/backup em claro, exclusão assistida e hint de minimização; **4 testes novos/473 Karma** e gate full verde | auditoria da F1-T15-web, spec §13, DECISOES-F1 (D376–D382) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -1232,11 +1250,12 @@ _Última atualização: 2026-12-02_
   antes da Fase 1, a criar no roadmap.
 - Usuário do PostgreSQL de produção sem privilégio de dono/sem BYPASSRLS antes de ligar Finanças (ADR-0006).
 - **F1-T15 — política/termos: revisão jurídica, base legal/RIPD e assinatura (dono, antes do flag):** o texto de
-  `/privacidade`, `/termos` e `/excluir-conta` está **versionado e testado** (7 testes novos/469 Karma; inventário
-  `docs/privacy/data-inventory.md`) e cobre dados financeiros, trilha/PII em 6 meses, backup 14/30, B2/transferência
-  internacional, exclusão não imediata, exportação (F3-T03) e o escopo da 4.0 (sem Open Finance — DD-11). Falta o
-  dono validar a base legal/RIPD (operador/transferência/região do bucket) e assinar o checklist 5.2b/§11; a flag
-  não liga antes disso.
+  `/privacidade`, `/termos`, `/excluir-conta`, Perfil e o hint do lançamento está **versionado, testado
+  (11 novos/473 Karma) e corrigido na rodada 1**; inventário `docs/privacy/data-inventory.md`. A retenção pública
+  agora reflete o código (**6 meses só para a PII da trilha financeira**; tentativas/login, auditoria administrativa
+  e sessões conforme o núcleo/R16) e o B2 aparece **quando o backup estiver ativado**. Falta o dono validar a base
+  legal/RIPD (operador, **DPA/cláusulas**, **região/país**, **art. 33**), a retenção do núcleo (R16/F3-T07), os gaps
+  de verificação de idade/encarregado e assinar o checklist 5.2b/§11; a flag não liga antes disso.
 - ID do modelo DeepSeek no `opencode.jsonc`.
 - Publicação do 3.3.1 ainda pendente (sai da `release/3.3.1`; não bloqueia a main, mas bloqueia o primeiro
   deploy da 4.0).

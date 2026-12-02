@@ -423,8 +423,11 @@
                 formControlName="observacao"
                 maxlength="2000"
                 [attr.aria-invalid]="erroObservacao ? 'true' : null"
-                [attr.aria-describedby]="erroObservacao ? 'erro-lancamento-observacao' : null"
+                [attr.aria-describedby]="erroObservacao ? 'dica-lancamento-observacao erro-lancamento-observacao' : 'dica-lancamento-observacao'"
               ></textarea>
+              <small class="hint" id="dica-lancamento-observacao">
+                Não inclua dados sensíveis (saúde, religião, biometria etc.).
+              </small>
               @if (erroObservacao) {
                 <small class="erro-campo" id="erro-lancamento-observacao" role="alert">{{ erroObservacao }}</small>
               }

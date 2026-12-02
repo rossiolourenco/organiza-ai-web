@@ -4,7 +4,7 @@
 > `docs/financas/CHECKLIST-RELEASE-4.0.md` e decisões do dono **DD-04 a DD-11** em
 > `docs/financas/DECISOES-DONO.md`. Decisões do executor: D366+ em `docs/auto/DECISOES-F1.md`.
 
-- **Status:** Aprovada (modo autônomo, 2026-12-02) · parte `-web` concluída (§12)
+- **Status:** Aprovada (modo autônomo, 2026-12-02) · parte `-web` entregue (§12) com correções da rodada 1 (§13)
 - **Data:** 2026-12-02 · **Responsável:** dono do produto (aprovada pelo executor no modo autônomo)
 - **Tarefa:** F1-T15 · **Fase:** 1 · **Prioridade:** P0 (condição para ligar a flag de Finanças em produção) ·
   **Release:** 4.0.0
@@ -102,29 +102,31 @@ promessa nova** — só o que já foi implementado ou decidido.
 
 ## 6. Critérios de aceite
 
-- [ ] **CA1** — `/privacidade` lista os dados financeiros (contas, categorias, lançamentos, transferências, ajustes),
-  a trilha (valores antes/depois, autoria) e a PII da trilha com **6 meses** de retenção (DD-03).
-- [ ] **CA2** — `/privacidade` declara as finalidades e as bases legais do tratamento financeiro, sem base legal nova.
-- [ ] **CA3** — `/privacidade` identifica o **Backblaze B2** como operador do backup, o dump **cifrado**, a chave
-  privada **fora do servidor** e a **transferência internacional** da região; não afirma mais "sem transferência
-  internacional" nem que tudo fica no Brasil.
-- [ ] **CA4** — `/privacidade` declara retenção **14/30 dias** do backup, a exclusão **não imediata** nas cópias e a
-  reaplicação das exclusões na restauração; a exclusão da conta remove espaço e trilha; a exportação é a F3-T03,
-  atendida pelo canal de contato até lá.
-- [ ] **CA5** — `/termos` inclui Finanças e diz que o app **não conecta em banco, não movimenta dinheiro e não presta
-  aconselhamento financeiro** (DD-11), com o usuário responsável pelo que registra.
-- [ ] **CA6** — `/excluir-conta` cita os dados financeiros removidos e mantém o aviso de backups/registros.
-- [ ] **CA7** — o checklist de release reflete **DD-04 a DD-11** (§5.2a/5.2b, §5.3, §5.5, §5.8, §7.1 e P1–P16) sem
-  reintroduzir decisão em aberto já decidida.
-- [ ] **CA8** — inventário interno criado e coerente com a política, sem dado real.
-- [ ] **CA-limite** — o texto não promete prazo/funcionalidade inexistente: exportação sem data, retenção da trilha
-  como "enquanto a conta existir" e a decisão completa (F3-T07) citada internamente; nenhuma região do B2 inventada.
-- [ ] **CA-isolamento** — não se aplica (texto público, sem dado de usuário); o texto reforça que cada conta acessa
-  só o próprio espaço (sem detalhe técnico).
-- [ ] **CA-flag** — não se aplica a rota (as páginas públicas existem antes do flag); o texto é pré-requisito do
-  flag em produção (checklist 5.2b).
-- [ ] **CA-tarefas** — Tarefas/Admin intactos; nenhuma rota, componente ou texto do produto Tarefas muda (só a
-  lista de dados tratados/removidos passa a incluir Finanças).
+- [x] **CA1** — `/privacidade` lista os dados financeiros (contas, categorias, lançamentos, transferências, ajustes,
+  a observação livre e o snapshot da trilha) e a PII da trilha **financeira** com **6 meses** de retenção (DD-03).
+- [x] **CA2** — `/privacidade` declara as finalidades e as bases legais do tratamento financeiro, sem base legal nova.
+- [x] **CA3** — `/privacidade` identifica o **Backblaze B2** como operador do backup **quando o backup externo
+  estiver ativado**, o dump **cifrado**, o conteúdo **não enviado em claro**, a chave privada **fora do servidor** e a
+  **transferência internacional**; não afirma mais "sem transferência internacional" nem que tudo fica no Brasil.
+- [x] **CA4** — `/privacidade` declara retenção **14 dias local/até 30 remotos conforme o ciclo de vida**, a exclusão
+  **não imediata** nas cópias e a reaplicação das exclusões na restauração; a exclusão da conta remove espaço e
+  trilha e as tentativas do e-mail; a exportação é a F3-T03, atendida pelo canal de contato até lá.
+- [x] **CA5** — `/termos` inclui Finanças e diz que o app **não conecta em banco, não movimenta dinheiro e não presta
+  aconselhamento financeiro** (DD-11), com o usuário responsável pelo que registra e aviso de minimização.
+- [x] **CA6** — `/excluir-conta` cita cada dado financeiro removido, a exclusão assistida verificada (e-mail
+  cadastrado, identidade, 15 dias, registro) e mantém o aviso de backups e de retenção real.
+- [x] **CA7** — o checklist de release reflete **DD-04 a DD-11**, a fidelidade da retenção do núcleo (R16) e os itens
+  explícitos da 5.2b (DPA/região/art. 33, `tentativas_login`/`auditoria_admin`/`sessoes` e verificação de idade/DPO).
+- [x] **CA8** — inventário interno atualizado (armazenamento local, `chaves_idempotencia`, logs do Nginx, backup em
+  claro na falha de cifra, observação/snapshot), coerente com a política e sem dado real.
+- [x] **CA-limite** — o texto não promete prazo/funcionalidade inexistente: exportação sem data, tentativas/login e
+  auditoria administrativa sem promessa de 6 meses, backup remoto "até 30 dias conforme o lifecycle" e nenhuma região
+  do B2 inventada.
+- [x] **CA-isolamento** — não se aplica a rota; o texto passou a declarar que cada conta acessa apenas os próprios
+  dados e o próprio espaço financeiro.
+- [x] **CA-flag** — o texto é pré-requisito do flag em produção (checklist 5.2b); a assinatura jurídica é do dono.
+- [x] **CA-tarefas** — Tarefas/Admin intactos; o modal de exclusão do Perfil foi ampliado para citar os dados
+  financeiros (permitido pelo CA-tarefas) e nenhuma rota/componente de Tarefas mudou.
 
 ## 7. Requisitos não-funcionais
 
@@ -197,3 +199,41 @@ base legal/RIPD, a região do bucket e a assinatura** continuam com o dono (chec
   Sem dependência, gate ou CI alterados; Tarefas/Admin intactos.
 - **Pendente do dono:** revisão jurídica, base legal/RIPD (B2 operador/transferência/região e exclusão não imediata),
   retenção completa da trilha (F3-T07) e assinatura do checklist 5.2b/§11 antes de ligar a flag.
+
+## 13. Correções da rodada 1 (auditoria, 2026-12-02)
+
+> **1 alto** (texto público prometia 6 meses para tentativas/login e registros de segurança, mas só a PII da trilha
+> financeira é expurgada em 6 meses — DD-03; `tentativas_login`/`auditoria_admin`/`sessoes` não têm expurgo,
+> R16/F3-T07) e médios de fidelidade/inventário/testes. **Nada de backend/job novo.** Decisões D376–D382.
+
+- **[ALTO] Retenção fiel ao código:** a política e `/excluir-conta` deixam de prometer 6 meses para tentativas/login
+  e registros do núcleo. Agora: tentativas de login mantidas enquanto a conta existir e removidas por e-mail na
+  exclusão (`TentativaLoginRepository.deleteByEmailIgnoreCase`); auditoria administrativa mantida enquanto a conta
+  existir, com autoria anonimizada na exclusão (`AuditoriaRepository.anonimizarAtor`) e IP/UA até a F3-T07; sessões
+  válidas até expirar/revogar e removidas na exclusão (cascata de `usuarios`); **6 meses só para a PII da trilha
+  financeira** (DD-03). O 5.2a ficou **aberto** e o 5.2b lista `tentativas_login`, `auditoria_admin` e `sessoes`
+  (R16/F3-T07) como pendência do dono.
+- **B2 no presente × backup não instalado:** a política diz "quando o backup externo estiver ativado"; o 5.2a
+  registra que o texto descreve o desenho aprovado e a instalação é do dono. A 5.2b ganhou **DPA/cláusulas**,
+  **região/país** e **mecanismo do art. 33** como itens explícitos.
+- **"30 dias remoto":** a política passou a dizer "até 30 dias, conforme o ciclo de vida configurado"; checklist
+  §2.1/§5.5 fixam o **lifecycle de 30 dias** como condição de release (incluindo versões ocultas) e o inventário/guia
+  apontam a confirmação.
+- **Armazenamento local/XSS:** §2, §9 e §13 declaram token, nome/e-mail do perfil e preferências no `localStorage`,
+  retenção até logout/expiração e o risco de XSS mitigado por CSP/escape.
+- **Inventário completo:** `chaves_idempotencia` (24 h, resposta JSON), `observacao` (2.000) e snapshot da trilha,
+  logs do Nginx (`access`/`error`/`financas-access`, DD-07 e residual R21), sessões, backup em claro na falha de
+  cifra e o armazenamento local; operadores com DPA/região/art. 33 pendentes.
+- **Observação livre/minimização:** política, termos, inventário e o **hint do formulário de lançamento** avisam para
+  não incluir dados sensíveis.
+- **Exclusão assistida:** política e `/excluir-conta` explicam que a página **orienta** (a exclusão é no app ou pelo
+  suporte), com resposta ao e-mail cadastrado, verificação de identidade, prazo de 15 dias e registro.
+- **Perfil:** o modal de exclusão cita os dados financeiros e a trilha do espaço.
+- **Testes:** `legal.component.spec.ts` separa a retenção da trilha financeira da do núcleo e verifica B2/cifra/
+  "não é enviado em claro"/"fora do Brasil"; `excluir-conta.component.spec.ts` afirma **cada** dado removido e a
+  exclusão assistida; `perfil.component.spec.ts` cobre o modal; `lancamentos.component.spec.ts` cobre o hint.
+- **Baixos:** 8.1 com "462 na F1-T10; 469 após F1-T15"; §1 com o mapa DD-01..03 × DD-04..11; `SEGURANCA-LGPD` sem
+  "marketing/IA"; "nesta página" em vez de e-mail; frase de isolamento; DD-10 "14/30 (30 remoto a confirmar)";
+  "HTTPS app↔API"; gaps de verificação de idade/encarregado no RIPD/5.2b.
+- **Evidência:** `npm test -- --watch=false --browsers=ChromeHeadless` e `bash scripts/verify-premium.sh` full (ver
+  §12/LOG e `PROGRESS.md`). Nenhum arquivo de backend/banco/migration/dependência no diff.

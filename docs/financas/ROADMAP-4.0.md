@@ -631,19 +631,29 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > A instalação, o bucket/chave e a restauração continuam do dono; o **T8** fica parcialmente mitigado até lá.
 >
 > **F1-T15-web:** entregue em 2026-12-02 (modo autônomo) — **política de privacidade e termos com dados financeiros**
-> (checklist 5.2a) e **checklist de release atualizado com DD-04 a DD-11**. `/privacidade` passa a descrever contas,
+> (checklist 5.2a/5.2b) e **checklist de release atualizado com DD-04 a DD-11**. `/privacidade` passa a descrever contas,
 > categorias, lançamentos, transferências/ajustes, a trilha (antes/depois/autoria) e a PII (IP/UA anonimizados em
-> **6 meses**), finalidades/bases legais, retenção (conta enquanto existir; **14 dias local/30 remoto**; exclusão não
-> imediata com reconciliação), a exclusão de conta (espaço/trilha, DD-03) e a exportação (F3-T03, pedido pelo canal
-> de contato até lá); corrige o "sem transferência internacional" ao declarar o **Backblaze B2** como operador do
-> dump **cifrado**, com a chave privada fora do servidor. `/termos` inclui Finanças e o escopo da 4.0 (**sem banco,
-> Open Finance, movimentação de dinheiro ou aconselhamento** — DD-11) e `/excluir-conta` lista os dados financeiros
-> removidos. Inventário interno em `docs/privacy/data-inventory.md`; checklist com §5.2a/5.2b, §5.3 (DD-09), §5.5
-> (DD-10), §5.8 (DD-11), §7.1 e P1–P16 "Decidida (DD-xx)"; threat model §6/R1. **7 testes Karma novos** (5 da
-> política/termos + 2 da exclusão) e **469 Karma** no total; gate full verde. **Sem API, banco, migration, dependência
-> ou gate alterado.**
+> **6 meses**), finalidades/bases legais, retenção (conta enquanto existir; **14 dias local e até 30 remotos conforme
+> o ciclo de vida**; exclusão não imediata com reconciliação), a exclusão de conta (espaço/trilha, DD-03) e a
+> exportação (F3-T03, pedido pelo canal de contato até lá); corrige o "sem transferência internacional" ao declarar o
+> **Backblaze B2** como operador do dump **cifrado**, com a chave privada fora do servidor. `/termos` inclui Finanças e
+> o escopo da 4.0 (**sem banco, Open Finance, movimentação de dinheiro ou aconselhamento** — DD-11) e `/excluir-conta`
+> lista os dados financeiros removidos. Inventário interno em `docs/privacy/data-inventory.md`; checklist com
+> §5.2a/5.2b, §5.3 (DD-09), §5.5 (DD-10), §5.8 (DD-11), §7.1 e P1–P16 "Decidida (DD-xx)"; threat model §6/R1.
+> **7 testes Karma novos** (5 da política/termos + 2 da exclusão) e **469 Karma** no total; gate full verde.
+> **Sem API, banco, migration, dependência ou gate alterado.**
 > **A revisão jurídica/base legal/RIPD e a assinatura (5.2b/§11) são do dono antes de ligar a flag.** Decisões
 > D366+; a Fase 1 fica com **todas as tarefas ✅** (restam as ações do dono listadas no checklist).
+>
+> **F1-T15-web (correções da rodada 1 da auditoria, 2026-12-02):** **1 alto** fechado — a retenção pública deixou de
+> prometer 6 meses para tentativas/login e registros do núcleo e passou a refletir o código (6 meses **só** para a PII
+> da trilha financeira; tentativas removidas por e-mail na exclusão, autoria da auditoria administrativa anonimizada,
+> sessões até expirar/revogar; R16/F3-T07). O **5.2a ficou aberto** e o **5.2b** ganhou `tentativas_login`,
+> `auditoria_admin`, `sessoes`, DPA/cláusulas, região/país, art. 33, verificação de idade/DPO e instalação do backup.
+> B2 "quando ativado"; "até 30 dias conforme o lifecycle" com 30 dias como condição de release; armazenamento
+> local/XSS; inventário com `chaves_idempotencia` (24 h), observação/snapshot, logs do Nginx, sessões e backup em
+> claro na falha de cifra; exclusão assistida (e-mail cadastrado, verificação, 15 dias, registro) e hint de
+> minimização no formulário. **4 testes novos/473 Karma** e gate full verde. Spec §13; decisões D376–D382.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

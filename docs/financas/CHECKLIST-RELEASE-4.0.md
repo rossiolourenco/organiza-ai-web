@@ -11,6 +11,9 @@
 
 ## 1. Versão e janela
 
+> **Decisões do dono:** **DD-01..DD-03** estão aplicadas no §5/§7; **DD-04..DD-11** estão mapeadas no §7.1 (cada
+> linha P1–P16 diz o que já foi decidido e o que falta executar).
+
 - [ ] **1.1** A **3.3.1 está publicada e em produção** antes do primeiro deploy da 4.0: branch `release/3.3.1`,
   `VERSION=3.3.1`, hotfix de segurança do `AutorizacaoFilter` aplicado (sem cherry-pick cego do arquivo com Problem
   Details). Evidência: `git tag`, notas de release e `GET /api/modulos` respondendo sem `financas`.
@@ -31,8 +34,10 @@
   (**sem trocar o dono de `/var/log/organiza-ai`**), rodar `--verificar`/o primeiro backup e **restaurar um arquivo
   baixado** (guia §7, `sha256sum -c` + `pg_restore --no-owner --no-acl`) com a evidência aqui.
   **Condição de release (imutabilidade/menor privilégio):** a application key da VM **sem `deleteFiles`**, bucket com
-  **Versioning + Object Lock** (retenção compatível com o lifecycle) e hash SHA-256 do `.age` guardado **fora da VM**
-  em canal separado. Sem os três, a cópia pode ser apagada/substituída e o release **não** liga a flag.
+  **Versioning + Object Lock** e **lifecycle de 30 dias** (retenção compatível, incluindo versões ocultas) e hash
+  SHA-256 do `.age` guardado **fora da VM** em canal separado. Sem os três, a cópia pode ser apagada/substituída e o
+  release **não** liga a flag. O texto público diz "até 30 dias, conforme o ciclo de vida configurado" — a
+  instalação/medição do lifecycle é do dono (guia §6).
 - [ ] **2.2** Role **`organiza_ai_app`** criada/validada **antes** da V006/V008/V009/V010/V011: `NOSUPERUSER`,
   `NOBYPASSRLS`, não dona das tabelas; `GRANT` mínimo da §2.1 do runbook. Criar a role depois deixa as tabelas sem
   privilégio (`42501`) e induz a um `GRANT ALL` que reabre a trilha append-only.
@@ -91,22 +96,33 @@
   flag ligada (1 h após o start e a cada 24 h), por espaço e com `GRANT UPDATE (ip,user_agent)` + política própria;
   evidência `ExpurgoPiiAuditoriaTests`/PG. A retenção **completa** da trilha e a cascata `espaco_id` (R2) ficam com
   **F3-T07/F4-T01**; a PII do núcleo (`sessoes`, `auditoria_admin`, `tentativas_login` — **R16**) também com **F3-T07**.
-- [x] **5.2a Política de privacidade e termos mencionam dados financeiros (texto versionado).** `/privacidade`
-  descreve contas, categorias, lançamentos, transferências e ajustes, a **trilha** (antes/depois/autoria) e a PII
-  (IP/UA anonimizados em **6 meses**), finalidades, bases legais (execução de contrato/legítimo interesse),
-  retenção (conta enquanto existir; backup **14 dias local/30 remoto**; exclusão da conta apaga espaço/trilha —
-  DD-03), a **exportação** (prevista na F3-T03; pedido pelo canal de contato até lá), o **Backblaze B2** como
-  operador do dump cifrado com a chave privada fora do servidor e a **transferência internacional**; `/termos`
-  inclui Finanças e o escopo da 4.0 (sem banco/Open Finance/movimentação, DD-11); `/excluir-conta` lista os dados
-  financeiros removidos. Evidência: `frontend/src/app/pages/legal/legal.component.html` +
-  `pages/excluir-conta/excluir-conta.component.html`, testes `legal.component.spec.ts` (7 casos) e
-  `excluir-conta.component.spec.ts` (2), inventário interno em `docs/privacy/data-inventory.md` (F1-T15-web,
-  2026-12-02; gate full verde). Dono: produto/jurídico.
-- [ ] **5.2b Revisão jurídica, base legal/RIPD e assinatura da política/termos.** Conferir validade da base legal,
-  o **RIPD** do backup externo (operador, transferência internacional, retenção 14/30 e exclusão não imediata com
-  reconciliação), a região do bucket e a retenção completa da trilha (F3-T07). Dono: produto/jurídico.
-  **Gatilho:** antes de ligar a flag em produção; sem a assinatura (§11), o item 5.2 continua bloqueador do
-  release.
+- [ ] **5.2a Política de privacidade e termos com dados financeiros (texto versionado e fiel ao código).** `/privacidade`
+  descreve contas, categorias, lançamentos, transferências e ajustes, a **trilha** (campos antes/depois/autoria,
+  inclusive a observação livre de até 2.000) e a PII (IP/UA da **trilha financeira** anonimizados em **6 meses**),
+  finalidades, bases legais (execução de contrato/legítimo interesse), retenção, exclusão assistida, exportação
+  (F3-T03; pedido pelo canal de contato até lá), o **Backblaze B2** como operador do dump cifrado **quando o backup
+  externo estiver ativado** e a **transferência internacional**; `/termos` inclui Finanças, o escopo da 4.0
+  (DD-11) e a minimização; `/excluir-conta` lista cada dado financeiro removido e a exclusão assistida. **Fidelidade
+  corrigida na rodada 1 da auditoria (2026-12-02):** os 6 meses valem **só** para a PII da trilha financeira;
+  tentativas de login são mantidas enquanto a conta existir (removidas por e-mail na exclusão), a auditoria
+  administrativa mantém a autoria anonimizada e o IP/UA até a F3-T07 (**R16**), sessões valem até
+  expirar/revogar; a retenção remota é "**até 30 dias, conforme o ciclo de vida configurado**"; o armazenamento
+  local (token/perfil/preferências) e o risco de XSS estão declarados. Evidência:
+  `frontend/src/app/pages/legal/legal.component.html` + `pages/excluir-conta/excluir-conta.component.html` +
+  `pages/perfil/perfil.component.html` + `pages/financas/pages/lancamentos/lancamentos.component.html`; testes
+  `legal.component.spec.ts`, `excluir-conta.component.spec.ts`, `perfil.component.spec.ts` e
+  `lancamentos.component.spec.ts`; inventário `docs/privacy/data-inventory.md`. **Item mantido aberto:** o texto
+  está versionado e verdadeiro hoje, mas não substitui a 5.2b (revisão jurídica/RIPD, DPA/região/art. 33, retenção
+  do núcleo e instalação do backup). Dono: produto/jurídico.
+- [ ] **5.2b Revisão jurídica, base legal/RIPD e assinatura da política/termos.** Itens explícitos antes de ligar a
+  flag: (a) validar a base legal e o **RIPD**; (b) **DPA/cláusulas contratuais** do Backblaze B2, **região/país** e
+  **mecanismo do art. 33 da LGPD** (transferência internacional), além da retenção 14 dias local/até 30 remotos
+  (lifecycle) e da exclusão não imediata com reconciliação; (c) definir a **retenção/expurgo do núcleo** —
+  **`tentativas_login`, `auditoria_admin` e `sessoes` (R16/F3-T07)** — e a retenção completa da trilha (F3-T07);
+  (d) instalar o backup cifrado e restaurar o arquivo baixado (§2.1/F1-T14); (e) registrar no RIPD os gaps de
+  **verificação de idade** e de **encarregado (DPO)**, sem inventar contato que não exista; (f) assinar o §11.
+  Dono: produto/jurídico. **Gatilho:** antes de ligar a flag em produção; sem a assinatura, o item 5.2 continua
+  bloqueador do release.
 - [ ] **5.3** **Tokens/sessão:** Bearer opaco com hash SHA-256, HTTPS/HSTS, `Cache-Control: no-store`, expiração e
   logout; **R1** (token no `localStorage` do web) foi **decidida na DD-09**: mantido o Bearer em `localStorage` na
   4.0, mitigado pela CSP (DD-08), com a migração para cookie `HttpOnly` + CSRF em **tarefa própria do núcleo depois
@@ -114,12 +130,15 @@
   aplicada no Nginx** (dono, janela). W10 (logout em outra aba) é a **P15** do §7 (tarefa de sessão do núcleo).
 - [ ] **5.4** **LGPD:** exclusão de conta testada (204 + espaço/trilha removidos); exportação é a **F3-T03** (com
   prefixo anti-fórmula, RNF-05); registro de acesso/leitura é a **F3-T07**. Nada de dado pessoal em log
-  (`server.error.include-stacktrace=never`, guarda de log financeiro); a **PII da trilha** (IP/UA) é a §5.1/DD-03 e o
-  risco de **valor financeiro no `PSQLException` do log de um 500** (R17) é a decisão **P12** do §7.
+  (`server.error.include-stacktrace=never`, guarda de log financeiro); a **PII da trilha financeira** (IP/UA) é a
+  §5.1/DD-03 e o risco de **valor financeiro no `PSQLException` do log de um 500** (R17) é a decisão **P12** do §7.
+  **R16:** `tentativas_login`, `auditoria_admin` e `sessoes` não têm expurgo por idade; a 5.2b registra a pendência
+  do dono e o texto público foi ajustado ao comportamento real (nada de prometer 6 meses para o núcleo).
 - [ ] **5.5** **R13** `app.rls.exigir-usuario-restrito=true`; **R5** `X-Forwarded-For`/`real_ip` no Nginx; **R15**
   PostgreSQL sem TLS em loopback — **dispensado pela DD-10** (reavaliar se o banco sair da mesma máquina); **R3**
   criptografia/retenção do dump de backup —
-  **DD-10 implementada no repositório na F1-T14** (`age` + B2 + 14 dias local/30 remoto, guia §7); falta instalar e
+  **DD-10 implementada no repositório na F1-T14** (`age` + B2 + 14 dias local e remoto conforme o lifecycle
+  configurado; condição de release: 30 dias; guia §7); falta instalar e
   testar a restauração; **T8** (integridade/disponibilidade da cópia remota) segue **parcialmente mitigado** até a
   application key **sem `deleteFiles`**, o bucket com **Versioning + Object Lock** e o hash SHA-256 guardado **fora
   da VM** serem aplicados e testados — **condição de release** (§2.1); **R17** stack trace de 500 não vai ao cliente;
@@ -172,7 +191,7 @@
 | DD-07 | 2026-12-02 | Nginx grava só o caminho, sem query, em `/api/financas/` | P6; §5.5/R21; F1-T13-web |
 | DD-08 | 2026-12-02 | CSP antes da flag: report-only no ensaio, bloqueio no deploy | P8; §5.3; F1-T13-web |
 | DD-09 | 2026-12-02 | Mantém Bearer em `localStorage` na 4.0, mitigado pela CSP; cookie `HttpOnly` + CSRF depois | §5.3; P15; R1 do threat model |
-| DD-10 | 2026-12-02 | Sem TLS app↔banco (loopback); backup `age` + B2 diário, chave fora da VM, 14 dias local | §2.1; §5.5 (R3/R15/T8); F1-T14-api |
+| DD-10 | 2026-12-02 | Sem TLS app↔banco (loopback); backup `age` + B2 diário, chave fora da VM, 14 dias local (30 remoto a confirmar no lifecycle) | §2.1; §5.5 (R3/R15/T8); F1-T14-api |
 | DD-11 | 2026-12-02 | IA e Open Finance fora da 4.0 (fornecedor/base legal/RIPD na F4) | §5.8; P16; `/privacidade` e `/termos` |
 
 | # | Tema | Opções | Recomendação | Dono | Gatilho |
@@ -202,8 +221,8 @@
 > dono (P1–P16) foi implementada nesta parte. Evidência da entrega e das correções da rodada 1: spec F1-T10 §13 (D285).
 
 - [x] **8.1 E2E automatizado do MVP no gate.** `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless`
-  executa o `describe` "E2E de tela do MVP de Finanças" **8/8** (e a suíte fecha em **462 Karma**, 0 falhas — 461 da
-  entrega + 1 do wiring das rotas na rodada 1): navegação `/financas` → contas, contas (criar/arquivar/excluir),
+  executa o `describe` "E2E de tela do MVP de Finanças" **8/8** (a suíte fechou em **462 Karma** na F1-T10 — 461 da
+  entrega + 1 do wiring das rotas — e está em **469** após a F1-T15-web): navegação `/financas` → contas, contas (criar/arquivar/excluir),
   categorias (criar), lançamentos (lista com sinais, transferência consolidada e ajuste), transferência e ajuste
   **criados pelo formulário**, consulta, lote, histórico, saldos, resumo e arquivamento/exclusão, com os
   corpos/`Idempotency-Key` conferidos. Evidência: log do gate `bash scripts/verify-premium.sh` (full, 2026-12-01) e
@@ -314,7 +333,7 @@
 
 | Frente | Nome | Data | Observação |
 |---|---|---|---|
-| Produto | | | flag, P1–P16, privacidade/termos |
+| Produto | | | flag, P1–P16, privacidade/termos, RIPD/DPA/art. 33 |
 | Segurança | | | R1/CSP/R14/R21 |
 | Operação/banco | | | §1–§3 e backup |
 | Mobile (`organiza-ai`) | | | §9–§10 |
