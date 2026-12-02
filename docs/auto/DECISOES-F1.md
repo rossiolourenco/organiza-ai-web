@@ -4028,3 +4028,71 @@
   na árvore desta rodada (H2 inalterado; o cenário PG compila) e o `--postgres` local **aborta em `skipped="0"`**
   por Docker/Colima. `.auto/resultado.json` segue `concluida`.
 - **Motivo:** evidência honesta; nada de afirmar execução que não ocorreu.
+
+### D328 — Política da CSP da SPA: `script-src 'self'` e `style-src 'unsafe-inline'`
+- **Contexto:** a DD-08 exige uma política adequada ao Angular (scripts só do próprio domínio, `connect-src` só da
+  API, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`). O CLI 19.2 deste projeto **não** tem
+  `autoCsp`, e os estilos de componente do Angular são injetados em `<style>` em runtime.
+- **Opções:** (a) `style-src 'self'` e quebrar os estilos de componente; (b) `style-src 'self' 'unsafe-inline'`
+  (sem nonce); (c) reescrever o HTML na borda com nonce/hash por request.
+- **Escolha:** (b), com a política completa da DD-08 e `connect-src 'self'` (no deploy a API é a mesma origem de
+  `/api`). Nonce fica registrado como possibilidade futura, não como dívida desta fase.
+- **Motivo:** (a) quebra o visual em produção; (c) muda a borda/HTML e o desenho estático do Nginx, sem exigência
+  da DD-08, e criaria dependência de geração por request. `unsafe-inline` em `style-src` não executa script — o
+  `script-src` segue fechado em `'self'` (sem inline/eval/data/blob/host externo).
+
+### D329 — CSP no bloco `server` (dois includes, bloqueio × report-only)
+- **Contexto:** no Nginx, um `location` que declara `add_header` **deixa de herdar** os `add_header` do `server`.
+  Colocar a CSP no `location /` faria o vhost perder HSTS/nosniff/frame/Referrer/Permissions naquele location.
+- **Opções:** (a) uma linha `add_header` no `server`, com dois arquivos (um por modo); (b) `add_header` no
+  `location /`; (c) um `map` por variável de ambiente.
+- **Escolha:** (a): `csp-spa-bloqueio.conf` e `csp-spa-report-only.conf` com a **mesma** política, cada um com o seu
+  header, documentados para uso no `server`. O verificador exige as políticas idênticas e reprova `add_header` no
+  `location` de `/api/financas/`.
+- **Motivo:** é o menor artefato que sobrevive à herança do `add_header`, mantém os dois modos da DD-08 explícitos
+  e evita `map`/variáveis que escondem a política aplicada.
+
+### D330 — Log sem query: `log_format` no `http` + `location /api/financas/` no `server`
+- **Contexto:** a DD-07 pede `log_format` dedicado sem query nas rotas `/api/financas/`. O `log_format` não é
+  aceito em `server`/`location`, e o `location` não é aceito em `http`; o `proxy_pass` precisa continuar sem URI
+  para caminho + query chegarem ao backend (o contrato da busca não muda).
+- **Opções:** (a) um arquivo misturando os contextos; (b) dois arquivos, `http` e `server`; (c) `map`/`if` de
+  variável para zerar `$args`.
+- **Escolha:** (b), com `financas-log-sem-query.conf` (`log_format financas_sem_query`, `$request_method $uri
+  $server_protocol`, sem `$request`/`$request_uri`/`$args`/`$query_string`) e `financas-location-sem-query.conf`
+  (`access_log /var/log/nginx/financas-access.log`, mesmos headers de proxy e `proxy_read_timeout` do `/api/`).
+- **Motivo:** (a) falha no `nginx -t`; (c) mexe na variável e pode atingir outras rotas/upstream. Dois includes de
+  contexto único são verificáveis e aplicáveis sem reescrever o vhost.
+
+### D331 — Teste: estático + build de produção no Chrome headless, sem entrar no gate
+- **Contexto:** "testada com build de produção" (DD-08) exige provar que o Angular roda sob a política, não só que
+  o texto está certo. Adicionar passo ao `verify-premium.sh` seria **mudança de gate** (critério de escalonamento
+  do modo autônomo); Playwright/Cypress seria dependência nova.
+- **Opções:** (a) só teste estático dos arquivos; (b) teste estático + `--dump-dom` do `dist/` servido com a CSP
+  pelo próprio Node, usando o Chrome que o Karma já exige; (c) entrar no gate com browser automation.
+- **Escolha:** (b). O script sobe o build com uma API falsa (401), abre `/login` quatro vezes (sem CSP; bloqueio;
+  report-only; controle negativo `default-src 'none'`) e falha se o controle negativo renderizar (prova de que o
+  header está sendo aplicado). O comando é `cd frontend && npm run build && npm run build:verificar-csp`; **não**
+  entra no gate por D331/(c) e fica documentado para o dono decidir a inclusão no CI.
+- **Motivo:** prova o runtime real sem dependência nova (Chrome já é requisito do Karma) e sem alterar o gate. O
+  controle negativo e a prova por mutação (`script-src 'none'`/`$args` → 4 falhas) mostram que o teste não passa
+  vazio.
+
+### D332 — Nome do script: `build:verificar-csp`
+- **Contexto:** o script verifica o **build de produção** e precisa de um nome no `frontend/package.json`. O
+  ambiente do executor só permite `npm test*`, `npm run build*` e `npm run lint*` sem confirmação.
+- **Opções:** (a) `test:csp` (semântica de teste, mas fora dos comandos permitidos no modo autônomo);
+  (b) `build:verificar-csp`; (c) `postbuild` (rodaria em todo build).
+- **Escolha:** (b): `npm run build:verificar-csp`, documentado como o passo de verificação **depois** do
+  `npm run build`. Não é `postbuild` (D331: o gate não muda) e não substitui `npm test`.
+- **Motivo:** o nome agrupa o passo com o artefato que ele confere (o build), mantém o gate intacto e é executável
+  no ambiente do agente sem afrouxar permissão.
+
+### D333 — Evidência, docs e estado do threat model/checklist
+- **Escolha:** `docs/financas/CSP-E-NGINX.md` (runbook), `docs/deploy/nginx/README.md` (contextos), §4/§7 do
+  `DEPLOY-VM-NGINX.md` apontando os trechos; threat model (§4/§6/§9, R1/R21/W1/W2) e checklist §7/P6/P8 passam a
+  citar o artefato e a **aplicação pelo dono** (o risco aceito R1/R21 **não** vira "mitigado" — a CSP só conta
+  como mitigação ativa depois de aplicada e validada no ensaio). Evidência: `npm run build` + `npm run
+  build:verificar-csp` → **63 verificações, 0 falhas** (Chrome 158.0.8127.107) e mutação com 4 falhas revertidas.
+- **Motivo:** evidência honesta: versionar e testar no repositório não é o mesmo que aplicar no host; o checklist
+  P6/P8 só fecha com a janela do dono.

@@ -139,9 +139,9 @@
 | P3 | Entrada do módulo `/financas` (D27: contas × resumo) | (a) manter contas; (b) abrir o resumo | (a) manter até medir uso; o resumo já é o primeiro item do nav (D257) | produto/UX | métrica de uso/F1-T10-web / 4.1 |
 | P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | **Ferramenta entregue na `F1-T12-api`** (2026-12-02): `scripts/carga-financas.sql` (10 mil por SQL, RLS), `scripts/carga-financas-limpar.sql` e `scripts/medir-p95-financas.mjs` (p50/p95/p99 das 6 rotas de leitura, `exit 1` acima de 300 ms), com runbook em `docs/financas/CARGA-E-P95.md`. **Falta o dono rodar no ensaio** e registrar o número; índice só se a medição passar de 300 ms. (b)/(c) continuam como opções **somente com medição** | API/perf (dono roda no ensaio) | antes do flag em produção — **medição pendente** |
 | P5 | N+1 do lote (D249) | (a) manter (≤ 100 SELECTs); (b) consolidar `findByIdInAndEspacoId` | (b) se a medição da P4 mostrar custo; hoje é aceitável no volume pessoal | API | medição da P4/lote grande |
-| P6 | `?texto=` no `access.log` (R21/D204) | (a) `log_format` sem query; (b) busca por POST; (c) aceitar | (a) na janela do Nginx; (c) só com aceite formal | infraestrutura | janela de deploy 4.0 |
+| P6 | `?texto=` no `access.log` (R21/D204) | (a) `log_format` sem query; (b) busca por POST; (c) aceitar | **(a) versionada na `F1-T13-web`** (2026-12-02): `docs/deploy/nginx/financas-log-sem-query.conf` + `financas-location-sem-query.conf`, verificados por `npm run build:verificar-csp`; **falta o dono aplicar no Nginx** e validar com um termo sintético (§5 do `CSP-E-NGINX.md`); (b) só com mudança de contrato | infraestrutura | janela de deploy 4.0 — **aplicação pendente** |
 | P7 | Rate limit por instância (R6/DD-02) | (a) manter 60/min por instância; (b) trava distribuída | (a) no 4.0 (uma instância); (b) antes de multi-instância | infra/API | F2-T05/multi-instância |
-| P8 | CSP da SPA (R1/W1/W2) | (a) versionar `default-src`/`frame-ancestors` e testar; (b) manter só HSTS/frame DENY | (a) antes de ligar o flag em produção | segurança | janela de deploy |
+| P8 | CSP da SPA (R1/W1/W2) | (a) versionar `default-src`/`frame-ancestors` e testar; (b) manter só HSTS/frame DENY | **(a) entregue na `F1-T13-web`** (2026-12-02): política em `docs/deploy/nginx/csp-spa-{report-only,bloqueio}.conf`, build de produção aberto no Chrome sob a política (63 verificações, 0 falhas, com controle negativo); **falta o dono aplicar report-only no ensaio, validar o console e trocar para bloqueio no deploy** | segurança | janela de deploy — **aplicação pendente** |
 | P9 | Upgrade do Expo SDK (P0 do 3.4) e `normalizeServer` morto | (a) upgrade antes do 4.0; (b) 3.4/4.1 | (a) se o build 4.0 do app depender; senão (b) com data | mobile | antes do build 4.0 do app |
 | P10 | Rota individual de lançamento recusa ajuste/transferência (422) | (a) manter; (b) rota própria só para leitura | (a) manter; é o contrato aprovado | API/produto | se o app precisar de `GET` por id de transferência |
 | P11 | Cursor/id do histórico forjável e ids globais (R20) | (a) aceitar até a F4 (sem vazamento); (b) escopar ids por espaço | (a) aceitar; revisar numeração/escopo na F4 | API/F4 | F4-T01 |
@@ -220,7 +220,10 @@
   cair no `body`; só o resumo devolve o foco — dono web/UX, gatilho 8.8/próxima passada de acessibilidade),
   **R21** (`?texto=` no `access.log`; `log_format` sem query — dono infraestrutura, janela 4.0/P6), **CSP e token
   no `localStorage`** (R1/W1/W2; P8 e item 5 do §6 do `THREAT-MODEL.md`, com `usuario` guardando nome/e-mail — PII)
-  e **`normalizeServer` no mobile** (dono `organiza-ai`, P9/§10). Nenhuma foi implementada aqui.
+  e **`normalizeServer` no mobile** (dono `organiza-ai`, P9/§10). Nenhuma foi implementada aqui. **Atualização
+  `F1-T13-web` (2026-12-02):** a CSP e o `log_format` sem query foram **versionados e testados**
+  (`docs/deploy/nginx/`, `scripts/verificar-csp-financas.mjs`); aplicar no Nginx e validar no ensaio continua com o
+  dono (P6/P8 e `docs/financas/CSP-E-NGINX.md` §4).
 - [ ] **8.12 Assinatura da frente Web.** Nome/data no §11 depois de 8.2/8.4/8.8 e do roteiro manual; sem a
   assinatura, o §8 é bloqueador do release.
 

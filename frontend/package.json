@@ -6,7 +6,8 @@
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "build:verificar-csp": "node ../scripts/verificar-csp-financas.mjs"
   },
   "private": true,
   "dependencies": {

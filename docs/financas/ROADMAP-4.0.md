@@ -121,7 +121,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ✅ |
 | F1-T11 | Teto `2^53-1` nos valores em centavos: 400 por campo na API (DD-05/P2) | ● | — | — | ✅ |
 | F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ✅ |
-| F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ⬜ |
+| F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ✅ |
 | F1-T14 | Backup criptografado (`age`) com cópia externa diária para Backblaze B2: script, systemd e guia com teste de restauração (DD-10) | ● | — | — | ⬜ |
 | F1-T15 | Política de privacidade e termos com dados financeiros (checklist 5.2) + checklist de release atualizado com DD-04 a DD-11 | — | ● | — | ⬜ |
 
@@ -579,6 +579,21 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > passou a registrar que o gate **aborta em `skipped="0"`** (47) e que o cenário **ainda não rodou em ambiente
 > algum** (primeira execução no CI), e o script/teste ganharam as robustezas de veredito, host com ponto final,
 > `chmod 0600`, dono errado antes da limpeza, busca pelo conjunto e prova do 42501.
+>
+> **F1-T13-web:** entregue em 2026-12-02 (modo autônomo) — **CSP da SPA versionada e testada** (DD-08/P8) e
+> **trechos de Nginx para o log sem query** (DD-07/P6). Em `docs/deploy/nginx/`: `csp-spa-bloqueio.conf` e
+> `csp-spa-report-only.conf` (mesma política; produção × ensaio; no bloco `server` por causa da herança do
+> `add_header`), `financas-log-sem-query.conf` (`log_format financas_sem_query`, contexto `http`, sem
+> `$request`/`$request_uri`/`$args`/`$query_string`) e `financas-location-sem-query.conf` (`location
+> /api/financas/`, `access_log` dedicado, `proxy_pass` sem URI — query chega intacta ao backend). A verificação
+> `scripts/verificar-csp-financas.mjs` (`cd frontend && npm run build && npm run build:verificar-csp`) confere os
+> trechos, o build de produção (sem inline/origem externa) e **abre o `dist/` no Chrome headless sob a política de
+> bloqueio**, com controle negativo (`default-src 'none'`) e report-only: **63 verificações, 0 falhas** (Chrome
+> 158.0.8127.107) e prova por mutação (4 falhas com `script-src 'none'`/`$args`). Runbook em
+> `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md` apontam os trechos. **Sem dependência, backend,
+> banco, migration ou mudança de contrato**; a verificação **não** entrou no gate (D331). **Aplicar no Nginx e
+> validar no ensaio (report-only → bloqueio) é do dono** — P6/P8 do checklist seguem condição da janela.
+> Decisões D328–D333.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |
