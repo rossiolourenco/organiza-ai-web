@@ -142,6 +142,12 @@ class ContasFinanceirasApiTests {
                 + " and operacao = ?", Integer.class, espacoId, operacao);
     }
 
+    int chaves(long espacoId, String chave) {
+        return jdbc.queryForObject(
+            "select count(*) from chaves_idempotencia where espaco_id = ? and chave = ?",
+            Integer.class, espacoId, chave);
+    }
+
     /** {@code errors[]} do Problem Details contém o campo? */
     static boolean temErro(JsonNode corpo, String campo) {
         JsonNode erros = corpo == null ? null : corpo.get("errors");
@@ -388,7 +394,10 @@ class ContasFinanceirasApiTests {
             var criada = call("POST", "/financas/contas", dados, conta.token, UUID.randomUUID().toString());
 
             assertEquals(201, criada.status, "limite aceito " + aceito + ": " + criada.body);
-            assertEquals(aceito, criada.body.get("saldoInicialCentavos").asLong(), "devolvido sem truncar");
+            JsonNode saldo = criada.body.get("saldoInicialCentavos");
+            assertTrue(saldo.isIntegralNumber(),
+                "o saldo continua número inteiro JSON (não string): " + saldo);
+            assertEquals(aceito, saldo.asLong(), "devolvido sem truncar");
             assertEquals(aceito, jdbc.queryForObject(
                 "select saldo_inicial_centavos from contas_financeiras where id = ?", Long.class,
                 criada.body.get("id").asLong()), "gravado sem truncar");
@@ -442,21 +451,50 @@ class ContasFinanceirasApiTests {
         Conta conta = conta();
         long baseId = criar(conta, "Conta base").body.get("id").asLong();
         long espacoId = espacoDe(conta.id);
+        long teto = LimiteCentavos.TETO_SEGURO;
 
-        ContaFinanceiraCriacaoRequest interna = new ContaFinanceiraCriacaoRequest(
-            "Chamada interna", "CORRENTE", json.valueToTree(LimiteCentavos.TETO_SEGURO + 1),
-            LocalDate.parse("2026-12-02"), null, null, null);
+        for (long fora : new long[] {teto + 1, -teto - 1, Long.MAX_VALUE, Long.MIN_VALUE}) {
+            ContaFinanceiraCriacaoRequest interna = new ContaFinanceiraCriacaoRequest(
+                "Chamada interna", "CORRENTE", json.valueToTree(fora),
+                LocalDate.parse("2026-12-02"), null, null, null);
 
-        ValorInvalidoException falha = assertThrows(ValorInvalidoException.class,
-            () -> contas.criar(conta.id, espacoId, interna));
+            ValorInvalidoException falha = assertThrows(ValorInvalidoException.class,
+                () -> contas.criar(conta.id, espacoId, interna), "serviço direto: " + fora);
 
-        assertEquals("VALOR_INVALIDO", falha.codigo());
-        assertEquals(400, falha.status());
-        assertEquals("saldoInicialCentavos", falha.campos().get(0).campo());
-        assertEquals(LimiteCentavos.MENSAGEM_SALDO_INICIAL, falha.campos().get(0).mensagem());
+            assertEquals("VALOR_INVALIDO", falha.codigo(), "valor: " + fora);
+            assertEquals(400, falha.status(), "valor: " + fora);
+            assertEquals("saldoInicialCentavos", falha.campos().get(0).campo(), "valor: " + fora);
+            assertEquals(LimiteCentavos.MENSAGEM_SALDO_INICIAL, falha.campos().get(0).mensagem(),
+                "valor: " + fora);
+        }
         assertEquals(1, contasNoEspaco(espacoId), "nada é gravado antes de recusar o saldo fora do teto");
         assertEquals(baseId, jdbc.queryForObject(
             "select id from contas_financeiras where espaco_id = ?", Long.class, espacoId));
+    }
+
+    @Test
+    @DisplayName("RN-100/DD-05 — 400 de saldo fora da faixa não grava a chave; a mesma chave válida cria")
+    void chaveIdempotenciaNaoEhConsumidaPeloSaldoInvalido() throws Exception {
+        Conta conta = conta();
+        criar(conta, "Conta base");
+        long espacoId = espacoDe(conta.id);
+        String chave = UUID.randomUUID().toString();
+        Map<String, Object> invalido = dadosConta();
+        invalido.put("nome", "Fora do teto");
+        invalido.put("saldoInicialCentavos", LimiteCentavos.TETO_SEGURO + 1);
+
+        var recusado = call("POST", "/financas/contas", invalido, conta.token, chave);
+
+        assertEquals(400, recusado.status);
+        assertEquals("DADOS_INVALIDOS", recusado.body.get("code").asString());
+        assertEquals(0, chaves(espacoId, chave), "a entrada recusada não consome a Idempotency-Key");
+        assertEquals(1, contasNoEspaco(espacoId), "e não cria conta");
+
+        var criada = call("POST", "/financas/contas", dadosConta(), conta.token, chave);
+
+        assertEquals(201, criada.status, criada.body == null ? "" : criada.body.toString());
+        assertEquals(1, chaves(espacoId, chave), "a chave válida fica guardada para o replay");
+        assertEquals(2, contasNoEspaco(espacoId), "o corpo válido cria normalmente com a mesma chave");
     }
 
     @Test

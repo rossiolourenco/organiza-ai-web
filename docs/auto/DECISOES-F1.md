@@ -3725,3 +3725,73 @@
   exibem `errors[].mensagem` (não implementado nesta tarefa porque não há parte `-web`/`-mobile`).
 - **`--postgres` no CI:** a regra é de tipo `BIGINT`/validação Java e não muda schema; a paridade continua provada
   pelo job `web-postgres` (condição de merge da fase), não por este diff.
+
+## Correções da revisão/auditoria da F1-T11-api (rodada 1)
+
+> Nenhum achado bloqueante/alto. Rodada curta: documentação honesta, mensagem padrão e cobertura; a regra não foi
+> reimplementada.
+
+### D299 — Exemplo de Problem Details com o `type`/`detail` canônicos (M1)
+- **Contexto:** o exemplo da spec usava `"type": "about:blank"` e `detail`/`message` = "Dados inválidos"; a API
+  devolve `type = https://organizaai.evox.net.br/erros/<code>` e, na validação, `detail`/`message` =
+  "Confira os campos informados." (`ProblemasApi`/`ErrosApi`, spec F0-T02 §8.2).
+- **Escolha:** exemplo corrigido para os valores reais, mantendo `status`, `code` e `errors[saldoInicialCentavos]`.
+- **Motivo:** contrato documentado não pode divergir do corpo real; o cliente/QA usaria o exemplo como verdade.
+
+### D300 — T5 qualifica o alcance do teto (B1)
+- **Contexto:** o threat model dizia que o cliente "nunca recebe número não representável"; a DD-05 limita a
+  **entrada**. Agregados de saída (`/saldos`, `/resumo`) e dado legado acima do teto continuam como pendência
+  registrada (F3-T03), com o cliente exibindo `—`.
+- **Escolha:** a célula de T5 passou a dizer "valores **de entrada**" e a citar a pendência dos agregados/dado
+  legado, incluindo o teste novo de idempotência na lista de evidências.
+- **Motivo:** evidência não pode afirmar mais do que o teste/código cobre; a mitigação é de entrada, não de saída.
+
+### D301 — Notas de revogação nas specs antigas (B2)
+- **Contexto:** a F1-T01 (CA-limite) afirma que `Long.MAX_VALUE`/`MIN_VALUE` são preservados em
+  `saldoInicialCentavos`, e a F1-T03 diz que "contas mantêm o padrão `long`" ao introduzir `maximo()`.
+- **Escolha:** nota curta de revogação em cada spec, apontando F1-T11/DD-05 e preservando o histórico (o texto
+  original fica; o que mudou é registrado ao lado). O resto do CA da F1-T01 (negativo/zero) continua válido.
+- **Motivo:** specs antigas são histórico aprovado; reescrevê-las perderia a rastreabilidade. A nota evita que um
+  leitor futuro implemente o contrato revogado.
+
+### D302 — Mensagem padrão de `@CentavosInteiros` com a faixa segura (B3)
+- **Contexto:** um DTO futuro sem `message` receberia "Informe o valor em centavos inteiros (sem casas decimais)"
+  para um inteiro apenas fora do teto — mensagem enganosa. O texto da faixa já existia em `MENSAGEM_SALDO_INICIAL`.
+- **Opções:** (a) deixar o texto genérico; (b) pôr a faixa na mensagem padrão, derivada de `LimiteCentavos`;
+  (c) criar uma constraint nova.
+- **Escolha:** (b). `LimiteCentavos.FAIXA_EM_REAIS` é o único ponto do texto; `MENSAGEM_PADRAO` ("Informe o valor em
+  centavos inteiros, entre …") é o `default` de `message()` e `MENSAGEM_SALDO_INICIAL` deriva da mesma faixa. Teste
+  novo (`mensagemPadraoTrazFaixaSegura`) prova que um record sem `message` recebe a faixa e não a frase de decimal.
+- **Motivo:** (a) mantém a armadilha para o próximo campo; (c) duplicaria validação por um problema de texto. Os
+  DTOs que já declaram `message` (lançamento/transferência/ajuste) não mudam.
+
+### D303 — `CA-postgres` honesto na spec (B4)
+- **Contexto:** o CA-postgres estava `[x]`/"executado no CI", mas o Docker não está disponível neste ambiente; o job
+  `web-postgres` é condição de merge da fase.
+- **Escolha:** o CA fica **desmarcado**, com o texto "coberto pelo job `web-postgres` na condição de merge; não
+  executado localmente", coerente com o §12/`PROGRESS.md`.
+- **Motivo:** evidência só pode afirmar execução que aconteceu; a regra não muda schema, então não há exigência
+  própria de `--postgres` para este diff.
+
+### D304 — Cobertura da rodada: os dois lados do serviço, JSON inteiro, idempotência e remoção da tautologia (B5/I1/A4)
+- **Contexto:** o teste do serviço só exercia `teto + 1`; o HTTP não provava o tipo JSON; o teste de propriedades
+  comparava `no.longValue()` com o valor que gerou o nó (tautológico); a chave de idempotência não era observada
+  depois de um 400.
+- **Escolha:**
+  - serviço: laço com `teto + 1`, `-teto - 1`, `Long.MAX_VALUE` e `Long.MIN_VALUE`, todos `VALOR_INVALIDO` com o
+    campo e a mesma mensagem, sem gravar conta;
+  - HTTP: nos limites aceitos, `saldoInicialCentavos.isIntegralNumber()` (continua número, não string);
+  - propriedades: removida a comparação tautológica; no lugar, um teste da mensagem padrão (D302);
+  - idempotência: `chaveIdempotenciaNaoEhConsumidaPeloSaldoInvalido` prova `count(*)=0` para a chave após o 400,
+    que a conta não foi criada e que a **mesma** chave com corpo válido responde 201 e grava a chave.
+- **Motivo:** fecha os buracos de cobertura sem mudar a regra; nenhum teste existente foi enfraquecido e a suíte
+  passou de 564 para **566 H2**.
+
+### D305 — Modelo de dados e Javadoc do setter (A5/I2)
+- **Contexto:** o `MODELO-DE-DADOS.md` ainda dizia que `saldo_inicial_centavos` aceita "inteiro dentro de `long`";
+  o setter da entidade não avisava que a validação vive no serviço.
+- **Escolha:** a linha de borda passou a citar `[-(2^53-1), 2^53-1]`/`LimiteCentavos.TETO_SEGURO` (DD-05/F1-T11);
+  o Javadoc de `ContaFinanceira.setSaldoInicialCentavos` registra que o único caminho de escrita é o serviço (o
+  setter direto não valida). **Sem mudança de comportamento.**
+- **Motivo:** o modelo é a fonte de dados para novos serviços/importações; um comentário correto evita repetir o
+  furo antigo.

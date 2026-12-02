@@ -559,7 +559,8 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > dependência ou cliente**. Teste de propriedades com 1.000 `long` (aceita se e somente se dentro da faixa) e o
 > cenário de estouro na leitura passou a semear o dado legado por SQL (a API não cria mais o estado). Correções da
 > revisão/auditoria e evidência do gate na spec/`PROGRESS`; decisões D291–D298. **Web/Mobile não têm parte** (DD-05
-> é regra da API). **564 testes H2** no `--backend` e gate full verde; `--postgres` segue no CI como condição de merge.
+> é regra da API). **566 testes H2** no `--backend` (rodada 1 da revisão somou mensagem padrão, os dois lados do
+> serviço e idempotência; D299–D305) e gate full verde; `--postgres` segue no CI como condição de merge.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

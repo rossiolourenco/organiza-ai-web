@@ -101,8 +101,9 @@ com a faixa permitida, sem nada gravado — em vez de criar uma conta que aparec
 - [x] **CA-isolamento** — nenhum dado de outro espaço é tocado (a validação é de entrada; testes de isolamento da
   F1-T10 continuam verdes).
 - [x] **CA-flag** — com a flag desligada, as rotas continuam 404 antes da validação (nenhum caminho novo).
-- [x] **CA-postgres** — comportamento idêntico no PostgreSQL 17 (BIGINT já armazena o limite); executado no gate
-  `--postgres` do CI (`web-postgres`) pela natureza do backend.
+- [ ] **CA-postgres** — comportamento idêntico no PostgreSQL 17 (BIGINT já armazena o limite). **Coberto pelo job
+  `web-postgres` na condição de merge da fase; não executado localmente** (Docker indisponível) — a regra é de
+  validação Java e não muda schema, então não há `--postgres` exigido por este diff.
 - [x] **CA-tarefas** — nenhum arquivo de Tarefas/Admin; gate completo verde, sem teste enfraquecido.
 
 ## 7. Requisitos não-funcionais
@@ -131,11 +132,11 @@ Os demais campos e rotas da F1 não mudam. `GET`/`DELETE`/`/arquivar`/`/desarqui
 ```json
 // POST /api/financas/contas  →  400
 {
-  "type": "about:blank",
+  "type": "https://organizaai.evox.net.br/erros/dados-invalidos",
   "title": "Dados inválidos",
   "status": 400,
-  "detail": "Dados inválidos",
-  "message": "Dados inválidos",
+  "detail": "Confira os campos informados.",
+  "message": "Confira os campos informados.",
   "code": "DADOS_INVALIDOS",
   "instance": "/api/financas/contas",
   "errors": [
@@ -193,6 +194,9 @@ padrão das demais validações de serviço — D25 da F1-T01).
 | 1.000 `long` (fixos + aleatórios dentro e fora): aceita se e somente se `[-teto, teto]`; JSON volta idêntico | validador | propriedades | CA-propriedade |
 | Teto inclusivo nos dois sentidos e recusa em `teto ± 1`/`Long.MIN/MAX` | validador | unidade | CA-propriedade |
 | Chamada direta ao serviço com `teto + 1` → `VALOR_INVALIDO` no campo e nada gravado | serviço | unidade/integração H2 | CA-serviço |
+| `-teto - 1`, `Long.MAX_VALUE` e `Long.MIN_VALUE` no serviço → `VALOR_INVALIDO` (os dois lados) | serviço | unidade/integração H2 | CA-serviço |
+| DTO sem `message` próprio → mensagem padrão com a faixa segura (não "sem casas decimais") | validador | unidade | CA-limite/B3 |
+| 400 de saldo fora da faixa não grava `chaves_idempotencia`; a mesma chave com corpo válido cria | API HTTP H2 | integração | RN-100/DD-05 |
 | Decimal/string/bool/`null`/`[]`/`1e3` continuam reprovando | validador/HTTP | unidade + integração | CA-limite |
 | Lançamento/transferência/ajuste: teto de R$ 100 bi inclusivo e `teto + 1` recusado | API HTTP H2 | integração (existente) | CA-teto-lançamento |
 | Dado legado acima do teto (gravado por SQL) na leitura de saldo → 500 genérico | API HTTP H2 | integração | §4 (dado legado) |
@@ -208,13 +212,14 @@ Nenhuma: a decisão de produto é do dono (DD-05) e as escolhas de implementaç�
   e `maximo()` padrão no teto seguro; validador conferindo os dois lados; mensagem da faixa nos DTOs de criação e
   edição; `ContaFinanceiraService.centavos` recusando fora da faixa com `VALOR_INVALIDO` + `ErroCampo`.
 - **Sem migration/dependência:** nenhuma mudança de schema (BIGINT já comporta `2^53-1`) e nenhuma rota nova.
-- **Testes:** `ContasFinanceirasApiTests` (limites aceitos, recusados, `PUT` sem efeito e a defesa em profundidade
-  do serviço com chamada direta), teste de propriedades `LancamentoValorPropriedadesTests` estendido (aceita se e
-  somente se dentro da faixa; 1.000 casos), `SaldosFinanceirosApiTests` com o cenário de dado legado gravado por SQL
-  (a API não cria mais esse estado). Nenhum teste existente foi removido ou enfraquecido: as expectativas de
-  `Long.MAX_VALUE` mudaram **porque a regra de contrato mudou** (DD-05), e o cenário correspondente foi mantido com
-  a nova regra.
-- **Evidência do gate:** `bash scripts/verify-premium.sh --backend` → **564 H2**, 0 falhas/erros/ignorados
-  (562 + 2 testes novos: propriedade e serviço); `bash scripts/verify-premium.sh` (full) verde, com frontend/Admin
-  inalterados. `--postgres` não se aplica a uma mudança de validação sem schema; segue no CI (`web-postgres`) como
-  condição de merge da fase.
+- **Testes:** `ContasFinanceirasApiTests` (limites aceitos com `isIntegralNumber()`, recusados, `PUT` sem efeito, a
+  defesa em profundidade do serviço com os dois lados da faixa e `Long.MIN/MAX`, e a chave de idempotência não
+  consumida por um 400), teste de propriedades `LancamentoValorPropriedadesTests` estendido (aceita se e somente se
+  dentro da faixa; 1.000 casos; mensagem padrão com a faixa), `SaldosFinanceirosApiTests` com o cenário de dado
+  legado gravado por SQL (a API não cria mais esse estado). Nenhum teste existente foi removido ou enfraquecido: as
+  expectativas de `Long.MAX_VALUE` mudaram **porque a regra de contrato mudou** (DD-05), e o cenário correspondente
+  foi mantido com a nova regra.
+- **Evidência do gate:** `bash scripts/verify-premium.sh --backend` → **566 H2**, 0 falhas/erros/ignorados
+  (562 + 4 testes novos da tarefa: propriedade, mensagem padrão, serviço e idempotência). O gate **full** já estava
+  verde na entrega; a rodada de correções rodou `--backend` (frontend/Admin sem mudança neste diff). `--postgres`
+  não se aplica a uma mudança de validação sem schema; segue no CI (`web-postgres`) como condição de merge da fase.

@@ -20,12 +20,22 @@ public final class LimiteCentavos {
     /** {@code 2^53 - 1}: maior inteiro que um {@code double}/JavaScript representa com exatidão. */
     public static final long TETO_SEGURO = 9_007_199_254_740_991L;
 
+    /** Faixa em reais do teto seguro, num único ponto: as mensagens são derivadas daqui. */
+    private static final String FAIXA_EM_REAIS = "-R$ 90.071.992.547.409,91 e R$ 90.071.992.547.409,91";
+
+    /**
+     * Mensagem <b>padrão</b> de {@link br.com.organizaai.backend.financas.dto.CentavosInteiros}: um DTO que não
+     * declare {@code message} próprio já informa a faixa segura, em vez de falar só de "sem casas decimais" para um
+     * inteiro fora do teto.
+     */
+    public static final String MENSAGEM_PADRAO = "Informe o valor em centavos inteiros, entre " + FAIXA_EM_REAIS + ".";
+
     /**
      * Mensagem do campo de saldo inicial fora do intervalo — usada na borda (Bean Validation) e no serviço, para
      * o cliente receber o mesmo texto em qualquer caminho.
      */
-    public static final String MENSAGEM_SALDO_INICIAL = "Saldo inicial em centavos inteiros, entre"
-        + " -R$ 90.071.992.547.409,91 e R$ 90.071.992.547.409,91.";
+    public static final String MENSAGEM_SALDO_INICIAL =
+        "Saldo inicial em centavos inteiros, entre " + FAIXA_EM_REAIS + ".";
 
     private LimiteCentavos() {
     }

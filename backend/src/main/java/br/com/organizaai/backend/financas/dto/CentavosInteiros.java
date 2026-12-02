@@ -25,7 +25,9 @@ import java.lang.annotation.Target;
  * restringe o valor a {@code > 0} (lançamento: o sinal vem do tipo, RN-012); o padrão {@code false} mantém o saldo
  * inicial de conta, que aceita negativo e zero (RN-010). {@link #maximo()} define um teto de negócio menor
  * (lançamento, transferência e ajuste usam R$ 100 bilhões, {@link br.com.organizaai.backend.financas.dominio.LimiteValorLancamento#TETO_CENTAVOS})
- * e {@link #minimo()} um piso; os campos atuais nunca ampliam o teto seguro.</p>
+ * e {@link #minimo()} um piso; os campos atuais nunca ampliam o teto seguro. A {@link #message()} padrão já informa
+ * a faixa segura (ver {@link LimiteCentavos#MENSAGEM_PADRAO}), então um DTO novo sem texto próprio continua
+ * explicando o limite.</p>
  */
 @Documented
 @Constraint(validatedBy = CentavosInteirosValidator.class)
@@ -33,7 +35,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface CentavosInteiros {
 
-    String message() default "Informe o valor em centavos inteiros (sem casas decimais).";
+    String message() default LimiteCentavos.MENSAGEM_PADRAO;
 
     /** {@code true} exige valor positivo ({@code > 0}), como no lançamento de receita/despesa. */
     boolean positivo() default false;

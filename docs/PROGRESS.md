@@ -743,13 +743,17 @@ _Última atualização: 2026-12-02_
   `@CentavosInteiros` (com `minimo` simétrico); `POST`/`PUT /api/financas/contas` recusam saldo fora de
   `[-(2^53-1), 2^53-1]` com **400 `DADOS_INVALIDOS`** e `errors[saldoInicialCentavos]`, e o serviço repete com
   `VALOR_INVALIDO` (defesa em profundidade); o limite é inclusivo e volta/grava sem truncar. Lançamento,
-  transferência e ajuste mantêm o teto de R$ 100 bi (10^13 < 2^53-1) e o JSON continua numérico. **2 testes novos**
-  (1.000 `long` no teste de propriedades: aceita se e somente se dentro da faixa, fronteira nos dois sentidos; e a
-  chamada direta ao serviço provando a defesa em profundidade com `VALOR_INVALIDO`) e
+  transferência e ajuste mantêm o teto de R$ 100 bi (10^13 < 2^53-1) e o JSON continua numérico. **4 testes novos**
+  (1.000 `long` no teste de propriedades: aceita se e somente se dentro da faixa, fronteira nos dois sentidos;
+  mensagem padrão com a faixa; chamada direta ao serviço com os dois lados e `Long.MIN/MAX` provando a defesa em
+  profundidade com `VALOR_INVALIDO`; e a chave de idempotência não consumida por um 400) e
   `Long.MAX_VALUE`/`MIN_VALUE` deixam de ser aceitos na conta; os dois cenários antigos de limite foram
   **adaptados, não removidos** — o de estouro na leitura passou a semear o dado legado por SQL (a API não cria mais
-  o estado). **Sem migration, dependência, cliente ou mudança de Tarefas/Admin**; `--backend` **564 H2**, 0
-  falhas/erros/ignorados; decisões D291–D298; spec `docs/specs/F1-T11-teto-centavos.md`.
+  o estado). **Sem migration, dependência, cliente ou mudança de Tarefas/Admin**; `--backend` **566 H2**, 0
+  falhas/erros/ignorados; decisões D291–D305; spec `docs/specs/F1-T11-teto-centavos.md`. Rodada 1 da revisão/auditoria
+  (D299–D305): exemplo de Problem Details canônico, T5 qualificado, notas de revogação nas specs antigas, mensagem
+  padrão com a faixa, CA-postgres honesto, JSON inteiro asserido, ambos os lados do serviço, idempotência e modelo
+  de dados.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -975,6 +979,7 @@ _Última atualização: 2026-12-02_
 | 2026-12-01 | F1-T10-web: §8 do checklist em 8.1–8.12 (evidência × execução manual × dívidas dono/gatilho; P1–P15 preservadas) e **11 testes novos / 461 Karma** com gate full verde; backend/banco intocados | CHECKLIST-RELEASE-4.0 §8, spec F1-T10 §13.4/§13.7, DECISOES-F1 (D282, D283, D284) |
 | 2026-12-01 | F1-T10-web (rodada 1): previsto do `E2E-WEB.md` §4 com `data=30/11` **e** valores de hoje (Corrente `R$ 2.995,00`/total `R$ 3.495,00`), W5 alinhado à RN-015/§4 (conta descartável, cartão arquivado até W15), foco de Contas como dívida no 8.11, W19/build de produção só no ensaio; badge "Pendente" e "Corrente → Poupança" conferidos dentro de `li.lancamento-item.transferencia`; spy de `Storage` antes do harness/navegação (3/7/8); spec nova do wiring de `app.routes.ts`; referências `§3.6`→`§6`, `§8.3`→`§8.9`, `P8/§6.5`→§6.5 do `THREAT-MODEL.md` e PII de `usuario` vinculada a R1/P8; **12 testes novos / 462 Karma** | reviewer/security-auditor (rodada 1), spec F1-T10 §13.7/§13.8, DECISOES-F1 (D285) |
 | 2026-12-02 | F1-T11-api: teto `2^53-1` no padrão de `@CentavosInteiros` (com `minimo` simétrico) e em `LimiteCentavos.TETO_SEGURO`; 400 `DADOS_INVALIDOS`/`VALOR_INVALIDO` por campo no saldo inicial, limite inclusivo e mensagem com a faixa; sem migration/backfill (dado legado lido como antes); tetos de R$ 100 bi do lançamento/transferência/ajuste inalterados e JSON numérico mantido | DD-05, spec F1-T11, DECISOES-F1 (D291–D298) |
+| 2026-12-02 | F1-T11-api (rodada 1): exemplo de Problem Details canônico (`type` da base de erros, `detail`/`message` de validação); T5 qualifica o teto como regra de **entrada** (agregados/dado legado = F3-T03); notas de revogação em F1-T01/F1-T03; mensagem padrão de `@CentavosInteiros` com a faixa num único ponto; `CA-postgres` desmarcado; JSON `isIntegralNumber`, os dois lados do serviço e idempotência cobertos; modelo de dados e Javadoc do setter atualizados | reviewer/security-auditor (rodada 1), spec F1-T11 §12, DECISOES-F1 (D299–D305) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos

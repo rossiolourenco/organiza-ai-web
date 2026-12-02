@@ -53,8 +53,9 @@ espaço explicitamente (ADR-0005).
 `(espaco_id, arquivado_em, nome)` e `@Version` (RN-103). `arquivado_em` é arquivamento visível (RF-013), não
 exclusão. Sem unicidade de nome (o modelo não a define). A V011 acrescenta `UNIQUE (espaco_id, id)` como destino
 da FK composta de `lancamentos.conta_id`. **Borda:** `saldo_inicial_centavos` só aceita número
-inteiro JSON dentro de `long` (decimal/string/fora do intervalo → 400, D18), `nome` não aceita controle/`<`/`>` e
-`icone` é slug `[a-z0-9-]` (D19). Retrato da criação/edição/exclusão em `auditoria_financeira` (entidade
+inteiro JSON dentro de `long` **e do teto seguro `[-(2^53-1), 2^53-1]`** (DD-05, `LimiteCentavos.TETO_SEGURO`:
+9.007.199.254.740.991 centavos; decimal/string/fora da faixa → 400, D18/F1-T11), `nome` não aceita controle/`<`/`>`
+e `icone` é slug `[a-z0-9-]` (D19). Retrato da criação/edição/exclusão em `auditoria_financeira` (entidade
 `CONTA_FINANCEIRA`).
 
 ### categorias_financeiras

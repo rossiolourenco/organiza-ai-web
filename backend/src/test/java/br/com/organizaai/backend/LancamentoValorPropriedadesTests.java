@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,9 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * de negócio ({@link LimiteValorLancamento#TETO_CENTAVOS}); o saldo inicial de conta aceita negativo/zero, mas só
  * dentro do teto seguro dos clientes {@link LimiteCentavos#TETO_SEGURO} (2^53-1, DD-05). O teste gera 1.000
  * {@code long} (fixos nos extremos, metade aleatória livre e metade aleatória dentro do teto), prova que o
- * validador real do DTO aceita <b>se e somente se</b> o valor está no intervalo e que o número lido de volta é
- * idêntico; a variante positiva recusa {@code <= 0}; outro laço prova o teto do lançamento nos extremos. O cálculo
- * financeiro continua coberto por {@code DinheiroTests} (3.000 casos) no mesmo gate.</p>
+ * validador real do DTO aceita <b>se e somente se</b> o valor está no intervalo; a variante positiva recusa
+ * {@code <= 0}; outro laço prova o teto do lançamento nos extremos e um teste garante que a mensagem padrão
+ * informa a faixa segura. O cálculo financeiro continua coberto por {@code DinheiroTests} (3.000 casos) no mesmo
+ * gate.</p>
  */
 class LancamentoValorPropriedadesTests {
 
@@ -64,7 +66,6 @@ class LancamentoValorPropriedadesTests {
 
             assertEquals(dentro, VALIDATOR.validate(new CentavosSaldoInicial(no)).isEmpty(),
                 "o saldo inicial aceita se e somente se está no teto seguro: " + valor);
-            assertEquals(valor, no.longValue(), "o valor não pode ser truncado: " + valor);
 
             var positivos = VALIDATOR.validate(new CentavosPositivos(no));
             if (valor > 0 && valor <= LimiteValorLancamento.TETO_CENTAVOS) {
@@ -92,6 +93,21 @@ class LancamentoValorPropriedadesTests {
             assertEquals("valor", erros.iterator().next().getPropertyPath().toString(),
                 "o erro é do campo de centavos: " + invalido);
         }
+    }
+
+    @Test
+    @DisplayName("DD-05 — DTO sem `message` próprio recebe a faixa segura na mensagem padrão")
+    void mensagemPadraoTrazFaixaSegura() {
+        long teto = LimiteCentavos.TETO_SEGURO;
+        var erros = VALIDATOR.validate(new CentavosSaldoInicial(JSON.valueToTree(teto + 1)));
+
+        assertEquals(1, erros.size());
+        String mensagem = erros.iterator().next().getMessage();
+        assertEquals(LimiteCentavos.MENSAGEM_PADRAO, mensagem);
+        assertTrue(mensagem.contains("90.071.992.547.409,91"),
+            "a mensagem padrão informa a faixa segura: " + mensagem);
+        assertFalse(mensagem.contains("sem casas decimais"),
+            "um inteiro fora da faixa não pode receber a mensagem de decimal: " + mensagem);
     }
 
     @Test
