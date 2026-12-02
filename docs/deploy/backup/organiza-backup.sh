@@ -5,7 +5,8 @@
 #
 # Uso:
 #   organiza-backup.sh              dump + cifra + envio ao B2 + retenção local
-#   organiza-backup.sh --verificar  confere dependências, permissões e acesso ao B2; não gera nem envia nada
+#   organiza-backup.sh --verificar  confere dependências, permissões, chave pública e a listagem do B2;
+#                                   não gera, não envia e não prova permissão de escrita no bucket
 #
 # Códigos de saída: 0 ok/ignorado (outra execução em andamento), 1 ambiente/configuração, 2 dump, 3 cifra, 4 envio.
 set -euo pipefail
@@ -76,7 +77,7 @@ for bin in pg_dump pg_restore age rclone flock; do
 done
 
 verificar_remoto() {
-  log "VERIFICANDO acesso ao B2: $BACKUP_B2_REMOTE"
+  log "VERIFICANDO listagem do B2: $BACKUP_B2_REMOTE"
   rclone --config "$RCLONE_CONFIG" lsf "$BACKUP_B2_REMOTE" --max-depth 1 \
     --contimeout 10s --timeout 30s >/dev/null 2>>"$LOG" \
     || falhar 1 "B2 inacessivel/credencial invalida no remote $BACKUP_B2_REMOTE"
@@ -85,7 +86,7 @@ verificar_remoto() {
 if [ "$MODO" = "verificar" ]; then
   verificar_remoto
   log "OK verificacao de configuracao (nenhum dump gerado)"
-  echo "OK: configuracao valida (nenhum dump gerado)"
+  echo "OK: dependencias, permissoes, chave e listagem do B2 validas (nenhum dump gerado)"
   exit 0
 fi
 
@@ -93,14 +94,33 @@ fi
 exec 9>"$DIR/.backup.lock"
 flock -n 9 || { log "IGNORADO outra execucao em andamento"; exit 0; }
 
+podar_local() {
+  find "$DIR" -type f \( -name 'organiza_ai-*.dump.age' -o -name 'organiza_ai-*.dump' \) \
+    -mtime +"$RETENCAO_DIAS" -delete
+}
+
+# Em falha de cifra, mantém só o dump em claro desta execução (o anterior já não serve para nada).
+limpar_claros_antigos() {
+  local atual=$1
+  find "$DIR" -type f -name 'organiza_ai-*.dump' ! -path "$atual" -delete
+}
+
+# Poda cedo: uma falha persistente de cifra não pode deixar um dump em claro novo por dia sem retenção.
+podar_local
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 ARQUIVO="$DIR/organiza_ai-$STAMP.dump"
 CRIPTOGRAFADO="$ARQUIVO.age"
 LISTA="$DIR/.lista-$STAMP.txt"
+CRIPTOGRAFADO_OK=0
+
+# SIGTERM/SIGINT não deixam dump/lista parciais; depois da cifra válida o .age é preservado.
+trap 'rm -f "${LISTA:-}"; if [ "${CRIPTOGRAFADO_OK:-0}" != "1" ]; then rm -f "${ARQUIVO:-}" "${CRIPTOGRAFADO:-}"; fi; exit 143' TERM INT
 
 log "INICIO backup $STAMP"
 export PGPASSWORD="$BACKUP_DB_PASSWORD"
-if ! pg_dump -h "$DB_HOST" -U "$BACKUP_DB_USER" -d "$DB_NAME" -Fc -f "$ARQUIVO"; then
+unset BACKUP_DB_PASSWORD
+if ! pg_dump -h "$DB_HOST" -U "$BACKUP_DB_USER" -d "$DB_NAME" -Fc --no-password -f "$ARQUIVO"; then
   unset PGPASSWORD
   rm -f "$ARQUIVO"
   falhar 2 "pg_dump falhou (role $BACKUP_DB_USER, banco $DB_NAME)"
@@ -110,15 +130,21 @@ chmod 600 "$ARQUIVO"
 
 # Integridade: o dump precisa ser legível e trazer as tabelas financeiras (a role de backup tem BYPASSRLS).
 pg_restore -l "$ARQUIVO" >"$LISTA" || { rm -f "$LISTA" "$ARQUIVO"; falhar 3 "dump ilegivel pelo pg_restore"; }
-grep -q 'TABLE public espacos' "$LISTA" || { rm -f "$LISTA" "$ARQUIVO"; falhar 3 "dump sem a tabela espacos (role de backup com BYPASSRLS?)"; }
+grep -q 'TABLE public espacos' "$LISTA" \
+  || { rm -f "$LISTA" "$ARQUIVO"; falhar 3 "dump sem a tabela espacos (role de backup com BYPASSRLS?)"; }
+grep -q 'TABLE public contas_financeiras' "$LISTA" \
+  || { rm -f "$LISTA" "$ARQUIVO"; falhar 3 "dump sem contas_financeiras (schema 4.0? role sem SELECT?)"; }
+grep -q 'TABLE public lancamentos' "$LISTA" \
+  || { rm -f "$LISTA" "$ARQUIVO"; falhar 3 "dump sem lancamentos (schema 4.0? role sem SELECT?)"; }
 rm -f "$LISTA"
 
 # Cifra ANTES de qualquer cópia e apaga o dump em claro: o local guardado são só os .age.
 age --encrypt --recipients-file "$AGE_DESTINATARIO" --output "$CRIPTOGRAFADO" "$ARQUIVO" \
-  || { rm -f "$CRIPTOGRAFADO"; falhar 3 "age falhou ao cifrar (dump em claro mantido em $ARQUIVO)"; }
+  || { rm -f "$CRIPTOGRAFADO"; limpar_claros_antigos "$ARQUIVO"; falhar 3 "age falhou ao cifrar (dump em claro mantido em $ARQUIVO)"; }
 chmod 600 "$CRIPTOGRAFADO"
 head -n 1 "$CRIPTOGRAFADO" | grep -qx 'age-encryption.org/v1' \
-  || { rm -f "$CRIPTOGRAFADO"; falhar 3 "arquivo cifrado sem o cabecalho age (dump em claro mantido em $ARQUIVO)"; }
+  || { rm -f "$CRIPTOGRAFADO"; limpar_claros_antigos "$ARQUIVO"; falhar 3 "arquivo cifrado sem o cabecalho age (dump em claro mantido em $ARQUIVO)"; }
+CRIPTOGRAFADO_OK=1
 rm -f "$ARQUIVO"
 
 TAMANHO_LOCAL=$(stat -c '%s' "$CRIPTOGRAFADO")
@@ -137,10 +163,6 @@ if ! TAMANHO_REMOTO=$(rclone --config "$RCLONE_CONFIG" lsjson --stat "$DESTINO" 
 fi
 [ -n "$TAMANHO_REMOTO" ] && [ "$TAMANHO_REMOTO" = "$TAMANHO_LOCAL" ] \
   || falhar 4 "tamanho remoto ($TAMANHO_REMOTO) diferente do local ($TAMANHO_LOCAL) em $DESTINO"
-
-# Retenção LOCAL de 14 dias (o B2 tem lifecycle próprio; o script não apaga nada no bucket).
-find "$DIR" -type f \( -name 'organiza_ai-*.dump.age' -o -name 'organiza_ai-*.dump' \) \
-  -mtime +"$RETENCAO_DIAS" -delete
 
 log "OK $CRIPTOGRAFADO bytes=$TAMANHO_LOCAL destino=$DESTINO"
 echo "OK: backup $CRIPTOGRAFADO ($TAMANHO_LOCAL bytes) enviado para $DESTINO"

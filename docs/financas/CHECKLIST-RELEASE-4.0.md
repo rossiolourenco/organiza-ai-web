@@ -23,10 +23,12 @@
 ## 2. Banco de dados (migrations, roles e `ddl-auto`)
 
 - [ ] **2.1** Backup completo + ensaio em **cópia PostgreSQL 17** antes da janela (RNF-07: RPO ≤ 24 h, RTO ≤ 4 h).
-  A role de backup `organiza_ai_backup` (`BYPASSRLS`, só leitura, fora da aplicação) e o smoke do dump com uma
-  tabela financeira estão validados (`V008`/`V009` concedem `SELECT` a ela quando existe). **DD-10 versionada na
-  F1-T14:** `docs/deploy/backup/` cifra com `age`, envia só o `.age` ao B2 e mantém 14 dias local; falta o dono
-  instalar, rodar `--verificar`/o primeiro backup e **restaurar um arquivo baixado** (guia §7) com a evidência aqui.
+  A role de backup `organiza_ai_backup` (`BYPASSRLS`, só leitura, fora da aplicação) e o smoke do dump com
+  `espacos`, `contas_financeiras` e `lancamentos` estão validados (`V008`/`V009` concedem `SELECT` a ela quando
+  existe). **DD-10 versionada na F1-T14:** `docs/deploy/backup/` cifra com `age`, envia só o `.age` ao B2 e mantém
+  14 dias local (script exige schema 4.0; o backup pré-janela de 3.3.1 é `pg_dump` manual); falta o dono instalar
+  (**sem trocar o dono de `/var/log/organiza-ai`**), rodar `--verificar`/o primeiro backup e **restaurar um arquivo
+  baixado** (guia §7, `pg_restore --no-owner --no-acl`) com a evidência aqui.
 - [ ] **2.2** Role **`organiza_ai_app`** criada/validada **antes** da V006/V008/V009/V010/V011: `NOSUPERUSER`,
   `NOBYPASSRLS`, não dona das tabelas; `GRANT` mínimo da §2.1 do runbook. Criar a role depois deixa as tabelas sem
   privilégio (`42501`) e induz a um `GRANT ALL` que reabre a trilha append-only.

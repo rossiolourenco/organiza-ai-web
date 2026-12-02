@@ -10,7 +10,8 @@
 - `pg_dump` custom format (`-Fc`), diário às 02:30 (America/Sao_Paulo).
 - Integridade com `pg_restore -l` e smoke test do conteúdo (tabela `espacos` **e** tabelas financeiras).
 - O dump é **cifrado com `age` para a chave pública do dono antes de sair da VM**; o `.dump` em claro é apagado
-  logo depois da cifra. O que fica no disco (e no B2) é só `organiza_ai-*.dump.age`.
+  logo depois da cifra. O que fica no disco (e no B2) é só `organiza_ai-*.dump.age` — a exceção é a **falha de
+  cifra**, que mantém só o dump daquela execução (§9).
 - Cópia externa: `rclone copyto` para o bucket **privado** do Backblaze B2 pela **API S3**, com verificação de
   tamanho do objeto remoto depois do envio.
 - Retenção **local** de 14 dias (`*.dump.age` e `*.dump` remanescente de falha/legado). A retenção **remota** é uma
@@ -81,7 +82,11 @@ region = <regiao>
 
 ```bash
 apt-get install -y age rclone postgresql-client util-linux
-install -d -m 0700 -o root -g root /var/backups/organiza-ai /etc/organiza-ai /var/log/organiza-ai
+# Diretórios do backup e dos segredos: root, 0700.
+install -d -m 0700 -o root -g root /etc/organiza-ai /var/backups/organiza-ai
+# /var/log/organiza-ai é do BACKEND (organiza:organiza, 0750 — DEPLOY-VM-INSTALLATION.md §4).
+# NÃO mude o dono desse diretório: o serviço grava backend.log ali como `organiza`.
+[ -d /var/log/organiza-ai ] || install -d -m 0750 -o organiza -g organiza /var/log/organiza-ai
 ```
 
 ## 3. Instalação dos artefatos
@@ -112,6 +117,11 @@ systemctl start organiza-ai-backup.service       # primeiro backup real
 systemctl list-timers organiza-ai-backup.timer
 ```
 
+> **Schema:** o script exige o schema 4.0 (`contas_financeiras`/`lancamentos`, V009/V011). Para o backup
+> **pré-janela** de um banco 3.3.1, use o `pg_dump -Fc` manual com a role `organiza_ai_backup` (procedimento
+> anterior) ou instale este script **depois** das migrations; em 3.3.1 ele falha o smoke financeiro de propósito.
+> `--verificar` prova dependências, permissões, a chave pública e a **listagem** do B2 — não prova escrita no bucket.
+
 ## 4. Script
 
 Fonte versionada: [`docs/deploy/backup/organiza-backup.sh`](deploy/backup/organiza-backup.sh). Ele **falha
@@ -120,13 +130,13 @@ fechado** (`set -euo pipefail`, `umask 077`) e usa `flock` (uma execução por v
 | Código | Etapa | Efeito em falha |
 |---|---|---|
 | 0 | ok, ou `IGNORADO` por execução concorrente | — |
-| 1 | ambiente/configuração (arquivos, `0600`, chave pública única, dependências, B2 no `--verificar`) | nada é gerado |
-| 2 | `pg_dump -Fc` | dump parcial é removido; o dump anterior continua no diretório |
-| 3 | integridade (`pg_restore -l` + `espacos`) ou cifra | se a **cifra** falhar, o dump em claro é mantido (0600) para não perder o único backup; corrija e rode de novo |
+| 1 | ambiente/configuração (arquivos, `0600`, chave pública única, dependências, listagem do B2 no `--verificar`) | nada é gerado |
+| 2 | `pg_dump -Fc --no-password` | dump parcial é removido; o dump anterior continua no diretório |
+| 3 | integridade (`pg_restore -l` + `espacos`, `contas_financeiras` e `lancamentos`) ou cifra | se a **cifra** falhar, o dump em claro **desta execução** é mantido (0600), os anteriores são removidos e a poda de 14 dias roda no início do próximo run |
 | 4 | envio ao B2 ou conferência do tamanho remoto | o `.age` local é mantido; o próximo run tenta de novo (nome novo por timestamp) |
 
-Ordem exata: dump → verificação → **cifra** → confere o cabeçalho `age-encryption.org/v1` → **apaga o dump em
-claro** → envia **somente o `.age`** → confere o tamanho remoto → poda local de 14 dias → loga
+Ordem exata: **poda local de 14 dias** → dump → verificação (três tabelas) → **cifra** → confere o cabeçalho
+`age-encryption.org/v1` → **apaga o dump em claro** → envia **somente o `.age`** → confere o tamanho remoto → loga
 `OK <arquivo.age> bytes=<n> destino=<remote>`.
 
 ## 5. Unidades systemd
@@ -143,12 +153,16 @@ systemctl list-timers organiza-ai-backup.timer
 ```
 
 > Sob `ProtectSystem=strict` os caminhos fora de `ReadWritePaths` são somente leitura; por isso o lock fica em
-> `/var/backups/organiza-ai/.backup.lock` (e não em `/run`).
+> `/var/backups/organiza-ai/.backup.lock` (e não em `/run`). O serviço exporta `TZ=America/Sao_Paulo`, o mesmo fuso
+> do `OnCalendar`: `date -Is` no log não depende do fuso da VM e coincide com o agendamento. `/var/log/organiza-ai`
+> precisa existir antes de habilitar a unit (é criado do jeito do backend, `organiza:organiza 0750`).
 
 ## 6. Retenção e ciclo de vida
 
-- **Local:** o script remove `organiza_ai-*.dump.age` e `organiza_ai-*.dump` com mais de 14 dias
-  (`BACKUP_RETENCAO_DIAS`, padrão 14).
+- **Local:** no **início de cada execução** o script remove `organiza_ai-*.dump.age` e `organiza_ai-*.dump` com mais
+  de 14 dias (`BACKUP_RETENCAO_DIAS`, padrão 14). Em falha persistente de cifra, só o dump em claro **mais recente**
+  é mantido; os anteriores são removidos na mesma execução (não nasce um claro por dia). **Atenção:** um dump manual
+  que use o mesmo padrão `organiza_ai-*.dump` também entra na poda — use outro nome para dumps manuais.
 - **Remoto:** regra de ciclo de vida do bucket B2 (recomendado 30 dias), configurada pelo dono no painel/API. O
   script **não** executa `rclone delete`/`purge`.
 - Poda manual, se necessária (sempre primeiro com `--dry-run`):
@@ -166,17 +180,23 @@ data, arquivo, saída dos comandos e o resultado no `CHECKLIST-RELEASE-4.0.md` �
 no script/banco e, no mínimo, a cada trimestre.
 
 ```bash
-# 1) Na máquina do dono: baixe o objeto mais recente do B2 (bucket privado).
+# 1) Na máquina do dono: liste e baixe o objeto mais recente do B2 (bucket privado).
+rclone --config ~/.config/rclone/rclone.conf lsf b2:organiza-ai-backup/organiza-ai
+# O destino do copyto é o NOME do arquivo (um diretório como destino falha).
 rclone --config ~/.config/rclone/rclone.conf copyto \
-  b2:organiza-ai-backup/organiza-ai/organiza_ai-AAAAmmdd-HHMMSS.dump.age ./
+  b2:organiza-ai-backup/organiza-ai/organiza_ai-AAAAmmdd-HHMMSS.dump.age \
+  ./organiza_ai-AAAAmmdd-HHMMSS.dump.age
 
 # 2) Decifre com a chave privada (a que nunca está na VM).
 age --decrypt --identity organiza-ai-age.key \
   -o organiza_ai-teste.dump organiza_ai-AAAAmmdd-HHMMSS.dump.age
 
 # 3) Restaure em banco isolado (na VM ou em outro host PostgreSQL 17).
+#    --no-owner --no-acl: o dump traz donos/GRANTs para roles que podem não existir fora da VM;
+#    o teste isolado prova estrutura, dados e RLS. Os GRANTs ficam para a restauração real (§8).
 runuser -u postgres -- createdb -O organiza_ai organiza_ai_restore_test
-PGPASSWORD=<segredo> pg_restore -h 127.0.0.1 -U organiza_ai -d organiza_ai_restore_test --no-owner organiza_ai-teste.dump
+PGPASSWORD=<segredo> pg_restore -h 127.0.0.1 -U organiza_ai -d organiza_ai_restore_test \
+  --no-owner --no-acl organiza_ai-teste.dump
 
 # 4) Confira estrutura, RLS e conteúdo (contagens do seu ambiente).
 runuser -u postgres -- psql -d organiza_ai_restore_test -c '\dt'
@@ -215,8 +235,10 @@ incidente do backup.
 - O log registra `INICIO`, `OK ... destino=...` e `ERRO [código] ...` (sem senha/PII). **Um dia sem `OK` é falha**
   do backup: verifique o timer, o espaço em disco, o PostgreSQL e as credenciais do B2.
 - Falha de **envio** não perde o backup: o `.age` fica local por 14 dias; rode de novo depois de corrigir.
-- Falha de **cifra** mantém o dump em claro (0600) — corrija a chave/`age` e rode de novo; o arquivo em claro é
-  podado pela retenção de 14 dias se você não agir.
+- Falha de **cifra** mantém o dump em claro **desta execução** (0600) e remove os claros anteriores; a poda de 14
+  dias roda no início de cada execução, então o claro remanescente não se acumula. Corrija a chave/`age` e rode de
+  novo; se não agir, o próximo run mantém apenas o novo claro.
+- Sinais `SIGTERM`/`SIGINT` removem dump/lista parciais; depois de uma cifra válida o `.age` é preservado.
 - Não há alerta externo nesta entrega (sem serviço novo). O `systemctl --failed`/log é o sinal; monitoramento
   ativo é decisão de operação.
 
@@ -242,9 +264,14 @@ incidente do backup.
 ```
 
 - **F1-T14 (2026-12-02):** script, unidades, exemplos e este guia versionados; a guarda estática
-  `BackupCriptografadoTests` roda no gate e reprova se a cifra deixar de vir antes do envio, se o dump em claro for
-  enviado/ficar, se uma chave privada aparecer nos artefatos ou se o procedimento do §7 sumir. **A execução real
-  (instalar, `--verificar`, backup, baixar e restaurar) e a evidência do §7 são do dono.**
+  `BackupCriptografadoTests` roda no gate e reprova se a cifra deixar de vir antes do envio, se o dump em claro do
+  caminho feliz sobreviver ou for enviado, se uma chave privada aparecer nos artefatos ou se o procedimento do §7
+  sumir. **A execução real (instalar, `--verificar`, backup, baixar e restaurar) e a evidência do §7 são do dono.**
+- **Correções da rodada 1 (2026-12-02):** o runbook não troca mais o dono de `/var/log/organiza-ai` (é
+  `organiza:organiza`; o backend perderia o log); o smoke cobre `espacos`, `contas_financeiras` e `lancamentos`; a
+  poda roda no início e em falha de cifra só o claro mais recente fica; o download do §7 usa o nome do arquivo; a
+  restauração isolada usa `--no-owner --no-acl`; e a unit fixa `TZ=America/Sao_Paulo`. Evidência: `--backend` com
+  **573 H2** (566 + 7) e gate full verde (D351–D357).
 
 ## 12. Referências
 

@@ -4277,6 +4277,72 @@
   §6.4, §9.1) e roadmap. **R3 passa a "mitigado no repositório, aplicação/restauração pendentes"** — só fecha com
   a instalação, o primeiro backup e a restauração do arquivo baixado pelo dono; **R15 fica dispensado pela DD-10**
   (loopback), reavaliado se a topologia mudar. Evidência desta sessão: `BackupCriptografadoTests` **7/7 verdes**;
-  mutação com **3 falhas** revertida; gate full em execução (§12 da spec/PROGRESS).
+  mutação com **3 falhas** revertida; `--backend` com **573 H2** e gate full verde (§12 da spec/`PROGRESS.md`).
 - **Motivo:** evidência honesta; versionar o script não é o mesmo que aplicá-lo, e o R3 envolve custódia de chave e
   um teste de restauração que o agente não tem como executar.
+
+## Correções da revisão da F1-T14-api (rodada 1, 2026-12-02)
+
+> Um achado **alto** (dono do diretório de log) e cinco médios (smoke financeiro, poda em falha, download do teste,
+> restauração em host limpo e evidência do gate) + baixos. Nenhum teste existente foi enfraquecido.
+
+### D351 — [ALTO] `/var/log/organiza-ai` é do backend: o runbook não troca o dono
+- **Contexto:** o guia criava `/etc/organiza-ai`, `/var/backups/organiza-ai` e `/var/log/organiza-ai` com
+  `install -d -m 0700 -o root -g root`. Na VM o log é `organiza:organiza 0750` (`DEPLOY-VM-INSTALLATION.md` §4) e o
+  backend roda como `organiza`; trocar o dono para root faria o `backend.log` parar no próximo restart — regressão de
+  produção em Tarefas/Admin, sem relação com o backup.
+- **Escolha:** o guia e o README separam `install -d -m 0700 -o root -g root /etc/organiza-ai /var/backups/organiza-ai`
+  de `/var/log/organiza-ai`; o log só é criado se faltar e **com o dono do backend**
+  (`install -d -m 0750 -o organiza -g organiza`). A unit exige o diretório existente (`ReadWritePaths`).
+- **Motivo:** o serviço de backup roda como root e escreve no diretório do `organiza` sem precisar possuí-lo; manter o
+  dono preserva o log do backend. O teste estático passou a reprovar `-o root -g root /var/log/organiza-ai` e a exigir
+  a criação condicional.
+
+### D352 — [M1] Smoke do dump cobre `espacos`, `contas_financeiras` e `lancamentos`
+- **Contexto:** guia/spec/checklist prometiam "tabela `espacos` e tabelas financeiras", mas o script só procurava
+  `espacos`. O `espacos` prova o `BYPASSRLS`, não que a role enxerga as tabelas financeiras (um `GRANT` faltante
+  ficaria silencioso).
+- **Escolha:** o script exige as três linhas no `pg_restore -l`; o guia registra que o script é para o **schema 4.0**
+  (V009/V011) e que o backup **pré-janela** de um banco 3.3.1 usa o `pg_dump` manual com a role de backup.
+- **Motivo:** fecha a promessa sem inventar query no banco; a nota pré-4.0 evita transformar um backup legítimo de
+  3.3.1 em falha do smoke financeiro.
+
+### D353 — [M2] Poda no início de cada execução e no máximo um dump em claro
+- **Contexto:** a poda de 14 dias ficava no fim do caminho feliz. Com `age` falhando de forma persistente, cada dia
+  nascia um `.dump` em claro e nada era podado, ao contrário do que diziam o guia §9 e `DEPLOY-VM-OPERATIONS.md`.
+- **Escolha:** `podar_local` roda após o `flock` e **antes** do dump; `limpar_claros_antigos` roda nas falhas de cifra
+  e de cabeçalho e remove todo `.dump` anterior, preservando só o da execução atual. O guia/README/operations passam a
+  dizer "no máximo um claro (o da falha mais recente)" e que um dump manual `organiza_ai-*.dump` também entra na poda.
+- **Motivo:** a retenção passa a valer também nos caminhos de falha sem aumentar a complexidade; o operador sabe que
+  o nome `organiza_ai-*.dump` é reservado ao script.
+
+### D354 — [M3] Download do teste de restauração com o nome do arquivo
+- **Contexto:** `rclone copyto … ./` usa o diretório como destino e falha; era o passo 1 do teste do dono.
+- **Escolha:** o guia lista o prefixo (`rclone lsf`) e usa `copyto <remote>/<arquivo> ./<arquivo>`, com o nome do
+  arquivo no destino.
+- **Motivo:** `copyto` exige destino de arquivo; o `lsf` antes evita adivinhar o timestamp.
+
+### D355 — [M4] Restauração de teste em host limpo com `--no-owner --no-acl`
+- **Contexto:** o dump traz `OWNER`/`GRANT`s para `organiza_ai`/`organiza_ai_app`/`organiza_ai_backup`; num banco
+  isolado ou fora da VM essas roles podem não existir e o `pg_restore` falharia antes de provar o conteúdo.
+- **Escolha:** §7 usa `pg_restore --no-owner --no-acl`; os donos/`GRANT`s continuam sendo recriados só na restauração
+  real (§8), que já manda recriar as roles.
+- **Motivo:** o teste isolado prova estrutura, dados e RLS sem depender de roles do host; a restauração real mantém o
+  procedimento de privilégios do runbook.
+
+### D356 — [M5] Evidência do gate com o número real
+- **Escolha:** `PROGRESS.md`, spec (§12) e D350 registram `--backend` verde com **573 H2** (566 + 7 de
+  `BackupCriptografadoTests`) e o gate full do orquestrador verde na árvore final (rodado após o commit).
+- **Motivo:** "gate full verde" sem total não é evidência suficiente; 573 é a soma dos 566 anteriores com os 7 testes
+  novos e confere com o `Results` do Maven.
+
+### D357 — [baixos] Script e docs endurecidos
+- **Escolha:** `pg_dump --no-password` (falha em vez de prompt); `trap` em `TERM`/`INT` limpa `.dump`/`.age`/lista
+  parciais e preserva o `.age` já válido; `unset BACKUP_DB_PASSWORD` depois do `PGPASSWORD` (não exporta a senha para
+  `age`/`rclone`); `Documentation=file:/opt/organiza-ai/current/docs/...` (layout de release); fonte `100755` no Git;
+  `--verificar` descrito como "dependências/permissões/chave/listagem do B2" (não prova escrita); poda avisa sobre
+  dumps manuais; `DEPLOY-VM-ARCHITECTURE.md` diz que o timer ativo é o do 3.3 até a janela; `TZ=America/Sao_Paulo` na
+  unit (log e `OnCalendar` no mesmo fuso); o teste do segredo olha a **mensagem** de qualquer `log`/`echo`/`falhar`,
+  mesmo fora do começo da linha.
+- **Motivo:** são correções baratas de operação/robustez que não mudam o contrato nem o fluxo de cifra/envio; o teste
+  de segredo ficou mais preciso (não confunde o nome da variável na mensagem com o valor).

@@ -605,18 +605,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 >
 > **F1-T14-api:** entregue em 2026-12-02 (modo autônomo) — **backup cifrado com `age` + cópia externa diária no
 > Backblaze B2 (API S3)** (DD-10). Em `docs/deploy/backup/`: `organiza-backup.sh` (dump `-Fc` com a role
-> `organiza_ai_backup`, `pg_restore -l` + smoke da `espacos`, **cifra antes de sair da VM**, **apaga o dump em
-> claro**, envia **só o `.age`** com `rclone`/S3, confere o tamanho remoto e poda o local em 14 dias),
-> `organiza-ai-backup.service` (oneshot root, `UMask=0077`, `ProtectSystem=strict`, `ReadWritePaths` só de
-> backup/log), `organiza-ai-backup.timer` (02:30, `Persistent`, atraso 300 s), `backup-env.example`,
-> `rclone.conf.example` e `README.md`. O guia `docs/DEPLOY-VM-BACKUP.md` foi reescrito: chave do `age` gerada
-> **fora da VM** (só a pública fica nela), bucket/application key, `--verificar`, códigos de saída, retenção local
-> de 14 + lifecycle remoto, **teste de restauração do arquivo baixado** (`age --decrypt` na máquina do dono +
-> `pg_restore` em banco isolado) e restauração real. Guarda estática `BackupCriptografadoTests` (**7 testes**,
-> H2/gate) e mutação com **3 falhas** (envio em claro, `--passphrase`, chave privada no README), revertida.
+> `organiza_ai_backup`, `pg_restore -l` + smoke de `espacos`/`contas_financeiras`/`lancamentos`, **cifra antes de
+> sair da VM**, **apaga o dump em claro**, envia **só o `.age`** com `rclone`/S3, confere o tamanho remoto e poda o
+> local em 14 dias no início de cada execução), `organiza-ai-backup.service` (oneshot root, `UMask=0077`,
+> `ProtectSystem=strict`, `ReadWritePaths` só de backup/log, `TZ=America/Sao_Paulo`), `organiza-ai-backup.timer`
+> (02:30, `Persistent`, atraso 300 s), `backup-env.example`, `rclone.conf.example` e `README.md`. O guia
+> `docs/DEPLOY-VM-BACKUP.md` foi reescrito: chave do `age` gerada **fora da VM** (só a pública fica nela),
+> bucket/application key, `--verificar`, códigos de saída, retenção local de 14 + lifecycle remoto, **teste de
+> restauração do arquivo baixado** (`age --decrypt` na máquina do dono + `pg_restore --no-owner --no-acl` em banco
+> isolado) e restauração real. **O dono de `/var/log/organiza-ai` (`organiza:organiza`) não é alterado** — só
+> `/etc`/backups são root `0700`. Guarda estática `BackupCriptografadoTests` (**7 testes**, H2/gate, `--backend`
+> **573 H2**) e mutação com **3 falhas** (envio em claro, `--passphrase`, chave privada no README), revertida.
 > **Sem migration, API, cliente, dependência da aplicação ou mudança de gate.** **Instalar na VM, criar
 > conta/bucket/chave, rodar o primeiro backup, baixar+restaurar e assinar o §2.1/§5.5 são do dono** — o R3 só
-> fecha com essa evidência. Decisões D341–D350.
+> fecha com essa evidência. Decisões D341–D350; **correções da rodada 1 (1 alto + 5 médios + baixos) em D351–D357**
+> — log do backend intocado, smoke das três tabelas (script exige schema 4.0; 3.3.1 usa dump manual), poda cedo/um
+> claro em falha, download com nome, `--no-owner --no-acl`, `--no-password`, `trap`, `unset` da senha, `100755`.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

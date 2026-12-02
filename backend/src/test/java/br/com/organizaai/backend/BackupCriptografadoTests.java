@@ -74,20 +74,32 @@ class BackupCriptografadoTests {
     }
 
     @Test
-    @DisplayName("A2 — integridade do dump, trava de execução e retenção local de 14 dias")
+    @DisplayName("A2 — integridade das três tabelas, poda cedo, trava de execução e preparo do dump")
     void scriptVerificaERetem() throws IOException {
         String script = ler(SCRIPT);
 
         assertTrue(script.contains("pg_dump -h \"$DB_HOST\" -U \"$BACKUP_DB_USER\""),
             "dump com a role de backup (nunca o usuário da aplicação)");
+        assertTrue(script.contains("--no-password"),
+            "sem senha no terminal: a PGPASSWORD vem do ambiente ou o dump falha");
         assertTrue(script.contains("pg_restore -l"), "o dump é legível pelo pg_restore");
         assertTrue(script.contains("TABLE public espacos"), "smoke do conteúdo sob RLS");
+        assertTrue(script.contains("TABLE public contas_financeiras"), "smoke das tabelas financeiras");
+        assertTrue(script.contains("TABLE public lancamentos"), "smoke dos lançamentos");
         assertTrue(script.contains("RETENCAO_DIAS:-14"), "retenção local padrão de 14 dias");
         assertTrue(script.contains("-mtime +\"$RETENCAO_DIAS\""), "a poda usa a retenção configurada");
+        assertTrue(script.contains("limpar_claros_antigos \"$ARQUIVO\""),
+            "falha de cifra remove os claros anteriores");
         assertTrue(script.contains("flock -n 9"), "uma execução por vez");
         assertTrue(script.contains("--verificar"), "pré-voo executável pelo dono");
         assertFalse(script.contains("rclone delete") || script.contains("rclone purge"),
             "o script não apaga objetos no B2 (retenção remota é do bucket)");
+
+        int poda = posicao(script, "\npodar_local\n");
+        int cifra = posicao(script, "age --encrypt");
+        assertTrue(poda < cifra, "a poda roda antes de gerar/cifrar o dump novo");
+        assertTrue(script.contains("trap '"), "limpa arquivos parciais em SIGTERM/SIGINT");
+        assertTrue(script.contains("TERM INT"), "trap nos dois sinais");
     }
 
     @Test
@@ -103,15 +115,38 @@ class BackupCriptografadoTests {
         assertTrue(script.contains("stat -c '%a'"), "confere a permissão dos segredos");
         assertTrue(script.contains("= \"600\""), "exige 0600 para backup.env e rclone.conf");
         assertTrue(script.contains("BACKUP_DB_USER"), "role de backup dedicada");
+        assertTrue(script.contains("unset BACKUP_DB_PASSWORD"),
+            "a senha não é exportada para age/rclone");
         assertFalse(script.contains("DB_USERNAME=") || script.contains("DB_PASSWORD="),
             "nunca usa o usuário/senha da aplicação");
 
         for (String linha : script.lines().toList()) {
-            String limpa = linha.strip();
-            if (limpa.startsWith("log ") || limpa.startsWith("echo ") || limpa.startsWith("falhar ")) {
-                assertFalse(limpa.contains("PGPASSWORD") || limpa.contains("BACKUP_DB_PASSWORD")
-                    || limpa.contains("SECRET"), "log/echo/falhar não pode conter segredo: " + limpa);
+            semSegredoNaMensagem(linha);
+        }
+    }
+
+    /** A mensagem de log/echo/falhar não pode interpolar a senha (o nome da variável em texto é aceitável). */
+    private static void semSegredoNaMensagem(String linha) {
+        for (String chave : new String[] {"log \"", "echo \"", "falhar "}) {
+            int inicio = linha.indexOf(chave);
+            if (inicio < 0) {
+                continue;
             }
+            String resto = linha.substring(inicio + chave.length());
+            String mensagem;
+            if ("falhar ".equals(chave)) {
+                resto = resto.replaceFirst("^\\d+\\s*", "");
+                int abre = resto.indexOf('"');
+                int fecha = abre >= 0 ? resto.indexOf('"', abre + 1) : -1;
+                mensagem = abre >= 0 && fecha > abre ? resto.substring(abre + 1, fecha) : resto;
+            } else {
+                int fecha = resto.indexOf('"');
+                mensagem = fecha >= 0 ? resto.substring(0, fecha) : resto;
+            }
+            assertFalse(mensagem.contains("$BACKUP_DB_PASSWORD") || mensagem.contains("${BACKUP_DB_PASSWORD")
+                    || mensagem.contains("$PGPASSWORD") || mensagem.contains("${PGPASSWORD")
+                    || mensagem.contains("$SECRET"),
+                "log/echo/falhar não pode interpolar segredo: " + linha.strip());
         }
     }
 
@@ -123,6 +158,10 @@ class BackupCriptografadoTests {
         assertTrue(servico.contains("Type=oneshot"), "backup não é daemon");
         assertTrue(servico.contains("User=root"), "precisa ler os segredos 0600 e rodar o pg_dump");
         assertTrue(servico.contains("ExecStart=/usr/local/bin/organiza-backup.sh"), "caminho instalado");
+        assertTrue(servico.contains("Documentation=file:/opt/organiza-ai/current/docs/DEPLOY-VM-BACKUP.md"),
+            "documentação no layout de release (/opt/organiza-ai/current)");
+        assertTrue(servico.contains("Environment=TZ=America/Sao_Paulo"),
+            "log e timer no mesmo fuso");
         assertTrue(servico.contains("UMask=0077"), "arquivos 0600");
         assertTrue(servico.contains("ProtectSystem=strict"), "raiz somente leitura");
         assertTrue(servico.contains("ReadWritePaths=/var/backups/organiza-ai /var/log/organiza-ai"),
@@ -170,6 +209,11 @@ class BackupCriptografadoTests {
             "exemplos de configuração");
         assertTrue(readme.contains("install -m 0750"), "instala o script como 0750");
         assertTrue(readme.contains("0600"), "segredos 0600");
+        assertTrue(readme.contains(
+            "[ -d /var/log/organiza-ai ] || install -d -m 0750 -o organiza -g organiza /var/log/organiza-ai"),
+            "cria o log com o dono do backend se faltar");
+        assertFalse(readme.contains("-o root -g root /var/log/organiza-ai"),
+            "não pode trocar o dono de /var/log/organiza-ai (backend perde o log)");
         assertTrue(readme.contains("--verificar"), "pré-voo documentado");
     }
 
@@ -186,10 +230,24 @@ class BackupCriptografadoTests {
         assertTrue(guia.contains("rclone"), "cliente do B2");
         assertTrue(guia.contains("baixado") || guia.contains("baixada"), "teste com o arquivo do B2");
         assertTrue(guia.contains("pg_restore"), "restauração");
+        assertTrue(guia.contains("--no-owner --no-acl"),
+            "teste isolado restaura sem donos/ACLs de roles que podem não existir");
+        assertTrue(guia.contains("./organiza_ai-AAAAmmdd-HHMMSS.dump.age"),
+            "download com o nome do arquivo como destino");
         assertTrue(guia.contains("organiza_ai_restore_test"), "banco isolado");
         assertTrue(guia.contains("14"), "retenção local");
         assertTrue(guia.contains("0600") && guia.contains("0700"), "permissões");
         assertTrue(guia.contains("docs/deploy/backup/"), "aponta os artefatos versionados");
+        assertTrue(guia.contains("install -d -m 0700 -o root -g root /etc/organiza-ai /var/backups/organiza-ai"),
+            "segredos/backup em root 0700");
+        assertTrue(guia.contains(
+            "[ -d /var/log/organiza-ai ] || install -d -m 0750 -o organiza -g organiza /var/log/organiza-ai"),
+            "log criado com o dono do backend");
+        assertFalse(guia.contains("-o root -g root /var/log/organiza-ai"),
+            "não pode trocar o dono de /var/log/organiza-ai (backend perde o log)");
+        assertTrue(guia.contains("contas_financeiras") && guia.contains("lancamentos"),
+            "smoke e restauração cobrem as tabelas financeiras");
+        assertTrue(guia.contains("America/Sao_Paulo"), "fuso do timer/log registrado");
         assertTrue(guia.contains("systemctl"), "operação das unidades");
         assertTrue(guia.contains("BYPASSRLS"), "mantém a role dedicada de backup");
     }

@@ -1,6 +1,6 @@
 [Unit]
 Description=Organiza Aí — backup diário criptografado do PostgreSQL (age + Backblaze B2)
-Documentation=file:/opt/organiza-ai/docs/DEPLOY-VM-BACKUP.md
+Documentation=file:/opt/organiza-ai/current/docs/DEPLOY-VM-BACKUP.md
 Wants=network-online.target
 After=network-online.target postgresql.service
 ConditionPathExists=/etc/organiza-ai/backup.env
@@ -11,6 +11,7 @@ User=root
 Group=root
 UMask=0077
 Nice=10
+Environment=TZ=America/Sao_Paulo
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
 ExecStart=/usr/local/bin/organiza-backup.sh

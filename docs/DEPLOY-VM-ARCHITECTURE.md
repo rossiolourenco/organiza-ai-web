@@ -79,8 +79,12 @@ Nginx :443
 | `postgresql` | banco | active/enabled |
 | `chrony` | NTP | active/enabled |
 | `ufw` | firewall (oneshot) | enabled; `ufw status` active |
-| `organiza-ai-backup.timer` | backup diário | active/enabled |
+| `organiza-ai-backup.timer` | backup diário | active/enabled (script 3.3, em claro; a versão cifrada da F1-T14 substitui na janela) |
 | `certbot.timer` | renovação TLS | active/enabled |
+
+> A unidade `organiza-ai-backup.*` versionada na `F1-T14` (age + B2, chave privada fora da VM) **ainda não foi
+> instalada** — o estado acima é o do backup 3.3 (dump em claro). A troca acontece na janela, com o teste de
+> restauração do arquivo baixado (`docs/DEPLOY-VM-BACKUP.md` §7).
 
 ## 6. Segurança de borda
 

@@ -845,9 +845,22 @@ _Última atualização: 2026-12-02_
   restauração real, §9 monitoramento/falhas, §10 limitações). `DEPLOY-VM-ARCHITECTURE.md`/`SECURITY.md`/`OPERATIONS.md`
   deixaram de dizer que não há offsite. **Sem migration, API, cliente, dependência da aplicação ou mudança de gate**;
   a guarda `BackupCriptografadoTests` (**7 testes** H2) roda no gate e a mutação (envio do dump em claro,
-  `--passphrase`, chave privada no README) reprovou com **3 falhas** distintas, revertida e verde. Spec
+  `--passphrase`, chave privada no README) reprovou com **3 falhas** distintas, revertida e verde. **Gate `--backend`
+  verde com 573 H2 (566 + 7)**; gate full do orquestrador verde na árvore final. Spec
   `docs/specs/F1-T14-backup-criptografado.md`; decisões D341–D350. **Instalar na VM, criar conta/bucket/chave, rodar
   o primeiro backup, baixar+restaurar e assinar §2.1/§5.5 são do dono** — o R3 só fecha com essa evidência.
+- Correções em 2026-12-02 (rodada 1 da revisão, modo autônomo): **F1-T14-api** — **1 alto + 5 médios** fechados.
+  **A1:** o guia/README não trocam mais o dono de `/var/log/organiza-ai` (backend `organiza:organiza 0750`); o log só
+  é criado se faltar, com o dono do backend, e `/etc`/backups ficam root `0700` separados. **M1:** o smoke do dump
+  passou a exigir `espacos`, `contas_financeiras` e `lancamentos`, com nota de que o script vale para o schema 4.0
+  (pré-janela 3.3.1 = dump manual). **M2:** a poda de 14 dias roda no início de cada execução e, em falha de cifra,
+  só o claro mais recente é mantido (os anteriores são removidos). **M3:** download do teste com o nome do arquivo
+  como destino do `copyto`. **M4:** restauração isolada com `--no-owner --no-acl` (GRANTs só na real). **M5:**
+  evidência 573 H2 + gate full. **Baixos:** `pg_dump --no-password`, `trap` TERM/INT, `unset BACKUP_DB_PASSWORD`,
+  `Documentation` em `current/`, fonte `100755`, texto do `--verificar`/poda manual, footnote do timer no
+  `DEPLOY-VM-ARCHITECTURE.md`, `TZ=America/Sao_Paulo` na unit e teste do segredo olhando a mensagem (inclusive fora
+  do começo da linha). `BackupCriptografadoTests` segue **7/7** (as asserções aumentaram; nenhum teste
+  enfraquecido); `--backend` **573 H2**. Decisões D351–D357.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -873,9 +886,10 @@ _Última atualização: 2026-12-02_
   DD-07/DD-08); **sem partes API/Mobile**; tarefa ✅ no roadmap. **A aplicação no Nginx é do dono:** report-only no
   ensaio, bloqueio no deploy, validar console/`access.log` e assinar P6/P8 (§4/§5 do `CSP-E-NGINX.md`).
 - **F1-T14** — `-api` entregue em 2026-12-02 (backup `age` + B2/S3, DD-10); **sem partes Web/Mobile**, API só com a
-  guarda estática (nenhum código de produção). Tarefa ✅ no roadmap. **A instalação e a restauração são do dono:**
-  criar conta/bucket/application key, instalar `docs/deploy/backup/`, rodar `--verificar` e o primeiro backup,
-  **baixar um `.age` e restaurar** (§7 do guia), registrar no checklist §2.1/§5.5; a flag só liga depois.
+  guarda estática (nenhum código de produção; **7 testes / 573 H2** no gate). Tarefa ✅ no roadmap. **A instalação e a
+  restauração são do dono:** criar conta/bucket/application key, instalar `docs/deploy/backup/` (sem trocar o dono de
+  `/var/log/organiza-ai`), rodar `--verificar` e o primeiro backup, **baixar um `.age` e restaurar** (§7 do guia),
+  registrar no checklist §2.1/§5.5; a flag só liga depois.
 
 ## Próximas tarefas
 
@@ -1103,19 +1117,22 @@ _Última atualização: 2026-12-02_
 | 2026-12-02 | F1-T11-api (rodada 1): exemplo de Problem Details canônico (`type` da base de erros, `detail`/`message` de validação); T5 qualifica o teto como regra de **entrada** (agregados/dado legado = F3-T03); notas de revogação em F1-T01/F1-T03; mensagem padrão de `@CentavosInteiros` com a faixa num único ponto; `CA-postgres` desmarcado; JSON `isIntegralNumber`, os dois lados do serviço e idempotência cobertos; modelo de dados e Javadoc do setter atualizados | reviewer/security-auditor (rodada 1), spec F1-T11 §12, DECISOES-F1 (D299–D305) |
 | 2026-12-02 | F1-T13-web: CSP da SPA versionada (bloqueio × report-only com a mesma política, no `server` por causa da herança do `add_header`) e `log_format` sem query + `location /api/financas/` (contexto `http`/`server`); verificação `build:verificar-csp` confere os trechos, o build de produção sem inline/origem externa e **abre o `dist/` no Chrome sob a política**, com controle negativo e report-only — **63 verificações, 0 falhas** e mutação reprovando; sem dependência/backend/banco e sem entrar no gate | DD-07/DD-08, spec F1-T13, DECISOES-F1 (D328–D333) |
 | 2026-12-02 | F1-T13-web (rodada 1): verificador exige **exatamente** as 12 diretivas (extra/repetida e `script-src-elem`/`script-src-attr` reprovam; `unsafe-inline` só em `style-src`; um header ativo por arquivo; extratores ignoram `#`); `location ^~ /api/financas/` com `nginx -T \| grep 'location ~'`; residual do **`error.log`** (query em 5xx/timeout/499) registrado em R21/P6; `$uri` decodificado/normalizado (sem log forging); validação dos cinco headers; `SIGINT` limpa perfis do Chrome — **79 verificações, 0 falhas** e mutação com 7 falhas | DD-07/DD-08, spec F1-T13 §12, DECISOES-F1 (D334–D340) |
-| 2026-12-02 | F1-T14-api: `docs/deploy/backup/` com script (dump `-Fc` da role de backup → `pg_restore -l`/`espacos` → **age com a chave pública antes de sair da VM** → apaga o claro → `rclone copyto` S3 do **só `.age`** → confere tamanho remoto → poda local 14 dias), units (oneshot endurecido, timer 02:30 persistente) e exemplos só com marcadores; guia reescrito com custódia da chave fora da VM e **restauração do arquivo baixado** (`age --decrypt` + `pg_restore` em banco isolado); sem migration/API/cliente/dependência da aplicação | DD-10, spec F1-T14, DECISOES-F1 (D341–D348, D350) |
-| 2026-12-02 | F1-T14-api (teste): `BackupCriptografadoTests` (**7 testes** H2 no gate) guarda ordem cifra→remoção→envio, `copyto` só do `.age`, `pg_restore -l`+`espacos`, `flock`, 14 dias local, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`, `0600`, units e guia; mutação (envio em claro, `--passphrase`, chave privada no README) → **3 falhas** revertidas | DD-10, spec F1-T14 §10/§12, DECISOES-F1 (D349) |
+| 2026-12-02 | F1-T14-api: `docs/deploy/backup/` com script (dump `-Fc` da role de backup → `pg_restore -l` + smoke de `espacos`/`contas_financeiras`/`lancamentos` → **age com a chave pública antes de sair da VM** → apaga o claro → `rclone copyto` S3 do **só `.age`** → confere tamanho remoto → poda local 14 dias no início), units (oneshot endurecido, timer 02:30 America/Sao_Paulo persistente) e exemplos só com marcadores; guia reescrito com custódia da chave fora da VM e **restauração do arquivo baixado** (`age --decrypt` + `pg_restore --no-owner --no-acl` em banco isolado); sem migration/API/cliente/dependência da aplicação | DD-10, spec F1-T14, DECISOES-F1 (D341–D348, D350) |
+| 2026-12-02 | F1-T14-api (teste): `BackupCriptografadoTests` (**7 testes** H2 no gate) guarda ordem poda→cifra→remoção→envio, `copyto` só do `.age`, três tabelas, `--no-password`, `trap`, `unset`, 14 dias local, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`, `0600`, units e guia; **`--backend` 573 H2 (566 + 7)**; mutação (envio em claro, `--passphrase`, chave privada no README) → **3 falhas** revertidas | DD-10, spec F1-T14 §10/§12, DECISOES-F1 (D349) |
+| 2026-12-02 | F1-T14-api (rodada 1): **A1** log do backend não tem o dono trocado (`organiza:organiza`), **M1** smoke das três tabelas com nota pré-4.0, **M2** poda cedo/um claro, **M3** download com nome, **M4** `--no-owner --no-acl`, **M5** 573 H2; baixos (`--no-password`, trap, unset da senha, `Documentation`, `100755`, `TZ`, texto do `--verificar`/poda e teste de segredo) | reviewer (rodada 1), spec F1-T14, DECISOES-F1 (D351–D357) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
 - **F1-T14 — instalação do backup cifrado e restauração do arquivo baixado (dono, antes do flag):** os artefatos
   estão **versionados e testados** (`docs/deploy/backup/`, `BackupCriptografadoTests` 7 testes + mutação com 3
-  falhas) e o guia é `docs/DEPLOY-VM-BACKUP.md`; **nada foi instalado na VM** e **nenhuma conta/bucket foi criada**.
-  Falta o dono: criar o bucket privado + application key (S3), gerar a chave do `age` **fora da VM** e instalar só a
-  pública, preencher `backup.env`/`rclone.conf` `0600`, rodar `--verificar` e o primeiro backup, **baixar um `.age` e
-  restaurar** num banco isolado (§7) e assinar §2.1/§5.5. **Perder a chave privada deixa os backups irrecuperáveis**
-  (por desenho); a retenção remota depende da regra de lifecycle do bucket (recomendado 30 dias) e não há alerta
-  externo (o sinal é `systemctl --failed`/log). O R3 só fecha com a restauração feita.
+  falhas; `--backend` 573 H2) e o guia é `docs/DEPLOY-VM-BACKUP.md`; **nada foi instalado na VM** e **nenhuma
+  conta/bucket foi criada**. Falta o dono: criar o bucket privado + application key (S3), gerar a chave do `age`
+  **fora da VM** e instalar só a pública, preencher `backup.env`/`rclone.conf` `0600`, rodar `--verificar` e o
+  primeiro backup, **baixar um `.age` e restaurar** num banco isolado (§7, com `--no-owner --no-acl`) e assinar
+  §2.1/§5.5. **Não troque o dono de `/var/log/organiza-ai`** (é `organiza:organiza`; o backend perde o log).
+  **Perder a chave privada deixa os backups irrecuperáveis** (por desenho); a retenção remota depende da regra de
+  lifecycle do bucket (recomendado 30 dias) e não há alerta externo (o sinal é `systemctl --failed`/log). O R3 só
+  fecha com a restauração feita.
 - **F1-T13 — aplicação da CSP e do log sem query (dono, janela de deploy):** os trechos estão **versionados e
   testados** (`docs/deploy/nginx/`, `cd frontend && npm run build && npm run build:verificar-csp` → 79 verificações)
   e o runbook é `docs/financas/CSP-E-NGINX.md`; **nada foi aplicado no Nginx**. Falta o dono: report-only no

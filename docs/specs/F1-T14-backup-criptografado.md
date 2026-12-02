@@ -47,14 +47,14 @@ chave privada na máquina do dono e restaurado num banco isolado, com estrutura,
 
 | ID | Requisito | Prioridade |
 |---|---|---|
-| RF-T14.1 | O script versionado faz `pg_dump -Fc` com a role dedicada `organiza_ai_backup` (`BYPASSRLS`, só leitura), valida o dump com `pg_restore -l` e um smoke da tabela `espacos` (e financeiras), **cifra com `age` para a chave pública do dono**, apaga o dump em claro, envia **somente o `.age`** ao B2 e confere o tamanho do objeto remoto | Must |
+| RF-T14.1 | O script versionado faz `pg_dump -Fc --no-password` com a role dedicada `organiza_ai_backup` (`BYPASSRLS`, só leitura), valida o dump com `pg_restore -l` e um smoke de `espacos`, `contas_financeiras` **e** `lancamentos`, **cifra com `age` para a chave pública do dono**, apaga o dump em claro, envia **somente o `.age`** ao B2 e confere o tamanho do objeto remoto | Must |
 | RF-T14.2 | A **chave privada do `age` não fica na VM**: o arquivo de destinatários tem exatamente uma chave pública `age1...`; o script **recusa** chave privada (`AGE-SECRET-KEY-…`), `--passphrase`, `age-keygen` e decifra na VM | Must |
 | RF-T14.3 | Segredos separados e `0600 root`: `/etc/organiza-ai/backup.env` (role/senha + destino) e `/etc/organiza-ai/rclone.conf` (**application key** do B2 pela **API S3**); exemplos versionados só com marcadores; nada de senha/token no log ou no `echo` | Must |
 | RF-T14.4 | A cópia externa usa **Backblaze B2 pela API S3** (`rclone`, `type = s3`, `provider = Backblaze`), com bucket privado e application key restrita ao bucket; a configuração e a regra de ciclo de vida são do dono | Must |
-| RF-T14.5 | Unidades systemd versionadas: serviço `oneshot` root com `UMask=0077`, `ProtectSystem=strict`, `ReadWritePaths` só de backup/log, `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`; timer diário `02:30`, `Persistent=true`, atraso aleatório de 300 s | Must |
-| RF-T14.6 | Retenção **local** de 14 dias (`organiza_ai-*.dump.age` e `*.dump` legado/falha); a retenção **remota** é regra de ciclo de vida do bucket (recomendado 30 dias) ou poda manual com `--dry-run` — o script **não** apaga objetos no B2 | Must |
-| RF-T14.7 | O guia `docs/DEPLOY-VM-BACKUP.md` cobre instalação, geração/custódia da chave, bucket/app key, `--verificar`, falhas/códigos de saída, monitoramento, retenção, **teste de restauração do arquivo baixado** (decifra na máquina do dono + banco isolado), restauração real e limitações | Must |
-| RF-T14.8 | Modo `--verificar` confere dependências, permissões, chave pública e acesso ao B2 **sem gerar nem enviar dump**; execução concorrente é ignorada (`flock`); toda falha de etapa retorna código próprio e registra `ERRO [código]` | Must |
+| RF-T14.5 | Unidades systemd versionadas: serviço `oneshot` root com `UMask=0077`, `ProtectSystem=strict`, `ReadWritePaths` só de backup/log, `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`, `TZ=America/Sao_Paulo`; timer diário `02:30 America/Sao_Paulo`, `Persistent=true`, atraso aleatório de 300 s | Must |
+| RF-T14.6 | Retenção **local** de 14 dias (`organiza_ai-*.dump.age` e `*.dump` legado/falha) aplicada **no início de cada execução**; falha de cifra mantém só o claro mais recente. A retenção **remota** é regra de ciclo de vida do bucket (recomendado 30 dias) ou poda manual com `--dry-run` — o script **não** apaga objetos no B2 | Must |
+| RF-T14.7 | O guia `docs/DEPLOY-VM-BACKUP.md` cobre instalação, geração/custódia da chave, bucket/app key, `--verificar`, falhas/códigos de saída, monitoramento, retenção, **teste de restauração do arquivo baixado** (download com nome do arquivo, decifra na máquina do dono e `pg_restore --no-owner --no-acl` em banco isolado), restauração real e limitações | Must |
+| RF-T14.8 | Modo `--verificar` confere dependências, permissões, chave pública e a **listagem** do B2 (não prova escrita) **sem gerar nem enviar dump**; execução concorrente é ignorada (`flock`); toda falha de etapa retorna código próprio e registra `ERRO [código]` | Must |
 | RF-T14.9 | A guarda estática `BackupCriptografadoTests` roda no gate (H2) e reprova se a cifra deixar de vir antes do envio, se o dump em claro for enviado/ficar, se uma chave privada aparecer nos artefatos ou se o procedimento de restauração/segredo sumir | Must |
 
 ## 4. Regras e restrições
@@ -62,20 +62,30 @@ chave privada na máquina do dono e restaurado num banco isolado, com estrutura,
 - **DD-10 (literal):** backup **criptografado com `age`** e **cópia externa diária para o Backblaze B2 (API S3)**
   antes de ligar a flag; **chave privada só com o dono, fora da VM**; **retenção local de 14 dias mantida**; **teste
   de restauração do arquivo baixado**. **TLS app↔banco não é necessário** (PostgreSQL só em loopback).
-- **Ordem obrigatória:** dump → verificação → **cifra** → cabeçalho `age` → **apaga o dump em claro** → envio do
-  `.age` → conferência do tamanho remoto → poda local. Nada em claro sai da VM; o local guardado são só `.age`.
-- **Falha fechado:** `set -euo pipefail`, `umask 077`, `flock`; código 1 ambiente/configuração, 2 dump, 3
-  integridade/cifra, 4 envio. Falha de cifra mantém o dump em claro (0600) para não perder o único backup; falha de
-  envio mantém o `.age` local. Ambos documentados e cobertos pela retenção.
+- **Ordem obrigatória:** **poda local (14 dias)** → dump → verificação (três tabelas) → **cifra** → cabeçalho `age`
+  → **apaga o dump em claro** → envio do `.age` → conferência do tamanho remoto. Nada em claro sai da VM; o local
+  guardado são só `.age`.
+- **Falha fechado:** `set -euo pipefail`, `umask 077`, `flock`, `--no-password`; código 1 ambiente/configuração,
+  2 dump, 3 integridade/cifra, 4 envio. Falha de cifra mantém o dump em claro **desta execução** (0600), remove os
+  claros anteriores e a poda roda no início de cada run; falha de envio mantém o `.age` local. `SIGTERM`/`SIGINT`
+  limpam dump/lista parciais (o `.age` válido é preservado).
+- **Retenção:** local 14 dias (parâmetro, mínimo 1), aplicada no **início** de cada execução; remota por lifecycle do
+  bucket (recomendado 30 dias). Um dump manual com nome `organiza_ai-*.dump` também entra na poda. O script não
+  executa `rclone delete`/`purge` — destruir objeto remoto é decisão explícita do operador.
+- **Pré-4.0:** o script exige o schema 4.0 (`contas_financeiras`/`lancamentos`). O backup **pré-janela** de um banco
+  3.3.1 usa o `pg_dump` manual com a role de backup; a unidade cifrada entra **depois** das migrations.
+- **Diretórios:** `/etc/organiza-ai` e `/var/backups/organiza-ai` são root `0700`; `/var/log/organiza-ai` é do
+  backend (`organiza:organiza`, `0750`) e **não** tem o dono alterado pelo runbook.
+- **Restauração de teste:** com o **arquivo baixado**, `pg_restore --no-owner --no-acl` em banco isolado; os
+  `GRANT`s são recriados apenas na restauração real.
 - **Custódia da chave:** gerada com `age-keygen` **na máquina do dono**; a pública vai para
   `/etc/organiza-ai/age-recipient.txt`; a privada nunca entra na VM/repo/log. **Perder a privada = backups
   irrecuperáveis** (por desenho); guardar em gerenciador de senhas + cópia offline.
 - **Segredos:** `backup.env` e `rclone.conf` `0600 root:root` (verificados por `stat`); exemplos com `<...>`;
-  nenhuma senha/token em log, `echo`, mensagem de erro, repositório ou bundle.
+  nenhuma senha/token em log, `echo`, mensagem de erro, repositório ou bundle; a senha é removida do ambiente depois
+  de montar o `PGPASSWORD`.
 - **Role de backup:** `organiza_ai_backup` com `BYPASSRLS`, só leitura, fora da aplicação; nunca `DB_USERNAME`/
   `DB_PASSWORD` da API. `ALTER DEFAULT PRIVILEGES` mantém tabelas/sequences futuras legíveis.
-- **Retenção:** local 14 dias (parâmetro, mínimo 1); remota por lifecycle do bucket (recomendado 30 dias). O script
-  não executa `rclone delete`/`purge` — destruir objeto remoto é decisão explícita do operador.
 - **Infraestrutura:** pacotes `age`, `rclone`, `postgresql-client` e `util-linux` são instalados **pelo dono** na
   VM; não são dependências da aplicação. O agente não instala, não acessa a VM, não cria conta/bucket/chave.
 - **Gate intacto:** nenhuma mudança em `verify-premium.sh`/CI. O teste novo é H2 e roda no gate normal; não há
@@ -94,17 +104,21 @@ chave privada na máquina do dono e restaurado num banco isolado, com estrutura,
 
 ## 6. Critérios de aceite
 
-- [x] **CA1** — o script existe, cifra com `age` **antes** do envio, apaga o dump em claro e envia **só** o `.age`
-  (verificado pelo teste estático; provado por mutação).
+- [x] **CA1** — o script existe, cifra com `age` **antes** do envio, apaga o dump em claro, envia **só** o `.age` e
+  confere `espacos`, `contas_financeiras` e `lancamentos` (verificado; provado por mutação).
 - [x] **CA2** — a chave privada não está em nenhum artefato; o script recusa chave privada no destinatário, não usa
   `--passphrase`/`age-keygen`/decifra; exemplos sem segredo; log sem senha (verificado).
-- [x] **CA3** — serviço `oneshot` endurecido e timer diário persistente com os parâmetros da RF-T14.5 (verificado).
-- [x] **CA4** — retenção local de 14 dias e ausência de `rclone delete`/`purge`; guia com lifecycle/poda manual
-  (verificado).
-- [x] **CA5** — o guia documenta a chave fora da VM e o **teste de restauração do arquivo baixado** com
-  `age --decrypt`, `pg_restore`, banco isolado e limpeza (verificado).
-- [x] **CA6** — o README instala com dono/permissão e `--verificar`; nenhum arquivo de produção/API/Tarefas/Admin
-  tocado; gate full verde (§12).
+- [x] **CA3** — serviço `oneshot` endurecido, `TZ=America/Sao_Paulo` e timer diário persistente com os parâmetros da
+  RF-T14.5 (verificado).
+- [x] **CA4** — retenção local de 14 dias **no início da execução**, um único claro em falha de cifra, ausência de
+  `rclone delete`/`purge` e aviso de que `organiza_ai-*.dump` manual entra na poda (verificado).
+- [x] **CA5** — o guia documenta a chave fora da VM e o **teste de restauração do arquivo baixado**: download com o
+  nome do arquivo, `age --decrypt`, `pg_restore --no-owner --no-acl`, banco isolado e limpeza (verificado).
+- [x] **CA6** — o README instala com dono/permissão, cria `/var/log/organiza-ai` só se faltar (`organiza:organiza`)
+  e **não** troca o dono; `--verificar`; nenhum arquivo de produção/API/Tarefas/Admin tocado; `--backend` verde com
+  **573 H2** (566 + 7) e gate full verde (§12).
+- [x] **CA-A1** — o guia separa `/etc/organiza-ai`/`/var/backups/organiza-ai` (root `0700`) de
+  `/var/log/organiza-ai` (backend `organiza:organiza 0750`, dono intocado) (verificado).
 - [x] **CA-limite** — mutação: envio do dump em claro, `--passphrase` e chave privada no README → **3 falhas**
   distintas na guarda estática, revertidas e verdes (D349/§10).
 - [x] **CA-tarefas** — nenhum arquivo de Tarefas/Admin, API ou migration alterado; frontend inalterado.
@@ -127,7 +141,7 @@ chave privada na máquina do dono e restaurado num banco isolado, com estrutura,
 
 | Artefato | Instalado em | Permissão | Função |
 |---|---|---|---|
-| `docs/deploy/backup/organiza-backup.sh` | `/usr/local/bin/organiza-backup.sh` | `0750 root:root` | dump + verificação + cifra + envio + retenção |
+| `docs/deploy/backup/organiza-backup.sh` | `/usr/local/bin/organiza-backup.sh` | `0750 root:root` (fonte `100755`) | dump + verificação + cifra + envio + retenção |
 | `docs/deploy/backup/organiza-ai-backup.service` | `/etc/systemd/system/` | `0644` | oneshot root endurecido |
 | `docs/deploy/backup/organiza-ai-backup.timer` | `/etc/systemd/system/` | `0644` | diário 02:30 persistente |
 | `docs/deploy/backup/backup-env.example` | `/etc/organiza-ai/backup.env` | `0600` | `BACKUP_DB_USER`, `BACKUP_DB_PASSWORD`, `BACKUP_B2_REMOTE` |
@@ -156,31 +170,34 @@ Exemplo de evidência esperada (formato, não executado nesta sessão):
 
 | Cenário | Camada | Tipo | Regra |
 |---|---|---|---|
-| Ordem cifra → apaga claro → envia `.age`; nunca `copyto "$ARQUIVO"` | backend/H2 | estático | RF-T14.1, CA1 |
-| `pg_restore -l` + smoke `espacos`, `flock`, retenção `-mtime +14`, sem `rclone delete` | backend/H2 | estático | RF-T14.1/6/8, CA4 |
-| Recusa de chave privada/`--passphrase`/`age-keygen`/decifra; `0600`; sem `DB_USERNAME=`/`DB_PASSWORD=`; log sem segredo | backend/H2 | estático | RF-T14.2/3, CA2 |
-| Serviço endurecido (`ProtectSystem=strict`, `ReadWritePaths`, `NoNewPrivileges`, `UMask=0077`) e timer 02:30 persistente | backend/H2 | estático | RF-T14.5, CA3 |
+| Ordem poda → cifra → apaga claro → envia `.age`; nunca `copyto "$ARQUIVO"` | backend/H2 | estático | RF-T14.1, CA1 |
+| `pg_restore -l` + smoke `espacos`/`contas_financeiras`/`lancamentos`, poda cedo, um claro em falha, `flock`, sem `rclone delete` | backend/H2 | estático | RF-T14.1/6/8, CA4 |
+| `--no-password`, `trap` SIGTERM/SIGINT e `unset BACKUP_DB_PASSWORD` | backend/H2 | estático | RF-T14.8/3, CA2 |
+| Recusa de chave privada/`--passphrase`/`age-keygen`/decifra; `0600`; sem `DB_USERNAME=`/`DB_PASSWORD=`; log sem interpolar segredo (inclusive fora do começo da linha) | backend/H2 | estático | RF-T14.2/3, CA2 |
+| Serviço endurecido (`ProtectSystem=strict`, `ReadWritePaths`, `NoNewPrivileges`, `UMask=0077`, `TZ`), `Documentation` em `current/` e timer 02:30 persistente | backend/H2 | estático | RF-T14.5, CA3 |
 | Exemplos só com marcadores; nenhum artefato contém `AGE-SECRET-KEY-1` | backend/H2 | estático | RF-T14.2/3, CA2 |
-| README instala `0750`/`0600` e documenta `--verificar` | backend/H2 | estático | RF-T14.8, CA6 |
-| Guia com chave fora da VM, `age --decrypt`, arquivo baixado, `organiza_ai_restore_test`, `BYPASSRLS` | backend/H2 | estático | RF-T14.7, CA5 |
+| README instala `0750`/`0600` e cria `/var/log/organiza-ai` com `organiza:organiza` sem trocar o dono | backend/H2 | estático | RF-T14.8, CA6/CA-A1 |
+| Guia com chave fora da VM, download para o nome do arquivo, `--no-owner --no-acl`, `organiza_ai_restore_test`, `BYPASSRLS` | backend/H2 | estático | RF-T14.7, CA5 |
 | Mutação: envio em claro / `--passphrase` / chave privada no README | backend | mutação | CA-limite (3 falhas) |
-| Gate full | repo | gate | CA6 |
+| Gate `--backend` (573 H2) e full do orquestrador | repo | gate | CA6 |
 
 ## 11. Questões em aberto
 
-Nenhuma pendente de decisão: as escolhas de implementação estão registradas em D341–D350 (retention remota por
-lifecycle, rclone/S3, remoção do claro antes do envio, `--verificar`, falha de cifra mantém o claro). Riscos
-residuais operacionais: custódia da chave privada (perda = irrecuperável), dependência da regra de lifecycle do
-bucket para a retenção remota e ausência de alerta externo — todos com dono no checklist (§2.1/§5.5).
+Nenhuma pendente de decisão: as escolhas de implementação estão registradas em D341–D350 e as correções da revisão
+em D351–D357 (diretório de log do backend, smoke das três tabelas, poda cedo/um claro, download com nome,
+`--no-owner --no-acl`, evidência do gate e baixos). Riscos residuais operacionais: custódia da chave privada (perda
+= irrecuperável), dependência da regra de lifecycle do bucket para a retenção remota e ausência de alerta externo —
+todos com dono no checklist (§2.1/§5.5).
 
 ## 12. Entrega (parte `-api`, 2026-12-02)
 
-- `docs/deploy/backup/`: `organiza-backup.sh`, `organiza-ai-backup.service`, `organiza-ai-backup.timer`,
+- `docs/deploy/backup/`: `organiza-backup.sh` (`100755`), `organiza-ai-backup.service`, `organiza-ai-backup.timer`,
   `backup-env.example`, `rclone.conf.example` e `README.md`.
 - `docs/DEPLOY-VM-BACKUP.md` reescrito (estratégia, chaves, instalação, script/códigos, systemd, retenção,
   restauração do arquivo baixado, restauração real, monitoramento, limitações, evidência).
-- `BackupCriptografadoTests` (**7 testes**) verde; mutação com **3 falhas** distintas, revertida e verde de novo;
-  gate full em §12/`docs/PROGRESS.md`.
+- `BackupCriptografadoTests` (**7 testes**) verde; mutação com **3 falhas** distintas, revertida e verde de novo.
+  **Evidência do gate:** `cd backend && ./mvnw -q -Dtest=BackupCriptografadoTests test` verde; gate `--backend` com
+  **573 H2** (566 + 7); gate full do orquestrador verde na árvore final. Correções da rodada 1 em D351–D357.
 - **Pendências do dono:** instalar, `--verificar`, primeiro backup, conferir o objeto no B2, **baixar e restaurar**
   (§7 do guia) e registrar no checklist; a flag só liga depois. Nenhum arquivo de Tarefas/Admin/API/migration e
   nenhuma dependência da aplicação.
