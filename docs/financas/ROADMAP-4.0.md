@@ -119,7 +119,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ✅ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ✅ |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ✅ |
-| F1-T11 | Teto `2^53-1` nos valores em centavos: 400 por campo na API (DD-05/P2) | ● | — | — | ⬜ |
+| F1-T11 | Teto `2^53-1` nos valores em centavos: 400 por campo na API (DD-05/P2) | ● | — | — | ✅ |
 | F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ⬜ |
 | F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ⬜ |
 | F1-T14 | Backup criptografado (`age`) com cópia externa diária para Backblaze B2: script, systemd e guia com teste de restauração (DD-10) | ● | — | — | ⬜ |
@@ -293,7 +293,8 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (Ryuk/Colima) — **pendente no CI/Docker** (`web-postgres`), junto do CA-isolamento. Na verificação final
 > (2026-11-30), estouro de valor gravado na leitura (conta `Long.MAX_VALUE` + 1 centavo) passou a devolver 500
 > `ERRO_INTERNO` com correlação em vez de 422, e o mesmo furo da moeda corrompida (D160) foi fechado; o teto do saldo
-> inicial acima de `2^53-1` (efeito nos clientes) fica como pendência de produto com a **F1-T10/owner** (D165). Spec
+> inicial acima de `2^53-1` (efeito nos clientes) fica como pendência de produto com o **owner**, decidido na DD-05 e
+> aplicado na **F1-T11-api** (2026-12-02). Spec
 > `docs/specs/F1-T05-saldos.md`; decisões D149–D165. `-web`/`-mobile` pendentes; a tarefa fica 🟨.
 
 > **F1-T05 (`-web`)** concluída em 2026-11-30 (modo autônomo) — card de **Saldos** em `/financas/contas` com data de
@@ -548,6 +549,17 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (D130–D133): §9.1 explicitamente **parcial** (Jest ≠ aparelho), fixture de saldos não derivável, `PUT` de conta com
 > corpo completo validado antes do 409, `GET`/query exigidos no servidor falso, esperas de carregamento e título do
 > 401 alinhado. **F1-T10 fica ✅** nas três partes; **§9.1 no aparelho, §9.2/§9.3 e §10 do checklist seguem do dono**.
+>
+> **F1-T11-api:** entregue em 2026-12-02 (modo autônomo) — **teto `2^53-1` (DD-05/P2)** no saldo inicial de conta:
+> `LimiteCentavos.TETO_SEGURO` (9.007.199.254.740.991 centavos = R$ 90.071.992.547.409,91) vira o padrão de
+> `@CentavosInteiros`, com `minimo` simétrico; `POST`/`PUT /api/financas/contas` recusam fora de
+> `[-(2^53-1), 2^53-1]` com **400 `DADOS_INVALIDOS`** e `errors[saldoInicialCentavos]` (o serviço repete com
+> `VALOR_INVALIDO`, defesa em profundidade) e o limite é **inclusivo** e devolvido/gravado sem truncar. Os tetos
+> menores de lançamento/transferência/ajuste (R$ 100 bi) e o JSON numérico **não mudam**; **sem migration,
+> dependência ou cliente**. Teste de propriedades com 1.000 `long` (aceita se e somente se dentro da faixa) e o
+> cenário de estouro na leitura passou a semear o dado legado por SQL (a API não cria mais o estado). Correções da
+> revisão/auditoria e evidência do gate na spec/`PROGRESS`; decisões D291–D298. **Web/Mobile não têm parte** (DD-05
+> é regra da API). **564 testes H2** no `--backend` e gate full verde; `--postgres` segue no CI como condição de merge.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

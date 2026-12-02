@@ -428,10 +428,13 @@ class SaldosFinanceirosApiTests {
     }
 
     @Test
-    @DisplayName("D161/D165 — estouro na leitura (dado do banco) vira 500 genérico com correlação, nunca 422")
+    @DisplayName("D161/D165/DD-05 — dado legado acima do teto seguro (gravado por SQL) vira 500 genérico, nunca 422")
     void estouroNaLeituraVira500Generico() throws Exception {
         Conta dono = conta();
-        long contaId = criarConta(dono, "No limite", Long.MAX_VALUE, "2026-01-01");
+        long contaId = criarConta(dono, "No limite", 0, "2026-01-01");
+        // A API recusa saldo inicial acima de 2^53-1 (DD-05): o cenário é o de uma conta gravada antes da regra.
+        assertEquals(1, jdbc.update(
+            "update contas_financeiras set saldo_inicial_centavos = ? where id = ?", Long.MAX_VALUE, contaId));
         lancar(dono, "RECEITA", 1, "2026-02-01", "2026-02-01", contaId);
 
         String correlacao = UUID.randomUUID().toString();

@@ -6,6 +6,7 @@ import br.com.organizaai.backend.financas.dominio.ContaComLancamentosException;
 import br.com.organizaai.backend.financas.dominio.ConflitoConcorrenciaException;
 import br.com.organizaai.backend.financas.dominio.ContaNaoEncontradaException;
 import br.com.organizaai.backend.financas.dominio.ErroCampo;
+import br.com.organizaai.backend.financas.dominio.LimiteCentavos;
 import br.com.organizaai.backend.financas.dominio.MoedaIncompativelException;
 import br.com.organizaai.backend.financas.dominio.ValorInvalidoException;
 import br.com.organizaai.backend.financas.dto.ContaFinanceiraAtualizacaoRequest;
@@ -40,7 +41,9 @@ import java.util.regex.Pattern;
  * ADR-0006). Conta de outro espaço é indistinguível de inexistente: 404 {@code NAO_ENCONTRADO}.</p>
  *
  * <p><b>Dinheiro:</b> o saldo inicial é {@code long} de centavos (ADR-0003) e não é calculado aqui; a moeda da
- * conta é a do espaço (RN-005) e moeda diferente no request é 422 {@code MOEDA_INCOMPATIVEL}. Saldo
+ * conta é a do espaço (RN-005) e moeda diferente no request é 422 {@code MOEDA_INCOMPATIVEL}. O saldo inicial
+ * aceita negativo (RN-010) mas fica no teto seguro dos clientes {@code [-(2^53 - 1), 2^53 - 1]}
+ * ({@link LimiteCentavos#TETO_SEGURO}, DD-05) — acima disso o JavaScript leria outro número. Saldo
  * realizado/previsto é a F1-T05.</p>
  *
  * <p><b>Concorrência:</b> o {@code PUT} exige a {@code versao} lida pelo cliente (RN-103) e a gravação usa
@@ -266,15 +269,20 @@ public class ContaFinanceiraService {
     }
 
     /**
-     * Centavos estritamente inteiros (ADR-0003): o DTO já valida na borda, mas chamadas internas não podem
-     * depender de coerção do Jackson. Um decimal, string ou valor fora do {@code long} é 400.
+     * Centavos estritamente inteiros e no teto seguro dos clientes (ADR-0003, DD-05): o DTO já valida na borda,
+     * mas chamadas internas não podem depender de coerção do Jackson. Decimal, string, valor fora do {@code long}
+     * ou fora de {@code [-(2^53 - 1), 2^53 - 1]} é 400.
      */
     private static long centavos(JsonNode valor) {
         if (valor == null || !valor.isIntegralNumber() || !valor.canConvertToLong()) {
             throw valorInvalido("saldoInicialCentavos",
                 "Informe o valor em centavos inteiros (sem casas decimais).");
         }
-        return valor.longValue();
+        long centavos = valor.longValue();
+        if (centavos < -LimiteCentavos.TETO_SEGURO || centavos > LimiteCentavos.TETO_SEGURO) {
+            throw valorInvalido("saldoInicialCentavos", LimiteCentavos.MENSAGEM_SALDO_INICIAL);
+        }
+        return centavos;
     }
 
     private static TipoConta tipo(String tipo) {

@@ -126,12 +126,13 @@
 ## 7. Dívidas registradas e decisões do dono (dono/gatilho)
 
 > Nenhuma destas decisões foi implementada na F1-T10-api: elas estão aqui para o dono decidir. A recomendação é do
-> executor e não substitui a decisão.
+> executor e não substitui a decisão. **Atualização de 2026-12-02:** P2 foi decidida pelo dono (DD-05) e implementada
+> na `F1-T11-api` (teto `2^53-1` no saldo inicial, 400 por campo); as demais continuam como estavam.
 
 | # | Tema | Opções | Recomendação | Dono | Gatilho |
 |---|---|---|---|---|---|
 | P1 | Rota legada `GET /api/financas/lancamentos` (array, `Deprecation: true`, teto 1.000) | (a) manter só até o app migrar; (b) remover agora; (c) manter indefinidamente | (a) manter com `Deprecation`; remover quando `F1-T06-web` (já migrada) e `F1-T06-mobile` estiverem publicadas; nunca na mesma janela do flag | produto + mobile | última parte `-mobile` que consome a lista |
-| P2 | Teto `2^53-1` em valores/saldo inicial (D165) | (a) aceitar (JS perde precisão acima de 2^53−1); (b) recusar na borda (validação aditiva, 400); (c) trocar `valorCentavos` por string no contrato | (b) validar na borda em 4.0.x, mantendo o JSON numérico; (c) só em versão maior | produto/API | primeira conta/valor acima do teto ou antes da exportação (F3-T03) |
+| P2 | Teto `2^53-1` em valores/saldo inicial (D165) | (a) aceitar (JS perde precisão acima de 2^53−1); (b) recusar na borda (validação aditiva, 400); (c) trocar `valorCentavos` por string no contrato | **Decidida (DD-05) e implementada na F1-T11-api (2026-12-02):** (b) na borda e no serviço, 400 por campo, JSON numérico mantido; (c) só em versão maior | produto/API | fechada — ver spec `docs/specs/F1-T11-teto-centavos.md` |
 | P3 | Entrada do módulo `/financas` (D27: contas × resumo) | (a) manter contas; (b) abrir o resumo | (a) manter até medir uso; o resumo já é o primeiro item do nav (D257) | produto/UX | métrica de uso/F1-T10-web / 4.1 |
 | P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | medir em staging antes de ligar o flag; índice só com medição | API/perf | antes do flag em produção |
 | P5 | N+1 do lote (D249) | (a) manter (≤ 100 SELECTs); (b) consolidar `findByIdInAndEspacoId` | (b) se a medição da P4 mostrar custo; hoje é aceitável no volume pessoal | API | medição da P4/lote grande |

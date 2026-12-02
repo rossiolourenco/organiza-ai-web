@@ -6,7 +6,7 @@
 > Fonte da verdade para todo cálculo financeiro. Cada regra tem um ID (RN-xxx) que deve aparecer no nome/descrição do teste que a cobre.
 
 ## Dinheiro
-- **RN-001** Todo valor é inteiro em centavos (`BIGINT` no banco, `Dinheiro` (centavos + moeda) no Java — skill `organiza-financas-dominio` e ADR-0003). Proibido `float` para dinheiro.
+- **RN-001** Todo valor é inteiro em centavos (`BIGINT` no banco, `Dinheiro` (centavos + moeda) no Java — skill `organiza-financas-dominio` e ADR-0003). Proibido `float` para dinheiro. **Na entrada da API, qualquer valor ou saldo inicial acima de `2^53-1` (9.007.199.254.740.991 centavos) ou abaixo de `-(2^53-1)` é recusado com 400 e erro por campo** (DD-05, F1-T11): acima disso o JavaScript dos clientes lê outro número; o JSON continua numérico.
 - **RN-002** Formatação pt-BR: `R$ 1.234,56`; negativo `-R$ 1.234,56`. Entrada aceita `1234,56`, `1.234,56` e `1234.56`.
 - **RN-003** Parcelamento: valor base = divisão inteira em centavos; **toda a sobra vai para a 1ª parcela** (R$ 100,00 em 3x → 33,34 + 33,33 + 33,33). Rateio por proporção: método do maior resto. Soma das partes = total, sempre (ADR-0009).
 - **RN-004** Arredondamento: meio para cima (half-up), numa única função, só no resultado final de cada cálculo (ADR-0009).

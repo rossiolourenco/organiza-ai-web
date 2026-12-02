@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.dto;
 
+import br.com.organizaai.backend.financas.dominio.LimiteCentavos;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -16,7 +17,8 @@ import java.time.LocalDate;
  * conta é a do espaço e não muda: enviá-la igual é aceito, divergente é 422 {@code MOEDA_INCOMPATIVEL} (D20).
  * {@code versao} é obrigatória (RN-103): é a versão que o cliente leu e quer sobrescrever; divergência vira 409
  * {@code CONFLITO_CONCORRENCIA}. {@code saldoInicialCentavos} segue a mesma regra de inteiro do POST
- * ({@link CentavosInteiros}); nome/ícone mantêm as restrições de D19.</p>
+ * ({@link CentavosInteiros}), incluindo o teto seguro {@code [-(2^53 - 1), 2^53 - 1]} (DD-05); nome/ícone
+ * mantêm as restrições de D19.</p>
  */
 public record ContaFinanceiraAtualizacaoRequest(
 
@@ -32,7 +34,7 @@ public record ContaFinanceiraAtualizacaoRequest(
     String tipo,
 
     @NotNull(message = "Saldo inicial obrigatório.")
-    @CentavosInteiros
+    @CentavosInteiros(message = LimiteCentavos.MENSAGEM_SALDO_INICIAL)
     JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")

@@ -3623,3 +3623,105 @@
 - **Motivo:** com a flag ligada o gate PG passou a executar o contrato financeiro inteiro e revelou as quatro
   inconsistências de dados dos testes; a execução local fecha a evidência que estava pendente por ambiente e o CI
   (`web-postgres`) continua sendo a condição de merge.
+
+## F1-T11-api (2026-12-02) — teto `2^53-1` nos valores em centavos
+
+### D291 — Escopo: só a parte `-api`
+- **Contexto:** o roadmap marca `F1-T11` com **API ●** e `—` em Web/Mobile; a decisão do dono (DD-05) manda
+  recusar na API. A regra é uma sub-tarefa por repositório, mas aqui não há partes nos clientes.
+- **Opções:** (a) só a API; (b) adiantar validação/tela no Angular; (c) mandar tarefa para o app.
+- **Escolha:** (a). O roadmap vai a ✅ com a nota "somente API"; Web/Mobile não têm sub-tarefa.
+- **Motivo:** é o alcance da decisão (DD-05) — o valor aceito continua representável e os clientes não precisam
+  mudar (o web já exibe `—` para valor não seguro; o app valida a resposta). Criar parte `-web` artificial ampliaria
+  o escopo sem contrato novo.
+
+### D292 — Teto seguro como padrão de `@CentavosInteiros` (com `minimo` simétrico)
+- **Contexto:** `@CentavosInteiros` aceitava todo `long` por padrão (`maximo = Long.MAX_VALUE`) e não tinha piso;
+  só o saldo inicial de conta usa o padrão (lançamento, transferência e ajuste já passam `maximo` de R$ 100 bi e
+  `positivo = true`).
+- **Opções:** (a) declarar `minimo`/`maximo` explícitos só nos DTOs de conta; (b) tornar o teto seguro o padrão
+  da anotação, mantendo os tetos de negócio menores explícitos; (c) validar só no serviço.
+- **Escolha:** (b). `LimiteCentavos.TETO_SEGURO = 9_007_199_254_740_991` (2^53-1); `minimo()` com padrão
+  `-TETO_SEGURO` e `maximo()` com padrão `TETO_SEGURO`. Os campos de lançamento/transferência/ajuste continuam com
+  `maximo = LimiteValorLancamento.TETO_CENTAVOS` e `positivo = true` (comportamento idêntico: 10^13 < 2^53-1).
+- **Motivo:** a DD-05 é regra **da API** ("todo valor/saldo inicial"), não de um campo; o padrão protege campo
+  futuro de esquecer o teto. (a) funcionaria hoje, mas repetiria o vazamento no próximo campo monetário; (c)
+  perderia o 400 por campo na borda, que a decisão do dono exige explicitamente.
+
+### D293 — 400 `DADOS_INVALIDOS` no campo, sem status/código novo
+- **Contexto:** ADR-0007 (Problem Details com `message`/`code`/`errors`); a F1-T01 já responde 400
+  `DADOS_INVALIDOS` para centavos decimais/strings no campo `saldoInicialCentavos`, e o serviço responde 400
+  `VALOR_INVALIDO` com `errors[]` (D25).
+- **Escolha:** a borda mantém **400 `DADOS_INVALIDOS`** e o serviço **400 `VALOR_INVALIDO`**, com
+  `errors[].campo = "saldoInicialCentavos"` e a mesma mensagem de faixa. Nenhum código, título ou status existente
+  muda; não há código novo.
+- **Motivo:** um código novo (`VALOR_ACIMA_DO_TETO`) não ajudaria o cliente (o campo e a mensagem já dizem o que
+  corrigir) e ampliaria o contrato sem necessidade. A mensagem foi trocada para explicar a faixa —
+  "Saldo inicial em centavos inteiros, entre -R$ 90.071.992.547.409,91 e R$ 90.071.992.547.409,91." — em vez de
+  dizer apenas "sem casas decimais" para um inteiro grande; o texto dos demais campos não muda.
+
+### D294 — Defesa em profundidade no serviço com a mesma mensagem
+- **Contexto:** `ContaFinanceiraService.centavos` já refazia a validação de inteiro para chamadas internas
+  (D18/D25); sem a regra ali, uma importação futura poderia gravar valor que a borda recusa.
+- **Escolha:** o helper recusa `< -TETO_SEGURO` e `> TETO_SEGURO` com `ValorInvalidoException` +
+  `ErroCampo("saldoInicialCentavos", ...)`, usando a mesma mensagem da borda. O teste HTTP atravessa o serviço;
+  a constante é a única fonte do número.
+- **Motivo:** mantém o contrato único do módulo (§4 da spec) e evita duas mensagens/limites divergentes.
+
+### D295 — Sem backfill ou migration; dado legado continua legível
+- **Contexto:** uma conta gravada acima do teto só existe em ambiente de desenvolvimento (a 4.0 não foi
+  publicada); a leitura de saldo já foi endurecida na F1-T05 (dado do banco que estoura = 500 genérico, D161/D165).
+- **Opções:** (a) migration que corta/limpa contas acima do teto; (b) nenhuma migration e a próxima edição da
+  conta exige valor na faixa; (c) bloquear a leitura dessas contas.
+- **Escolha:** (b). Nenhuma migration: a coluna `BIGINT` já comporta o teto e migrations não são aplicadas pelo
+  agente. O dado legado continua lido como hoje (conta parada devolve o número; com movimento que estoura, 500
+  genérico) e a edição passa a ser a oportunidade de corrigir.
+- **Motivo:** (a) destruiria dado sem necessidade e exigiria migration de módulo em tarefa de validação; (c)
+  mudaria leitura/contrato sem decisão. O `SaldosFinanceirosApiTests` passou a semear o valor por SQL justamente
+  para provar que esse estado **não é mais criável pela API**, mas continua tratado na leitura.
+
+### D296 — Expectativas de `Long.MAX_VALUE` mudaram pela regra do dono; nenhum teste enfraquecido
+- **Contexto:** `ContasFinanceirasApiTests.saldoLongMaxMinPreservados` afirmava que `Long.MAX_VALUE`/`MIN_VALUE`
+  eram aceitos (contrato da F1-T01), e `SaldosFinanceirosApiTests` criava a conta no limite **pela API** para o
+  cenário de estouro na leitura.
+- **Opções:** (a) apagar os dois cenários; (b) inverter o primeiro (400) e semear o segundo por SQL; (c) manter
+  as expectativas antigas e só adicionar o teto em outro campo.
+- **Escolha:** (b). O primeiro virou `saldoAcimaDoTetoSeguroEh400` (limites aceitos, 4 recusados com campo e
+  mensagem, `PUT` sem efeito e sem incrementar `versao`) e o serviço ganhou `servicoRecusaSaldoForaDoTetoSeguro`
+  (chamada direta, `VALOR_INVALIDO` com o campo e nada gravado); o segundo mantém exatamente o cenário de estouro,
+  com o valor gravado por `jdbc.update` (dado legado — o único jeito de existir depois da DD-05). O teste de
+  propriedades ganhou 1.000 casos e a fronteira dos dois sentidos.
+- **Motivo:** (a) perderia a cobertura dos limites e do 500 legado; (c) deixaria a suíte afirmando o contrário da
+  decisão do dono e falharia no gate. A mudança é **de contrato**, não de rigor: nenhum caso foi removido e a
+  cobertura de borda aumentou.
+
+### D297 — Teste de propriedades se aplica: a regra é de representação, não de cálculo
+- **Contexto:** a salvaguarda do modo autônomo exige teste baseado em propriedades em cálculo financeiro. A
+  F1-T11 não soma/divide/parcela nada (o cálculo é F1-T05/F2-T04), mas a **fronteira** `[-2^53+1, 2^53-1]` é uma
+  regra de representação com infinitos casos.
+- **Escolha:** estender `LancamentoValorPropriedadesTests` com 1.000 `long` (fixos nos extremos; metade aleatória
+  livre e metade aleatória dentro do teto) provando "aceita **se e somente se** está na faixa", o JSON idêntico de
+  volta e o caminho do campo no erro; teste próprio para o limite inclusivo e para `teto ± 1`/`Long.MIN/MAX`.
+  `DinheiroTests` (3.000 casos) continua sendo a prova do cálculo financeiro no mesmo gate.
+- **Motivo:** a propriedade é a forma natural de provar um intervalo e pega regressão de off-by-one (`<` × `<=`,
+  sinal do piso) que um teste de exemplo não pega; não inventa fórmula nem muda o domínio.
+
+### D298 — Documentação e evidência: sem número inventado
+- **Escolha:** spec `docs/specs/F1-T11-teto-centavos.md` (contrato, CAs, §12 com a entrega); roadmap com a nota
+  de entrega; `REGRAS-DE-NEGOCIO.md` (RN-001 ganha a frase do teto de representação); `CHECKLIST-RELEASE-4.0.md`
+  P2 marcada como decidida (DD-05)/implementada; `THREAT-MODEL.md` T5 cita a recusa de valor não representável;
+  `docs/PROGRESS.md` com a entrega e o gate real. **Sem migration, dependência, CI ou mudança de cliente.**
+- **Motivo:** a decisão do dono precisa de rastreabilidade e a evidência só afirma o que o gate executou;
+  `--postgres` continua condição de merge no CI (backend) e foi tentado localmente, com o resultado registrado.
+
+## Pendências registradas para a F1-T11-api
+
+- **Agregados de saída (`> 2^53-1`):** a DD-05 limita a **entrada**. Uma soma de várias contas no teto pode, em
+  tese, passar do inteiro seguro e o cliente exibir `—` (a leitura já falha em 500 se o `long` estourar). Volume
+  irreal no espaço pessoal; revisar na **F3-T03 (exportação)** ou na primeira conta acima de ~R$ 90 trilhões.
+- **Exclusão de conta/blocos de saldo legados:** não há backfill (D295). Ambientes de desenvolvimento com conta
+  acima do teto só corrigem pela edição (que passa a exigir a faixa) ou por SQL manual do dono.
+- **Clientes:** nenhuma mudança necessária; se o produto quiser mensagem amigável para 400 por teto, o web/app já
+  exibem `errors[].mensagem` (não implementado nesta tarefa porque não há parte `-web`/`-mobile`).
+- **`--postgres` no CI:** a regra é de tipo `BIGINT`/validação Java e não muda schema; a paridade continua provada
+  pelo job `web-postgres` (condição de merge da fase), não por este diff.

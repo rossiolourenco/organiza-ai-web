@@ -1,6 +1,6 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-12-01_
+_Última atualização: 2026-12-02_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
@@ -46,6 +46,8 @@ _Última atualização: 2026-12-01_
   (`fluxoE2EIsolamentoSobRlsNoPostgreSQL` com a aplicação como `organiza_ai_app`) e o **checklist de release 4.0**
   (`docs/financas/CHECKLIST-RELEASE-4.0.md`, com R14/pinning e gaps mobile de dono `organiza-ai`); a `-web` foi
   entregue em 2026-12-01 e a `-mobile` em 2026-12-02 (E2E de tela do app + roteiro de aparelho — ver entrega abaixo).
+  A **F1-T11-api** fechou o **teto `2^53-1`** do saldo inicial (DD-05/P2): 400 por campo na borda e no serviço,
+  limite inclusivo e teste de propriedades (ver entrega abaixo).
   **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI e
   as assinaturas do checklist.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
@@ -736,6 +738,18 @@ _Última atualização: 2026-12-01_
   saldos não derivável, `PUT` de conta com corpo completo validado antes do 409, `GET`/query exigidos no servidor
   falso, esperas de carregamento corrigidas e título do 401 alinhado ao que o teste prova. **F1-T10 fica ✅ nas três
   partes**; **§9.1 no aparelho, §9.2/§9.3 e §10 seguem do dono** (bloqueadores do release).
+- Entregue em 2026-12-02 (modo autônomo): **F1-T11-api** — **teto `2^53-1` nos valores em centavos** (DD-05/P2):
+  `LimiteCentavos.TETO_SEGURO` (9.007.199.254.740.991 centavos = R$ 90.071.992.547.409,91) virou o padrão de
+  `@CentavosInteiros` (com `minimo` simétrico); `POST`/`PUT /api/financas/contas` recusam saldo fora de
+  `[-(2^53-1), 2^53-1]` com **400 `DADOS_INVALIDOS`** e `errors[saldoInicialCentavos]`, e o serviço repete com
+  `VALOR_INVALIDO` (defesa em profundidade); o limite é inclusivo e volta/grava sem truncar. Lançamento,
+  transferência e ajuste mantêm o teto de R$ 100 bi (10^13 < 2^53-1) e o JSON continua numérico. **2 testes novos**
+  (1.000 `long` no teste de propriedades: aceita se e somente se dentro da faixa, fronteira nos dois sentidos; e a
+  chamada direta ao serviço provando a defesa em profundidade com `VALOR_INVALIDO`) e
+  `Long.MAX_VALUE`/`MIN_VALUE` deixam de ser aceitos na conta; os dois cenários antigos de limite foram
+  **adaptados, não removidos** — o de estouro na leitura passou a semear o dado legado por SQL (a API não cria mais
+  o estado). **Sem migration, dependência, cliente ou mudança de Tarefas/Admin**; `--backend` **564 H2**, 0
+  falhas/erros/ignorados; decisões D291–D298; spec `docs/specs/F1-T11-teto-centavos.md`.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -751,6 +765,8 @@ _Última atualização: 2026-12-01_
 - **F1-T10** — `-api`, `-web` e `-mobile` entregues (E2E do MVP, isolamento geral, cenário PG, E2E de tela, E2E de
   tela do app e roteiro de aparelho); tarefa ✅ no roadmap. **O fechamento depende do dono:** executar §9.1 no
   aparelho + §9.2/§9.3/§10, `--postgres` no CI e assinaturas do checklist.
+- **F1-T11** — `-api` entregue em 2026-12-02 (teto `2^53-1`, DD-05/P2); **sem partes Web/Mobile**; tarefa ✅ no
+  roadmap.
 
 ## Próximas tarefas
 
@@ -958,6 +974,7 @@ _Última atualização: 2026-12-01_
 | 2026-12-01 | F1-T10-web: dívidas da F1-T08 fechadas — foco no erro/carregando/título do resumo (`tabindex="-1"`, `ViewChild`) e `[queryParams]` materializado/estável; 3 testes de regressão, sem mudança de contrato | spec F1-T10 §13.5, resumo.component.spec, DECISOES-F1 (D281) |
 | 2026-12-01 | F1-T10-web: §8 do checklist em 8.1–8.12 (evidência × execução manual × dívidas dono/gatilho; P1–P15 preservadas) e **11 testes novos / 461 Karma** com gate full verde; backend/banco intocados | CHECKLIST-RELEASE-4.0 §8, spec F1-T10 §13.4/§13.7, DECISOES-F1 (D282, D283, D284) |
 | 2026-12-01 | F1-T10-web (rodada 1): previsto do `E2E-WEB.md` §4 com `data=30/11` **e** valores de hoje (Corrente `R$ 2.995,00`/total `R$ 3.495,00`), W5 alinhado à RN-015/§4 (conta descartável, cartão arquivado até W15), foco de Contas como dívida no 8.11, W19/build de produção só no ensaio; badge "Pendente" e "Corrente → Poupança" conferidos dentro de `li.lancamento-item.transferencia`; spy de `Storage` antes do harness/navegação (3/7/8); spec nova do wiring de `app.routes.ts`; referências `§3.6`→`§6`, `§8.3`→`§8.9`, `P8/§6.5`→§6.5 do `THREAT-MODEL.md` e PII de `usuario` vinculada a R1/P8; **12 testes novos / 462 Karma** | reviewer/security-auditor (rodada 1), spec F1-T10 §13.7/§13.8, DECISOES-F1 (D285) |
+| 2026-12-02 | F1-T11-api: teto `2^53-1` no padrão de `@CentavosInteiros` (com `minimo` simétrico) e em `LimiteCentavos.TETO_SEGURO`; 400 `DADOS_INVALIDOS`/`VALOR_INVALIDO` por campo no saldo inicial, limite inclusivo e mensagem com a faixa; sem migration/backfill (dado legado lido como antes); tetos de R$ 100 bi do lançamento/transferência/ajuste inalterados e JSON numérico mantido | DD-05, spec F1-T11, DECISOES-F1 (D291–D298) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -971,6 +988,11 @@ _Última atualização: 2026-12-01_
   **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
   `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6/§13.6;
   decisões D271–D284.
+- **F1-T11 — agregados acima de `2^53-1` e dado legado (baixo):** a DD-05 limita a **entrada**; a soma de várias
+  contas no teto pode, em tese, passar do inteiro seguro (o servidor continua exato e o cliente mostra `—`). Volume
+  irreal no espaço pessoal; revisar na **F3-T03 (exportação)**. Não há backfill: conta gravada acima do teto (só em
+  desenvolvimento, a 4.0 não foi publicada) segue lida como antes e só corrige pela edição (que exige a faixa) ou
+  SQL manual do dono.
 - **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
