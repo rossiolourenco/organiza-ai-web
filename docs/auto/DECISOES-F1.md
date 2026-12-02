@@ -4458,8 +4458,8 @@
 
 ### D368 — Retenção e exclusão: PII 6 meses, trilha enquanto a conta existir, backup 14/30 e reconciliação
 - **Contexto:** a política antiga dizia "backups por até 30 dias" e "remoção imediata"; a DD-03 anonimiza IP/UA em 6
-  meses e a DD-10 mantém 14 dias local/30 remoto com exclusão não imediata. A retenção completa da trilha é F3-T07 e
-  não pode virar promessa com prazo.
+  meses e a DD-10 mantém 14 dias local e até 30 remotos conforme o lifecycle (qualificado na D378) com exclusão não
+  imediata. A retenção completa da trilha é F3-T07 e não pode virar promessa com prazo.
 - **Opções:** (a) copiar os prazos internos (inclusive "até F3-T07"); (b) declarar só o que o código faz hoje, sem
   prazo futuro; (c) omitir retenção da trilha.
 - **Escolha:** (b): conta/conteúdo/financeiro enquanto a conta existir; trilha (operação/valores/autoria) enquanto a

@@ -23,7 +23,7 @@ A Política de Privacidade pública (`/privacidade`) e os Termos de Uso (`/termo
 **Tarefas**. Desde a Fase 1, a mesma conta também trata **dados financeiros** (contas, categorias, lançamentos,
 transferências, ajustes, saldos e a trilha de auditoria). O checklist de release 4.0 (**item 5.2**) exige que a
 política e os termos mencionem esses dados antes de ligar a flag em produção: quais dados, finalidade, base legal,
-retenção (PII 6 meses; trilha até a F3-T07; backup 14 dias local/30 remoto), exclusão de conta (apaga espaço/trilha,
+retenção (PII 6 meses; trilha até a F3-T07; backup 14 dias local e até 30 remotos conforme o lifecycle), exclusão de conta (apaga espaço/trilha,
 DD-03), exportação (F3-T03) e o **backup externo** — Backblaze B2 como operador, região como **transferência
 internacional** e exclusão **não imediata** (as cópias seguem 14/30 dias; restaurar exige reconciliação).
 
@@ -182,7 +182,8 @@ base legal/RIPD, a região do bucket e a assinatura** continuam com o dono (chec
   dependência nova; as páginas continuam públicas e fora do `AppShellComponent`.
 - **Fatos cobertos:** contas/categorias/lançamentos/transferências/ajustes; trilha (operação, data/hora,
   antes/depois, autoria) e IP/UA anonimizados em **6 meses** (DD-03); finalidades e bases legais (execução de
-  contrato/legítimo interesse); retenção da conta/conteúdo/financeiro, **14 dias local/30 remoto** e exclusão não
+  contrato/legítimo interesse); retenção da conta/conteúdo/financeiro, **14 dias local e até 30 remotos conforme o
+  ciclo de vida** e exclusão não
   imediata com reaplicação na restauração (DD-10); exclusão da conta remove espaço/trilha; exportação pela F3-T03
   atendida pelo canal de contato até lá; **Backblaze B2** como operador do dump **cifrado**, chave privada fora da
   infraestrutura e **transferência internacional** (corrige "sem transferência internacional"); termos delimitam a

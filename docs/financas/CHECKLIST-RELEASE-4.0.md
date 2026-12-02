@@ -222,7 +222,7 @@
 
 - [x] **8.1 E2E automatizado do MVP no gate.** `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless`
   executa o `describe` "E2E de tela do MVP de Finanças" **8/8** (a suíte fechou em **462 Karma** na F1-T10 — 461 da
-  entrega + 1 do wiring das rotas — e está em **469** após a F1-T15-web): navegação `/financas` → contas, contas (criar/arquivar/excluir),
+  entrega + 1 do wiring das rotas — e está em **473** após a F1-T15-web: 469 na entrega + 4 da rodada 1): navegação `/financas` → contas, contas (criar/arquivar/excluir),
   categorias (criar), lançamentos (lista com sinais, transferência consolidada e ajuste), transferência e ajuste
   **criados pelo formulário**, consulta, lote, histórico, saldos, resumo e arquivamento/exclusão, com os
   corpos/`Idempotency-Key` conferidos. Evidência: log do gate `bash scripts/verify-premium.sh` (full, 2026-12-01) e

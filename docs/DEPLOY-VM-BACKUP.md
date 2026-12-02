@@ -317,7 +317,8 @@ contagens conferem com uma referência conhecida. Se falhar, **não ligue a flag
 - Backup e banco na mesma VM; a cópia no B2 é o que sobrevive à perda do servidor. Perder a chave privada perde
   **todos** os backups (por desenho).
 - O dump contém dados de todos os espaços e a trilha (PII); o backblaze B2 é **operador** (recebe o dump completo,
-  cifrado), a região é **transferência internacional** e a retenção é 14 dias local/30 remoto. A exclusão de conta
+  cifrado), a região é **transferência internacional** e a retenção é **14 dias local e até 30 remotos conforme o
+  lifecycle configurado** (regra do bucket a configurar pelo dono). A exclusão de conta
   **não apaga imediatamente** as cópias; restaurar uma cópia pode ressuscitar dados e exigir reconciliação. Base
   legal/RIPD são pendência do dono (`docs/financas/SEGURANCA-LGPD.md`).
 - O `age` **não autentica o remetente**: quem tiver a chave pública pode cifrar qualquer conteúdo. O SHA-256
