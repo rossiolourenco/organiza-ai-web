@@ -5,8 +5,9 @@
 >
 > Como usar: cada item é **verificável** (comando, consulta ou artefato citado) e só pode ser marcado `[x]` com a
 > evidência ao lado. Item sem dono/data **bloqueia** o release; item classificado como **dívida aceita** não bloqueia,
-> mas precisa de dono e gatilho. As decisões do dono em `docs/financas/DECISOES-DONO.md` (DD-01..DD-03) valem sempre.
-> Este documento **não** aplica migration, não faz deploy e não muda código: ele é o roteiro da janela.
+> mas precisa de dono e gatilho. As decisões do dono em `docs/financas/DECISOES-DONO.md` (**DD-01..DD-11**) valem
+> sempre e estão mapeadas no §7.1. Este documento **não** aplica migration, não faz deploy e não muda código: ele é o
+> roteiro da janela.
 
 ## 1. Versão e janela
 
@@ -90,23 +91,34 @@
   flag ligada (1 h após o start e a cada 24 h), por espaço e com `GRANT UPDATE (ip,user_agent)` + política própria;
   evidência `ExpurgoPiiAuditoriaTests`/PG. A retenção **completa** da trilha e a cascata `espaco_id` (R2) ficam com
   **F3-T07/F4-T01**; a PII do núcleo (`sessoes`, `auditoria_admin`, `tentativas_login` — **R16**) também com **F3-T07**.
-- [ ] **5.2** **Política de privacidade e termos mencionam dados financeiros**: quais dados (contas, lançamentos,
-  valores, datas, categorias, trilha), finalidade, base legal, retenção (PII 6 meses; trilha até F3-T07; backup 14
-  dias local/30 remoto), exclusão de conta (apaga espaço/trilha, DD-03) e exportação (F3-T03). **Backup externo:** o
-  **Backblaze B2** é **operador** (recebe o dump completo, cifrado), a região é **transferência internacional**, a
-  exclusão **não é imediata** (as cópias seguem 14/30 dias e restaurar pode ressuscitar dados, exigindo
-  reconciliação); base legal/RIPD são pendência do dono. Dono: produto/jurídico.
-  **Gatilho:** antes de ligar a flag em produção.
+- [x] **5.2a Política de privacidade e termos mencionam dados financeiros (texto versionado).** `/privacidade`
+  descreve contas, categorias, lançamentos, transferências e ajustes, a **trilha** (antes/depois/autoria) e a PII
+  (IP/UA anonimizados em **6 meses**), finalidades, bases legais (execução de contrato/legítimo interesse),
+  retenção (conta enquanto existir; backup **14 dias local/30 remoto**; exclusão da conta apaga espaço/trilha —
+  DD-03), a **exportação** (prevista na F3-T03; pedido pelo canal de contato até lá), o **Backblaze B2** como
+  operador do dump cifrado com a chave privada fora do servidor e a **transferência internacional**; `/termos`
+  inclui Finanças e o escopo da 4.0 (sem banco/Open Finance/movimentação, DD-11); `/excluir-conta` lista os dados
+  financeiros removidos. Evidência: `frontend/src/app/pages/legal/legal.component.html` +
+  `pages/excluir-conta/excluir-conta.component.html`, testes `legal.component.spec.ts` (7 casos) e
+  `excluir-conta.component.spec.ts` (2), inventário interno em `docs/privacy/data-inventory.md` (F1-T15-web,
+  2026-12-02; gate full verde). Dono: produto/jurídico.
+- [ ] **5.2b Revisão jurídica, base legal/RIPD e assinatura da política/termos.** Conferir validade da base legal,
+  o **RIPD** do backup externo (operador, transferência internacional, retenção 14/30 e exclusão não imediata com
+  reconciliação), a região do bucket e a retenção completa da trilha (F3-T07). Dono: produto/jurídico.
+  **Gatilho:** antes de ligar a flag em produção; sem a assinatura (§11), o item 5.2 continua bloqueador do
+  release.
 - [ ] **5.3** **Tokens/sessão:** Bearer opaco com hash SHA-256, HTTPS/HSTS, `Cache-Control: no-store`, expiração e
-  logout; **R1** (token no `localStorage` do web) continua decisão do dono (§6.1 do `THREAT-MODEL.md`) e a **CSP**
-  (§6.5 do `THREAT-MODEL.md`) só conta como mitigação quando estiver versionada e testada. W10 (logout em outra aba)
-  é a **P15** do §7 (tarefa de sessão do núcleo).
+  logout; **R1** (token no `localStorage` do web) foi **decidida na DD-09**: mantido o Bearer em `localStorage` na
+  4.0, mitigado pela CSP (DD-08), com a migração para cookie `HttpOnly` + CSRF em **tarefa própria do núcleo depois
+  da 4.0**; a **CSP** está versionada e testada (F1-T13-web/P8) e **só conta como mitigação ativa depois de
+  aplicada no Nginx** (dono, janela). W10 (logout em outra aba) é a **P15** do §7 (tarefa de sessão do núcleo).
 - [ ] **5.4** **LGPD:** exclusão de conta testada (204 + espaço/trilha removidos); exportação é a **F3-T03** (com
   prefixo anti-fórmula, RNF-05); registro de acesso/leitura é a **F3-T07**. Nada de dado pessoal em log
   (`server.error.include-stacktrace=never`, guarda de log financeiro); a **PII da trilha** (IP/UA) é a §5.1/DD-03 e o
   risco de **valor financeiro no `PSQLException` do log de um 500** (R17) é a decisão **P12** do §7.
 - [ ] **5.5** **R13** `app.rls.exigir-usuario-restrito=true`; **R5** `X-Forwarded-For`/`real_ip` no Nginx; **R15**
-  PostgreSQL sem TLS em loopback (aceito, revisão de infra); **R3** criptografia/retenção do dump de backup —
+  PostgreSQL sem TLS em loopback — **dispensado pela DD-10** (reavaliar se o banco sair da mesma máquina); **R3**
+  criptografia/retenção do dump de backup —
   **DD-10 implementada no repositório na F1-T14** (`age` + B2 + 14 dias local/30 remoto, guia §7); falta instalar e
   testar a restauração; **T8** (integridade/disponibilidade da cópia remota) segue **parcialmente mitigado** até a
   application key **sem `deleteFiles`**, o bucket com **Versioning + Object Lock** e o hash SHA-256 guardado **fora
@@ -117,6 +129,11 @@
   Nginx e a API com `default-src 'none'`. Sem segredo no repositório/log/bundle.
 - [ ] **5.7** Threat model revisado e assinado (API/Web em `docs/financas/THREAT-MODEL.md`; Mobile em
   `organiza-ai/docs/financas/THREAT-MODEL-MOBILE.md`), com R14 e os gaps mobile tratados no §10.
+- [ ] **5.8 IA e Open Finance (DD-11).** Fora da 4.0: nenhuma integração bancária, nenhum dado de cartão ou
+  credencial, nenhuma movimentação de dinheiro e nenhum fornecedor de IA nesta versão; fornecedor, base
+  legal/consentimento, payload permitido e RIPD são decisão da Fase 4 (F4-T02/F4-T05). O texto público
+  (`/privacidade`, `/termos`) declara esse escopo (F1-T15-web) — conferir antes de ligar a flag. Dono:
+  produto/jurídico.
 
 ## 6. CI, gate e artefato
 
@@ -139,37 +156,50 @@
 
 ## 7. Dívidas registradas e decisões do dono (dono/gatilho)
 
-> Nenhuma destas decisões foi implementada na F1-T10-api: elas estão aqui para o dono decidir. A recomendação é do
-> executor e não substitui a decisão. **Atualização de 2026-12-02:** P2 foi decidida pelo dono (DD-05) e implementada
-> na `F1-T11-api` (teto `2^53-1` no saldo inicial, 400 por campo); as demais continuam como estavam. **P4 ganhou a
-> ferramenta na `F1-T12-api`** (`scripts/carga-financas.sql`, `scripts/carga-financas-limpar.sql` e
-> `scripts/medir-p95-financas.mjs`, runbook em `docs/financas/CARGA-E-P95.md`); a **medição no ensaio continua
-> pendente do dono** (DD-06).
+> **Atualização de 2026-12-02 (F1-T15-web).** As decisões do dono **DD-04 a DD-11** foram tomadas e estão mapeadas
+> no §7.1. As linhas P1–P16 registram a decisão e o que falta **executar** (quando há ação do dono); nenhuma reabre
+> uma decisão já tomada. Atualizações anteriores: P2 decidida (DD-05) e implementada na `F1-T11-api`; P4 ganhou a
+> ferramenta na `F1-T12-api` (medição no ensaio pendente — DD-06); P6/P8 versionadas na `F1-T13-web` (aplicação
+> pendente); o backup da DD-10 foi versionado na `F1-T14-api` (instalação/restauração pendentes).
+
+### 7.1 Decisões do dono aplicadas (DD-04 a DD-11)
+
+| Decisão | Data | O que decide | Onde aparece neste checklist |
+|---|---|---|---|
+| DD-04 | 2026-12-02 | Aceita as recomendações do §7 para P1, P3, P5, P7 e P9–P15, sem trabalho novo na 4.0 | P1/P3/P5/P7/P9–P15 marcadas "Decidida (DD-04)" |
+| DD-05 | 2026-12-02 | Teto `2^53-1` recusado na API com 400 por campo, JSON numérico mantido | P2; spec `F1-T11-teto-centavos.md` |
+| DD-06 | 2026-12-02 | Medir p95 no ensaio antes do flag; otimizar só se passar de 300 ms | P4 (medição pendente do dono) |
+| DD-07 | 2026-12-02 | Nginx grava só o caminho, sem query, em `/api/financas/` | P6; §5.5/R21; F1-T13-web |
+| DD-08 | 2026-12-02 | CSP antes da flag: report-only no ensaio, bloqueio no deploy | P8; §5.3; F1-T13-web |
+| DD-09 | 2026-12-02 | Mantém Bearer em `localStorage` na 4.0, mitigado pela CSP; cookie `HttpOnly` + CSRF depois | §5.3; P15; R1 do threat model |
+| DD-10 | 2026-12-02 | Sem TLS app↔banco (loopback); backup `age` + B2 diário, chave fora da VM, 14 dias local | §2.1; §5.5 (R3/R15/T8); F1-T14-api |
+| DD-11 | 2026-12-02 | IA e Open Finance fora da 4.0 (fornecedor/base legal/RIPD na F4) | §5.8; P16; `/privacidade` e `/termos` |
 
 | # | Tema | Opções | Recomendação | Dono | Gatilho |
 |---|---|---|---|---|---|
-| P1 | Rota legada `GET /api/financas/lancamentos` (array, `Deprecation: true`, teto 1.000) | (a) manter só até o app migrar; (b) remover agora; (c) manter indefinidamente | (a) manter com `Deprecation`; remover quando `F1-T06-web` (já migrada) e `F1-T06-mobile` estiverem publicadas; nunca na mesma janela do flag | produto + mobile | última parte `-mobile` que consome a lista |
+| P1 | Rota legada `GET /api/financas/lancamentos` (array, `Deprecation: true`, teto 1.000) | (a) manter só até o app migrar; (b) remover agora; (c) manter indefinidamente | **Decidida (DD-04):** (a) manter com `Deprecation`; remover quando `F1-T06-web` (já migrada) e `F1-T06-mobile` estiverem publicadas; nunca na mesma janela do flag | produto + mobile | última parte `-mobile` que consome a lista |
 | P2 | Teto `2^53-1` em valores/saldo inicial (D165) | (a) aceitar (JS perde precisão acima de 2^53−1); (b) recusar na borda (validação aditiva, 400); (c) trocar `valorCentavos` por string no contrato | **Decidida (DD-05) e implementada na F1-T11-api (2026-12-02):** (b) na borda e no serviço, 400 por campo, JSON numérico mantido; (c) só em versão maior | produto/API | fechada — ver spec `docs/specs/F1-T11-teto-centavos.md` |
-| P3 | Entrada do módulo `/financas` (D27: contas × resumo) | (a) manter contas; (b) abrir o resumo | (a) manter até medir uso; o resumo já é o primeiro item do nav (D257) | produto/UX | métrica de uso/F1-T10-web / 4.1 |
-| P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | **Ferramenta entregue na `F1-T12-api`** (2026-12-02): `scripts/carga-financas.sql` (10 mil por SQL, RLS), `scripts/carga-financas-limpar.sql` e `scripts/medir-p95-financas.mjs` (p50/p95/p99 das 6 rotas de leitura, `exit 1` acima de 300 ms), com runbook em `docs/financas/CARGA-E-P95.md`. **Falta o dono rodar no ensaio** e registrar o número; índice só se a medição passar de 300 ms. (b)/(c) continuam como opções **somente com medição** | API/perf (dono roda no ensaio) | antes do flag em produção — **medição pendente** |
-| P5 | N+1 do lote (D249) | (a) manter (≤ 100 SELECTs); (b) consolidar `findByIdInAndEspacoId` | (b) se a medição da P4 mostrar custo; hoje é aceitável no volume pessoal | API | medição da P4/lote grande |
-| P6 | `?texto=` no `access.log` (R21/D204) | (a) `log_format` sem query; (b) busca por POST; (c) aceitar | **(a) versionada na `F1-T13-web`** (2026-12-02): `docs/deploy/nginx/financas-log-sem-query.conf` + `financas-location-sem-query.conf` (`location ^~`, verificados por `npm run build:verificar-csp`, 79 verificações); **falta o dono aplicar no Nginx**, validar com um termo sintético e **conferir também o `error.log`** (§5 do `CSP-E-NGINX.md`) — em 5xx/timeout/499 ele ainda registra a linha com a query; **residual aceito** (suprimir perderia o detalhe do erro de upstream). (b) só com mudança de contrato | infraestrutura | janela de deploy 4.0 — **aplicação pendente** |
-| P7 | Rate limit por instância (R6/DD-02) | (a) manter 60/min por instância; (b) trava distribuída | (a) no 4.0 (uma instância); (b) antes de multi-instância | infra/API | F2-T05/multi-instância |
-| P8 | CSP da SPA (R1/W1/W2) | (a) versionar `default-src`/`frame-ancestors` e testar; (b) manter só HSTS/frame DENY | **(a) entregue na `F1-T13-web`** (2026-12-02): política em `docs/deploy/nginx/csp-spa-{report-only,bloqueio}.conf` (12 diretivas exatas, sem extra/repetida, `unsafe-inline` só em `style-src`), build de produção aberto no Chrome sob a política (79 verificações, 0 falhas, com controle negativo e mutação); **falta o dono aplicar report-only no ensaio, validar o console, trocar para bloqueio no deploy e conferir os cinco headers** (CSP + HSTS + nosniff + Referrer-Policy + Permissions-Policy — a herança do `add_header` pode tê-los deslocado) | segurança | janela de deploy — **aplicação pendente** |
-| P9 | Upgrade do Expo SDK (P0 do 3.4) e `normalizeServer` morto | (a) upgrade antes do 4.0; (b) 3.4/4.1 | (a) se o build 4.0 do app depender; senão (b) com data | mobile | antes do build 4.0 do app |
-| P10 | Rota individual de lançamento recusa ajuste/transferência (422) | (a) manter; (b) rota própria só para leitura | (a) manter; é o contrato aprovado | API/produto | se o app precisar de `GET` por id de transferência |
-| P11 | Cursor/id do histórico forjável e ids globais (R20) | (a) aceitar até a F4 (sem vazamento); (b) escopar ids por espaço | (a) aceitar; revisar numeração/escopo na F4 | API/F4 | F4-T01 |
-| P12 | **R17** — valor financeiro na mensagem do `PSQLException` do log de um 500 (stack trace no servidor) | (a) **aceite formal**: o log fica no servidor, `server.error.include-stacktrace=never` e nenhum detalhe vai ao cliente (Problem Details); (b) **sanitizar o stack trace global** do núcleo (logger/filtro que corta a mensagem do driver) | (b) se log passar a ser compartilhado/retido fora da VM ou se houver incidente com valor em log; hoje (a) basta e (b) é mudança de diagnóstico do núcleo | segurança/produto | revisão do checklist 4.0 / primeiro incidente com log fora da VM |
-| P13 | **R18** — `@RequestParam usuarioId` legado em Tarefas/Hábitos/Categorias (usuário ainda aceito do cliente) | (a) manter a borda (allowlist JSON + 403 na query divergente); (b) migrar controllers/serviços para o usuário da sessão | (b) em **tarefa própria de segurança**, coordenada com Web/Mobile (muda o contrato legado) | API/segurança | antes de um carve-out novo (ex.: importação multipart da F3-T04) |
-| P14 | **R10** — `GET /api/modulos` revela a existência de Finanças a qualquer conta ativa | (a) aceitar (não é segredo e exige sessão); (b) omitir `financas` do corpo enquanto a flag estiver `false` | (a) aceitar; a rota já exige Bearer e conta ativa | produto/API | ligar a flag em produção |
-| P15 | **W10** — logout/expiração em uma aba não encerra a sessão já carregada nas outras | (a) aceitar até a tarefa de sessão (a próxima requisição de outra aba já vai sem Bearer → 401); (b) listener de `storage`/`BroadcastChannel` que limpa o estado na hora | (b) na tarefa de sessão do núcleo, junto do W12 | web/segurança | tarefa de sessão do núcleo / 4.1 |
+| P3 | Entrada do módulo `/financas` (D27: contas × resumo) | (a) manter contas; (b) abrir o resumo | **Decidida (DD-04):** (a) manter até medir uso; o resumo já é o primeiro item do nav (D257) | produto/UX | métrica de uso/4.1 |
+| P4 | p95 < 300 ms com 10 mil lançamentos (RNF-02, R19/R22/D155/D248) | (a) medir e aceitar; (b) índice de busca/`pg_trgm`/`unaccent`; (c) consulta única/rever `REPEATABLE READ` | **Decidida (DD-06); ferramenta entregue na `F1-T12-api`** (2026-12-02): `scripts/carga-financas.sql` (10 mil por SQL, RLS), `scripts/carga-financas-limpar.sql` e `scripts/medir-p95-financas.mjs` (p50/p95/p99 das 6 rotas de leitura, `exit 1` acima de 300 ms), com runbook em `docs/financas/CARGA-E-P95.md`. **Falta o dono rodar no ensaio** e registrar o número; índice só se a medição passar de 300 ms. (b)/(c) continuam como opções **somente com medição** | API/perf (dono roda no ensaio) | antes do flag em produção — **medição pendente** |
+| P5 | N+1 do lote (D249) | (a) manter (≤ 100 SELECTs); (b) consolidar `findByIdInAndEspacoId` | **Decidida (DD-04):** (a) manter; (b) só se a medição da P4 mostrar custo — hoje é aceitável no volume pessoal | API | medição da P4/lote grande |
+| P6 | `?texto=` no `access.log` (R21/D204) | (a) `log_format` sem query; (b) busca por POST; (c) aceitar | **Decidida (DD-07) e versionada na `F1-T13-web`** (2026-12-02): `docs/deploy/nginx/financas-log-sem-query.conf` + `financas-location-sem-query.conf` (`location ^~`, verificados por `npm run build:verificar-csp`, 79 verificações); **falta o dono aplicar no Nginx**, validar com um termo sintético e **conferir também o `error.log`** (§5 do `CSP-E-NGINX.md`) — em 5xx/timeout/499 ele ainda registra a linha com a query; **residual aceito** (suprimir perderia o detalhe do erro de upstream). (b) só com mudança de contrato | infraestrutura | janela de deploy 4.0 — **aplicação pendente** |
+| P7 | Rate limit por instância (R6/DD-02) | (a) manter 60/min por instância; (b) trava distribuída | **Decidida (DD-04):** (a) no 4.0 (uma instância); (b) antes de multi-instância | infra/API | F2-T05/multi-instância |
+| P8 | CSP da SPA (R1/W1/W2) | (a) versionar `default-src`/`frame-ancestors` e testar; (b) manter só HSTS/frame DENY | **Decidida (DD-08) e entregue na `F1-T13-web`** (2026-12-02): política em `docs/deploy/nginx/csp-spa-{report-only,bloqueio}.conf` (12 diretivas exatas, sem extra/repetida, `unsafe-inline` só em `style-src`), build de produção aberto no Chrome sob a política (79 verificações, 0 falhas, com controle negativo e mutação); **falta o dono aplicar report-only no ensaio, validar o console, trocar para bloqueio no deploy e conferir os cinco headers** (CSP + HSTS + nosniff + Referrer-Policy + Permissions-Policy — a herança do `add_header` pode tê-los deslocado) | segurança | janela de deploy — **aplicação pendente** |
+| P9 | Upgrade do Expo SDK (P0 do 3.4) e `normalizeServer` morto | (a) upgrade antes do 4.0; (b) 3.4/4.1 | **Decidida (DD-04):** (a) só se o build 4.0 do app depender; senão (b) com data | mobile | antes do build 4.0 do app |
+| P10 | Rota individual de lançamento recusa ajuste/transferência (422) | (a) manter; (b) rota própria só para leitura | **Decidida (DD-04):** (a) manter; é o contrato aprovado | API/produto | se o app precisar de `GET` por id de transferência |
+| P11 | Cursor/id do histórico forjável e ids globais (R20) | (a) aceitar até a F4 (sem vazamento); (b) escopar ids por espaço | **Decidida (DD-04):** (a) aceitar; revisar numeração/escopo na F4 | API/F4 | F4-T01 |
+| P12 | **R17** — valor financeiro na mensagem do `PSQLException` do log de um 500 (stack trace no servidor) | (a) **aceite formal**: o log fica no servidor, `server.error.include-stacktrace=never` e nenhum detalhe vai ao cliente (Problem Details); (b) **sanitizar o stack trace global** do núcleo (logger/filtro que corta a mensagem do driver) | **Decidida (DD-04):** (a) aceite formal; (b) só se o log passar a ser compartilhado/retido fora da VM ou houver incidente com valor em log — mudança de diagnóstico do núcleo | segurança/produto | revisão do checklist 4.0 / primeiro incidente com log fora da VM |
+| P13 | **R18** — `@RequestParam usuarioId` legado em Tarefas/Hábitos/Categorias (usuário ainda aceito do cliente) | (a) manter a borda (allowlist JSON + 403 na query divergente); (b) migrar controllers/serviços para o usuário da sessão | **Decidida (DD-04):** (b) em **tarefa própria de segurança do núcleo depois da 4.0**, coordenada com Web/Mobile (muda o contrato legado) | API/segurança | antes de um carve-out novo (ex.: importação multipart da F3-T04) |
+| P14 | **R10** — `GET /api/modulos` revela a existência de Finanças a qualquer conta ativa | (a) aceitar (não é segredo e exige sessão); (b) omitir `financas` do corpo enquanto a flag estiver `false` | **Decidida (DD-04):** (a) aceitar; a rota já exige Bearer e conta ativa | produto/API | ligar a flag em produção |
+| P15 | **W10** — logout/expiração em uma aba não encerra a sessão já carregada nas outras | (a) aceitar até a tarefa de sessão (a próxima requisição de outra aba já vai sem Bearer → 401); (b) listener de `storage`/`BroadcastChannel` que limpa o estado na hora | **Decidida (DD-04):** (b) na tarefa de sessão do núcleo depois da 4.0, junto do W12 | web/segurança | tarefa de sessão do núcleo / 4.1 |
+| P16 | IA e Open Finance (§6.6 do `THREAT-MODEL.md`) | (a) fora da 4.0; (b) antecipar para a 4.0 | **Decidida (DD-11):** (a) fora da 4.0; fornecedor, base legal/consentimento, payload permitido e RIPD na Fase 4 (F4-T02/F4-T05); o texto público já declara o escopo (F1-T15-web) | produto/jurídico | ao iniciar a F4; conferir antes de ligar a flag |
 
 ## 8. Web (`F1-T10-web`)
 
 > **Entrega da F1-T10-web (2026-12-01, modo autônomo).** O fluxo funcional é automatizado por
 > `frontend/src/app/financas/financas-mvp.e2e.spec.ts` (Karma + `HttpTestingController`, 8 cenários) e pelas specs
 > de componente; o que só o navegador prova está no roteiro `docs/financas/E2E-WEB.md` (W1–W22). Nenhuma decisão do
-> dono (P1–P15) foi implementada. Evidência da entrega e das correções da rodada 1: spec F1-T10 §13 (D285).
+> dono (P1–P16) foi implementada nesta parte. Evidência da entrega e das correções da rodada 1: spec F1-T10 §13 (D285).
 
 - [x] **8.1 E2E automatizado do MVP no gate.** `cd frontend && npm test -- --watch=false --browsers=ChromeHeadless`
   executa o `describe` "E2E de tela do MVP de Finanças" **8/8** (e a suíte fecha em **462 Karma**, 0 falhas — 461 da
@@ -194,9 +224,10 @@
 - [ ] **8.4 401 real e storage no navegador.** W16/W17 do roteiro: `authInterceptor` limpando sessão e navegando
   para o login, nenhum valor/nome/saldo em `localStorage`/`sessionStorage` (só token/`usuario`/preferência de
   módulo). **PII:** `usuario` guarda **nome e e-mail** e o token fica em `localStorage` — isso é o estado da
-  **decisão do dono R1** (Bearer no `localStorage` × cookie `HttpOnly`) e da **P8** (CSP), no §7 deste checklist e
-  nos itens 1 e 5 do §6 do `THREAT-MODEL.md`; o roteiro registra o estado com o aceite, não o trata como desenho
-  definitivo. Evidência: print do DevTools → Application e da tela de sessão expirada. Dono: web/QA. **Gatilho:** 8.2.
+  **decisão do dono DD-09** (Bearer no `localStorage` na 4.0, mitigado pela CSP/DD-08; cookie `HttpOnly` + CSRF
+  depois) e da **P8** (CSP), no §7 deste checklist e nos itens 1 e 5 do §6 do `THREAT-MODEL.md`; o roteiro registra
+  o estado com o aceite, não o trata como desenho definitivo. Evidência: print do DevTools → Application e da tela
+  de sessão expirada. Dono: web/QA. **Gatilho:** 8.2.
 - [x] **8.5 Rotas lazy/protegidas com a flag desligada.** `financas.routes.spec.ts` protege todos os links diretos
   (`/financas`, `/financas/contas`, `/financas/resumo`, `/financas/lancamentos`, `/financas/categorias`) → `/home` e
   a nova spec de wiring importa `app.routes.ts` para exigir `loadChildren` + `canActivate: [financasGuard]` na
@@ -224,7 +255,7 @@
   `tabindex="-1"`, foco no título no sucesso) e `[queryParams]` estável (filtros materializados na resposta, sem
   recriar objetos a cada detecção de mudanças), com testes de regressão; sem mudança de contrato/API. Evidência:
   `resumo.component.spec.ts`; spec F1-T10 §13.5; decisão D281.
-- [x] **8.11 Dívidas web com dono/gatilho (sem implementar P1–P15).** Item de **registro**: não bloqueia o release
+- [x] **8.11 Dívidas web com dono/gatilho (sem implementar P1–P16).** Item de **registro**: não bloqueia o release
   por si, mas as dívidas abaixo continuam abertas com dono e gatilho (evidência: spec F1-T10 §13.6 e §7 deste
   checklist): **data do rápido no fuso do espaço** (hoje `dataHojeApi`; alinhar exige `Clock`/endpoint novo —
   dono API/produto, gatilho F4/primeira reclamação), **P3 entrada do módulo** (`/financas` em contas; o resumo já é
@@ -233,11 +264,12 @@
   wrap-up da fase, não pelo agente), **foco após erro/retry em Contas/Categorias/Lançamentos** (hoje o foco pode
   cair no `body`; só o resumo devolve o foco — dono web/UX, gatilho 8.8/próxima passada de acessibilidade),
   **R21** (`?texto=` no `access.log`; `log_format` sem query — dono infraestrutura, janela 4.0/P6), **CSP e token
-  no `localStorage`** (R1/W1/W2; P8 e item 5 do §6 do `THREAT-MODEL.md`, com `usuario` guardando nome/e-mail — PII)
+  no `localStorage`** (R1/W1/W2; P8/DD-08 e DD-09, com `usuario` guardando nome/e-mail — PII)
   e **`normalizeServer` no mobile** (dono `organiza-ai`, P9/§10). Nenhuma foi implementada aqui. **Atualização
   `F1-T13-web` (2026-12-02):** a CSP e o `log_format` sem query foram **versionados e testados**
   (`docs/deploy/nginx/`, `scripts/verificar-csp-financas.mjs`); aplicar no Nginx e validar no ensaio continua com o
-  dono (P6/P8 e `docs/financas/CSP-E-NGINX.md` §4).
+  dono (P6/P8 e `docs/financas/CSP-E-NGINX.md` §4). **Atualização `F1-T15-web` (2026-12-02):** `/privacidade`,
+  `/termos` e `/excluir-conta` passam a cobrir os dados financeiros e o backup externo (checklist 5.2a).
 - [ ] **8.12 Assinatura da frente Web.** Nome/data no §11 depois de 8.2/8.4/8.8 e do roteiro manual; sem a
   assinatura, o §8 é bloqueador do release.
 
@@ -282,7 +314,7 @@
 
 | Frente | Nome | Data | Observação |
 |---|---|---|---|
-| Produto | | | flag, P1–P3, privacidade/termos |
+| Produto | | | flag, P1–P16, privacidade/termos |
 | Segurança | | | R1/CSP/R14/R21 |
 | Operação/banco | | | §1–§3 e backup |
 | Mobile (`organiza-ai`) | | | §9–§10 |

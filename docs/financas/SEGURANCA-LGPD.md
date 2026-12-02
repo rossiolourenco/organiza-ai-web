@@ -30,8 +30,13 @@
 
 ## 5. LGPD
 - Base legal: execução de contrato; consentimento para marketing e uso de IA com dados.
-- Política de privacidade e termos existentes (`/privacidade`, `/termos`) **atualizados** para mencionar dados financeiros antes do 4.0.
-- Exclusão de conta (fluxo existente) remove os dados financeiros conforme `MODELO-DE-DADOS.md`.
+- Política de privacidade e termos (`/privacidade`, `/termos`) **atualizados na F1-T15-web (2026-12-02)** para
+  mencionar os dados financeiros, a trilha, a retenção, a exclusão de conta, o backup externo (B2/transferência
+  internacional) e a exportação (F3-T03); a página `/excluir-conta` lista os dados financeiros removidos. Evidência:
+  `frontend/src/app/pages/legal/legal.component.html` + testes `legal.component.spec.ts`/`excluir-conta.component.spec.ts`.
+  Inventário interno: `docs/privacy/data-inventory.md`. **A revisão jurídica/base legal/RIPD e a assinatura são do
+  dono** (checklist 5.2b/§11) antes de ligar a flag.
+- Exclusão de conta (fluxo existente) remove os dados financeiros conforme `MODELO-DE-DADOS.md` e a DD-03.
 - **IP e user-agent da trilha são anonimizados após 6 meses** (DD-03/ADR-0012): job `@Scheduled` por espaço, com
   grant de coluna e política de UPDATE restrita; a trilha em si (valor, descrição, operação) segue a retenção da
   F3-T07.

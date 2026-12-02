@@ -54,10 +54,13 @@ _Última atualização: 2026-12-02_
   Chrome sob a política (ver entrega abaixo).
   A **F1-T14-api** versionou o **backup cifrado com `age` + cópia externa diária no Backblaze B2 (S3)** (DD-10):
   `docs/deploy/backup/` (script, units, exemplos), o guia `DEPLOY-VM-BACKUP.md` reescrito e a guarda
-  `BackupCriptografadoTests` (7 testes) — instalação e restauração do arquivo baixado são do dono.
+  `BackupCriptografadoTests` (7 testes) — instalação e restauração do arquivo baixado são do dono. A **F1-T15-web**
+  atualizou a **política de privacidade e os termos** com os dados financeiros, o backup externo/transferência
+  internacional e o escopo da 4.0, listou os dados financeiros na exclusão de conta e aplicou **DD-04 a DD-11** no
+  checklist de release — a revisão jurídica/RIPD e a assinatura seguem com o dono.
   **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI,
-  **aplicar CSP/log no Nginx (ensaio → produção)**, **instalar o backup cifrado e restaurar um arquivo baixado** e
-  as assinaturas do checklist.
+  **aplicar CSP/log no Nginx (ensaio → produção)**, **instalar o backup cifrado e restaurar um arquivo baixado**,
+  **revisar/base legal/RIPD da política e assinar o checklist**.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -879,6 +882,20 @@ _Última atualização: 2026-12-02_
   `shred -u` best-effort, poda `-maxdepth 1 -xdev`, `backup.env` antes de `DIR`/retenção (precedência documentada).
   `BackupCriptografadoTests` **7/7**; `--backend` **573 H2**; mutação nova (`rclone copy` e `PrivateDevices=no`
   duplicado) reprovada. Decisões D358–D365.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T15-web** — **política de privacidade e termos com dados financeiros**
+  (checklist 5.2a) e **checklist de release atualizado com DD-04 a DD-11**. `/privacidade` descreve contas,
+  categorias, lançamentos, transferências/ajustes, a trilha (antes/depois/autoria) e a PII da trilha (IP/UA
+  anonimizados em **6 meses**), finalidades/bases legais, retenção (conta enquanto existir; **14 dias local/30
+  remoto**; exclusão não imediata com reconciliação), exclusão de conta (espaço/trilha, DD-03) e exportação
+  (F3-T03; pedido pelo canal de contato até lá); corrige o "sem transferência internacional" ao declarar o
+  **Backblaze B2** como operador do dump **cifrado**, com a chave privada fora do servidor. `/termos` inclui Finanças
+  e o escopo da 4.0 (**sem banco/Open Finance/movimentação de dinheiro/aconselhamento** — DD-11) e `/excluir-conta`
+  lista os dados financeiros removidos. Inventário interno novo `docs/privacy/data-inventory.md`; checklist §5.2a/5.2b,
+  §5.3 (DD-09), §5.5 (DD-10), §5.8 (DD-11), §7.1 e P1–P16 "Decidida (DD-xx)"; threat model §6/R1. **7 testes Karma
+  novos** (5 na política/termos — que fica com 7 casos — e 2 na exclusão) e **469 Karma** no total, sem enfraquecer
+  os 2 existentes; gate full verde.
+  **Sem API, banco, migration, dependência ou gate alterado.** **A revisão jurídica/base legal/RIPD e a assinatura
+  (5.2b/§11) são do dono antes de ligar a flag.** Spec `docs/specs/F1-T15-privacidade-e-termos.md`; decisões D366+.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -909,18 +926,22 @@ _Última atualização: 2026-12-02_
   instalar `docs/deploy/backup/` (sem trocar o dono de `/var/log/organiza-ai`), rodar `--verificar` e o primeiro
   backup, guardar o hash **fora da VM**, **baixar `.age` + `.sha256` e restaurar** (§7 do guia), registrar no
   checklist §2.1/§5.5 e no RIPD (B2 operador/transferência internacional); a flag só liga depois.
+- **F1-T15** — `-web` entregue em 2026-12-02 (privacidade/termos com dados financeiros + checklist DD-04..DD-11);
+  **sem partes API/Mobile**; tarefa ✅ no roadmap. **A revisão jurídica/base legal/RIPD e a assinatura do
+  checklist (5.2b/§11) são do dono** antes de ligar a flag; a política já está versionada e testada.
 
 ## Próximas tarefas
 
 > **F1 em fechamento (2026-12-02).** Os itens 1–19 abaixo foram **entregues** e ficam como histórico. O que resta é
-> fechamento do dono (itens 20–22): executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`,
+> fechamento do dono (itens 20–23): executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`,
 > §9.1/§9.2/§9.3),
 > decidir R14/§10, **carregar 10 mil e medir o p95 no ensaio** (`scripts/carga-financas.sql` +
 > `scripts/medir-p95-financas.mjs`, runbook `docs/financas/CARGA-E-P95.md`; P4 do checklist), **aplicar a CSP e o
 > log sem query no Nginx** (P6/P8; `docs/financas/CSP-E-NGINX.md`), **instalar o backup cifrado e restaurar um
-> arquivo baixado** (`docs/deploy/backup/` + `docs/DEPLOY-VM-BACKUP.md` §7), rodar `--postgres`
-> no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; a **F1-T15** (privacidade/termos + checklist DD-04 a DD-11) segue
-> pendente; depois, "Fechar a fase" da `AUTOMACAO.md` (commit do web, gate, push, PRs e merge).
+> arquivo baixado** (`docs/deploy/backup/` + `docs/DEPLOY-VM-BACKUP.md` §7), **revisar juridicamente/base legal/RIPD
+> a política e os termos** (5.2b), rodar `--postgres` no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; a **F1-T15-web**
+> foi entregue em 2026-12-02 e a **Fase 1 tem todas as tarefas ✅**; depois, "Fechar a fase" da `AUTOMACAO.md`
+> (commit do web, gate, push, PRs e merge).
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
@@ -971,11 +992,12 @@ _Última atualização: 2026-12-02_
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento rodam no
     job `web-postgres`; o gate local passou **46/46** com `skipped="0"` em 2026-12-01 e o CI continua sendo a
     condição de merge.
-20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P15 (rota legada,
+20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P16 (rota legada,
     teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
-    Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**), privacidade/termos, R14/pinning e gaps mobile
-    com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do primeiro deploy 4.0 e
-    a janela de migrations.
+    Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**, IA/Open Finance), privacidade/termos, R14/pinning
+    e gaps mobile com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do
+    primeiro deploy 4.0 e a janela de migrations. **Atualização F1-T15-web:** DD-04..DD-11 mapeadas no §7.1, P1–P16
+    "Decidida (DD-xx)" e §5.2a (texto) separado do §5.2b (revisão jurídica/RIPD/assinatura).
 21. **F1-T13-web — P6/P8 (aplicação no Nginx):** a CSP da SPA e o `log_format` sem query estão **versionados e
     testados** (`docs/deploy/nginx/`, `npm run build:verificar-csp` — 79 verificações); falta o **dono** aplicar
     report-only no ensaio, validar o console sem violação, trocar para bloqueio no deploy, conferir o
@@ -987,6 +1009,10 @@ _Última atualização: 2026-12-02_
     instalar com `0600`/`0750`, gerar a chave do `age` **fora da VM**, rodar `--verificar` e o primeiro backup,
     **baixar um `.age` e restaurar** num banco isolado (§7) e registrar em §2.1/§5.5 do checklist. O R3 só fecha
     com essa evidência; a chave privada perdida deixa os backups irrecuperáveis.
+23. **F1-T15-web — privacidade/termos (revisão jurídica e assinatura):** o texto já está **versionado e testado**
+    (`/privacidade`, `/termos`, `/excluir-conta`; inventário `docs/privacy/data-inventory.md`). Falta o **dono**
+    validar a base legal/RIPD (incluindo o B2 como operador, a região/transferência internacional e a exclusão não
+    imediata) e assinar o checklist 5.2b/§11; sem isso o item 5.2 continua bloqueador do release.
 
 ## Decisões recentes
 
@@ -1140,6 +1166,8 @@ _Última atualização: 2026-12-02_
 | 2026-12-02 | F1-T14-api (teste): `BackupCriptografadoTests` (**7 testes** H2 no gate) guarda ordem poda→cifra→remoção→envio, `copyto` só do `.age`, três tabelas, `--no-password`, `trap`, `unset`, 14 dias local, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`, `0600`, units e guia; **`--backend` 573 H2 (566 + 7)**; mutação (envio em claro, `--passphrase`, chave privada no README) → **3 falhas** revertidas | DD-10, spec F1-T14 §10/§12, DECISOES-F1 (D349) |
 | 2026-12-02 | F1-T14-api (rodada 1): **A1** log do backend não tem o dono trocado (`organiza:organiza`), **M1** smoke das três tabelas com nota pré-4.0, **M2** poda cedo/um claro, **M3** download com nome, **M4** `--no-owner --no-acl`, **M5** 573 H2; baixos (`--no-password`, trap, unset da senha, `Documentation`, `100755`, `TZ`, texto do `--verificar`/poda e teste de segredo) | reviewer (rodada 1), spec F1-T14, DECISOES-F1 (D351–D357) |
 | 2026-12-02 | F1-T14-api (rodada 2, segurança): application key **sem `deleteFiles`** + **Versioning/Object Lock** (condição de release) + script só com `copyto`; **SHA-256** do `.age` (`*.sha256` 0600 + log, hash guardado fora da VM, `sha256sum -c` antes de decifrar); LGPD do B2 (operador/transferência internacional/14-30/exclusão não imediata/RIPD); restauração com `DELETE FROM sessoes`/`tentativas_login`, rotação de senhas e trigger/`GRANT`s da auditoria; recusa de `AGE_SECRET_KEY`/`AGE_IDENTITY`/identidades óbvias, destinatário `root:root` e fingerprint; unit com `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`, `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE` e teste pelo valor efetivo; baixos (`set -a` fora, loopback/`PGSSLMODE`, `shred`, `-maxdepth 1 -xdev`, precedência do `backup.env`) | security-auditor (rodada 2), spec F1-T14, DECISOES-F1 (D358–D365) |
+| 2026-12-02 | F1-T15-web: política/termos passam a cobrir **dados financeiros** (contas, categorias, lançamentos, transferências/ajustes, trilha e PII IP/UA em 6 meses), finalidades/bases legais, retenção (conta; backup **14/30**; exclusão não imediata com reconciliação), exclusão de conta (espaço/trilha, DD-03), exportação (F3-T03) e **B2 operador + transferência internacional** com chave fora do servidor; termos delimitam o escopo da 4.0 (**sem banco/Open Finance/movimentação/aconselhamento**, DD-11); `/excluir-conta` lista os dados financeiros; inventário interno novo; **sem backend/banco/dependência** | spec F1-T15, DECISOES-F1 (D366–D371) |
+| 2026-12-02 | F1-T15-web: checklist de release aplica **DD-04 a DD-11** (§5.2a texto × 5.2b revisão jurídica/RIPD/assinatura, §5.3/DD-09, §5.5/DD-10, §5.8/DD-11, §7.1 e P1–P16 "Decidida (DD-xx)"); threat model §6/R1 atualizado; **7 testes Karma novos/469 no total** (5 da política/termos + 2 da exclusão) e gate full verde; Tarefas/Admin/backend intactos | spec F1-T15 §12, CHECKLIST-RELEASE-4.0, DECISOES-F1 (D372–D375) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
@@ -1166,10 +1194,9 @@ _Última atualização: 2026-12-02_
   E2E do MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; a `-web` entregou o E2E de tela
   integrado, o roteiro `E2E-WEB.md` e a §8 verificável. Ficam `F1-T10-mobile` (app/aparelho) e a execução manual do
   roteiro (8.2/8.4/8.8/8.12) com a flag ligada no ensaio. O `--postgres` compila **46 testes**, todos ignorados no
-  ambiente (Ryuk/Colima): rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P15 (rota
-  legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância,
-  CSP, Expo/P0 3.4, rota individual, ids do histórico, R17, R18, R10 e W10) e a privacidade/termos são do dono; a
-  **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
+  ambiente (Ryuk/Colima): rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões de produto
+  P1–P16 foram tomadas (DD-04..DD-11) e a privacidade/termos foi entregue na F1-T15-web — a **revisão jurídica/RIPD e
+  a assinatura** são do dono; a **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
   `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6/§13.6;
   decisões D271–D284.
 - **F1-T11 — agregados acima de `2^53-1` e dado legado (baixo):** a DD-05 limita a **entrada**; a soma de várias
@@ -1204,7 +1231,12 @@ _Última atualização: 2026-12-02_
 - Checkstyle/Spotless no backend e lint/Prettier no frontend continuam pendentes (dívida P2); tarefa própria
   antes da Fase 1, a criar no roadmap.
 - Usuário do PostgreSQL de produção sem privilégio de dono/sem BYPASSRLS antes de ligar Finanças (ADR-0006).
-- Política de privacidade e termos precisam mencionar dados financeiros antes do 4.0.
+- **F1-T15 — política/termos: revisão jurídica, base legal/RIPD e assinatura (dono, antes do flag):** o texto de
+  `/privacidade`, `/termos` e `/excluir-conta` está **versionado e testado** (7 testes novos/469 Karma; inventário
+  `docs/privacy/data-inventory.md`) e cobre dados financeiros, trilha/PII em 6 meses, backup 14/30, B2/transferência
+  internacional, exclusão não imediata, exportação (F3-T03) e o escopo da 4.0 (sem Open Finance — DD-11). Falta o
+  dono validar a base legal/RIPD (operador/transferência/região do bucket) e assinar o checklist 5.2b/§11; a flag
+  não liga antes disso.
 - ID do modelo DeepSeek no `opencode.jsonc`.
 - Publicação do 3.3.1 ainda pendente (sai da `release/3.3.1`; não bloqueia a main, mas bloqueia o primeiro
   deploy da 4.0).

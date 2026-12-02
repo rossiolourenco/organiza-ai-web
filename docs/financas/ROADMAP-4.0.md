@@ -123,7 +123,7 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ✅ |
 | F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ✅ |
 | F1-T14 | Backup criptografado (`age`) com cópia externa diária para Backblaze B2: script, systemd e guia com teste de restauração (DD-10) | ● | — | — | ✅ |
-| F1-T15 | Política de privacidade e termos com dados financeiros (checklist 5.2) + checklist de release atualizado com DD-04 a DD-11 | — | ● | — | ⬜ |
+| F1-T15 | Política de privacidade e termos com dados financeiros (checklist 5.2) + checklist de release atualizado com DD-04 a DD-11 | — | ● | — | ✅ |
 
 > **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
 > com tipo, saldo inicial em centavos (negativo permitido), data, moeda do espaço, cor/ícone, arquivamento,
@@ -629,6 +629,21 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > unit endurecida (`CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`,
 > `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE`) com teste pelo valor efetivo.
 > A instalação, o bucket/chave e a restauração continuam do dono; o **T8** fica parcialmente mitigado até lá.
+>
+> **F1-T15-web:** entregue em 2026-12-02 (modo autônomo) — **política de privacidade e termos com dados financeiros**
+> (checklist 5.2a) e **checklist de release atualizado com DD-04 a DD-11**. `/privacidade` passa a descrever contas,
+> categorias, lançamentos, transferências/ajustes, a trilha (antes/depois/autoria) e a PII (IP/UA anonimizados em
+> **6 meses**), finalidades/bases legais, retenção (conta enquanto existir; **14 dias local/30 remoto**; exclusão não
+> imediata com reconciliação), a exclusão de conta (espaço/trilha, DD-03) e a exportação (F3-T03, pedido pelo canal
+> de contato até lá); corrige o "sem transferência internacional" ao declarar o **Backblaze B2** como operador do
+> dump **cifrado**, com a chave privada fora do servidor. `/termos` inclui Finanças e o escopo da 4.0 (**sem banco,
+> Open Finance, movimentação de dinheiro ou aconselhamento** — DD-11) e `/excluir-conta` lista os dados financeiros
+> removidos. Inventário interno em `docs/privacy/data-inventory.md`; checklist com §5.2a/5.2b, §5.3 (DD-09), §5.5
+> (DD-10), §5.8 (DD-11), §7.1 e P1–P16 "Decidida (DD-xx)"; threat model §6/R1. **7 testes Karma novos** (5 da
+> política/termos + 2 da exclusão) e **469 Karma** no total; gate full verde. **Sem API, banco, migration, dependência
+> ou gate alterado.**
+> **A revisão jurídica/base legal/RIPD e a assinatura (5.2b/§11) são do dono antes de ligar a flag.** Decisões
+> D366+; a Fase 1 fica com **todas as tarefas ✅** (restam as ações do dono listadas no checklist).
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

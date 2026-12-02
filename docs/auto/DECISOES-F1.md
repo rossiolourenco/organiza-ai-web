@@ -4431,3 +4431,101 @@
   README, `SEGURANCA-LGPD.md`, checklist (§2.1/§5.2/§5.5), T8/§9.1, spec, PROGRESS/roadmap. **A instalação, a
   application key sem `deleteFiles`, o Versioning/Object Lock, o hash off-VM e a restauração continuam do dono.**
 - **Motivo:** evidência honesta; o repositório prova o desenho e as guardas, não o estado do bucket/host.
+
+## F1-T15-web (2026-12-02) — privacidade e termos com dados financeiros + checklist DD-04..DD-11
+
+> Item **5.2** do `CHECKLIST-RELEASE-4.0.md` e as decisões do dono **DD-04 a DD-11** (`DECISOES-DONO.md`). O agente
+> versiona o **texto** e testes; a revisão jurídica, a base legal/RIPD, a região do bucket e a assinatura são do dono.
+
+### D366 — Escopo: três páginas públicas, sem rota/página nova
+- **Contexto:** o item 5.2 fala de "política de privacidade e termos", mas a página `/excluir-conta` também descreve
+  o que é removido e hoje não cita dados financeiros; o app e o web usam os mesmos links públicos.
+- **Opções:** (a) só `/privacidade` e `/termos`; (b) incluir `/excluir-conta`; (c) criar uma página nova só para
+  Finanças.
+- **Escolha:** (b). As três páginas usam o mesmo layout; nenhuma rota, componente ou imagem nova.
+- **Motivo:** deixar a exclusão sem os dados financeiros contradiria a política e a DD-03; uma página nova
+  fragmentaria a informação e exigiria link em mais lugares. Sem API, mobile, banco ou dependência.
+
+### D367 — Estrutura: seção "Dados financeiros" na política e "Módulo Finanças" nos termos
+- **Contexto:** a política tem 14 seções genéricas; os dados financeiros precisam de detalhe (contas, categorias,
+  lançamentos, transferências, ajustes, trilha e PII) sem esconder os direitos nem a retenção.
+- **Opções:** (a) espalhar os dados financeiros pelas seções existentes; (b) uma seção própria (3) e renumeração,
+  com referência nas demais; (c) parágrafo único no fim.
+- **Escolha:** (b). A política ganha "3. Dados financeiros (módulo Finanças)" e as seções seguintes sobem uma
+  numeração; os termos ganham "6. Módulo Finanças" entre "Seu conteúdo" e "Disponibilidade".
+- **Motivo:** o titular encontra o dado financeiro no lugar esperado e as seções de finalidade/retenção/segurança
+  continuam valendo para ele; (a) repetiria listas e (c) ficaria fácil de ignorar. Só HTML/TS do componente legal.
+
+### D368 — Retenção e exclusão: PII 6 meses, trilha enquanto a conta existir, backup 14/30 e reconciliação
+- **Contexto:** a política antiga dizia "backups por até 30 dias" e "remoção imediata"; a DD-03 anonimiza IP/UA em 6
+  meses e a DD-10 mantém 14 dias local/30 remoto com exclusão não imediata. A retenção completa da trilha é F3-T07 e
+  não pode virar promessa com prazo.
+- **Opções:** (a) copiar os prazos internos (inclusive "até F3-T07"); (b) declarar só o que o código faz hoje, sem
+  prazo futuro; (c) omitir retenção da trilha.
+- **Escolha:** (b): conta/conteúdo/financeiro enquanto a conta existir; trilha (operação/valores/autoria) enquanto a
+  conta existir; IP/UA anonimizados após 6 meses; exclusão da conta remove espaço/trilha (DD-03); cópias 14 dias
+  local e até 30 dias remoto, exclusão não imediata e reaplicação das exclusões na restauração.
+- **Motivo:** é o comportamento verificável hoje (cascata + job + backup). (a) vazaria código interno e prometeria
+  prazo que o dono ainda vai decidir; (c) esconderia um dado que o titular tem direito de saber.
+
+### D369 — Backblaze B2 e transferência internacional: corrigir a afirmação antiga sem inventar a região
+- **Contexto:** a política afirmava "dados no Brasil, sem transferência internacional"; desde a F1-T14/DD-10 o dump
+  completo (cifrado) vai para o B2 e a região caracteriza transferência internacional. A região ainda não foi
+  escolhida pelo dono.
+- **Opções:** (a) manter "sem transferência internacional"; (b) dizer "fora do Brasil" e inventar uma região;
+  (c) declarar o B2 como operador, o dump cifrado e a região **contratada** como transferência internacional.
+- **Escolha:** (c), com a chave privada explicitamente **fora da infraestrutura** e não enviada ao provedor.
+- **Motivo:** (a) é falso e violaria o princípio de transparência; (b) criaria um fato que o RIPD do dono ainda não
+  fixou. (c) é verdadeiro em qualquer região que o dono escolher e cobre o operador.
+
+### D370 — Exportação e escopo da 4.0: sem promessa com data e sem sugerir banco
+- **Contexto:** a exportação é F3-T03; a DD-11 deixou IA/Open Finance fora da 4.0 e o app não conecta em banco nem
+  movimenta dinheiro. O titular precisa saber disso e a política não pode prometer recurso inexistente.
+- **Opções:** (a) prometer exportação "na próxima versão"; (b) dizer que o pedido é atendido pelo canal de contato
+  no prazo de 15 dias e que a exportação estruturada está prevista em versão futura; (c) não falar de exportação.
+- **Escolha:** (b). Nos termos, seção "Módulo Finanças": valores são registros informativos; **não é instituição
+  financeira**; **não conecta em bancos/instituições de pagamento**, não recebe credenciais/cartão, não realiza
+  pagamentos/transferências bancárias/investimentos, não usa Open Finance e não presta aconselhamento; o usuário
+  responde pela exatidão do que registra.
+- **Motivo:** (a) e (c) criariam expectativa/omissão; (b) mantém o direito do art. 18 exercível hoje pelo canal e
+  alinha o texto com a DD-11 (nenhuma integração nova é sugerida).
+
+### D371 — Página de exclusão lista os dados financeiros (e ganha teste)
+- **Contexto:** `/excluir-conta` é o link de exclusão usado pelas lojas; a lista de "o que é removido" só tinha
+  Tarefas e sessões.
+- **Escolha:** incluir espaço financeiro, contas, categorias, lançamentos, transferências, ajustes, saldos e trilha;
+  manter o aviso de 30 dias/6 meses. Criar `excluir-conta.component.spec.ts` (não existia) com 2 casos: lista e
+  aviso/links.
+- **Motivo:** transparência e cobertura de regressão do texto; o teste é de componente, sem serviço ou dependência.
+
+### D372 — Inventário interno em `docs/privacy/data-inventory.md`
+- **Contexto:** a skill `ds-privacy` manda manter o inventário (dado, finalidade, base legal, retenção, quem acessa)
+  no checklist de PR, mas o repositório não tinha o arquivo. A política pública sozinha não serve ao jurídico.
+- **Escolha:** criar o inventário com os dados de conta, Tarefas, financeiros, trilha/PII, sessão/segurança,
+  preferências e backup; operadores B2/hospedagem; pendências do dono (base legal/RIPD/região/retenção da trilha).
+- **Motivo:** fecha o checklist de privacidade sem inventar base legal (as pendências estão explícitas) e sem dado
+  real; é documento interno, não a política pública.
+
+### D373 — Checklist: 5.2a/5.2b, §5.3/5.5/5.8, §7.1 e P1–P16
+- **Contexto:** o §7 ainda descrevia P1/P3/P5/P7/P9–P15 como recomendações em aberto, embora a DD-04 as tenha
+  decidido; §5.3 falava de R1 "decisão do dono" e §5.5 de R15 "aceito, revisão de infra" — ambos decididos em
+  DD-09/DD-10; a DD-11 não tinha item.
+- **Escolha:** separar **5.2a** (texto versionado, `[x]`, evidência) de **5.2b** (revisão jurídica/RIPD/assinatura,
+  `[ ]`, dono); §5.3 cita DD-09; §5.5 cita DD-10 (R15 dispensado); novo §5.8 com DD-11; §7.1 com o mapa DD-04..DD-11;
+  P1–P15 prefixadas com "Decidida (DD-04)" e P16 nova para IA/Open Finance; §8.4/§8.11 e assinaturas alinhados.
+- **Motivo:** o checklist precisa dizer a verdade sobre o que já foi decidido e o que falta **executar**; sem isso o
+  release leria decisões fechadas como pendências abertas e a 5.2 como se nada tivesse sido entregue.
+
+### D374 — Threat model e `SEGURANCA-LGPD`: registrar DD-09/DD-11 e a entrega do texto
+- **Escolha:** §6 do threat model — item 1 (R1) marcado decidido pela DD-09 (Bearer em `localStorage` na 4.0,
+  cookie `HttpOnly` + CSRF depois) e item 6 (IA/Open Finance) decidido pela DD-11; R1 atualizado com a DD-09;
+  `SEGURANCA-LGPD` §5 aponta o texto entregue, o inventário e a pendência jurídica.
+- **Motivo:** o threat model é a fonte de verdade de segurança do release e a §5.2 do checklist remete a ele; deixar
+  "decisão do dono" aberto onde já há decisão contradiz o §7.1.
+
+### D375 — Data, evidência e limites
+- **Escolha:** `atualizado = "2 de dezembro de 2026"`; **7 testes Karma novos** (5 na política/termos, que fica com
+  **7 casos**, e 2 na exclusão) e **469 Karma** no total (462 + 7); gate full (`bash scripts/verify-premium.sh`) e
+  **nenhum** arquivo de backend, banco, migration, dependência, gate ou CI no diff. `--postgres` não se aplica.
+- **Motivo:** registrar a revisão com data explícita e provar o texto por teste; a revisão jurídica/RIPD e a
+  assinatura (5.2b/§11) não são substituídas por teste e continuam do dono.

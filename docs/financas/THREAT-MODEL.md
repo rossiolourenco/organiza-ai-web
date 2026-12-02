@@ -200,7 +200,7 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 
 | ID | Risco | Severidade | Aberto no lançamento 4.0? | Motivo | Revisar em |
 |---|---|---|---|---|---|
-| R1 | Token de sessão do web em `localStorage`/`sessionStorage` (e não cookie `HttpOnly`) | Baixo | Sim (aceito) | É o desenho atual do núcleo (Tarefas/Admin usam o mesmo); migrar afeta todos os clientes e exige CSRF. Mitigado por token opaco/hash, expiração, `no-store`, HSTS/frame DENY documentados, **CSP da SPA versionada e testada** (bloqueio no deploy, report-only no ensaio; aplicação na janela — F1-T13-web/DD-08), sanitização de erro e proibição de `innerHTML` | Tarefa de segurança do núcleo ou F1-T01 (2026-12), avaliando cookie `HttpOnly` + CSRF/BFF |
+| R1 | Token de sessão do web em `localStorage`/`sessionStorage` (e não cookie `HttpOnly`) | Baixo | Sim (aceito) | É o desenho atual do núcleo (Tarefas/Admin usam o mesmo); migrar afeta todos os clientes e exige CSRF. Mitigado por token opaco/hash, expiração, `no-store`, HSTS/frame DENY documentados, **CSP da SPA versionada e testada** (bloqueio no deploy, report-only no ensaio; aplicação na janela — F1-T13-web/DD-08), sanitização de erro e proibição de `innerHTML` | **DD-09 (2026-12-02): mantido na 4.0**, mitigado pela CSP; migrar para cookie `HttpOnly` + CSRF/BFF em tarefa de segurança do núcleo **depois da 4.0**, junto da P13/P15 |
 | R2 | Retenção da `auditoria_financeira` (e da PII IP/UA) sem prazo definido; a cascata de `espaco_id` apaga a trilha | Médio | Sim (retenção completa); escritor, cascata e expurgo de PII cobertos | A trilha nasce na V008; o escritor (`AuditoriaFinanceiraService`) e o teste da cascata entraram na F1-T01, e o **expurgo de IP/UA após 6 meses** na F1-T03 (DD-03/ADR-0012, por espaço e com grant de coluna). Resta a retenção completa da trilha e a decisão `SET NULL`/pseudonimização do `espaco_id` × `RESTRICT` + expurgo na exclusão; na Fase 4 a cascata apagaria a trilha de todos os membros | F3-T07 (retenção) e F4-T01 (trilha do espaço compartilhado); PII ✅ F1-T03 |
 | R3 | Backup com `BYPASSRLS`, sem criptografia em repouso definida | Médio | **Sim, até a instalação/restauração pelo dono** — artefatos entregues e testados na F1-T14 | É a única forma de dump completo sob `FORCE`; a role é dedicada, só de leitura e fora da aplicação. O script cifra com `age` **antes de sair da VM**, apaga o dump em claro, envia só o `.age` ao B2 e mantém 14 dias local (lifecycle remoto recomendado em 30). A chave privada do `age` fica **fora da VM, com o dono**; perdê-la perde os backups (por desenho). **Falta o dono instalar, rodar o primeiro backup e restaurar o arquivo baixado** (guia §7) para o risco fechar de fato | F1-T14 (artefatos + `BackupCriptografadoTests`); dono na janela (checklist §2.1/§5.5); retenção completa da trilha na F3-T07 |
 | R4 | Sem auditoria de leitura, exportação e respostas 401/403 | Baixo | Sim (trilha completa na F3-T07); mínimo na F1-T01 | Minimização de dados e custo; a trilha cobre escrita (ADR-0008). Mínimo: registrar exclusão/exportação no log de aplicação na F1-T01 | F1-T01 (mínimo) e F3-T07 (trilha de leitura/exportação) |
@@ -225,8 +225,9 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
 
 ## 6. Itens que dependem de decisão do dono
 
-1. **Autenticação do web:** manter Bearer em `localStorage` (R1) ou migrar para cookie `HttpOnly` + CSRF/BFF.
-   Afeta Tarefas e Admin, então não é decisão do módulo.
+1. ✅ **Decidido (DD-09, 2026-12-02).** **Autenticação do web:** mantido o **Bearer em `localStorage`** na 4.0
+   (mitigado pela CSP da DD-08/P8); a migração para cookie `HttpOnly` + CSRF/BFF é **tarefa própria do núcleo
+   depois da 4.0**, junto da P13/P15. Afeta Tarefas e Admin, então não é decisão do módulo.
 2. ✅ **Decidido e implementado (DD-03/ADR-0012).** **Retenção da trilha e da PII (IP/UA), a cascata de `espaco_id` e o que deve acontecer com a trilha na
    exclusão de conta:** a PII é anonimizada após 6 meses pelo job por espaço (F1-T03); a decisão completa da
    retenção da trilha, `SET NULL`/pseudonimização × `RESTRICT` + expurgo na exclusão e o espaço compartilhado é
@@ -242,7 +243,9 @@ pinagem no checklist de release 4.0; a F0-T09 não introduziu dependência.
    (build de produção aberto no Chrome sob a política + controle negativo). A DD-09 manteve o Bearer em
    `localStorage`, mitigado pela CSP. **Resta a aplicação no host e a validação no ensaio** (dono, janela de
    deploy) — até lá ela **não** conta como mitigação ativa no status.
-6. **IA (F4-T02) e Open Finance (F4-T05):** fornecedor, base legal/consentimento, payload permitido e RIPD.
+6. ✅ **Decidido (DD-11, 2026-12-02).** **IA (F4-T02) e Open Finance (F4-T05):** fora da 4.0; fornecedor, base
+   legal/consentimento, payload permitido e RIPD são decisão da Fase 4. O texto público (`/privacidade`, `/termos`)
+   declara que a versão 4.0 não se conecta a bancos, não movimenta dinheiro e não usa Open Finance (F1-T15-web).
 7. **Habilitação de Finanças em produção:** executar a janela `roles/GRANT` → V006 → V008/V009/V010 → backend 4.0 com
    `organiza_ai_app` → V007 → smoke test, com backup validado (`docs/DEPLOY-VM-POSTGRESQL.md` §3.1).
 8. ✅ **Decidido em `DECISOES-DONO.md` (DD-01): mantida a chave única por espaço.** **Escopo da `Idempotency-Key`:** manter chave única por espaço (RN-100, 422 em outra operação) ou permitir a
