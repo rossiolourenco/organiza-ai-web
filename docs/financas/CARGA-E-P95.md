@@ -39,13 +39,22 @@ variável de ambiente versionada ou no histórico do shell (`psql` sem senha na 
 ```bash
 psql "host=<host-do-ensaio> dbname=<banco> user=organiza_ai_app" \
   -v ON_ERROR_STOP=1 \
+  -c "SET carga.ambiente = 'ENSAIO'" \
   -v espaco_id=123 -v usuario_id=45 -v quantidade=10000 \
   -f scripts/carga-financas.sql
 ```
 
-Saída esperada (os três números são a evidência de que a carga entrou inteira):
+> **Guarda de ambiente (obrigatória).** Os dois scripts exigem `carga.ambiente = 'ENSAIO'` na sessão e falham
+> **antes de qualquer escrita/remoção** sem ela ("Ambiente nao autorizado…"). O `-c` roda antes do `-f` na mesma
+> sessão. Isso é uma trava de **operação**, não de segurança: quem tem a credencial do role ainda pode definir a
+> variável e apontar o script para o lugar errado (**S11** — risco residual registrado; o controle real é o acesso
+> ao banco de ensaio e a revisão do comando).
+
+Saída esperada (o primeiro `SET` é a guarda de ambiente; os três números são a evidência de que a carga entrou
+inteira):
 
 ```
+SET
 BEGIN
 SET
 SET
@@ -102,7 +111,10 @@ unset FINANCAS_SENHA
 
 O script faz **um login** e, para cada rota, `FINANCAS_AQUECIMENTO` requisições descartadas (padrão 3) e
 `FINANCAS_REPETICOES` medições (padrão 30), **sequenciais** (a latência é de resposta; não é teste de
-throughput). Só há leitura: nenhum dado é criado, alterado ou apagado pela medição.
+throughput). Ele **não cria/edita dado financeiro**. O que ele grava no banco é o efeito do próprio login (uma
+sessão, com IP/user-agent do operador) — por isso o roteiro encerra a sessão com `POST /api/usuarios/logout`
+**best-effort** em `finally` (uma falha no logout não derruba a medição; o logout também deixa um evento de
+auditoria do núcleo). Nenhum valor financeiro é escrito.
 
 Rotas medidas: `GET /api/financas/contas`, `/categorias`, `/lancamentos/consulta` (1ª página, `limite=50`),
 `/lancamentos/consulta?texto=CARGA4.0` (pior caso da busca textual, R19), `/saldos` e `/resumo` (R22). A rota
@@ -124,44 +136,57 @@ OK: p95 <= 300 ms em todas as rotas (RNF-02).
 ```
 
 - **código 0** = todas as rotas com p95 ≤ limiar; **código 1** = alguma passou (registre os números e avalie a
-  otimização antes de ligar a flag); **código 2** = falha de configuração/login/rede/HTTP.
-- p95 é o **posto mais próximo** (nearest-rank) das amostras ordenadas.
+  otimização antes de ligar a flag); **código 2** = falha de configuração/login/rede/HTTP/limite/prazo.
+- p95 é o **posto mais próximo** (nearest-rank) das amostras ordenadas; rota sem amostra nunca aparece como `OK`.
 - Opcionais: `FINANCAS_REPETICOES`, `FINANCAS_AQUECIMENTO`, `FINANCAS_LIMIAR_MS`, `FINANCAS_TIMEOUT_MS`,
-  `FINANCAS_DATA=AAAA-MM-DD` (data de `/saldos`; omitida = "hoje" do servidor, RN-080), `FINANCAS_TEXTO`
-  (padrão `CARGA4.0`, até 100) e `FINANCAS_RELATORIO=<arquivo.json>` (evidência sem token, e-mail ou corpo).
+  `FINANCAS_DEADLINE_MS` (prazo total, padrão 10 min), `FINANCAS_LIMITE_RESPOSTA_KB` (teto do corpo por resposta,
+  padrão 2 MiB), `FINANCAS_DATA=AAAA-MM-DD` (data de `/saldos`; omitida = "hoje" do servidor, RN-080),
+  `FINANCAS_TEXTO` (padrão `CARGA4.0`, até 100) e `FINANCAS_RELATORIO=<arquivo.json>` (evidência sem token,
+  e-mail ou corpo).
 - O relatório JSON é gravado com permissão `0600` e contém só host, data/hora, parâmetros e a tabela.
+- **`FINANCAS_TEXTO` vai para o `access.log` do servidor:** use sempre um termo **sintético** (o padrão
+  `CARGA4.0`), nunca nome, e-mail ou descrição real (R21/S8).
 
 ### Segurança embutida
 
 - o script **recusa** o host `organizaai.evox.net.br` (e subdomínios), **recusa** `http://` fora de
   `localhost`, **recusa** URL com caminho/credenciais e **não imprime** token, e-mail, senha ou corpo de
   resposta (só status/caminho em erro e bytes na tabela);
+- login e GETs usam **`redirect: 'error'`**: um 3xx derruba a requisição em vez de reenviar a senha/token a outro
+  host (S3);
+- o corpo de cada resposta tem **teto de bytes** (`Content-Length` e leitura interrompida acima do limite) e a
+  execução tem **prazo total** (`FINANCAS_DEADLINE_MS`), para um servidor defeituoso não consumir memória/tempo
+  sem fim (S4);
 - `?texto=CARGA4.0` é sintético, então o access log do ensaio não recebe dado pessoal (R21);
-- a medição não usa `Idempotency-Key` nem escreve nada — GETs não entram no rate limit (DD-02).
+- a medição não usa `Idempotency-Key` nem escreve nada financeiro — GETs não entram no rate limit (DD-02).
 
 ### Autoteste offline
 
 Sem rede e sem credenciais, para conferir a lógica (percentil, veredito geral e por rota, data, validação de alvo
-— inclusive produção com ponto final — e rotas):
+— inclusive produção com ponto final —, redirect, limite de resposta, prazo e rotas):
 
 ```bash
 node scripts/medir-p95-financas.mjs --autoteste
-# autoteste OK (29 asserções).
+# autoteste OK (37 asserções).
 ```
 
 ## 5. Limpar a carga
 
 ```bash
 psql "host=<host-do-ensaio> dbname=<banco> user=organiza_ai_app" \
-  -v ON_ERROR_STOP=1 -v espaco_id=123 -v usuario_id=45 \
+  -v ON_ERROR_STOP=1 \
+  -c "SET carga.ambiente = 'ENSAIO'" \
+  -v espaco_id=123 -v usuario_id=45 \
   -f scripts/carga-financas-limpar.sql
 ```
 
 Remove, **no espaço informado**, os lançamentos `CARGA4.0 %`, as 6 categorias `CARGA4.0 *` e a conta
 `CARGA4.0 Conta` (nessa ordem; as FKs `RESTRICT` e o `NOT EXISTS` impedem apagar conta/categoria que ainda tenha
-lançamento). Lançamentos reais do mesmo espaço e a carga de outro espaço **não** são tocados; rodar duas vezes
-remove 0 e não falha. A saída traz `lancamentos_removidos`, `categorias_removidas`, `contas_removidas` e a
-conferência final em 0.
+lançamento). **Raiz `CARGA4.0` que tenha subcategoria não é apagada** (o `NOT EXISTS` de filhas evita que a FK
+do pai aborte a limpeza inteira — S10): a raiz e a filha ficam, e o restante da carga sai normalmente. Lançamentos
+reais do mesmo espaço e a carga de outro espaço **não** são tocados; rodar duas vezes remove 0 e não falha. A
+saída traz `lancamentos_removidos`, `categorias_removidas`, `contas_removidas` e a conferência final em 0.
+A guarda de ambiente é a mesma da carga (sem `carga.ambiente = 'ENSAIO'`, nada é removido).
 
 Se você apagar a conta de demonstração pela API (`DELETE /api/usuarios/conta`), o espaço e a carga saem em
 cascata — a limpeza só é necessária para manter o ensaio com dados de teste controlados.
@@ -182,6 +207,7 @@ repetições/aquecimento/limiar e a tabela p50/p95/p99. Decisão da DD-06:
 ## 7. O que esta ferramenta não faz
 
 - Não mede escrita, throughput nem concorrência (o RNF-02 é de latência de leitura com volume).
+- Não segue redirect: um 3xx é erro de propósito (a senha/token não pode ir para outro host).
 - Não cria índice, migration ou mudança de código: a otimização é tarefa própria, só se a medição pedir
   (DD-06).
 - Não roda no `verify-premium.sh` (seria mudança de gate); o teste PG entra no job `web-postgres` existente.

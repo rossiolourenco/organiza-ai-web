@@ -14,6 +14,11 @@
 -- abriu o espaço) e quantidade (1..20000; a medição usa 10000). `espaco_id`/`usuario_id` saem do
 -- `GET /api/financas/espaco` e do login, respectivamente (ver docs/financas/CARGA-E-P95.md).
 --
+-- Guarda de ambiente (obrigatória, S1): o operador precisa definir `carga.ambiente = 'ENSAIO'` na sessão antes de
+-- rodar o arquivo (`psql ... -c "SET carga.ambiente = 'ENSAIO'" -v ... -f ...`). Sem isso o script falha fechado
+-- antes de qualquer escrita. É uma trava de operação, não de segurança: quem tem a credencial do role ainda pode
+-- mentir a variável (risco residual S11, registrado no threat model/runbook).
+--
 -- Segurança e escopo:
 --   * roda numa transação única: ou entram os 10 mil, ou nada;
 --   * define `app.usuario_id`/`app.espaco_id` na transação, como a API faz (ADR-0006). Com o role
@@ -41,6 +46,9 @@ DECLARE
     v_quantidade integer := current_setting('app.carga_quantidade')::integer;
     v_dono       bigint;
 BEGIN
+    IF current_setting('carga.ambiente', true) IS DISTINCT FROM 'ENSAIO' THEN
+        RAISE EXCEPTION 'Ambiente nao autorizado: defina a variavel carga.ambiente como ENSAIO antes de rodar a carga (somente ensaio; producao e proibida).';
+    END IF;
     IF v_espaco <= 0 OR v_usuario <= 0 THEN
         RAISE EXCEPTION 'Informe espaco_id e usuario_id positivos (espaco=%, usuario=%).',
             v_espaco, v_usuario;
@@ -55,7 +63,7 @@ BEGIN
     END IF;
 
     IF EXISTS (SELECT 1 FROM lancamentos
-                WHERE espaco_id = v_espaco AND descricao LIKE 'CARGA4.0 %') THEN
+                WHERE espaco_id = v_espaco AND starts_with(descricao, 'CARGA4.0 ')) THEN
         RAISE EXCEPTION 'Ja existe carga no espaco %; rode scripts/carga-financas-limpar.sql antes de semear de novo.',
             v_espaco;
     END IF;
@@ -128,10 +136,10 @@ SELECT count(*) AS lancamentos_inseridos FROM inseridos;
 
 -- Resumo para a evidência do ensaio (não imprime 10 mil linhas).
 SELECT (SELECT count(*) FROM lancamentos
-         WHERE espaco_id = :'espaco_id' AND descricao LIKE 'CARGA4.0 %') AS lancamentos_de_carga,
+         WHERE espaco_id = :'espaco_id' AND starts_with(descricao, 'CARGA4.0 ')) AS lancamentos_de_carga,
        (SELECT count(*) FROM contas_financeiras
          WHERE espaco_id = :'espaco_id' AND nome = 'CARGA4.0 Conta') AS contas_de_carga,
        (SELECT count(*) FROM categorias_financeiras
-         WHERE espaco_id = :'espaco_id' AND nome LIKE 'CARGA4.0 %') AS categorias_de_carga;
+         WHERE espaco_id = :'espaco_id' AND starts_with(nome, 'CARGA4.0')) AS categorias_de_carga;
 
 COMMIT;

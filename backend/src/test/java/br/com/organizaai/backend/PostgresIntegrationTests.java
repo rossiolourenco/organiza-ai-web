@@ -1997,50 +1997,62 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "data", "2026-11-01", "pagoEm", "2026-11-01", "contaId", contaRealId,
             "categoriaId", categoriaReal), a.token, UUID.randomUUID().toString()).status);
 
+        // Guarda de ambiente (S1): sem `carga.ambiente = 'ENSAIO'` a carga falha fechada e não cria nada.
+        var semAmbiente = assertThrows(java.sql.SQLException.class, () -> executarCargaSemAmbiente(
+            "carga-financas.sql", Map.of("espaco_id", Long.toString(espacoA),
+                "usuario_id", Long.toString(a.id), "quantidade", "10")));
+        assertTrue(mensagemDoErro(semAmbiente).contains("Ambiente nao autorizado"), mensagemDoErro(semAmbiente));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "sem ambiente a carga não cria linha");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA), "sem ambiente a carga não cria a conta");
+
         // Semeia com o mesmo arquivo e os mesmos parâmetros do comando documentado para o ensaio.
         executarCarga("carga-financas.sql", Map.of(
             "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id),
             "quantidade", "10000"));
 
         assertEquals(10000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
             Integer.class, espacoA), "a carga precisa entrar inteira (10 mil, DD-06)");
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
             Integer.class, espacoA));
         assertEquals(6, jdbc.queryForObject(
-            "select count(*) from categorias_financeiras where espaco_id = ? and nome like 'CARGA4.0 %'",
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
             Integer.class, espacoA));
         assertEquals(2000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
                 + " and pago_em is null", Integer.class, espacoA), "20% pendentes");
         assertEquals(2000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
                 + " and tipo = 'RECEITA'", Integer.class, espacoA), "20% receitas");
         assertEquals(8000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
                 + " and tipo = 'DESPESA'", Integer.class, espacoA), "80% despesas");
         assertEquals(0, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
                 + " and (conta_id is null or categoria_id is null or valor_centavos <= 0)",
             Integer.class, espacoA), "conta/categoria obrigatórias e valor positivo (RN-001)");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos l join categorias_financeiras c"
                 + " on c.espaco_id = l.espaco_id and c.id = l.categoria_id"
-                + " where l.espaco_id = ? and l.descricao like 'CARGA4.0 %'"
+                + " where l.espaco_id = ? and l.starts_with(descricao, 'CARGA4.0 ')"
                 + " and c.natureza <> case when l.tipo = 'RECEITA' then 'RECEITA' else 'DESPESA' end",
             Integer.class, espacoA), "natureza da categoria compatível com o tipo (RN-071)");
         assertEquals("BRL", jdbc.queryForObject(
-            "select distinct moeda from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            "select distinct moeda from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
             String.class, espacoA), "moeda do espaço (RN-005)");
         assertEquals(0, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
                 + " and (criado_por is not null or atualizado_por is not null)", Integer.class, espacoA),
             "a carga não inventa autoria técnica");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from auditoria_financeira a where a.espaco_id = ?"
                 + " and a.entidade = 'LANCAMENTO_FINANCEIRO' and a.entidade_id in"
-                + " (select l.id from lancamentos l where l.espaco_id = ? and l.descricao like 'CARGA4.0 %')",
+                + " (select l.id from lancamentos l where l.espaco_id = ? and l.starts_with(descricao, 'CARGA4.0 '))",
             Integer.class, espacoA, espacoA), "carga por SQL não grava trilha (a trilha é do serviço)");
 
         // RLS fail closed: sem `set_config` na transação, o INSERT direto como organiza_ai_app é recusado (42501).
@@ -2112,7 +2124,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 "quantidade", "10")));
         assertTrue(mensagemDoErro(repetida).contains("Ja existe carga"), mensagemDoErro(repetida));
         assertEquals(10000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
             Integer.class, espacoA), "a tentativa recusada não gravou nada");
 
         // Dono errado: falha fechado antes de qualquer INSERT, com as 10.000 linhas ainda presentes.
@@ -2125,7 +2137,7 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 "quantidade", "10")));
         assertTrue(mensagemDoErro(donoErrado).contains("nao pertencente"), mensagemDoErro(donoErrado));
         assertEquals(10000, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
             Integer.class, espacoA), "nada foi gravado nem removido com o dono errado");
 
         // Espaço de outro dono com o mesmo marcador: a limpeza de A não pode tocar nele.
@@ -2136,17 +2148,27 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             inserirLancamento(admin, espacoB, contaB, categoriaB, "CARGA4.0 #alheio");
         }
 
+        // Guarda de ambiente na limpeza (S1): sem a variável nada é removido.
+        var limpezaSemAmbiente = assertThrows(java.sql.SQLException.class, () -> executarCargaSemAmbiente(
+            "carga-financas-limpar.sql", Map.of("espaco_id", Long.toString(espacoA),
+                "usuario_id", Long.toString(a.id))));
+        assertTrue(mensagemDoErro(limpezaSemAmbiente).contains("Ambiente nao autorizado"),
+            mensagemDoErro(limpezaSemAmbiente));
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "sem ambiente a limpeza não remove nada");
+
         // Limpeza: só o marcador do espaço em contexto; o lançamento real e o de B ficam.
         executarCarga("carga-financas-limpar.sql", Map.of(
             "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
         assertEquals(0, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
             Integer.class, espacoA));
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
             Integer.class, espacoA), "a conta da carga sai depois dos lançamentos");
         assertEquals(0, jdbc.queryForObject(
-            "select count(*) from categorias_financeiras where espaco_id = ? and nome like 'CARGA4.0 %'",
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
             Integer.class, espacoA), "as categorias da carga saem depois dos lançamentos");
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and descricao = 'Lançamento real F1T12'",
@@ -2154,6 +2176,42 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and descricao = 'CARGA4.0 #alheio'",
             Integer.class, espacoB), "a carga de outro espaço não é removida");
+
+        // S10: raiz `CARGA4.0` com filha não é apagada (a FK do pai é RESTRICT e abortaria a limpeza inteira).
+        executarCarga("carga-financas.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id),
+            "quantidade", "10"));
+        long raizMoradia = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and categoria_pai_id is null"
+                + " and nome = 'CARGA4.0 Moradia'", Long.class, espacoA);
+        long filhaMoradia;
+        try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            filhaMoradia = inserirCategoria(admin, espacoA, raizMoradia, "Filha S10", "DESPESA");
+        }
+        executarCarga("carga-financas-limpar.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "a carga pequena sai inteira");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA), "a raiz com filha permanece");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and nome = 'Filha S10'",
+            Integer.class, espacoA), "a filha permanece");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')"
+                + " and nome <> 'CARGA4.0 Moradia'", Integer.class, espacoA),
+            "as outras raízes da carga foram removidas");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA), "a conta da carga sai mesmo com a raiz remanescente");
+        jdbc.update("delete from categorias_financeiras where id = ?", filhaMoradia);
+        jdbc.update("delete from categorias_financeiras where id = ?", raizMoradia);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA), "o cenário S10 foi limpo manualmente");
 
         // Segunda limpeza: idempotente e sem tocar em nada.
         executarCarga("carga-financas-limpar.sql", Map.of(
@@ -2163,11 +2221,21 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
     }
 
     /**
-     * Executa um script de `scripts/` como o comando documentado para o ensaio (`psql -v ... -f`). O único recurso
-     * do psql usado nos arquivos é `:'parametro'`, substituído aqui pelo literal; o teste guarda que os arquivos
-     * são SQL puro (sem meta-comando) e que os parâmetros só têm dígitos.
+     * Executa um script de `scripts/` como o comando documentado para o ensaio (`psql -c "SET carga.ambiente =
+     * 'ENSAIO'" -v ... -f`). O único recurso do psql usado nos arquivos é `:'parametro'`, substituído aqui pelo
+     * literal; o teste guarda que os arquivos são SQL puro (sem meta-comando) e que os parâmetros só têm dígitos.
      */
     void executarCarga(String arquivo, Map<String, String> parametros) throws Exception {
+        executarCargaEm(arquivo, parametros, true);
+    }
+
+    /** Sem a guarda de ambiente (`S1`): prova que o script falha fechado antes de escrever/remover. */
+    void executarCargaSemAmbiente(String arquivo, Map<String, String> parametros) throws Exception {
+        executarCargaEm(arquivo, parametros, false);
+    }
+
+    private void executarCargaEm(String arquivo, Map<String, String> parametros, boolean definirAmbiente)
+        throws Exception {
         String sql = textoDoScript(arquivo);
         for (Map.Entry<String, String> parametro : parametros.entrySet()) {
             String valor = parametro.getValue();
@@ -2190,6 +2258,9 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 url, USUARIO_APP, SENHA_APP);
              java.sql.Statement comando = conexao.createStatement()) {
             conexao.setAutoCommit(true);
+            if (definirAmbiente) {
+                comando.execute("SET carga.ambiente = 'ENSAIO'");
+            }
             comando.execute(sql);
         }
     }

@@ -7,20 +7,25 @@
 //   node scripts/medir-p95-financas.mjs
 //
 // Opcionais:
-//   FINANCAS_REPETICOES=30    medições por rota (5..200)
-//   FINANCAS_AQUECIMENTO=3    requisições descartadas por rota (0..20)
-//   FINANCAS_LIMIAR_MS=300    limiar de p95 (50..10000)
-//   FINANCAS_TIMEOUT_MS=15000 timeout por requisição (1000..120000)
-//   FINANCAS_DATA=AAAA-MM-DD  data pedida em /saldos (omitida = "hoje" do servidor, RN-080)
-//   FINANCAS_TEXTO=CARGA4.0   termo da busca em /lancamentos/consulta (até 100)
-//   FINANCAS_RELATORIO=...    salva a tabela em JSON (sem token, e-mail ou corpo de resposta)
+//   FINANCAS_REPETICOES=30      medições por rota (5..200)
+//   FINANCAS_AQUECIMENTO=3      requisições descartadas por rota (0..20)
+//   FINANCAS_LIMIAR_MS=300      limiar de p95 (50..10000)
+//   FINANCAS_TIMEOUT_MS=15000   timeout por requisição (1000..120000)
+//   FINANCAS_DEADLINE_MS=600000 deadline total da execução (10000..3600000)
+//   FINANCAS_LIMITE_RESPOSTA_KB=2048 teto do corpo por resposta, em KB (64..16384)
+//   FINANCAS_DATA=AAAA-MM-DD    data pedida em /saldos (omitida = "hoje" do servidor, RN-080)
+//   FINANCAS_TEXTO=CARGA4.0     termo da busca em /lancamentos/consulta (até 100; use termo SINTÉTICO —
+//                               ele vai para o access log do servidor, risco R21/S8)
+//   FINANCAS_RELATORIO=...      salva a tabela em JSON (sem token, e-mail ou corpo de resposta)
 //
 // O roteiro é EXCLUSIVO do ensaio: recusa o host de produção, recusa http:// fora de localhost e recusa URL com
-// caminho ou credenciais. Só faz leitura (um login e GETs), nunca imprime token/e-mail/corpo e encerra com
-// código 1 quando o p95 de alguma rota passa do limiar.
+// caminho ou credenciais. Não cria/edita **dado financeiro**: faz um login (a API cria a sessão), GETs e um logout
+// best-effort em `finally`; nunca imprime token/e-mail/corpo. O login/GET usam `redirect: 'error'` (a senha nunca
+// é reenviada a outro host) e o corpo tem teto de bytes e prazo total. Encerra com código 1 quando o p95 de alguma
+// rota passa do limiar.
 //
 // Sem dependências: Node >= 18 (fetch e AbortSignal.timeout nativos).
-// `--autoteste` roda as asserções offline (percentis, veredito, data e validação de alvo), sem rede.
+// `--autoteste` roda as asserções offline (percentis, veredito, data, alvo, redirect, limites e prazo), sem rede.
 //
 // Runbook completo: docs/financas/CARGA-E-P95.md.
 
@@ -63,6 +68,60 @@ function veredito(resultados, limiarMs) {
 /** Veredito de uma rota: sem amostra (p95 nulo) nunca é `OK`. */
 function vereditoDaRota(p95, limiarMs) {
   return p95 !== null && p95 <= limiarMs ? 'OK' : 'ACIMA';
+}
+
+/** Opções do login: `redirect: 'error'` impede reenviar a senha a outro host (S3). */
+function opcoesLogin(email, senha) {
+  return {
+    method: 'POST',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ email, senha }),
+  };
+}
+
+/** Opções das leituras: mesmo bloqueio de redirect; o token vai só no cabeçalho (S3). */
+function opcoesGet(token) {
+  return {
+    redirect: 'error',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  };
+}
+
+/** Lê o corpo com teto de bytes (S4): `Content-Length` quando declarado e o fluxo, se preciso. */
+async function lerComLimite(resposta, limiteBytes) {
+  const cabecalho = resposta.headers.get('content-length');
+  const declarado = cabecalho === null ? null : Number(cabecalho);
+  if (declarado !== null && Number.isFinite(declarado) && declarado > limiteBytes) {
+    throw new Error(`Resposta acima do limite de ${limiteBytes} bytes.`);
+  }
+  if (!resposta.body) return '';
+  const leitor = resposta.body.getReader();
+  const pedacos = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limiteBytes) {
+      await leitor.cancel();
+      throw new Error(`Resposta acima do limite de ${limiteBytes} bytes.`);
+    }
+    pedacos.push(value);
+  }
+  leitor.releaseLock();
+  return Buffer.concat(pedacos.map((pedaco) => Buffer.from(pedaco))).toString('utf8');
+}
+
+/** Deadline total (S4): a execução falha em vez de rodar sem fim. */
+function prazoEsgotado(inicioMs, limiteMs, agoraMs = performance.now()) {
+  return agoraMs - inicioMs > limiteMs;
+}
+
+function verificarPrazo(inicioMs, opcoes) {
+  if (prazoEsgotado(inicioMs, opcoes.deadlineMs)) {
+    throw new Error(`Tempo total da medição excedido (${opcoes.deadlineMs} ms).`);
+  }
 }
 
 /** `AAAA-MM-DD` real (bissexto inclusive), sem `Date`/fuso. */
@@ -151,22 +210,27 @@ function opcoesDoAmbiente() {
     aquecimento: inteiroDoAmbiente('FINANCAS_AQUECIMENTO', 3, 0, 20),
     limiarMs: inteiroDoAmbiente('FINANCAS_LIMIAR_MS', LIMIAR_PADRAO_MS, 50, 10000),
     timeoutMs: inteiroDoAmbiente('FINANCAS_TIMEOUT_MS', 15000, 1000, 120000),
+    deadlineMs: inteiroDoAmbiente('FINANCAS_DEADLINE_MS', 600000, 10000, 3600000),
+    limiteRespostaBytes: inteiroDoAmbiente('FINANCAS_LIMITE_RESPOSTA_KB', 2048, 64, 16384) * 1024,
     data,
     texto,
     relatorio: process.env.FINANCAS_RELATORIO || null,
   };
 }
 
-/** Login: um POST, sem imprimir e-mail, senha ou token. */
+/** Login: um POST, sem imprimir e-mail, senha ou token; redirect proibido (S3) e corpo com teto (S4). */
 async function autenticar(alvo, opcoes) {
-  const resposta = await fetch(new URL('/api/usuarios/login', alvo), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ email: opcoes.email, senha: opcoes.senha }),
-    signal: AbortSignal.timeout(opcoes.timeoutMs),
-  });
+  let resposta;
+  try {
+    resposta = await fetch(new URL('/api/usuarios/login', alvo), {
+      ...opcoesLogin(opcoes.email, opcoes.senha),
+      signal: AbortSignal.timeout(opcoes.timeoutMs),
+    });
+  } catch (erro) {
+    throw new Error(`Falha de rede no login (${erro.name}).`);
+  }
   if (!resposta.ok) throw new Error(`Login falhou (HTTP ${resposta.status}).`);
-  const texto = await resposta.text();
+  const texto = await lerComLimite(resposta, opcoes.limiteRespostaBytes);
   let corpo;
   try {
     corpo = JSON.parse(texto);
@@ -180,19 +244,32 @@ async function autenticar(alvo, opcoes) {
   return token;
 }
 
+/** Logout best-effort (S7): revoga a sessão criada pelo login; falha aqui não derruba a medição. */
+async function encerrarSessao(alvo, token, timeoutMs) {
+  try {
+    await fetch(new URL('/api/usuarios/logout', alvo), {
+      ...opcoesGet(token),
+      method: 'POST',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    // Best-effort: o token expira sozinho e a medição já terminou.
+  }
+}
+
 /** Uma requisição de leitura medida do início ao fim do corpo; só o caminho aparece em erro. */
-async function requisitar(url, token, timeoutMs) {
+async function requisitar(url, token, opcoes) {
   const inicio = performance.now();
   let resposta;
   try {
     resposta = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
+      ...opcoesGet(token),
+      signal: AbortSignal.timeout(opcoes.timeoutMs),
     });
   } catch (erro) {
     throw new Error(`Falha de rede em ${url.pathname} (${erro.name}).`);
   }
-  const corpo = await resposta.text();
+  const corpo = await lerComLimite(resposta, opcoes.limiteRespostaBytes);
   const ms = performance.now() - inicio;
   if (resposta.status !== 200) throw new Error(`HTTP ${resposta.status} em ${url.pathname}.`);
   try {
@@ -205,20 +282,30 @@ async function requisitar(url, token, timeoutMs) {
 
 async function medir(alvo, opcoes) {
   const token = await autenticar(alvo, opcoes);
-  const resultados = [];
-  for (const rota of rotas(opcoes)) {
-    const url = new URL(rota.caminho, alvo);
-    for (let i = 0; i < opcoes.aquecimento; i++) await requisitar(url, token, opcoes.timeoutMs);
-    const amostras = [];
-    let bytes = 0;
-    for (let i = 0; i < opcoes.repeticoes; i++) {
-      const medida = await requisitar(url, token, opcoes.timeoutMs);
-      amostras.push(medida.ms);
-      bytes = medida.bytes;
+  try {
+    const inicio = performance.now();
+    const resultados = [];
+    for (const rota of rotas(opcoes)) {
+      verificarPrazo(inicio, opcoes);
+      const url = new URL(rota.caminho, alvo);
+      for (let i = 0; i < opcoes.aquecimento; i++) {
+        verificarPrazo(inicio, opcoes);
+        await requisitar(url, token, opcoes);
+      }
+      const amostras = [];
+      let bytes = 0;
+      for (let i = 0; i < opcoes.repeticoes; i++) {
+        verificarPrazo(inicio, opcoes);
+        const medida = await requisitar(url, token, opcoes);
+        amostras.push(medida.ms);
+        bytes = medida.bytes;
+      }
+      resultados.push({ rotulo: rota.rotulo, ...resumir(amostras), bytes });
     }
-    resultados.push({ rotulo: rota.rotulo, ...resumir(amostras), bytes });
+    return resultados;
+  } finally {
+    await encerrarSessao(alvo, token, opcoes.timeoutMs);
   }
-  return resultados;
 }
 
 function formatarMs(valor) {
@@ -277,7 +364,7 @@ function salvarRelatorio(caminho, alvo, opcoes, resultados, aprovado) {
   console.log(`Relatório salvo em ${caminho} (sem token, e-mail ou corpo de resposta).`);
 }
 
-function autoteste() {
+async function autoteste() {
   const casos = [];
   const igual = (nome, obtido, esperado) => {
     casos.push({ nome, ok: Object.is(obtido, esperado), obtido, esperado });
@@ -286,6 +373,15 @@ function autoteste() {
     let lancou = false;
     try {
       acao();
+    } catch {
+      lancou = true;
+    }
+    casos.push({ nome, ok: lancou, obtido: lancou, esperado: true });
+  };
+  const lancaAsync = async (nome, acao) => {
+    let lancou = false;
+    try {
+      await acao();
     } catch {
       lancou = true;
     }
@@ -314,6 +410,22 @@ function autoteste() {
   );
   igual('veredito da rota sem amostra nunca é OK', vereditoDaRota(null, 300), 'ACIMA');
   igual('veredito da rota no limiar é OK', vereditoDaRota(300, 300), 'OK');
+  igual('login recusa redirect', opcoesLogin('a@b.invalid', 'x').redirect, 'error');
+  igual('GET recusa redirect', opcoesGet('token').redirect, 'error');
+  igual('GET não leva corpo', 'body' in opcoesGet('token'), false);
+  igual('prazo esgotado', prazoEsgotado(0, 100, 101), true);
+  igual('prazo dentro do limite', prazoEsgotado(0, 100, 100), false);
+  igual(
+    'resposta pequena é lida',
+    await lerComLimite(new Response('ok', { headers: { 'Content-Length': '2' } }), 16),
+    'ok',
+  );
+  await lancaAsync('Content-Length acima do limite é recusado', () =>
+    lerComLimite(new Response('x'.repeat(64), { headers: { 'Content-Length': '64' } }), 16),
+  );
+  await lancaAsync('fluxo acima do limite é interrompido', () =>
+    lerComLimite(new Response('x'.repeat(64)), 16),
+  );
   igual('data bis sexta', dataValida('2028-02-29'), true);
   igual('data não bis sexta', dataValida('2027-02-29'), false);
   igual('data com mês 13', dataValida('2026-13-01'), false);
@@ -352,7 +464,10 @@ async function principal() {
 }
 
 if (process.argv.slice(2).includes('--autoteste')) {
-  autoteste();
+  autoteste().catch((erro) => {
+    console.error(`AUTOTESTE FALHOU: ${erro.message}`);
+    process.exit(1);
+  });
 } else {
   principal().catch((erro) => {
     console.error(`Falha: ${erro.message}`);

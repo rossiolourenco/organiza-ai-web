@@ -50,8 +50,10 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 | RF-T12.6 | A conta da carga nasce com `data_saldo_inicial` em **01/01/2000**, para todos os lançamentos entrarem nos saldos (RN-014) | Must |
 | RF-T12.7 | `scripts/medir-p95-financas.mjs` mede, por rota, p50/p95/p99/max/mínia/média e bytes da resposta, com aquecimento e N repetições configuráveis, e **encerra com código 1** quando o p95 de qualquer rota passa do limiar (padrão 300 ms) | Must |
 | RF-T12.8 | As rotas medidas são as principais de leitura do 4.0: `GET /financas/contas`, `/categorias`, `/lancamentos/consulta` (1ª página), `/lancamentos/consulta?texto=`, `/saldos` e `/resumo` | Must |
-| RF-T12.9 | O script de medição **só faz leitura** (um login e GETs), **nunca imprime** token, e-mail, senha ou corpo de resposta, e pode gerar um relatório JSON sem PII | Must |
+| RF-T12.9 | O script de medição **só faz leitura financeira** (um login, GETs e um logout best-effort), **nunca imprime** token, e-mail, senha ou corpo de resposta, e pode gerar um relatório JSON sem PII | Must |
 | RF-T12.10 | O script de medição recusa o host de produção, recusa `http://` fora de `localhost` e recusa URL com caminho/credenciais | Must |
+| RF-T12.11 | A carga e a limpeza exigem `carga.ambiente = 'ENSAIO'` na sessão e falham fechado **antes de qualquer escrita/remoção** sem ela | Must |
+| RF-T12.12 | O script de medição não segue redirects, tem teto de bytes por resposta e prazo total, e encerra a sessão (logout) ao final | Must |
 
 ## 4. Regras e restrições
 
@@ -61,6 +63,15 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
   role `organiza_ai_app` (sem `BYPASSRLS`, `FORCE` ligado) as políticas são a autoridade; o guard do script
   confere o dono mesmo quando ele roda como administrador do ensaio. Sem contexto, o `INSERT` falha (42501) —
   provado no cenário PG (§10).
+- **Guarda de ambiente (S1):** além do dono, os dois scripts exigem `carga.ambiente = 'ENSAIO'` na sessão
+  (`psql -c "SET carga.ambiente = 'ENSAIO'" -f …`) e falham fechado, sem escrita/remoção, quando a variável está
+  ausente ou tem outro valor. É uma trava de operação, **não de segurança**: quem tem a credencial do role ainda
+  pode definir a variável e mirar o banco errado (**S11**, risco residual registrado no runbook/D322); o controle
+  real é o acesso ao banco de ensaio.
+- **Marcador sem curinga (S5):** o prefixo `CARGA4.0 ` é comparado com `starts_with(descricao, 'CARGA4.0 ')`/
+  `starts_with(nome, 'CARGA4.0')` (PostgreSQL 17), nunca com `LIKE` — o `.` do marcador não pode virar curinga.
+- **Limpeza não destrutiva por acidente (S10):** a raiz `CARGA4.0` com subcategoria não é apagada (`NOT EXISTS`
+  de filhas, além do `NOT EXISTS` de lançamentos); a FK `RESTRICT` do pai não pode abortar a limpeza inteira.
 - **Autoria e trilha:** as linhas da carga têm `criado_por`/`atualizado_por` **nulos** (é fixture de volume, não
   mutação de usuário) e **não** gravam `auditoria_financeira` — a trilha é escrita pelo serviço (ADR-0008). O
   teste prova as duas coisas.
@@ -69,8 +80,12 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 - **Sem dependência nova:** `psql` (cliente PostgreSQL 17) e Node ≥ 18 (`fetch` nativo) são ferramentas do
   ambiente; nenhum pacote é instalado. O teste usa o Testcontainers que a suíte já tem.
 - **Rate limit (DD-02):** irrelevante para a medição — GETs não entram no limite e o login é uma única chamada.
-- **`?texto=` no access log (R21):** o termo usado na medição é o marcador sintético `CARGA4.0`, não um dado
-  pessoal.
+- **`?texto=` no access log (R21/S8):** o termo usado na medição é o marcador **sintético** `CARGA4.0`; o runbook
+  exige termo sintético e a variável é documentada como indo para o log.
+- **Medição defensiva (S3/S4/S7):** login e GETs usam `redirect: 'error'` (a senha/token não é reenviada a outro
+  host), o corpo tem teto de bytes (`Content-Length` + leitura interrompida) e a execução tem prazo total; ao
+  final, `POST /api/usuarios/logout` best-effort revoga a sessão criada pelo login (que grava IP/UA do operador —
+  a medição não cria nem altera dado financeiro).
 - **Contagem:** a carga usa `quantidade` (1..20000), com **10.000** na medição; acima de 20.000 o script recusa.
 - **RN-080:** a medição não fixa "hoje"; `/saldos` é chamado com a `data` opcional (`FINANCAS_DATA`) ou sem ela
   (o servidor responde o próprio `hoje`).
@@ -103,6 +118,10 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 - [ ] **CA4** — `carga-financas-limpar.sql` remove os 10.000 lançamentos do marcador, as 6 categorias e a conta
   da carga do espaço; um lançamento real do mesmo espaço e um lançamento com o mesmo marcador em **outro espaço**
   permanecem; a segunda limpeza não remove nada e não falha.
+- [ ] **CA4-filha (S10)** — uma raiz `CARGA4.0` com subcategoria **não** é removida pela limpeza (a filha e a
+  raiz ficam; os lançamentos, a conta e as demais raízes saem), sem abortar por FK `RESTRICT`.
+- [ ] **CA-ambiente (S1)** — sem `carga.ambiente = 'ENSAIO'` a carga **não cria** lançamento/conta e a limpeza
+  **não remove** nada (erro "Ambiente nao autorizado" antes de qualquer DML); com a variável, os dois funcionam.
 - [ ] **CA5** — as rotas principais consomem a carga: `/lancamentos/consulta?texto=CARGA4.0&limite=50` devolve 50
   itens com `temMais=true`; `/saldos?data=hoje` devolve, na conta da carga, o realizado e o previsto calculados
   pelas regras (RN-010/RN-011/RN-014) a partir dos dados semeados; `/resumo` mantém
@@ -110,10 +129,11 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 - [ ] **CA6** — a carga **não** grava trilha: nenhuma linha de `auditoria_financeira` aponta para lançamento com o
   marcador; `criado_por`/`atualizado_por` são nulos em todas as linhas da carga.
 - [ ] **CA7** — `medir-p95-financas.mjs --autoteste` (offline) passa: percentil por posto mais próximo
-  (`1..100` → p95 = 95; `1..4` → 4; lista vazia → `null`), veredito pelo limiar, validação de data (bis sexto) e
-  as recusas de alvo (produção, subdomínio de produção, `http://` remoto, caminho, credenciais na URL).
-- [ ] **CA8** — o script de medição encerra 0 quando todas as rotas ficam ≤ limiar e 1 quando alguma passa;
-  roda na ordem sequencial com aquecimento e não imprime token/e-mail/corpo.
+  (`1..100` → p95 = 95; `1..4` → 4; lista vazia → `null`), veredito geral e por rota, validação de data (bissexto),
+  recusas de alvo (produção, subdomínio, ponto final, `http://` remoto, caminho, credenciais), `redirect: 'error'`
+  no login/GET, limite de resposta (declarado e em fluxo) e prazo.
+- [ ] **CA8** — o script de medição encerra 0 quando todas as rotas ficam ≤ limiar e 1 quando alguma passa; roda na
+  ordem sequencial com aquecimento, não imprime token/e-mail/corpo e tenta o logout ao final.
 - [x] **CA-scripts** — os arquivos SQL são **SQL puro** (sem meta-comando `psql`), com `:'parametro'` como único
   recurso do `psql`; conferido por inspeção e pela guarda do teste (que roda no CI), e o comando documentado usa
   `-v ON_ERROR_STOP=1`.
@@ -148,31 +168,31 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 
 | Item | Contrato |
 |---|---|
-| Execução | `psql "host=… dbname=… user=organiza_ai_app" -v ON_ERROR_STOP=1 -v espaco_id=<id> -v usuario_id=<id do dono> -v quantidade=<1..20000> -f scripts/carga-financas.sql` |
-| Parâmetros | `espaco_id` (BIGINT > 0), `usuario_id` (dono do espaço, BIGINT > 0), `quantidade` (1..20000; a medição usa 10000) |
+| Execução | `psql "host=… dbname=… user=organiza_ai_app" -v ON_ERROR_STOP=1 -c "SET carga.ambiente = 'ENSAIO'" -v espaco_id=<id> -v usuario_id=<id do dono> -v quantidade=<1..20000> -f scripts/carga-financas.sql` |
+| Parâmetros | `espaco_id` (BIGINT > 0), `usuario_id` (dono do espaço, BIGINT > 0), `quantidade` (1..20000; a medição usa 10000) e `carga.ambiente = 'ENSAIO'` na sessão (obrigatório, S1) |
 | Efeito | 1 conta, 6 categorias e `quantidade` lançamentos com `descricao` `CARGA4.0 #<n>`; transação única (tudo ou nada) |
 | Saída | `lancamentos_inseridos = <quantidade>`, `lancamentos_de_carga`, `contas_de_carga`, `categorias_de_carga` |
-| Falhas | espaço inexistente/de outro dono, quantidade fora da faixa, carga já existente, ou erro de RLS/constraint → `ERROR` e **nada gravado** |
+| Falhas | ambiente ausente/≠`ENSAIO` ("Ambiente nao autorizado"), espaço inexistente/de outro dono, quantidade fora da faixa, carga já existente, ou erro de RLS/constraint → `ERROR` e **nada gravado** |
 
 ### 8.2 Limpeza — `scripts/carga-financas-limpar.sql`
 
 | Item | Contrato |
 |---|---|
-| Execução | mesma forma, sem `quantidade`: `psql … -v espaco_id=<id> -v usuario_id=<dono> -f scripts/carga-financas-limpar.sql` |
-| Efeito | remove lançamentos `CARGA4.0 %`, as categorias `CARGA4.0 %` (raízes sem dependências) e a conta `CARGA4.0 Conta` **do espaço em contexto** |
+| Execução | mesma forma, sem `quantidade`: `psql … -v ON_ERROR_STOP=1 -c "SET carga.ambiente = 'ENSAIO'" -v espaco_id=<id> -v usuario_id=<dono> -f scripts/carga-financas-limpar.sql` |
+| Efeito | remove lançamentos `CARGA4.0 …`, as categorias `CARGA4.0…` (raízes sem lançamento **e sem filha**) e a conta `CARGA4.0 Conta` **do espaço em contexto** |
 | Saída | `lancamentos_removidos`, `categorias_removidas`, `contas_removidas` e a conferência do que restou (0) |
-| Falhas | espaço/de outro dono → `ERROR` e nada removido |
+| Falhas | ambiente ausente/≠`ENSAIO` ou espaço/de outro dono → `ERROR` e nada removido |
 
 ### 8.3 Medição — `scripts/medir-p95-financas.mjs`
 
 | Item | Contrato |
 |---|---|
 | Execução | `FINANCAS_API_URL=<raiz https do ensaio> FINANCAS_EMAIL=<conta demo> FINANCAS_SENHA=<senha> node scripts/medir-p95-financas.mjs` |
-| Variáveis | `FINANCAS_API_URL` (obrigatória), `FINANCAS_EMAIL`/`FINANCAS_SENHA` (obrigatórias), `FINANCAS_REPETICOES` (5..200, padrão 30), `FINANCAS_AQUECIMENTO` (0..20, padrão 3), `FINANCAS_LIMIAR_MS` (padrão 300), `FINANCAS_TIMEOUT_MS` (padrão 15000), `FINANCAS_DATA` (`AAAA-MM-DD` opcional para `/saldos`), `FINANCAS_TEXTO` (padrão `CARGA4.0`, até 100), `FINANCAS_RELATORIO` (caminho do JSON opcional) |
+| Variáveis | `FINANCAS_API_URL` (obrigatória), `FINANCAS_EMAIL`/`FINANCAS_SENHA` (obrigatórias), `FINANCAS_REPETICOES` (5..200, padrão 30), `FINANCAS_AQUECIMENTO` (0..20, padrão 3), `FINANCAS_LIMIAR_MS` (padrão 300), `FINANCAS_TIMEOUT_MS` (padrão 15000), `FINANCAS_DEADLINE_MS` (padrão 600000), `FINANCAS_LIMITE_RESPOSTA_KB` (padrão 2048), `FINANCAS_DATA` (`AAAA-MM-DD` opcional para `/saldos`), `FINANCAS_TEXTO` (padrão `CARGA4.0`, até 100; **sintético**, vai ao access log), `FINANCAS_RELATORIO` (caminho do JSON opcional) |
 | Rotas | `contas`, `categorias`, `consulta` (1ª página), `consulta com texto`, `saldos`, `resumo` — sequenciais, com aquecimento descartado |
-| Saída | tabela com p50/p95/p99/max/mín./média/bytes por rota e o veredito do limiar |
-| Códigos | `0` todas as rotas dentro do limiar; `1` alguma acima; `2` falha de configuração/execução (login, rede, HTTP ≠ 200) |
-| Segurança | recusa o host `organizaai.evox.net.br` (e subdomínios), `http://` fora de localhost, caminho/credenciais na URL; nunca imprime token, e-mail ou corpo |
+| Saída | tabela com p50/p95/p99/max/mín./média/bytes por rota e o veredito do limiar (`ACIMA` se não houver amostra) |
+| Códigos | `0` todas as rotas dentro do limiar; `1` alguma acima; `2` falha de configuração/execução (login, rede, HTTP ≠ 200, limite/prazo) |
+| Segurança | recusa o host `organizaai.evox.net.br` (inclusive com ponto final) e subdomínios, `http://` fora de localhost, caminho/credenciais na URL; `redirect: 'error'` no login/GET; teto de bytes e prazo total; logout best-effort; nunca imprime token, e-mail ou corpo |
 
 ## 9. Impacto por camada
 
@@ -193,18 +213,20 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 |---|---|---|---|
 | Carga de 10.000 com o mesmo arquivo/comando do ensaio; conta, categorias, **2.000 receitas / 8.000 despesas** (RN-071), valores, 20% pendentes, sem autoria/trilha | PostgreSQL (Testcontainers) | integração | CA1/CA6, RF-T12.1/5 |
 | Sem contexto de espaço (`set_config` ausente), o `INSERT` direto como `organiza_ai_app` é recusado com **42501** (RLS fail closed) | PostgreSQL | integração | §4, ADR-0006 |
+| Sem `carga.ambiente = 'ENSAIO'`, a carga falha com "Ambiente nao autorizado" e **não cria** lançamento/conta; a limpeza falha e **não remove** as 10.000 linhas | PostgreSQL | integração | CA-ambiente, RF-T12.11/S1 |
 | Segunda carga recusa com mensagem e não grava; `quantidade` fora da faixa e dono errado falham fechado (com as 10.000 linhas intactas) | PostgreSQL | integração | CA2/CA3, RF-T12.2/3 |
 | Limpeza remove só o marcador do espaço; dado real e carga de outro espaço intactos; segunda limpeza inofensiva | PostgreSQL | integração | CA4, RF-T12.4 |
+| Raiz `CARGA4.0` com filha permanece (o restante da carga sai, sem abortar por FK) | PostgreSQL | integração | CA4-filha, S10 |
 | `/consulta` com texto, `/saldos` (realizado/previsto pelas regras) e `/resumo` (soma das raízes) consomem a carga | PostgreSQL + HTTP | integração | CA5, RN-010/011/014/060 |
-| Guarda: scripts são SQL puro (sem `\`), sem `:'parametro'` não substituído; parâmetros só dígitos | PostgreSQL (helper do teste) | unidade | CA-scripts |
-| `--autoteste`: percentis, veredito, data bis sexta, recusas de alvo e rotas | Node offline | unidade | CA7/CA8 |
+| Guarda: scripts são SQL puro (sem `\`), sem `:'parametro'` não substituído; parâmetros só dígitos; `SET carga.ambiente` é feito na conexão do teste (como o `-c` do psql) | PostgreSQL (helper do teste) | unidade | CA-scripts/S1 |
+| `--autoteste`: percentis, veredito geral/por rota, data bis sexta, recusas de alvo (inclusive ponto final), `redirect: 'error'`, limite de resposta (declarado e em fluxo), prazo e rotas | Node offline | unidade | CA7/CA8, RF-T12.12/S3/S4 |
 | `--backend`/full verdes; nenhum arquivo de produção/Tarefas/Admin | H2 + build | gate | CA-tarefas |
 
 ## 11. Questões em aberto
 
 Nenhuma decisão de produto: a DD-06 já define o alvo (p95 < 300 ms com 10 mil), a carga por SQL e que o dono
-roda no ensaio. As escolhas de implementação estão em D306–D315 e, na rodada 1 da revisão, D316–D320
-(`docs/auto/DECISOES-F1.md`).
+roda no ensaio. As escolhas de implementação estão em D306–D315, D316–D320 (revisão) e D321–D327 (segurança)
+em `docs/auto/DECISOES-F1.md`.
 
 ## 12. Entrega da sub-tarefa `-api` (2026-12-02, modo autônomo)
 
@@ -230,3 +252,10 @@ roda no ensaio. As escolhas de implementação estão em D306–D315 e, na rodad
   ganhou `vereditoDaRota` (nunca `OK` sem amostra), normalização do host com ponto final e `chmod 0600` (autoteste
   com **29** asserções); o teste PG moveu o dono errado para antes da limpeza, assere as 50 descrições e prova o
   **42501** sem contexto. Nenhum teste enfraquecido.
+- **Rodada final de segurança (D321–D327):** guarda de ambiente `carga.ambiente = 'ENSAIO'` nos dois SQL (falha
+  fechada, prefixo sem `LIKE` com `starts_with`, raiz com filha preservada, negativos no cenário PG); medição com
+  `redirect: 'error'`, teto de bytes, prazo total, logout best-effort e `FINANCAS_TEXTO` documentado como
+  sintético; runbook corrigido ("não cria dado **financeiro**" — o login cria sessão) e limite residual S11
+  registrado. Autoteste com **37** asserções. **Gate:** `--backend` verde na árvore desta rodada (H2 inalterado; o
+  cenário PG compila) e `--postgres` **abortou em `skipped="0"`** por Docker/Colima — primeira execução do cenário
+  no CI.

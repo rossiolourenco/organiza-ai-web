@@ -3959,3 +3959,72 @@
   scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a primeira
   execução é no CI).
 - **Motivo:** o documento precisa descrever o que o teste prova de fato; nada de número inventado.
+
+## Rodada final de segurança da F1-T12-api (2026-12-02)
+
+> `security-auditor`: **SEM ACHADO BLOQUEANTE/ALTO**; itens S1–S11 aplicados aqui (o alto de correção já foi
+> fechado em `60c2862`). Nenhum teste enfraquecido; sem dependência nova e sem tocar produção.
+
+### D321 — [S1] Guarda de ambiente em SQL puro nos scripts destrutivos
+- **Contexto:** carga e limpeza só conferiam o dono do espaço; apontar o comando para a produção (ou para outro
+  banco) executaria o DML sem barreira. O cenário PG executa o **mesmo arquivo** por JDBC, então a guarda não pode
+  depender de meta-comando do `psql` nem de uma checagem externa.
+- **Opções:** (a) validar o banco por `current_database()`/host (frágil e específico de ambiente); (b) exigir
+  `current_setting('carga.ambiente', true) = 'ENSAIO'` (GUC definido pelo operador); (c) só documentar.
+- **Escolha:** (b). Os dois scripts têm a checagem **como primeira instrução do `DO`**, antes de qualquer
+  escrita/remoção, com `RAISE EXCEPTION 'Ambiente nao autorizado: …'`. O comando documentado usa
+  `psql -c "SET carga.ambiente = 'ENSAIO'"` antes do `-f`; o teste PG faz o mesmo na conexão (`SET` antes do
+  script) e tem os **negativos** (carga sem a variável não cria linha/conta; limpeza sem ela mantém as 10.000).
+- **Motivo:** (a) inventa heurística de ambiente e quebra em nomes/hosts diferentes; (c) não impede nada. A GUC é
+  explícita, barata e testável; **limite residual S11:** quem tem a credencial do role ainda pode definir a
+  variável e mirar o banco errado — é trava de operação, não de segurança (o controle real é o acesso ao banco de
+  ensaio). Registrado no runbook §3 e na spec §4.
+
+### D322 — [S5] Marcador comparado com `starts_with`, não `LIKE`
+- **Contexto:** `LIKE 'CARGA4.0 %'` trata o `.` como curinga de um caractere; o marcador é literal.
+- **Escolha:** `starts_with(descricao, 'CARGA4.0 ')` (lançamentos) e `starts_with(nome, 'CARGA4.0')` (categorias)
+  nos dois arquivos, no resumo e nas consultas do cenário PG (PostgreSQL 17). Nenhum `LIKE 'CARGA4.0…'` restante.
+- **Motivo:** elimina o curinga sem `ESCAPE`/regex na consulta e mantém o marcador reservado documentado.
+
+### D323 — [S10] Limpeza preserva raiz `CARGA4.0` que tenha filha
+- **Contexto:** a FK do pai é `RESTRICT`; se uma raiz da carga tivesse subcategoria, o `DELETE` abortaria a
+  limpeza inteira (mesmo com os lançamentos já removidos na transação).
+- **Escolha:** `NOT EXISTS` de filha no `DELETE` das categorias (além do `NOT EXISTS` de lançamento). A raiz e a
+  filha permanecem e o restante da carga sai; o runbook §5 explica o comportamento. O cenário PG re-semeia uma
+  carga pequena, cria uma filha sob `CARGA4.0 Moradia`, roda a limpeza e prova que só a raiz com filha fica.
+- **Motivo:** limpeza de fixture não pode abortar por um estado legítimo nem apagar a raiz de uma subcategoria; o
+  operador remove a raiz depois de resolver a filha.
+
+### D324 — [S3] `redirect: 'error'` no login e nos GETs
+- **Contexto:** um 3xx no login poderia reenviar e-mail/senha para outro host; o mesmo vale para o token nos GETs.
+- **Escolha:** `opcoesLogin`/`opcoesGet` (helpers usados por login, medição e logout) com `redirect: 'error'`. O
+  `--autoteste` confere o valor nos dois e que o GET não tem corpo.
+- **Motivo:** falhar em vez de seguir é o comportamento mais seguro e não custa nada ao ensaio (a API não
+  redireciona).
+
+### D325 — [S4] Teto de bytes por resposta e prazo total da execução
+- **Contexto:** um servidor defeituoso/hostil poderia devolver um corpo enorme ou nunca terminar; o padrão era ler
+  o corpo inteiro sem limite e sem prazo global.
+- **Escolha:** `lerComLimite` usa `Content-Length` quando declarado e, senão, lê o **fluxo** interrompendo acima de
+  `FINANCAS_LIMITE_RESPOSTA_KB` (padrão 2 MiB; 64..16384); `FINANCAS_DEADLINE_MS` (padrão 10 min) é checado antes
+  de cada requisição e aborta com erro claro. O `--autoteste` cobre resposta pequena, estouro declarado e estouro
+  em fluxo (leitor sintético) e o predicado de prazo.
+- **Motivo:** limites determinísticos, sem dependência nova (`AbortSignal.timeout`/`getReader` nativos) e sem
+  afetar a semântica do p95 (o corpo é lido por inteiro quando cabe no teto).
+
+### D326 — [S7/S8] Logout best-effort e texto sintético documentado
+- **Contexto:** o login cria sessão (a API grava IP/user-agent do operador) — o runbook dizia "nenhum dado é
+  criado", o que era impreciso; o `FINANCAS_TEXTO` vai para o `access.log`.
+- **Escolha:** `encerrarSessao` faz `POST /api/usuarios/logout` **best-effort** em `finally` (falha não derruba a
+  medição; o token expira sozinho). O runbook passa a dizer que a medição **não cria/edita dado financeiro**, mas o
+  login cria a sessão e o logout deixa um evento de auditoria do núcleo, e exige `FINANCAS_TEXTO` **sintético**
+  (padrão `CARGA4.0`; R21/S8).
+- **Motivo:** reduzir a janela da sessão aberta sem transformar uma indisponibilidade do logout em falha da
+  medição; e manter a documentação honesta sobre o único efeito colateral.
+
+### D327 — Evidência da rodada
+- **Escolha:** o `--autoteste` (37 casos, offline) e os negativos de ambiente/filha do cenário PG entram nesta
+  rodada; o cenário PG **continua sem rodar em ambiente algum** (primeira execução no CI). `--backend` foi rodado
+  na árvore desta rodada (H2 inalterado; o cenário PG compila) e o `--postgres` local **aborta em `skipped="0"`**
+  por Docker/Colima. `.auto/resultado.json` segue `concluida`.
+- **Motivo:** evidência honesta; nada de afirmar execução que não ocorreu.

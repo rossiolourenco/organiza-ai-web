@@ -782,6 +782,14 @@ _Última atualização: 2026-12-02_
   contexto de RLS; spec/runbook/PROGRESS atualizados. Nenhum teste enfraquecido. Gate da rodada:
   `bash scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a
   primeira execução é no CI).
+  **Rodada final de segurança (D321–D327, sem achado bloqueante/alto):** os dois SQL ganharam a guarda
+  `carga.ambiente = 'ENSAIO'` (falha fechada antes de qualquer escrita/remoção; negativos no cenário PG) e o
+  marcador passou a usar `starts_with` (sem o `.` curinga do `LIKE`); a limpeza não apaga raiz `CARGA4.0` com filha
+  (S10, com cenário próprio); o script de medição ganhou `redirect: 'error'` no login/GET, teto de bytes por
+  resposta (`Content-Length` + fluxo), prazo total (`FINANCAS_DEADLINE_MS`), logout best-effort em `finally` e
+  `FINANCAS_TEXTO` documentado como sintético (vai ao access log); o runbook corrigiu "não cria dado **financeiro**"
+  (o login cria sessão com IP/UA) e registrou o limite residual **S11** (quem tem a credencial do role ainda pode
+  mentir o ambiente). Autoteste com **37** asserções; nenhum teste enfraquecido, sem dependência nova ou produção.
   Decisões D306–D315; spec `docs/specs/F1-T12-carga-e-p95.md`.
 
 ## Em andamento
