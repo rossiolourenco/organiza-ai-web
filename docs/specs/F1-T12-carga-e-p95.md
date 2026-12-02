@@ -59,7 +59,8 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
   medição passar de 300 ms; carga gerada **por SQL** direto no banco do ensaio; **o dono roda** a medição.
 - **RLS (ADR-0006):** a carga roda com `SET LOCAL app.usuario_id`/`app.espaco_id`, exatamente como a API. Com o
   role `organiza_ai_app` (sem `BYPASSRLS`, `FORCE` ligado) as políticas são a autoridade; o guard do script
-  confere o dono mesmo quando ele roda como administrador do ensaio. Sem contexto, o `INSERT` falha (42501).
+  confere o dono mesmo quando ele roda como administrador do ensaio. Sem contexto, o `INSERT` falha (42501) —
+  provado no cenário PG (§10).
 - **Autoria e trilha:** as linhas da carga têm `criado_por`/`atualizado_por` **nulos** (é fixture de volume, não
   mutação de usuário) e **não** gravam `auditoria_financeira` — a trilha é escrita pelo serviço (ADR-0008). O
   teste prova as duas coisas.
@@ -92,9 +93,11 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 
 - [ ] **CA1** — `carga-financas.sql` com `quantidade=10000` grava exatamente 10.000 lançamentos com o marcador
   no espaço informado, 1 conta `CARGA4.0 Conta` e 6 categorias `CARGA4.0 *`; todos com valor positivo, conta e
-  categoria preenchidas, moeda do espaço, natureza compatível e 2.000 pendentes.
+  categoria preenchidas, moeda do espaço, natureza compatível (RN-071) e **2.000 receitas / 8.000 despesas** e
+  **2.000 pendentes**.
 - [ ] **CA2** — a carga exige `espaco_id`/`usuario_id` válidos e o **dono** do espaço; com outro usuário o script
-  falha com mensagem e não grava nada (fail closed). Com `quantidade` fora de 1..20000, idem.
+  falha com mensagem e **não grava nem remove nada** (as 10.000 linhas continuam). Com `quantidade` fora de
+  1..20000, idem.
 - [ ] **CA3** — uma **segunda** execução da carga no mesmo espaço aborta com "Ja existe carga…" e mantém as
   10.000 linhas existentes (sem duplicar conta, categorias ou lançamentos).
 - [ ] **CA4** — `carga-financas-limpar.sql` remove os 10.000 lançamentos do marcador, as 6 categorias e a conta
@@ -115,8 +118,9 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
   recurso do `psql`; conferido por inspeção e pela guarda do teste (que roda no CI), e o comando documentado usa
   `-v ON_ERROR_STOP=1`.
 - [ ] **CA-postgres** — o cenário `cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` roda no job `web-postgres` do CI
-  (condição de merge); **não executado localmente** em 2026-12-02 porque o Docker/Colima não está acessível nesta
-  sessão (`Tests run: 47, Skipped: 47`).
+  (condição de merge). **Ele ainda não rodou em ambiente algum** (nem local nem no CI até este commit): o gate
+  `--postgres` **abortou em `skipped="0"`** porque Docker/Colima não está disponível nesta sessão
+  (`Tests run: 47, Skipped: 47`) — a primeira execução será no CI.
 - [ ] **CA-isolamento** — a carga e a limpeza do espaço A não leem nem alteram dados do espaço B (a RLS é a
   autoridade com `organiza_ai_app`) e a medição só devolve o que o token autenticado enxerga; coberto pelo cenário
   PG (carga de B com o mesmo marcador intacta) e pelos testes de isolamento existentes.
@@ -187,8 +191,9 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 
 | Cenário | Camada | Tipo | Regra |
 |---|---|---|---|
-| Carga de 10.000 com o mesmo arquivo/comando do ensaio; conta, categorias, tipos, valores, 20% pendentes, sem autoria/trilha | PostgreSQL (Testcontainers) | integração | CA1/CA6, RF-T12.1/5 |
-| Segunda carga recusa com mensagem e não grava; `quantidade` fora da faixa e dono errado falham fechado | PostgreSQL | integração | CA2/CA3, RF-T12.2/3 |
+| Carga de 10.000 com o mesmo arquivo/comando do ensaio; conta, categorias, **2.000 receitas / 8.000 despesas** (RN-071), valores, 20% pendentes, sem autoria/trilha | PostgreSQL (Testcontainers) | integração | CA1/CA6, RF-T12.1/5 |
+| Sem contexto de espaço (`set_config` ausente), o `INSERT` direto como `organiza_ai_app` é recusado com **42501** (RLS fail closed) | PostgreSQL | integração | §4, ADR-0006 |
+| Segunda carga recusa com mensagem e não grava; `quantidade` fora da faixa e dono errado falham fechado (com as 10.000 linhas intactas) | PostgreSQL | integração | CA2/CA3, RF-T12.2/3 |
 | Limpeza remove só o marcador do espaço; dado real e carga de outro espaço intactos; segunda limpeza inofensiva | PostgreSQL | integração | CA4, RF-T12.4 |
 | `/consulta` com texto, `/saldos` (realizado/previsto pelas regras) e `/resumo` (soma das raízes) consomem a carga | PostgreSQL + HTTP | integração | CA5, RN-010/011/014/060 |
 | Guarda: scripts são SQL puro (sem `\`), sem `:'parametro'` não substituído; parâmetros só dígitos | PostgreSQL (helper do teste) | unidade | CA-scripts |
@@ -198,7 +203,8 @@ PostgreSQL faz o mesmo caminho (carga → rotas → limpeza) no container do CI.
 ## 11. Questões em aberto
 
 Nenhuma decisão de produto: a DD-06 já define o alvo (p95 < 300 ms com 10 mil), a carga por SQL e que o dono
-roda no ensaio. As escolhas de implementação estão em D306–D315 (`docs/auto/DECISOES-F1.md`).
+roda no ensaio. As escolhas de implementação estão em D306–D315 e, na rodada 1 da revisão, D316–D320
+(`docs/auto/DECISOES-F1.md`).
 
 ## 12. Entrega da sub-tarefa `-api` (2026-12-02, modo autônomo)
 
@@ -208,12 +214,19 @@ roda no ensaio. As escolhas de implementação estão em D306–D315 (`docs/auto
   `--autoteste` offline, recusa de produção, relatório JSON opcional).
 - **Teste:** `PostgresIntegrationTests.cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` executa **os mesmos arquivos**
   (substituindo só `:'parametro'`, como o `psql -v` faz) com o role `organiza_ai_app` e prova carga, recusa,
-  limpeza, isolamento e o consumo por `/consulta`, `/saldos` e `/resumo`.
+  limpeza, isolamento e o consumo por `/consulta`, `/saldos` e `/resumo`. **Este cenário ainda não rodou em
+  ambiente algum** (a primeira execução será no CI); os números abaixo são do gate H2/full.
 - **Sem:** migration, entidade, rota, dependência, mudança de gate/CI, arquivo de produção do backend ou dos
   clientes.
-- **Evidência:** `bash scripts/verify-premium.sh --backend` verde e gate full; `--postgres` **não executado
-  localmente** (Docker/Colima indisponível: `Tests run: 47, Skipped: 47`) — o cenário novo entra no job
-  `web-postgres` do CI, condição de merge. A medição no ensaio **não foi executada** (é do dono, DD-06) e fica
-  registrada como pendência no checklist §7/P4 e no `PROGRESS.md`.
+- **Evidência:** `bash scripts/verify-premium.sh --backend` verde e gate full; `--postgres` **abortou em
+  `skipped="0"`** porque Docker/Colima não está disponível nesta sessão (`Tests run: 47, Skipped: 47`) — o cenário
+  novo entra no job `web-postgres` do CI, condição de merge, e **será a primeira execução**. A medição no ensaio
+  **não foi executada** (é do dono, DD-06) e fica registrada como pendência no checklist §7/P4 e no `PROGRESS.md`.
 - **Pendência explícita:** o `--autoteste` do script de medição **não foi executado** nesta sessão porque `node`
   não está nas permissões de shell do agente autônomo; o comando está no runbook e o teste é offline.
+- **Correções da rodada 1 da revisão (D316–D320):** a carga passou a **20% receita** (`n % 10 IN (0, 1)`, nas
+  categorias de receita) e **80% despesa**, com 2.000/8.000 asseridos (RN-071); a evidência do `--postgres` virou
+  "abortou em `skipped="0"`" (47, não 46) e o cenário **ainda não rodou em ambiente algum**; o script de medição
+  ganhou `vereditoDaRota` (nunca `OK` sem amostra), normalização do host com ponto final e `chmod 0600` (autoteste
+  com **29** asserções); o teste PG moveu o dono errado para antes da limpeza, assere as 50 descrições e prova o
+  **42501** sem contexto. Nenhum teste enfraquecido.

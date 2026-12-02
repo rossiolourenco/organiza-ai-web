@@ -574,6 +574,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > recusa → limpeza → isolamento por espaço). **Sem migration, dependência, código de produção, gate/CI ou cliente.**
 > **A medição no ensaio é do dono (DD-06) e continua pendente** — o roadmap fica ✅ pela entrega da ferramenta, mas
 > o P4 só é assinado com o número medido; `--postgres` segue condição de merge no CI.
+> **Correções da rodada 1 da revisão (D316–D320):** o **bloqueante da RN-071** foi corrigido (20% das linhas são
+> receita em `Salario`/`Reembolso`, 80% despesa, com as contagens exatas no teste PG), a evidência do `--postgres`
+> passou a registrar que o gate **aborta em `skipped="0"`** (47) e que o cenário **ainda não rodou em ambiente
+> algum** (primeira execução no CI), e o script/teste ganharam as robustezas de veredito, host com ponto final,
+> `chmod 0600`, dono errado antes da limpeza, busca pelo conjunto e prova do 42501.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

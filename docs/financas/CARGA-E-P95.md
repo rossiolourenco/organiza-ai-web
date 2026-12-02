@@ -72,8 +72,9 @@ O que a carga cria (sempre no espaço informado):
   lançamentos entrarem nos saldos — RN-014);
 - 6 categorias raiz **`CARGA4.0 Moradia`/`Alimentacao`/`Transporte`/`Saude`** (despesa) e
   **`CARGA4.0 Salario`/`Reembolso`** (receita);
-- **10.000 lançamentos** `CARGA4.0 #1`…`#10000`: 80% despesa / 20% receita, 80% pagos / 20% pendentes, valores
-  de R$ 1,00 a R$ 500,99 em centavos, datas nos últimos dois anos;
+- **10.000 lançamentos** `CARGA4.0 #1`…`#10000`: 80% despesa / 20% receita (as receitas em `CARGA4.0
+  Salario`/`Reembolso`, de natureza receita — RN-071), 80% pagos / 20% pendentes, valores de R$ 1,00 a R$ 500,99
+  em centavos, datas nos últimos dois anos;
 - `criado_por`/`atualizado_por` **nulos** e **nenhuma linha de trilha** — é dado de volume, não mutação de
   usuário (a trilha é do serviço, ADR-0008).
 
@@ -140,11 +141,12 @@ OK: p95 <= 300 ms em todas as rotas (RNF-02).
 
 ### Autoteste offline
 
-Sem rede e sem credenciais, para conferir a lógica (percentil, veredito, data, validação de alvo e rotas):
+Sem rede e sem credenciais, para conferir a lógica (percentil, veredito geral e por rota, data, validação de alvo
+— inclusive produção com ponto final — e rotas):
 
 ```bash
 node scripts/medir-p95-financas.mjs --autoteste
-# autoteste OK (26 asserções).
+# autoteste OK (29 asserções).
 ```
 
 ## 5. Limpar a carga
@@ -173,7 +175,9 @@ repetições/aquecimento/limiar e a tabela p50/p95/p99. Decisão da DD-06:
 - **alguma rota acima** → registre o número, abra a tarefa de otimização (índice de busca/`pg_trgm`/`unaccent`,
   consulta única, rever `REPEATABLE READ`) e **não** ligue a flag até a nova medição;
 - **`--postgres`/CI**: o job `web-postgres` roda o cenário de carga no PostgreSQL 17; ele prova a ferramenta e
-  o consumo das rotas, **não** a latência do ensaio (hardware diferente).
+  o consumo das rotas, **não** a latência do ensaio (hardware diferente). Esse cenário **ainda não rodou em
+  ambiente algum** (nem local nem no CI): o `--postgres` local aborta em `skipped="0"` porque o Docker/Colima não
+  está disponível, então a **primeira execução será no CI** — condição de merge.
 
 ## 7. O que esta ferramenta não faz
 

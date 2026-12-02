@@ -24,7 +24,7 @@
 //
 // Runbook completo: docs/financas/CARGA-E-P95.md.
 
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 
 /** Produção nunca é alvo da medição (DD-06). */
 const HOST_PRODUCAO = 'organizaai.evox.net.br';
@@ -60,6 +60,11 @@ function veredito(resultados, limiarMs) {
   return resultados.every((resultado) => resultado.p95 !== null && resultado.p95 <= limiarMs);
 }
 
+/** Veredito de uma rota: sem amostra (p95 nulo) nunca é `OK`. */
+function vereditoDaRota(p95, limiarMs) {
+  return p95 !== null && p95 <= limiarMs ? 'OK' : 'ACIMA';
+}
+
 /** `AAAA-MM-DD` real (bissexto inclusive), sem `Date`/fuso. */
 function dataValida(texto) {
   const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto || '');
@@ -92,7 +97,7 @@ function validarAlvo(texto) {
   if (alvo.pathname !== '/' || alvo.search || alvo.hash) {
     throw new Error('Use a raiz da API, sem caminho/query/fragmento (ex.: https://ensaio.exemplo).');
   }
-  const host = alvo.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = alvo.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
   if (!local && alvo.protocol !== 'https:') {
     throw new Error('Fora da máquina local, use https:// (o ensaio é HTTPS).');
@@ -246,7 +251,7 @@ function imprimir(alvo, opcoes, resultados) {
         formatarMs(resultado.minimo).padStart(8) +
         String(resultado.bytes).padStart(9) +
         '  ' +
-        (resultado.p95 <= opcoes.limiarMs ? 'OK' : 'ACIMA'),
+        vereditoDaRota(resultado.p95, opcoes.limiarMs),
     );
   }
   console.log(
@@ -268,6 +273,7 @@ function salvarRelatorio(caminho, alvo, opcoes, resultados, aprovado) {
     rotas: resultados,
   };
   writeFileSync(caminho, `${JSON.stringify(relatorio, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  chmodSync(caminho, 0o600); // o `mode` só vale na criação; garante 0600 se o arquivo já existia
   console.log(`Relatório salvo em ${caminho} (sem token, e-mail ou corpo de resposta).`);
 }
 
@@ -306,6 +312,8 @@ function autoteste() {
     veredito([{ p95: 300.1 }, { p95: 10 }], 300),
     false,
   );
+  igual('veredito da rota sem amostra nunca é OK', vereditoDaRota(null, 300), 'ACIMA');
+  igual('veredito da rota no limiar é OK', vereditoDaRota(300, 300), 'OK');
   igual('data bis sexta', dataValida('2028-02-29'), true);
   igual('data não bis sexta', dataValida('2027-02-29'), false);
   igual('data com mês 13', dataValida('2026-13-01'), false);
@@ -314,6 +322,7 @@ function autoteste() {
   igual('alvo https do ensaio aceito', validarAlvo('https://ensaio.exemplo/').origin, 'https://ensaio.exemplo');
   lanca('recusa produção', () => validarAlvo(`https://${HOST_PRODUCAO}`));
   lanca('recusa subdomínio de produção', () => validarAlvo(`https://app.${HOST_PRODUCAO}`));
+  lanca('recusa produção com ponto final', () => validarAlvo(`https://${HOST_PRODUCAO}./`));
   lanca('recusa http remoto', () => validarAlvo('http://ensaio.exemplo'));
   lanca('recusa caminho', () => validarAlvo('https://ensaio.exemplo/api'));
   lanca('recusa credenciais na URL', () => validarAlvo('https://usuario:senha@ensaio.exemplo'));

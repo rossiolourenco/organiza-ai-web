@@ -769,9 +769,19 @@ _Última atualização: 2026-12-02_
   `cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` (PG/CI) executa os **mesmos arquivos** com o role `organiza_ai_app` e
   prova carga, recusa, dono errado, limpeza, isolamento por espaço e o consumo por `/consulta`, `/saldos`
   (RN-010/011/014) e `/resumo` (RN-060). **Sem migration, dependência, código de produção, gate/CI ou cliente.**
-  `--backend` e gate full verdes; `--postgres` executou **47 ignorados** por ambiente (Docker/Colima fora) e o
-  cenário novo roda no job `web-postgres` (condição de merge). **A medição no ensaio não foi executada** (é do
-  dono, DD-06) e o `--autoteste` do Node também não (fora das permissões do agente) — pendências registradas.
+  `--backend` e gate full verdes; `--postgres` **abortou em `skipped="0"`** porque Docker/Colima não está
+  disponível (os 47 testes PG ficaram ignorados) e o job `web-postgres` do CI é a condição de merge — o cenário PG
+  novo **ainda não rodou em ambiente algum** (primeira execução no CI). **A medição no ensaio não foi executada** (é
+  do dono, DD-06) e o `--autoteste` do Node também não (fora das permissões do agente) — pendências registradas.
+  **Rodada 1 da revisão (D316–D320):** o bloqueante da **RN-071** foi corrigido — a carga agora é 20% receita
+  (`n % 10 IN (0, 1)`, nas categorias `Salario`/`Reembolso`) e 80% despesa, com as contagens exatas (2.000/8.000)
+  asseridas no cenário; a evidência do `--postgres` passou a "**abortou em `skipped="0"`**" (47, não 46) e o
+  cenário PG **nunca rodou**; o script de medição ganhou veredito por rota sem amostra (`ACIMA`), host normalizado
+  com ponto final e `chmod 0600` no relatório (autoteste com 29 asserções); o teste PG moveu o caso de dono errado
+  para antes da limpeza (10.000 linhas intactas), assere a busca pelas 50 descrições e prova o **42501** sem
+  contexto de RLS; spec/runbook/PROGRESS atualizados. Nenhum teste enfraquecido. Gate da rodada:
+  `bash scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a
+  primeira execução é no CI).
   Decisões D306–D315; spec `docs/specs/F1-T12-carga-e-p95.md`.
 
 ## Em andamento

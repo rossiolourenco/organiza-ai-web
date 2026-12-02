@@ -2014,6 +2014,12 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(2000, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
                 + " and pago_em is null", Integer.class, espacoA), "20% pendentes");
+        assertEquals(2000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+                + " and tipo = 'RECEITA'", Integer.class, espacoA), "20% receitas");
+        assertEquals(8000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
+                + " and tipo = 'DESPESA'", Integer.class, espacoA), "80% despesas");
         assertEquals(0, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'"
                 + " and (conta_id is null or categoria_id is null or valor_centavos <= 0)",
@@ -2037,6 +2043,22 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
                 + " (select l.id from lancamentos l where l.espaco_id = ? and l.descricao like 'CARGA4.0 %')",
             Integer.class, espacoA, espacoA), "carga por SQL não grava trilha (a trilha é do serviço)");
 
+        // RLS fail closed: sem `set_config` na transação, o INSERT direto como organiza_ai_app é recusado (42501).
+        var semContexto = assertThrows(java.sql.SQLException.class, () -> {
+            try (java.sql.Connection conexao = java.sql.DriverManager.getConnection(
+                    urlJdbc(), USUARIO_APP, SENHA_APP);
+                 java.sql.Statement comando = conexao.createStatement()) {
+                comando.executeUpdate("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos,"
+                    + " moeda, data, conta_id, categoria_id) values (" + espacoA + ", 'DESPESA',"
+                    + " 'Sem contexto', 100, 'BRL', DATE '2026-01-01', " + contaRealId + ", "
+                    + categoriaReal + ")");
+            }
+        });
+        assertEquals("42501", codigoSql(semContexto), mensagemDoErro(semContexto));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao = 'Sem contexto'",
+            Integer.class, espacoA), "a linha recusada não pode existir");
+
         long contaCarga = jdbc.queryForObject(
             "select id from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
             Long.class, espacoA);
@@ -2046,7 +2068,10 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         assertEquals(200, consulta.status, String.valueOf(consulta.body));
         assertEquals(50, consulta.body.get("itens").size());
         assertTrue(consulta.body.get("temMais").asBoolean());
-        assertTrue(consulta.body.get("itens").get(0).get("descricao").asString().startsWith("CARGA4.0 #"));
+        for (JsonNode item : consulta.body.get("itens")) {
+            assertTrue(item.get("descricao").asString().startsWith("CARGA4.0 #"),
+                "a busca só pode devolver a carga: " + item.get("descricao").asString());
+        }
 
         var saldosSemData = call("GET", "/financas/saldos", null, a.token);
         assertEquals(200, saldosSemData.status, String.valueOf(saldosSemData.body));
@@ -2090,11 +2115,20 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
             Integer.class, espacoA), "a tentativa recusada não gravou nada");
 
-        // Espaço de outro dono com o mesmo marcador: a limpeza de A não pode tocar nele.
+        // Dono errado: falha fechado antes de qualquer INSERT, com as 10.000 linhas ainda presentes.
         var b = conta("Senha-teste-2026");
         assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
         long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
             Long.class, b.id);
+        var donoErrado = assertThrows(java.sql.SQLException.class, () -> executarCarga("carga-financas.sql",
+            Map.of("espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(b.id),
+                "quantidade", "10")));
+        assertTrue(mensagemDoErro(donoErrado).contains("nao pertencente"), mensagemDoErro(donoErrado));
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
+            Integer.class, espacoA), "nada foi gravado nem removido com o dono errado");
+
+        // Espaço de outro dono com o mesmo marcador: a limpeza de A não pode tocar nele.
         try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
                 urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
             long contaB = inserirConta(admin, espacoB, "Conta B F1T12");
@@ -2126,15 +2160,6 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
             "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
         assertEquals(1, jdbc.queryForObject(
             "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA));
-
-        // Dono errado: falha fechado antes de qualquer INSERT.
-        var donoErrado = assertThrows(java.sql.SQLException.class, () -> executarCarga("carga-financas.sql",
-            Map.of("espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(b.id),
-                "quantidade", "10")));
-        assertTrue(mensagemDoErro(donoErrado).contains("nao pertencente"), mensagemDoErro(donoErrado));
-        assertEquals(0, jdbc.queryForObject(
-            "select count(*) from lancamentos where espaco_id = ? and descricao like 'CARGA4.0 %'",
-            Integer.class, espacoA), "nada foi gravado com o dono errado");
     }
 
     /**

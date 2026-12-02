@@ -3894,10 +3894,68 @@
 - **Motivo:** o arquivo SQL é a parte arriscada (RLS, constraints, corte por marcador) e agora é testado no banco
   real do CI; a lógica de medição é pequena, pura e tem autoteste executável pelo dono/CI de front-end.
 
-### D315 — Evidência honesta: `--postgres` pendente de CI e medição no ensaio é do dono
-- **Escolha:** rodar `--backend` e o gate full; registrar que `--postgres` executou **46 testes ignorados** por
-  ambiente (`Docker/Colima` indisponível) e que o cenário novo roda no job `web-postgres` (condição de merge);
+### D315 — Evidência honesta: `--postgres` aborta por ambiente (CI é a condição de merge) e a medição no ensaio é do dono
+- **Escolha:** rodar `--backend` e o gate full; registrar que o `--postgres` **abortou em `skipped="0"`** porque
+  `Docker/Colima` não está disponível nesta sessão (os **47** testes PG ficaram ignorados; `Tests run: 47,
+  Skipped: 47`) e que o script `verify-premium.sh` falha nesse caso de propósito — o cenário novo roda no job
+  `web-postgres` do CI, **condição de merge**, e **ainda não rodou em ambiente algum** (será a primeira execução);
   registrar que a carga e a medição **não foram executadas** (DD-06: o dono roda no ensaio) e atualizar o
   checklist §7/P4, o roadmap, o `PROGRESS.md`, o threat model (R19/R22) e o runbook `CARGA-E-P95.md`.
 - **Motivo:** a evidência de desempenho só existe com número medido no ensaio; inventar p95 ou marcar P4 como
-  cumprido sem execução contrariaria o `DEFINITION-OF-DONE.md` e a própria DD-06.
+  cumprido sem execução contrariaria o `DEFINITION-OF-DONE.md` e a própria DD-06. Dizer "47 ignorados" sem dizer
+  que o gate **aborta** daria a impressão de gate verde, o que não é o caso.
+
+## Correções da revisão da F1-T12-api (rodada 1)
+
+> Um bloqueante (RN-071 na carga) e itens de honestidade/robustez; nenhum teste existente foi enfraquecido.
+
+### D316 — [BLOQUEANTE] Distribuição da carga respeita a RN-071 (20% receita nas categorias de receita)
+- **Contexto:** o `tipo` era `RECEITA` só em `n % 10 = 0`, mas a categoria de `n % 10 = 1` é `CARGA4.0 Reembolso`
+  (**RECEITA**) — 1.000 linhas ficavam `DESPESA` em categoria de receita. Contrariava a RN-071, a proporção
+  documentada (80/20) e faria o cenário PG falhar no CI (ele asserta `c.natureza = tipo`), derrubando o
+  `web-postgres` (condição de merge).
+- **Opções:** (a) manter o `tipo` e trocar a categoria de `n % 10 = 1` para uma de despesa; (b) tornar `n % 10 IN
+  (0, 1)` receita e manter as categorias `Salario`/`Reembolso`; (c) remover a asserção de natureza.
+- **Escolha:** (b). As duas categorias de receita continuam no conjunto (dão volume a `despesasPorCategoria` e aos
+  filtros) e a proporção documentada passa a ser verdadeira; o teste ganhou as contagens exatas **2.000 receitas /
+  8.000 despesas** (antes só havia a de 2.000 pendentes, que não pegava a troca de categoria). (c) seria
+  enfraquecer o teste.
+- **Motivo:** a natureza da categoria faz parte do contrato do dado (RN-071) e o desequilíbrio enviesaria o resumo
+  e o saldo.
+
+### D317 — Evidência do `--postgres`: o gate aborta em `skipped="0"` (não é "47 ignorados")
+- **Contexto:** `scripts/verify-premium.sh` falha quando o relatório PG não tem `skipped="0"`; dizer só "executou
+  47 ignorados" sugeria gate verde.
+- **Escolha:** PROGRESS, spec (§6/§12) e D315 passam a dizer que o `--postgres` **abortou em `skipped="0"`** por
+  Docker/Colima indisponível (`Tests run: 47, Skipped: 47`, contagem corrigida de 46 para 47) e que o job
+  `web-postgres` do CI é a condição de merge. Spec e runbook registram que **o cenário PG ainda não rodou em
+  ambiente algum** — a primeira execução será no CI.
+- **Motivo:** evidência honesta; "gate verde" no `--postgres` nunca foi o caso.
+
+### D318 — Script de medição: veredito por rota, host com ponto final e `chmod` do relatório
+- **Contexto:** a coluna por rota diria `OK` com `p95` nulo (amostra vazia), a comparação de produção não cobria
+  `organizaai.evox.net.br.` (ponto final) e o `mode: 0o600` do `writeFileSync` só vale na criação do arquivo.
+- **Escolha:** `vereditoDaRota(p95, limiar)` devolve `ACIMA` quando `p95` é nulo (a coluna usa a função);
+  `validarAlvo` normaliza o host removendo o ponto final antes das comparações (produção e local); após gravar, o
+  relatório recebe `chmodSync(caminho, 0o600)`. O `--autoteste` ganhou 3 casos (p95 nulo, limiar exato e produção
+  com ponto final) e passa a **29 asserções** (runbook atualizado).
+- **Motivo:** nenhuma rota pode aparecer como aprovada sem amostra; o ponto final é o mesmo host e não pode burlar
+  a recusa; o relatório precisa ficar `0600` também quando o arquivo já existia.
+
+### D319 — Cenário PG: dono errado antes da limpeza, busca pelo conjunto e prova do 42501
+- **Contexto:** o caso de dono errado rodava depois da limpeza (com 0 linhas, virava no-op), a asserção de
+  `itens[0]` dependia da data da máquina e a spec afirmava o 42501 sem prova.
+- **Escolha:** o bloco de dono errado passou para **antes** da limpeza e compara com as **10.000** linhas ainda
+  presentes ("nada foi gravado nem removido"); a busca é asserida sobre **as 50 descrições** (todas com o marcador),
+  sem depender da ordem/data; um `INSERT` direto como `organiza_ai_app` **sem `set_config`** espera `SQLState`
+  **42501** e confirma que a linha recusada não existe (prova da §4). Nenhum teste anterior foi removido.
+- **Motivo:** os três itens eram cobertura fraca ou afirmação sem evidência; o custo é só mais asserções no mesmo
+  cenário.
+
+### D320 — Atualização dos números e das pendências da entrega
+- **Escolha:** spec (§6/§10/§12), runbook, PROGRESS, roadmap/checklist e threat model mantêm a mesma estrutura;
+  CA1/CA2 ganham as proporções exatas e o "não grava nem remove"; a tabela de testes da §10 ganhou o caso do 42501.
+  A medição no ensaio e o `--autoteste` (Node) continuam **pendentes** e registrados. **Gate da rodada:** `bash
+  scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a primeira
+  execução é no CI).
+- **Motivo:** o documento precisa descrever o que o teste prova de fato; nada de número inventado.

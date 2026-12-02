@@ -82,14 +82,15 @@ SELECT :'espaco_id', v.nome, v.natureza
                     WHERE c.espaco_id = :'espaco_id' AND c.categoria_pai_id IS NULL
                       AND c.nome = v.nome AND c.natureza = v.natureza);
 
--- As `quantidade` linhas numa única instrução: 80% despesa / 20% receita, 80% pagas / 20% pendentes, valores de
--- R$ 1,00 a R$ 500,99 em centavos inteiros (nunca float, ADR-0003), datas espalhadas nos últimos dois anos.
+-- As `quantidade` linhas numa única instrução: 80% despesa / 20% receita (`n % 10 IN (0, 1)` = Salario/Reembolso,
+-- os dois de natureza RECEITA; as demais nas quatro raízes de despesa — RN-071), 80% pagas / 20% pendentes, valores
+-- de R$ 1,00 a R$ 500,99 em centavos inteiros (nunca float, ADR-0003), datas espalhadas nos últimos dois anos.
 -- As subconsultas de conta/categoria não são correlacionadas: o PostgreSQL as resolve uma vez por instrução.
 WITH inseridos AS (
     INSERT INTO lancamentos (espaco_id, tipo, descricao, valor_centavos, moeda, data, pago_em,
                              conta_id, categoria_id, observacao)
     SELECT :'espaco_id',
-           CASE WHEN n % 10 = 0 THEN 'RECEITA' ELSE 'DESPESA' END,
+           CASE WHEN n % 10 IN (0, 1) THEN 'RECEITA' ELSE 'DESPESA' END,
            'CARGA4.0 #' || n,
            100 + (n * 37) % 50000,
            (SELECT moeda_padrao FROM espacos WHERE id = :'espaco_id'),
