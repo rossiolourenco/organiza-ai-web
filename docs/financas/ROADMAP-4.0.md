@@ -109,16 +109,16 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 ## Fase 1 — MVP Finanças (lançamento 4.0)
 | ID | Tarefa | API | Web | Mobile | Status |
 |---|---|---|---|---|---|
-| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | 🟨 |
-| F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | 🟨 |
-| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | 🟨 |
-| F1-T04 | Transferências (RN-020..022) | ● | ● | ● | 🟨 |
-| F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | 🟨 |
-| F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | 🟨 |
-| F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | 🟨 |
-| F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | 🟨 |
-| F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | 🟨 |
-| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | 🟨 |
+| F1-T01 | Contas financeiras: CRUD + arquivar (RF-010, 011, 013) + rate limit das escritas (DD-02) | ● | ● | ● | ✅ |
+| F1-T02 | Categorias financeiras: CRUD 2 níveis + conjunto padrão (RF-020..022) | ● | ● | ● | ✅ |
+| F1-T03 | Lançamentos: receita/despesa CRUD com auditoria (RF-030, 031, 033) + expurgo de IP/UA após 6 meses (DD-03) | ● | ● | ● | ✅ |
+| F1-T04 | Transferências (RN-020..022) | ● | ● | ● | ✅ |
+| F1-T05 | Saldos realizado/previsto (RN-010..015) | ● | ● | ● | ✅ |
+| F1-T06 | Lista de lançamentos: filtros, busca, paginação, ações em lote, histórico de alterações (RF-032, 033) | ● | ● | ● | ✅ |
+| F1-T07 | Ajuste de saldo (RF-014) | ● | ● | ● | ✅ |
+| F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ✅ |
+| F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ✅ |
+| F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ✅ |
 
 > **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
 > com tipo, saldo inicial em centavos (negativo permitido), data, moeda do espaço, cor/ícone, arquivamento,
@@ -132,8 +132,8 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `GRANT`s antes da V006/V008/V009; só V007 depois). **259 testes H2
 > verdes**; `--postgres` executa 27 testes e ficou ignorado no ambiente (Ryuk/Colima) — **pendente no CI/Docker**
 > (`bash scripts/verify-premium.sh --postgres`, job `web-postgres`); CA11/CA12 da spec pendentes de CI.
-> Spec `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). `-web` e
-> `-mobile` pendentes; a tarefa fica 🟨 até lá.
+> Spec `docs/specs/F1-T01-contas-financeiras.md`; decisões em `docs/auto/DECISOES-F1.md` (D1–D25). Na entrega a
+> `-web` e a `-mobile` ficaram pendentes (entregues depois, abaixo).
 >
 > **F1-T01-web:** concluída em 2026-11-29 (modo autônomo) — tela `/financas/contas` consumindo o contrato: lista
 > ativas/arquivadas (valor/data em pt-BR), criação com `Idempotency-Key` por envio e reuso seguro na retentativa,
@@ -141,8 +141,21 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > negativo por controle de sinal explícito (o campo da F0-T08 coleta magnitude), cor/ícone preservados na
 > substituição completa e erros por campo do Problem Details; `/financas` redireciona para `contas`. **200 testes
 > frontend verdes** no gate `--frontend` (178 + 22 da revisão/auditoria, rodadas 1–2); sem dependência, backend ou
-> migration. A parte `-mobile` continua pendente e a tarefa segue 🟨. Decisões D26–D44 em `docs/auto/DECISOES-F1.md`;
+> migration. Decisões D26–D44 em `docs/auto/DECISOES-F1.md`;
 > a casca `financas-placeholder` ficou sem rota (remoção de arquivo bloqueada no executor — limpeza do dono).
+>
+> **F1-T01-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — a tela de **Contas** no app: aba oculta
+> (`href: null`, as cinco abas do ADR-0003 preservadas) alcançada pelo hub do **Planejar**, lista Ativas/Arquivadas
+> com valor rotulado "Saldo inicial" (RN-010), padrão pt-BR e `—` para valor/moeda fora do contrato; criação/edição
+> com saldo inicial negativo por controle de sinal explícito, `Idempotency-Key` por envio reusada só na retentativa
+> do mesmo payload e renovada após sucesso/edição/422, `PUT` com `versao` e 409/404 recarregando e saindo da edição,
+> arquivar/desarquivar/excluir com confirmação, 429 pelo `Retry-After` real inclusive nas ações, `errors[]` por
+> campo e 401 delegando ao `expire`. Resposta da API validada no cliente (id seguro/positivo, tipo, centavos, data,
+> moeda ISO) e **nada em storage** (teste negativo). **223 testes Jest (24 suítes)** e `npm run verify` full
+> (typecheck, lint, export Web/iOS/Android) verde. Duas rodadas de revisão/auditoria (D10–D17): threat model
+> atualizado (M4 `Mitigado` **só em Contas**, M3 `Parcial`, M5/SM8 → **risco aceito RA8** para
+> screenshot/app switcher, sem dependência nova), `Input` com prop aditiva `invalid` para a borda do `nome`.
+> **F1-T01 fica ✅** nas três partes.
 >
 > **F1-T02:** `-api` concluída em 2026-11-29 (modo autônomo) — `V010__financas_categorias.sql`
 > (`categorias_financeiras` com dois níveis, natureza, cor/ícone, `@Version`, RLS `FORCE` com 4 políticas por
@@ -168,8 +181,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > (Contas · Categorias) deixa a tela alcançável. **234 testes frontend verdes** no gate `--frontend` (200 + 34
 > novos); sem dependência, backend ou migration. A rodada 1 da revisão renomeou o componente para
 > `CategoriasFinanceirasComponent`, ajustou o foco após salvar/exclusão, contou as subcategorias arquivadas e cobriu
-> a rota com a flag desligada. A parte `-mobile` continua pendente e a tarefa segue 🟨.
-> Decisões D62–D71 em `docs/auto/DECISOES-F1.md`; spec §13.
+> a rota com a flag desligada. Decisões D62–D71 em `docs/auto/DECISOES-F1.md`; spec §13.
+>
+> **F1-T02-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — tela de **Categorias** em dois níveis
+> como aba oculta (`href: null`, cinco abas do ADR-0003 intactas) alcançada pelo hub do **Planejar**: agrupamento
+> despesa → receita com raízes/filhas indentadas, arquivadas visíveis por padrão (com selo e sem edição), criação de
+> raiz ou subcategoria (natureza herdada e travada), edição só de nome/cor/ícone com `versao`, arquivar/desarquivar e
+> exclusão com confirmação; `PUT` **sem** `natureza`/`categoriaPaiId`. 409 `CATEGORIA_DUPLICADA` por campo (com o
+> aviso de nome reservado por categoria arquivada), `CATEGORIA_COM_SUBCATEGORIAS`/`CATEGORIA_ARQUIVADA` explicados,
+> 409/404 encerrando a edição e recarregando, 429 pelo `Retry-After` real (envio e ações) e 401 delegando ao `expire`
+> na carga, escrita e ação. Resposta validada no cliente (ids/natureza/pai/cor/ícone/versão/timestamps), guarda de
+> id antes do `fetch` e **nada em storage** (teste negativo). **280 testes Jest (27 suítes)** e `npm run verify` full
+> verde. Correções da rodada 1: texto de exclusão alinhado ao 409 real (arquivar subcategoria não libera a raiz),
+> prova de ausência de `Idempotency-Key` fora do POST, teste de 401 na carga (M1/SM10) e RA8 ampliado a nomes livres
+> de categoria. Decisões D18–D33. **F1-T02 fica ✅** nas três partes.
 
 > **F1-T03:** `-api` concluída em 2026-11-29 (modo autônomo) — `V011__financas_lancamentos.sql` (`lancamentos` com
 > tipo receita/despesa, descrição, valor em centavos > 0, moeda, data/pago_em, conta/categoria com **FK composta por
@@ -194,8 +219,21 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > somente na edição do lançamento que já a usa. Item **Lançamentos** na sub-navegação e rota lazy protegida; as telas
 > de contas/categorias ganharam teste do 409 de registro em uso. **283 testes Karma verdes** no gate completo
 > (backend 394 H2), incluindo o foco com recarga assíncrona após salvar/excluir, o aviso de categoria nos dois
-> sentidos e o `autocomplete="off"`; sem dependência/backend/migration. Spec §13; decisões D108–D116. A parte
-> `-mobile` continua pendente e a tarefa segue 🟨.
+> sentidos e o `autocomplete="off"`; sem dependência/backend/migration. Spec §13; decisões D108–D116.
+>
+> **F1-T03-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — a aba **Lançamentos** (que já existia
+> como casca, sem sexta aba) passou a mostrar a lista na ordem do servidor (valor com sinal de exibição do tipo, data
+> pt-BR, conta, caminho da categoria e pago/pendente por `pagoEm`) e o formulário de receita/despesa com
+> `Idempotency-Key` por envio, `versao` no `PUT`, categoria filtrada pela natureza, "Já foi pago" traduzido em
+> `pagoEm` (hoje/nulo, preservando a data na edição), aviso de RN-014 e conta/categoria arquivada **só** na edição do
+> lançamento que já a usa. 409 (`CONFLITO_CONCORRENCIA`/`CONTA_ARQUIVADA`/`CATEGORIA_ARQUIVADA`)/404 encerram a edição
+> e recarregam; 422 (`NATUREZA_INCOMPATIVEL`/`MOEDA_INCOMPATIVEL`), 413 e 429 (`Retry-After`) pela `message`
+> sanitizada; 401 delegando ao `expire` na carga, escrita e exclusão; formulário **bloqueado durante o envio** e
+> chave de idempotência **por sessão do formulário** (fechar/reabrir gera chave nova). Resposta validada no cliente e
+> **nada em storage** (teste negativo). **349 testes Jest (30 suítes)** e `npm run verify` full verde. Dívidas
+> registradas: a lista falha fechada com `TRANSFERENCIA`/`AJUSTE` até `F1-T04-mobile`/`F1-T07-mobile` (D35/D44 —
+> condição: flag `false` até lá) e a lista em `ScrollView` sem virtualização é da `F1-T06-mobile`. Decisões D34–D45.
+> **F1-T03 fica ✅** nas três partes.
 
 > **F1-T04:** `-api` concluída em 2026-11-29 (modo autônomo) — `V012__financas_transferencias.sql` aditiva sobre
 > `lancamentos` (`grupo_transferencia_id UUID`, `direcao_transferencia`, CHECK do tipo ampliado, CHECKs do par e
@@ -220,8 +258,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `contaDestinoId`, foco no campo marcado pelo servidor (e aviso focável) e W4 no padrão das telas anteriores.
 > **313 testes Karma verdes** (283 + 30: 6 de domínio inclusive propriedade com 200 rodadas, 3 do serviço e 21 do
 > componente) no gate `--frontend`; gate full verde com **423 H2**. Sem backend/migration/dependência;
-> Tarefas/Admin/shell intactos. Spec §12; decisões D133–D148 (correções da rodada 1 em D142–D148). `-mobile`
-> pendente; a tarefa fica 🟨.
+> Tarefas/Admin/shell intactos. Spec §12; decisões D133–D148 (correções da rodada 1 em D142–D148).
+>
+> **F1-T04-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — modo **Transferência** no formulário
+> da aba Lançamentos (origem/destino/valor/data/pago-pendente/descrição, **sem** categoria/observação), com
+> `Idempotency-Key` por sessão do formulário, `grupoId` (UUID) validado antes do `fetch`, `PUT`/`DELETE` pela
+> **unidade** com a `versao` das duas pernas e o tipo travado na edição. A lista consolida as duas pernas em **uma
+> linha** neutra (`Origem → Destino`, valor sem sinal), classifica `completa`/`parcial`/`divergente` e só permite
+> editar/excluir no par completo (guarda também na função, não só no botão); mesma conta barrada no cliente e no 422
+> do `contaDestinoId`, aviso não bloqueante de moedas diferentes, contas arquivadas só na edição das que já são
+> usadas. 409/404 encerram a edição e recarregam; 413/429/401 no padrão (429 com `Retry-After` real, 401 no
+> `expire`). A **falha fechada de `TRANSFERENCIA` saiu**; `AJUSTE` continua até a `F1-T07-mobile` (flag `false`
+> enquanto isso). **397 testes Jest (33 suítes)** e `npm run verify` full verde. Rodada 1 (D53–D56): guarda de par
+> completo na exclusão, 401 na exclusão/413/409 `CONTA_ARQUIVADA` cobertos, evidência do threat model rastreável e
+> limpeza explícita de estado na troca de sessão. **F1-T04 fica ✅** nas três partes.
 
 > **F1-T05 (`-api`)** concluída em 2026-11-30 (modo autônomo) — `GET /api/financas/saldos` (somente leitura) devolve
 > por conta o saldo **realizado** na data pedida (RN-010) e o **previsto** na mesma data, ancorado no realizado do
@@ -247,7 +297,18 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > em cada linha — só formatação de centavos/datas, nenhuma soma no cliente (RN-015/D168); recarga dos saldos após
 > escrita de conta e em "Atualizar"; erro dos saldos independente da lista, `errors[data]` no campo, `—` para valor
 > não seguro e W4. **325 testes Karma verdes** (313 + 12: 3 do serviço e 9 do componente) e gate **full verde**;
-> sem backend/migration/dependência/rota nova. `-mobile` pendente; a tarefa fica 🟨. Spec §13; decisões D166–D173.
+> sem backend/migration/dependência/rota nova. Spec §13; decisões D166–D173.
+>
+> **F1-T05-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — card de **Saldos** na tela de Contas
+> (mesma escolha do web), com data de referência: primeira carga **sem `data`**, campo recebendo o `hoje` do servidor
+> (nunca a data do aparelho), "Hoje" reconsulta sem `data` e "Ver saldo" aplica a data digitada; `incluirArquivadas`
+> sob demanda e bloco próprio (RN-015); realizado/previsto por conta e os dois **totais literais do servidor**
+> (nenhuma soma/reconstrução no cliente — prova com total incoerente com as linhas), `—` só para valor/moeda fora do
+> contrato; erro dos saldos independente da lista com retry próprio e `errors[data]` só no campo; 401 no `expire`;
+> recarga após escrita de conta e "Atualizar". **425 testes Jest (36 suítes)** e `npm run verify` full verde. Rodada 1
+> (D65–D69): digitação parcial da data preservada na primeira resposta, `Hoje` deixa de fixar a data nas recargas de
+> fundo (virada do dia), resposta fora de ordem descartada, valores ocultos enquanto a nova consulta corre e
+> `errors[data]` sem duplicação. **F1-T05 fica ✅** nas três partes.
 
 > **F1-T08 (dashboard) — herdadas da F1-T05/F1-T06, decididas na `-api`:** (a) total ativo +
 > arquivadas em bloco separado (D243); (b) o custo 2 chamadas × 2–3 consultas por conta + 3 agregações
@@ -281,7 +342,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > texto no back/forward, canonicalizou a URL (replaceUrl), tratou 404 de filtro morto, desabilitou histórico sem
 > `grupoId`, preservou `errors[]` de 409 do lote, reduziu chamadas do histórico (`@let`), limpou dados no 401 de
 > leitura e limitou o `Retry-After`; o `?texto=` no access log virou **risco aceito R21** (infra/F1-T10) —
-> **376 Karma verdes** (365 + 11). Spec §13; decisões D196–D203 e D204–D214. `-mobile` pendente; a tarefa fica 🟨.
+> **376 Karma verdes** (365 + 11). Spec §13; decisões D196–D203 e D204–D214.
+>
+> **F1-T06-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — a lista de Lançamentos migrou para
+> `GET /api/financas/lancamentos/consulta` (limite 50, cursor keyset opaco) em **`FlatList` virtualizada** (fecha a
+> dívida da F1-T03), com **pull to refresh** e **"Carregar mais"** sem duplicar; filtros em **bottom sheet**
+> (período, conta, categoria, status, tipo e texto só em memória, ≤ 100), `de > ate` barrado no cliente e
+> `errors[ate]` do servidor; **seleção** só de lançamentos simples (transferência é unidade em par e fica fora, teto
+> 100) com `MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR` atômicas, `itens[{id,versao}]` e **sem**
+> `Idempotency-Key`; 409/404 limpam a seleção e recarregam a primeira página, 429 respeita `Retry-After` e 422 fica no
+> campo. **Histórico** em tela própria por lançamento/perna (antes/depois, autor, cursor, **sem IP/UA**). `AJUSTE`
+> continua falhando fechado até a `F1-T07-mobile`; a rota legada/teto de 1.000 sai na F1-T10. **488 testes Jest
+> (40 suítes)** e `npm run verify` full verde. Rodada 1 (D81–D88): saída sempre disponível no 404 de filtro (descarta
+> conta/categoria, recarrega uma vez e avisa), par de transferência cortado pela página com o aviso correto
+> ("carregue mais", sem sugerir suporte), data parcial bloqueando "Aplicar filtros", alvos ≥44 px nos sheets/barra,
+> `KeyboardAvoidingView` no sheet, back do Android fechando o histórico e testes de 401 no "Carregar mais" e de
+> retentativa do lote após erro de rede. **F1-T06 fica ✅** nas três partes.
 
 > **F1-T07 (`-api`)** concluída em 2026-11-30 (modo autônomo) — `V013__financas_ajustes.sql` (coluna
 > `direcao_ajuste VARCHAR(8)`, CHECK do tipo ampliado para incluir `AJUSTE` e três CHECKs da linha de ajuste; sem
@@ -305,7 +381,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > e **397 Karma verdes** (393 + 4 da rodada 1); gate completo `bash scripts/verify-premium.sh` verde. Sem backend/migration/dependência;
 > Tarefas/Admin intactos. A
 > exigência da D231 fica atendida no web; a flag `app.modulos.financas.habilitado` continua **desligada** até a
-> `-mobile`. Spec §14; decisões D233–D241 e D242 (rodada 1). A tarefa segue 🟨 pela `-mobile`.
+> `-mobile`. Spec §14; decisões D233–D241 e D242 (rodada 1).
+>
+> **F1-T07-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — modo **"Ajuste de saldo"** no formulário
+> da aba Lançamentos (direção Entrada/Saída → `POSITIVO`/`NEGATIVO`, valor, data, conta, descrição, observação e
+> `pagoEm` opcional; **sem** categoria/moeda no corpo), `Idempotency-Key` por sessão do formulário,
+> `PUT`/`DELETE /api/financas/ajustes/{id}` com `versao` e 409/404 recarregando a primeira página. Na lista, o ajuste
+> aparece com o **sinal da direção** (só exibição), "Sem categoria" e badge próprio; filtro `tipo=AJUSTE` no bottom
+> sheet; **fora do lote** (sem checkbox e ignorado pelo "selecionar todos"); histórico mostra `direcaoAjuste`. A
+> **falha fechada de `AJUSTE` foi removida** e um tipo fora do contrato continua rejeitado no cliente. **527 testes
+> Jest (43 suítes)** e `npm run verify` full verde. Rodada 1 (D98–D101): comentário do contrato corrigido,
+> `corpoDoAjuste()` validando o corpo antes do `fetch`, prova da URL do `DELETE` em `/ajustes/{id}` e edição de ajuste
+> pago preservando/limpando `pagoEm`; RA8/SM8 passam a citar ajustes (risco **aceito** mantido). **A condição da D231
+> está atendida nas duas superfícies (web e app)**; a flag `app.modulos.financas.habilitado` continua **`false`** por
+> padrão e só deve ser ligada no fechamento da fase/release (F1-T08/T09/T10). **F1-T07 fica ✅** nas três partes.
 
 > **F1-T08 (`-api`)** concluída em 2026-11-30 (modo autônomo) — `GET /api/financas/resumo` (somente leitura, sem
 > parâmetros) devolve o `hoje`/mês civil no fuso do espaço (RN-080), `saldoTotalCentavos` das contas ativas
@@ -337,8 +426,20 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > endureceu o shape (datas por `dataApiValida`, tetos 10/1.000, campos omitidos), o nome acessível do link
 > (WCAG 2.5.3) e a cópia do previsto, com **434 Karma** (419 + 15) e gate full verde (backend 559 H2 inalterado +
 > `package` + `tsc`/build). Sem backend/migration/dependência e sem arquivo de Tarefas/Admin/shell; a flag continua
-> `false` por padrão. Spec §13; decisões D257–D262. A `-mobile` continua pendente e a tarefa fica 🟨; foco
-> pós-erro/retry e `[queryParams]` por método ficam como dívida baixa da F1-T10 (spec §13.5).
+> `false` por padrão. Spec §13; decisões D257–D262; foco pós-erro/retry e `[queryParams]` por método ficam como dívida
+> baixa da F1-T10 (spec §13.5).
+>
+> **F1-T08-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — a aba **Resumo** deixou a casca e mostra
+> `GET /api/financas/resumo` em **uma única leitura**: card com saldo das contas ativas + previsto do fim do mês,
+> **arquivadas em bloco separado** e fora do total (RN-015/D243), receitas/despesas/resultado do mês **literais**
+> (negativo destacado), despesas por categoria raiz na **ordem do servidor** com cor `#RRGGBB` validada e próximas
+> contas com data/tipo/conta/categoria/valor. **Nenhuma soma** no cliente (prova com total incoerente e resultado
+> diferente de receitas − despesas), `—` só fora do contrato; estados carregando/erro+retry/401, "Atualizar" mantendo
+> o último resumo até a nova resposta (descarta resposta antiga por geração) e nada em storage. **558 testes Jest
+> (46 suítes)** e `npm run verify` full verde. Rodada 1 (D110–D113): endurecimento do texto vindo do servidor
+> (controles/bidi e tetos), moeda de `proximasContas` conferida com a do envelope, rótulo "Ver todos os lançamentos"
+> (sem prometer filtro) e asserções de receitas/despesas e da ordem/valores das categorias. **F1-T08 fica ✅** nas
+> três partes.
 
 > **F1-T09 (`-web`)** concluída em 2026-12-01 (modo autônomo; rodada 1 da revisão no mesmo dia) — a tela
 > **`/financas/lancamentos`** ganhou o **lançamento rápido** sem modal nem backend: `Alt+N` (tecla física `N`,
@@ -354,8 +455,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > `?novo=1` sobre rascunho, botão, chave após 401 e atalho ampliado) e fechou em **450 Karma** (444 + 6), com gate
 > `bash scripts/verify-premium.sh` full verde (backend **559 H2** inalterado + `package` + `tsc`/build). Sem
 > backend/migration/dependência, rota nova ou arquivo de Tarefas/Admin/shell; a flag continua `false`. Spec
-> `docs/specs/F1-T09-lancamento-rapido.md` §12/§12.8; decisões D263–D270. A `-mobile` (botão "+") continua pendente e
-> a tarefa fica 🟨; atalho global via `app-financas-nav` e data do servidor no rápido ficam com a F1-T10/owner.
+> `docs/specs/F1-T09-lancamento-rapido.md` §12/§12.8; decisões D263–D270; atalho global via `app-financas-nav` e
+> data do servidor no rápido ficam com a F1-T10/owner.
+>
+> **F1-T09-mobile:** concluída em 2026-12-01 (modo autônomo, `organiza-ai`) — a aba **"+"** deixou de ser casca e
+> virou o **lançamento rápido**: despesa, data de hoje e **pendente** (`pagoEm` nulo) na abertura, descrição com foco,
+> valor em centavos, conta e categoria **lembradas só em memória** (por usuário, só ativas e da natureza, fallback
+> para a única conta ativa; trocar a natureza reaplica a categoria lembrada daquela natureza), "Já foi pago" opcional.
+> Escrita com `Idempotency-Key` **por sessão do formulário**, corpo com allowlist do contrato antes do `fetch`, trava
+> de duplo envio, campos bloqueados durante o envio e `errors[]` por campo; 409/404/413/422/429 (`Retry-After`) e 401
+> no `expire` com limpeza de chave/formulário/memória. "Ver lançamentos" e **"Usar formulário completo"** (abre a
+> criação em branco na aba Lançamentos, sem transferir rascunho e sem storage). Lista e Resumo revalidam no foco por
+> um contador em memória (sem cache). **590 testes Jest (48 suítes)** e `npm run verify` full verde. Rodada 1
+> (D120–D124): recarga de contas/categorias no foco da aba "+" (rascunho e seleção preservados), memória limpa no
+> logout/`expire` e pedido de formulário completo por usuário, `corpoDoLancamento` com allowlist, refoco real da
+> descrição, feedback de sucesso anunciado e 6 lacunas de teste fechadas. **F1-T09 fica ✅** nas duas partes (API não
+> se aplica).
 
 > **F1-T10 (`-api`)** concluída em 2026-12-01 (modo autônomo) — **testes ponta a ponta do MVP**, **isolamento geral**
 > e **checklist de release 4.0**. `FinanceiroE2EApiTests` percorre, por HTTP real no H2 e relógio fixo (29/11/2026),
@@ -412,8 +527,22 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 > evidência foi corrigida (previsto do §4 do roteiro com `data=30/11` e os valores de hoje, W5 alinhado à RN-015,
 > badge/par da transferência conferidos dentro da linha consolidada, spy de `Storage` antes da navegação e spec do
 > wiring de `app.routes.ts`), o foco de Contas virou dívida no §8.11 e o build de produção do roteiro roda no
-> ensaio. A `-mobile` (app/aparelho) segue pendente e a tarefa fica 🟨; a data do rápido no fuso do espaço e as
-> demais decisões do dono seguem no checklist §8.11.
+> ensaio. A data do rápido no fuso do espaço e as demais decisões do dono seguem no checklist §8.11.
+>
+> **F1-T10-mobile:** entregue em 2026-12-02 (modo autônomo, `organiza-ai`) — **E2E de tela do MVP** em
+> `tests/financas-mvp-e2e.test.tsx` usando a **árvore real de `app/`** (`renderRouter('./app')`, sem recriar o mapa de
+> rotas) e `fetch` mockado no envelope do contrato: seletor/flag → Resumo (valores do §12.2, sem somar blocos) →
+> Contas (criação com `Idempotency-Key` e saldos realizado/previsto **distintos** do inicial, provando que vêm do
+> servidor) → Categorias → Lançamentos (despesa/receita/transferência/ajuste, filtro, `cursor`, "Carregar mais", lote
+> com `{id,versao}` sem `Idempotency-Key` e histórico sem IP/UA) → "+" (rápido) → Planejar; **401** no Resumo e na
+> escrita do rápido, **409** na edição de conta e no lote, **flag desligada** e **deep link `/financas` sem sessão**
+> (A7), com **storage zero**. Roteiro manual novo `docs/financas/E2E-MOBILE.md` (M1–M7: ATS/HTTPS, sem campo de
+> servidor, cache HTTP, backup do iOS, app switcher/RA8, teclado/Safe Area/leitor de tela, Hermes/D7 e sessão/caches)
+> **não executado** e marcado como pendência do dono. Fase dona dos gaps reatribuída no threat model (3.4, LGPD,
+> mobile/segurança no build 4.0, F2). **597 testes Jest (49 suítes)** e `npm run verify` full verde. Rodada 1
+> (D130–D133): §9.1 explicitamente **parcial** (Jest ≠ aparelho), fixture de saldos não derivável, `PUT` de conta com
+> corpo completo validado antes do 409, `GET`/query exigidos no servidor falso, esperas de carregamento e título do
+> 401 alinhado. **F1-T10 fica ✅** nas três partes; **§9.1 no aparelho, §9.2/§9.3 e §10 do checklist seguem do dono**.
 
 ## Fase 2 — Planejamento (4.1)
 | ID | Tarefa | API | Web | Mobile | Status |

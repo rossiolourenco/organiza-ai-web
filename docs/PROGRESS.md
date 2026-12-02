@@ -10,39 +10,44 @@ _Última atualização: 2026-12-01_
   `release/3.3.1`). A Fase 0 entregou a fundação (erros, flag, seletor, espaço, RLS, `Dinheiro`/idempotência/
   auditoria, componentes de dinheiro/data e threat model). A **F1-T01** entregou o primeiro CRUD financeiro
   (`contas_financeiras`, V009), a trilha de auditoria, o replay com `Location`, o expurgo das chaves e o rate limit
-  das escritas na API, e a **tela `/financas/contas`** no web; `F1-T01-mobile` fica pendente. A **F1-T02** entregou
-  `categorias_financeiras` (V010), o CRUD de dois níveis, o conjunto padrão de 36 categorias e a **tela
-  `/financas/categorias`** no web; `F1-T02-mobile` fica pendente. A **F1-T03** entregou `lancamentos` (V011), o
+  das escritas na API, a **tela `/financas/contas`** no web e, na `F1-T01-mobile`, a mesma tela de contas no app
+  (2026-12-01 — ver entrega abaixo). A **F1-T02** entregou
+  `categorias_financeiras` (V010), o CRUD de dois níveis, o conjunto padrão de 36 categorias e a tela
+  `/financas/categorias` no web e no app (`F1-T02-mobile`, ver entrega abaixo). A **F1-T03** entregou `lancamentos` (V011), o
   CRUD de receita/despesa com auditoria, a proteção de exclusão de conta/categoria em uso e o primeiro job agendado
-  (expurgo de IP/UA após 6 meses); a **tela `/financas/lancamentos`** foi entregue na `F1-T03-web` e a parte
-  `-mobile` fica pendente. A **F1-T04** entregou transferências entre contas (`V012`) na API — par de pernas
+  (expurgo de IP/UA após 6 meses); a tela `/financas/lancamentos` foi entregue na `F1-T03-web` e a `F1-T03-mobile`
+  levou lista/formulário ao app (ver entrega abaixo). A **F1-T04** entregou transferências entre contas (`V012`) na API — par de pernas
   `TRANSFERENCIA`, edição/exclusão em unidade, idempotência, auditoria por perna e 422 na rota individual de
-  lançamento; a **tela `/financas/lancamentos` ganhou o modo transferência** na `F1-T04-web` e a parte `-mobile`
-  fica pendente. A **F1-T05-api** entregou os saldos realizado/previsto por conta
+  lançamento; a **tela `/financas/lancamentos` ganhou o modo transferência** na `F1-T04-web` e a `F1-T04-mobile`
+  levou o par consolidado ao app (ver entrega abaixo). A **F1-T05-api** entregou os saldos realizado/previsto por conta
   (`GET /api/financas/saldos`, RN-010..015) no backend, com o "hoje" no fuso do espaço, âncora da data do saldo
   inicial, transferência no sinal e totais das contas devolvidas; o **card de saldos na tela de contas** foi entregue
-  na `F1-T05-web` e a parte `-mobile` fica pendente. A **F1-T06-api** entregou a consulta paginada/filtrada da lista
+  na `F1-T05-web` e a `F1-T05-mobile` levou o mesmo card ao app (ver entrega abaixo). A **F1-T06-api** entregou a consulta paginada/filtrada da lista
   (`/consulta`, cursor keyset + busca), o histórico de alterações lido da trilha sem IP/UA e as ações em lote
   atômicas (marcar pago/pendente, mudar categoria, excluir), com teto explícito de 1.000 na lista legada; a
   **`F1-T06-web`** migrou a tela para a consulta (filtros + URL, "carregar mais", seleção/lote e diálogo de
-  histórico) e a parte `-mobile` fica pendente. A **F1-T07** entregou o ajuste de saldo na API
+  histórico) e a `F1-T06-mobile` levou consulta/filtros/lote/histórico ao app (ver entrega abaixo). A **F1-T07**
+  entregou o ajuste de saldo na API
   (`POST/PUT/DELETE /api/financas/ajustes`, `tipo=AJUSTE` e `direcaoAjuste` na lista) e na tela de lançamentos
-  (modo “Ajuste de saldo”, sinal pela direção, filtro e edição/exclusão pela rota própria); a parte `-mobile` fica
-  pendente. A **F1-T08-api** entregou o resumo financeiro do dashboard (`GET /api/financas/resumo`, RF-060): saldo
+  (modo “Ajuste de saldo”, sinal pela direção, filtro e edição/exclusão pela rota própria), e a `F1-T07-mobile`
+  levou o ajuste ao app (ver entrega abaixo). A **F1-T08-api** entregou o resumo financeiro do dashboard (`GET /api/financas/resumo`, RF-060): saldo
   das ativas + blocos das arquivadas, previsto do fim do mês, receitas × despesas do mês/resultado, despesas por
   categoria raiz e próximas contas pendentes (limite 10), reusando os saldos da F1-T05; a **`F1-T08-web`** entregou
-  a tela `/financas/resumo` sobre esse contrato (só formatação, sem somar) e a parte `-mobile` fica pendente. A
+  a tela `/financas/resumo` sobre esse contrato (só formatação, sem somar) e a `F1-T08-mobile` a mesma tela na aba
+  Resumo do app (ver entrega abaixo). A
   **F1-T09-web** entregou o **lançamento rápido** na tela de lançamentos (`Alt+N`, `?novo=1` e o botão "Lançamento
   rápido" preparam despesa/data de hoje/pendente + conta/categoria lembradas em memória e foco na descrição; Enter
-  salva pelo `ngSubmit`/`Idempotency-Key`; transferência/ajuste continuam no formulário completo) e a parte `-mobile`
-  (botão "+") fica pendente. A **F1-T10-api** entregou o **teste ponta a ponta do MVP** por HTTP no H2
+  salva pelo `ngSubmit`/`Idempotency-Key`; transferência/ajuste continuam no formulário completo) e a `F1-T09-mobile`
+  (aba "+") também (ver entrega abaixo). A **F1-T10-api** entregou o **teste ponta a ponta do MVP** por HTTP no H2
   (`FinanceiroE2EApiTests`: espaço + 36 categorias padrão → contas com idempotência/`versao` → receita/despesa
   paga/pendente → transferência → ajuste → consulta/filtros → lote → histórico → saldos → resumo → arquivar/excluir,
   com valores exatos), o **isolamento geral** (`FinanceiroIsolamentoApiTests`: dois espaços, todas as rotas por id do
   outro → 404 idêntico ao inexistente, sem vazar valores e com estado/trilha intactos), um **cenário PG sob RLS**
   (`fluxoE2EIsolamentoSobRlsNoPostgreSQL` com a aplicação como `organiza_ai_app`) e o **checklist de release 4.0**
-  (`docs/financas/CHECKLIST-RELEASE-4.0.md`, com R14/pinning e gaps mobile de dono `organiza-ai`); `-web`/`-mobile`
-  ficam pendentes.
+  (`docs/financas/CHECKLIST-RELEASE-4.0.md`, com R14/pinning e gaps mobile de dono `organiza-ai`); a `-web` foi
+  entregue em 2026-12-01 e a `-mobile` em 2026-12-02 (E2E de tela do app + roteiro de aparelho — ver entrega abaixo).
+  **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI e
+  as assinaturas do checklist.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -211,6 +216,22 @@ _Última atualização: 2026-12-01_
   verdes** no gate `--frontend` (178 + 22); sem
   dependência, backend ou migration; nenhum arquivo de Tarefas/Admin/shell alterado. A parte `-mobile` continua
   pendente; a tarefa segue 🟨.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T01-mobile** (repositório `organiza-ai`) — primeira tela financeira
+  de escrita no app: `app/(main)/financas/contas.tsx` como aba **oculta** (`href: null`, as cinco abas do ADR-0003
+  intactas) alcançada pelo hub do **Planejar**, lista **Ativas/Arquivadas** (`incluirArquivadas=true`) com valor
+  rotulado **"Saldo inicial"** (RN-010), data `dd/mm/aaaa` sem fuso e `—` para valor/moeda fora do contrato;
+  formulário com nome, tipo, saldo inicial em centavos + **controle de sinal explícito** (o `CampoDinheiro` da
+  F0-T08 coleta magnitude), `CampoData`, cor e ícone opcionais; **`Idempotency-Key` por envio** reusada só na
+  retentativa do mesmo payload e renovada após sucesso/edição/422; `PUT` com a **`versao`** lida e 409/404
+  recarregando a lista e encerrando a edição; arquivar/desarquivar/excluir com confirmação, 429 bloqueando pelo
+  `Retry-After` real (inclusive nas ações), `errors[]` por campo e 401 delegando ao `expire` da sessão. Serviço em
+  `src/services/financas.ts` valida cada item da resposta (id seguro/positivo, tipo do contrato, centavos, data,
+  moeda ISO, timestamps) antes de virar estado. **Nenhum cálculo financeiro no cliente** e nada em
+  `AsyncStorage`/`SecureStore` (teste negativo). **223 testes Jest (24 suítes)** e `npm run verify` full
+  (typecheck, lint, export Web/iOS/Android) verde. Duas rodadas de revisão/auditoria (D10–D17): threat model
+  atualizado (M4 `Mitigado` **só em Contas**, M3 `Parcial`, M5/SM8 → **risco aceito RA8**, sem dependência nova),
+  acessibilidade do erro de `nome` (borda de inválido por prop aditiva no `Input`), validação de moeda/centavos e
+  mensagens sem `Error.message` cru. **F1-T01 fica ✅** (três partes).
 - Concluída em 2026-11-29 (modo autônomo): **F1-T02-api** — categorias financeiras com dois níveis e conjunto
   padrão. `V010__financas_categorias.sql` (`categorias_financeiras` com `natureza` `RECEITA/DESPESA`, `cor`,
   `icone`, `arquivado_em`, `@Version`, FK do pai `RESTRICT`, RLS `FORCE` com 4 políticas por `app.espaco_id`,
@@ -247,8 +268,22 @@ _Última atualização: 2026-12-01_
   `CategoriasFinanceirasComponent` (colidia com a tela de Tarefas), devolveu o foco ao título do formulário depois
   de salvar e ao título da lista quando a exclusão falha, passou a contar subcategorias arquivadas ("N ativas · M
   arquivadas"), provou o bloqueio de editar/enviar durante a recarga (com mutação), só acrescenta o aviso de arquivada
-  quando o `message` veio do servidor e cobriu `/financas/categorias` com a flag desligada. A parte `-mobile` continua
-  pendente; a tarefa segue 🟨. Spec §13; decisões D62–D71.
+  quando o `message` veio do servidor e cobriu `/financas/categorias` com a flag desligada. Spec §13; decisões
+  D62–D71.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T02-mobile** (repositório `organiza-ai`) — tela de **Categorias** em
+  dois níveis como aba oculta (`href: null`, cinco abas do ADR-0003 intactas) alcançada pelo hub do **Planejar**:
+  agrupamento despesa → receita com raízes/filhas indentadas, "Mostrar arquivadas" **ligado por padrão** (selo e sem
+  edição), criação de raiz ou subcategoria (pais só raízes ativas da mesma natureza, natureza herdada e travada),
+  edição só de nome/cor/ícone com `versao`, arquivar/desarquivar e exclusão com confirmação; `PUT` **sem**
+  `natureza`/`categoriaPaiId` (imutáveis). 409 `CATEGORIA_DUPLICADA` por campo com o aviso de nome reservado por
+  categoria arquivada, `CATEGORIA_COM_SUBCATEGORIAS`/`CATEGORIA_ARQUIVADA` explicados, 409/404 encerrando a edição e
+  recarregando, 429 pelo `Retry-After` real (envio e ações) e 401 delegando ao `expire` na carga, na escrita e na
+  ação. Resposta da API validada no cliente (id seguro/positivo, natureza, pai ≠ id, cor, ícone, versão,
+  timestamps), guarda de id antes do `fetch` e **nada em `AsyncStorage`/`SecureStore`** (teste negativo). **280 testes
+  Jest (27 suítes)** e `npm run verify` full (typecheck, lint, export Web/iOS/Android) verde. Correções da rodada 1
+  (D28–D33): confirmação de exclusão alinhada ao 409 real (arquivar subcategoria **não** libera a raiz), prova de
+  ausência da `Idempotency-Key` fora do POST (contas e categorias), teste de 401 na carga (M1/SM10) e RA8 ampliado
+  aos **nomes livres de categoria**. **F1-T02 fica ✅** (três partes).
 - Concluída em 2026-11-29 (modo autônomo): **F1-T03-api** — lançamentos de receita/despesa com auditoria e o
   expurgo de PII da trilha. `V011__financas_lancamentos.sql` (`lancamentos` com tipo, descrição, valor em centavos
   `> 0`, moeda, data/`pago_em`, conta/categoria com **FK composta por espaço `RESTRICT`**, observação, `@Version`,
@@ -313,8 +348,21 @@ _Última atualização: 2026-12-01_
   `--postgres` não se aplica. Sem dependência, backend ou migration; Tarefas/Admin/shell intactos. Na rodada 1 da
   revisão, formulário e títulos passaram a ficar montados durante a recarga (foco real após salvar/excluir, provado
   com `Subject`), o aviso de categoria foi corrigido/testado, o aviso de conta só aparece sem conta selecionável e o
-  `<form>` ganhou `autocomplete="off"`; A1/A2/A5/A6/A7 foram registrados. Spec §13; decisões D108–D116. A parte
-  `-mobile` continua pendente; a tarefa segue 🟨.
+  `<form>` ganhou `autocomplete="off"`; A1/A2/A5/A6/A7 foram registrados. Spec §13; decisões D108–D116.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T03-mobile** (repositório `organiza-ai`) — a aba **Lançamentos** já
+  existente (sem sexta aba) passou a listar na ordem do servidor (valor com sinal de exibição do tipo, data pt-BR,
+  conta, caminho da categoria e pago/pendente por `pagoEm`) e a criar/editar/excluir receita/despesa com
+  `Idempotency-Key` por envio, `versao` no `PUT`, categoria filtrada pela natureza, "Já foi pago" traduzido em
+  `pagoEm` (hoje/nulo, preservando a data existente na edição), aviso de **RN-014** e conta/categoria arquivada só na
+  edição do lançamento que já a usa. 409/404 encerram a edição e recarregam; 422/413/429 pela `message` sanitizada
+  (429 com `Retry-After` real); 401 delegando ao `expire` na carga, escrita e exclusão. Rodada 1: formulário
+  **bloqueado durante o envio** (evita perder edição e duplicar), **chave por sessão do formulário** (fechar/reabrir
+  gera chave nova — também em Contas e Categorias), pull-to-refresh desligado com o formulário aberto e falha fechada
+  explícita para `TRANSFERENCIA`/`AJUSTE` (D35/D44). Resposta validada no cliente e **nada em
+  `AsyncStorage`/`SecureStore`** (teste negativo). **349 testes Jest (30 suítes)** e `npm run verify` full
+  (typecheck, lint, export Web/iOS/Android) verde. Dívidas registradas: a flag `false` até `F1-T04-mobile`/
+  `F1-T07-mobile` removerem a falha fechada dos tipos novos e a lista em `ScrollView` sem virtualização é da
+  `F1-T06-mobile`. Decisões D34–D45. **F1-T03 fica ✅** (três partes).
 - Concluída em 2026-11-29 (modo autônomo): **F1-T04-api** — transferências entre contas com o par na mesma
   transação. `V012__financas_transferencias.sql` acrescenta a `lancamentos` `grupo_transferencia_id UUID` e
   `direcao_transferencia`, amplia o CHECK do tipo para `TRANSFERENCIA` e cria as constraints do par (exige grupo/
@@ -352,8 +400,19 @@ _Última atualização: 2026-12-01_
   descrição + contas + data no nome acessível, a cobertura fechou o 409 do `DELETE`/o 422 `MOEDAS_DIFERENTES` e o
   `Content-Type` JSON, `readonly tipos` saiu e o risco da chave de idempotência só em memória foi registrado (W12,
   dono F1-T06/F1-T10). A primeira execução full falhou em `AdminApiTests` (login 401, fora do diff) e as reexecuções
-  `--backend`/full passaram — flake de ambiente registrado em D147. A parte `-mobile` continua pendente; a
-  tarefa segue 🟨.
+  `--backend`/full passaram — flake de ambiente registrado em D147.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T04-mobile** (repositório `organiza-ai`) — modo **Transferência** no
+  formulário da aba Lançamentos (origem/destino/valor/data/pago-pendente/descrição, sem categoria/observação),
+  `Idempotency-Key` por sessão do formulário, `grupoId` (UUID) validado antes do `fetch`, `PUT`/`DELETE` pela unidade
+  com a `versao` das duas pernas e tipo travado na edição. A lista consolida as pernas em **uma linha** neutra
+  (`Origem → Destino`, valor sem sinal), classifica `completa`/`parcial`/`divergente` e só permite editar/excluir no
+  par completo (guarda também na função); mesma conta barrada no cliente e no 422 do `contaDestinoId`, aviso de
+  moedas diferentes, contas arquivadas só na edição das que já são usadas. 409/404 encerram a edição e recarregam;
+  413/429/401 no padrão (401 no `expire`). A **falha fechada de `TRANSFERENCIA` saiu**; `AJUSTE` continua até a
+  `F1-T07-mobile` (flag `false`). **397 testes Jest (33 suítes)** e `npm run verify` full (typecheck, lint, export)
+  verde. Rodada 1: guarda de par completo na exclusão, 401 na exclusão/413/409 `CONTA_ARQUIVADA` cobertos, evidência
+  do threat model rastreável e limpeza explícita de estado na troca de sessão. Decisões D46–D56. **F1-T04 fica ✅**
+  (três partes).
 - Concluída em 2026-11-30 (modo autônomo): **F1-T05-api** — leitura autoritativa de saldo (RF-012):
   `GET /api/financas/saldos` (somente leitura) devolve por conta o **realizado** na data pedida (RN-010) e o
   **previsto** na mesma data, ancorado no realizado do **hoje do fuso do espaço** (RN-011/RN-080), mais os totais das
@@ -390,7 +449,16 @@ _Última atualização: 2026-12-01_
   usam a última data. Erro dos saldos independente da lista com retry, `errors[data]` no campo, `—` para valor não
   seguro e nenhum valor em storage (W4). Sem backend/migration/dependência/rota nova. **325 testes Karma verdes**
   (313 + 12: 3 do `SaldoFinanceiroService` e 9 do componente) e gate full verde. Spec §13; decisões D166–D173.
-  `-mobile` pendente; a tarefa segue 🟨.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T05-mobile** (repositório `organiza-ai`) — card de **Saldos** na tela
+  de Contas: primeira carga **sem `data`** e campo com o `hoje` do servidor, "Hoje" reconsulta sem `data`, "Ver saldo"
+  aplica a data digitada; `incluirArquivadas` sob demanda (bloco das arquivadas fora do total padrão, RN-015);
+  realizado/previsto por conta e os dois **totais literais do servidor** (nenhuma soma no cliente, provado com total
+  incoerente com as linhas), `—` só para valor/moeda fora do contrato; erro dos saldos independente da lista com
+  retry próprio, `errors[data]` só no campo e recarga após escrita de conta/"Atualizar". Rodada 1 (D65–D69): digitação
+  parcial da data preservada na primeira resposta, `Hoje` deixa de fixar a data nas recargas de fundo (virada do dia),
+  resposta fora de ordem descartada, valores ocultos enquanto a consulta corre e erro de `data` sem duplicação.
+  **425 testes Jest (36 suítes)** e `npm run verify` full (typecheck, lint, export) verde. Sem dependência, backend ou
+  migration. **F1-T05 fica ✅** (três partes). Spec §13; decisões D57–D69.
 - Correções da revisão/auditoria da **F1-T05-web** (rodada 1, 2026-11-30): **data pedida** (`dataSolicitada`) é
   gravada no início de cada consulta e usada no retry, no checkbox de arquivadas, no "Atualizar" e nas recargas
   pós-escrita; a data da resposta fica só no rótulo (D174). A primeira carga não apaga a data digitada (campo
@@ -432,6 +500,19 @@ _Última atualização: 2026-12-01_
   continua fora da URL, mas a consulta `?texto=` pode ir ao access log: **risco aceito R21** (D204), dono
   infraestrutura/F1-T10. **376 testes Karma verdes** (365 + 11) e gate full; nenhum teste enfraquecido, Tarefas/Admin
   intactos. Spec §13; decisões D204–D214.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T06-mobile** (repositório `organiza-ai`) — a lista de Lançamentos
+  migrou para `GET /api/financas/lancamentos/consulta` (limite 50, cursor keyset opaco) em **`FlatList` virtualizada**
+  (fecha a dívida da F1-T03), com **pull to refresh** e **"Carregar mais"** sem duplicar; filtros em **bottom sheet**
+  (período, conta, categoria, status, tipo e texto só em memória, ≤ 100), `de > ate` barrado no cliente e
+  `errors[ate]` do servidor no campo; **seleção** só de lançamentos simples (transferência fica fora, teto 100) com
+  `MARCAR_PAGO`/`MARCAR_PENDENTE`/`MUDAR_CATEGORIA`/`EXCLUIR` atômicas, `itens[{id,versao}]` e **sem**
+  `Idempotency-Key`; 409/404 limpam a seleção e recarregam a primeira página, 429 respeita `Retry-After` e 422 fica no
+  campo. **Histórico** em tela própria por lançamento/perna (antes/depois, autor, cursor, **sem IP/UA**). `AJUSTE`
+  continua falhando fechado até a `F1-T07-mobile`; a rota legada/teto de 1.000 sai na F1-T10 e o `?texto=` no access
+  log segue como **R21** (infra/F1-T10). **488 testes Jest (40 suítes)** e `npm run verify` full (typecheck, lint,
+  export) verde. Rodada 1 (D81–D88): saída sempre disponível no 404 de filtro, aviso correto do par cortado pela
+  página, data parcial bloqueando "Aplicar filtros", alvos ≥44 px, `KeyboardAvoidingView` no sheet, back do Android
+  no histórico e testes de 401 no "Carregar mais"/retentativa do lote. **F1-T06 fica ✅** (três partes).
 - Concluída em 2026-11-30 (modo autônomo): **F1-T07-api** — ajuste de saldo (RF-014).
   `V013__financas_ajustes.sql` acrescenta `direcao_ajuste VARCHAR(8)` a `lancamentos`, amplia o CHECK do tipo para
   incluir `AJUSTE` e adiciona `ck_lancamentos_ajuste_obrigatoria`/`_exclusiva`/`_direcao` (AJUSTE exige direção +
@@ -463,6 +544,18 @@ _Última atualização: 2026-12-01_
   `bash scripts/verify-premium.sh` verde (backend H2 inalterado + `package` + build Angular). Sem
   backend/migration/dependência; a flag continua `false` por padrão e só pode ser ligada após a
   `-mobile` (D241). Spec §14; decisões D233–D241.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T07-mobile** (repositório `organiza-ai`) — modo **"Ajuste de saldo"**
+  no formulário da aba Lançamentos (direção Entrada/Saída → `POSITIVO`/`NEGATIVO`, valor, data, conta, descrição,
+  observação e `pagoEm` opcional; sem categoria/moeda no corpo), `Idempotency-Key` por sessão do formulário e
+  `PUT`/`DELETE /api/financas/ajustes/{id}` com `versao` (409/404 recarregam a primeira página e encerram a edição).
+  Na lista: **sinal da direção** (só exibição), "Sem categoria" e badge próprio; filtro `tipo=AJUSTE`; **fora do
+  lote** (sem checkbox, ignorado pelo "selecionar todos"); histórico com `direcaoAjuste`. A **falha fechada de
+  `AJUSTE` foi removida** e um tipo fora do contrato continua rejeitado no cliente. **527 testes Jest (43 suítes)** e
+  `npm run verify` full (typecheck, lint, export) verde. Rodada 1 (D98–D101): comentário do contrato corrigido,
+  `corpoDoAjuste()` validando o corpo antes do `fetch`, prova da URL do `DELETE` e edição de ajuste pago
+  preservando/limpando `pagoEm`; RA8/SM8 passam a citar ajustes (risco aceito mantido). **A condição da D231 está
+  atendida nas duas superfícies (web e app)**; a flag `app.modulos.financas.habilitado` segue **`false`** por padrão e
+  só deve ser ligada no fechamento da fase/release. **F1-T07 fica ✅** (três partes). Spec §14; decisões D89–D101.
 - Correções da revisão/auditoria da **F1-T07-web** (rodada 1, 2026-11-30): 400 (não 422) da direção provado no
   componente; opções da direção vêm de `DIRECOES_AJUSTE` com validador local e mensagem; dica ligada por
   `aria-describedby` e erro com prioridade; histórico distingue ajuste/lançamento pelo nome do registro; direção nula
@@ -514,6 +607,18 @@ _Última atualização: 2026-12-01_
   líquidos); gate full verde com backend **559 H2** inalterado. Foco após erro/retry e `[queryParams]`
   por método ficam como dívida consciente da **F1-T10** (spec §13.5). Sem backend/migration/dependência
   e sem arquivo de Tarefas/Admin/shell. Spec §13.6, decisão D262.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T08-mobile** (repositório `organiza-ai`) — a aba **Resumo** deixou a
+  casca e mostra `GET /api/financas/resumo` em uma única leitura: card com saldo das contas ativas + previsto do fim do
+  mês, **arquivadas em bloco separado** e fora do total (RN-015/D243), receitas/despesas/resultado do mês **literais**
+  (negativo destacado), despesas por categoria raiz na **ordem do servidor** com cor `#RRGGBB` validada e próximas
+  contas com data/tipo/conta/categoria/valor. **Nenhuma soma** no cliente (prova com total incoerente e resultado
+  diferente de receitas − despesas), `—` só fora do contrato; estados carregando/erro+retry/401, "Atualizar" mantendo
+  o último resumo até a nova resposta (descarta resposta antiga por geração) e nada em storage. **558 testes Jest
+  (46 suítes)** e `npm run verify` full (typecheck, lint, export) verde. Rodada 1 (D110–D113): endurecimento do texto
+  vindo do servidor (controles/bidi/tetos), moeda de `proximasContas` conferida com a do envelope, rótulo "Ver todos
+  os lançamentos" (sem prometer filtro) e asserções de receitas/despesas e da ordem/valores das categorias; teto
+  defensivo de 1.000 categorias mantido (espelho do web/D262). **F1-T08 fica ✅** (três partes). Spec §13;
+  decisões D102–D113.
 - Concluída em 2026-12-01 (modo autônomo): **F1-T09-web** — **lançamento rápido** na tela
   `/financas/lancamentos` sem modal nem backend. `Alt+N` (tecla física `N`, ignorado em campos editáveis,
   com modificadores extras, na edição e em rascunho de transferência/ajuste, com operação em voo e com o
@@ -537,6 +642,18 @@ _Última atualização: 2026-12-01_
   "Lançamento rápido" em `page-actions` com `aria-keyshortcuts` e "Usar formulário completo" desabilitado
   com `acoesBloqueadas`; evidência da F1-T09 no W4 do `THREAT-MODEL.md`. **6 testes novos** e **450 Karma**
   (444 + 6), gate full verde com backend **559 H2** inalterado. Spec F1-T09 §12.8, decisões D269/D270.
+- Concluída em 2026-12-01 (modo autônomo): **F1-T09-mobile** (repositório `organiza-ai`) — a aba **"+"** deixou de
+  ser casca e virou o **lançamento rápido**: despesa, data de hoje e **pendente** na abertura, descrição com foco,
+  valor em centavos, conta e categoria **lembradas só em memória** (por usuário; só ativas e da natureza; fallback da
+  única conta ativa; trocar a natureza reaplica a categoria lembrada daquela natureza) e "Já foi pago" opcional.
+  Escrita com `Idempotency-Key` por sessão do formulário, `corpoDoLancamento` com allowlist do contrato antes do
+  `fetch`, trava de duplo envio, campos bloqueados, `errors[]` por campo; 409/404/413/422/429 (`Retry-After`) e 401 no
+  `expire` limpando chave/formulário/memória. "Ver lançamentos" e **"Usar formulário completo"** (abre a criação em
+  branco na aba Lançamentos, sem transferir rascunho e sem storage). Lista e Resumo revalidam no foco por contador em
+  memória (sem cache). **590 testes Jest (48 suítes)** e `npm run verify` full (typecheck, lint, export) verde. Rodada
+  1 (D120–D124): recarga de contas/categorias no foco da aba "+" preservando rascunho/seleção, memória limpa no
+  logout/`expire` e pedido de formulário completo por usuário, refoco real após salvar, feedback de sucesso anunciado
+  e lacunas de teste fechadas. **F1-T09 fica ✅** (API não se aplica). Spec §12; decisões D114–D124.
 - Concluída em 2026-12-01 (modo autônomo): **F1-T10-api** — testes ponta a ponta do MVP, isolamento geral e checklist
   de release 4.0. `FinanceiroE2EApiTests` (novo, HTTP real no H2, relógio fixo em 29/11/2026) cobre espaço pessoal +
   36 categorias padrão (30 despesa/6 receita), contas com replay de `Idempotency-Key` (`Location`/422) e `versao`
@@ -580,7 +697,7 @@ _Última atualização: 2026-12-01_
   dono/gatilho. As duas dívidas da F1-T08 foram fechadas (foco após erro/retry no resumo e `[queryParams]` estável,
   com 3 testes). **11 testes novos** e **461 Karma** (450 + 8 E2E + 3 resumo); gate `bash scripts/verify-premium.sh`
   full verde (backend H2 inalterado + `package` + `tsc`/build), sem backend/migration/dependência/CI e com a flag
-  `false`. Spec F1-T10 §13; decisões D280–D284. A `-mobile` segue pendente e a tarefa fica 🟨.
+  `false`. Spec F1-T10 §13; decisões D280–D284.
 - Correções em 2026-12-01 (rodada 1 da revisão/auditoria, modo autônomo): **F1-T10-web** — nenhum achado bloqueante
   ou alto (D285). A evidência ficou honesta e verificável: o previsto do `E2E-WEB.md` §4 passou a dizer `data=30/11`
   com os valores de hoje entre parênteses (Corrente `R$ 2.995,00`; total ativas `R$ 3.495,00`), o W5 não contradiz
@@ -603,22 +720,44 @@ _Última atualização: 2026-12-01_
   (sem espaço). Nenhuma linha de produção foi alterada e nenhum teste foi enfraquecido. **`--postgres` 46/46** e
   **`--backend` 562 H2**, 0 falhas/erros/ignorados. Risco da F4 registrado: transferir posse a um DONO que já tem
   espaço viola a constraint única — decisão de produto/ADR antes do compartilhamento. Decisões D286–D290.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T10-mobile** (repositório `organiza-ai`) — **E2E de tela do MVP** em
+  `tests/financas-mvp-e2e.test.tsx` com a **árvore real de `app/`** (`renderRouter('./app')`, sem recriar o mapa de
+  rotas) e `fetch` mockado no envelope do contrato: seletor/flag → Resumo (valores literais do §12.2, sem somar) →
+  Contas (criação com `Idempotency-Key` e saldos realizado/previsto **distintos** do inicial, provando que vêm do
+  servidor) → Categorias → Lançamentos (despesa/receita/transferência/ajuste, filtro, `cursor`, "Carregar mais", lote
+  com `{id,versao}` **sem** `Idempotency-Key` e histórico sem IP/UA) → "+" (rápido) → Planejar; **401** no Resumo e na
+  escrita do rápido, **409** na edição de conta e no lote, **flag desligada** (volta ao Início sem chamar rota
+  financeira) e **deep link `/financas` sem sessão** (A7), com **storage zero**. Roteiro manual novo
+  `docs/financas/E2E-MOBILE.md` (M1–M7: ATS/HTTPS, ausência de campo de servidor, cache HTTP, backup do iOS, app
+  switcher/RA8, teclado/Safe Area/leitor de tela, Hermes/sem Web Crypto e sessão/caches) **não executado**, contra
+  **staging/ensaio** e com conta `@demo.invalid`. **Nenhum status promovido** no threat model; a fase dona dos gaps
+  foi reatribuída (3.4, LGPD, mobile/segurança no build 4.0, F2). **597 testes Jest (49 suítes)** e
+  `npm run verify` full verde. Rodada 1 (D130–D133): §9.1 explicitamente **parcial** (E2E Jest ≠ aparelho), fixture de
+  saldos não derivável, `PUT` de conta com corpo completo validado antes do 409, `GET`/query exigidos no servidor
+  falso, esperas de carregamento corrigidas e título do 401 alinhado ao que o teste prova. **F1-T10 fica ✅ nas três
+  partes**; **§9.1 no aparelho, §9.2/§9.3 e §10 seguem do dono** (bloqueadores do release).
 
 ## Em andamento
-- **F1-T01** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T01-mobile` pendente. O roadmap fica 🟨 até a
-  última parte. A Fase 0 está concluída nas três partes.
-- **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T02-mobile` pendente (roadmap 🟨).
-- **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T03-mobile` pendente (roadmap 🟨).
-- **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29; `F1-T04-mobile` pendente (roadmap 🟨).
-- **F1-T05** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T06** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T08** — `-api` e `-web` concluídas em 2026-11-30; `-mobile` pendente (roadmap 🟨).
-- **F1-T09** — `-web` concluída em 2026-12-01; `-mobile` pendente (roadmap 🟨).
-- **F1-T10** — `-api` e `-web` concluídas em 2026-12-01 (E2E do MVP, isolamento geral, cenário PG, E2E de tela e
-  checklist de release); `-mobile` pendente (roadmap 🟨).
+- **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
+  Fase 0 está concluída nas três partes.
+- **F1-T02** — partes `-api` e `-web` concluídas em 2026-11-29 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T03** — partes `-api` e `-web` concluídas em 2026-11-29 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T04** — partes `-api` e `-web` concluídas em 2026-11-29 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T05** — `-api` e `-web` concluídas em 2026-11-30 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T06** — `-api` e `-web` concluídas em 2026-11-30 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T07** — partes `-api` e `-web` concluídas em 2026-11-30 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T08** — `-api` e `-web` concluídas em 2026-11-30 e a `-mobile` em 2026-12-01; tarefa ✅ no roadmap.
+- **F1-T09** — `-web` concluída em 2026-12-01 e a `-mobile` no mesmo dia; tarefa ✅ no roadmap (API não se aplica).
+- **F1-T10** — `-api`, `-web` e `-mobile` entregues (E2E do MVP, isolamento geral, cenário PG, E2E de tela, E2E de
+  tela do app e roteiro de aparelho); tarefa ✅ no roadmap. **O fechamento depende do dono:** executar §9.1 no
+  aparelho + §9.2/§9.3/§10, `--postgres` no CI e assinaturas do checklist.
 
 ## Próximas tarefas
+
+> **F1 encerrada (2026-12-02).** Os itens 1–18 abaixo foram **entregues** e ficam como histórico. O que resta é
+> fechamento do dono: executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`, §9.1/§9.2/§9.3),
+> decidir R14/§10, rodar `--postgres` no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; depois, "Fechar a fase" da
+> `AUTOMACAO.md` (commit do web, gate, push, PRs e merge).
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
@@ -628,35 +767,30 @@ _Última atualização: 2026-12-01_
 4. **F1-T03-mobile** (`organiza-ai`): lista/formulário de lançamento sobre o contrato da spec §8
    (`Idempotency-Key`, `versao`, pago/pendente, aviso de RN-014, 409 de conta/categoria em uso), usando a tela web da
    §13 como referência de comportamento.
-5. **F1-T04-mobile**: aba de transferência e linha própria na lista sobre o contrato da API (`grupoId`, `versao`,
-   edição/exclusão em par), usando a tela web da spec §12 como referência. `F1-T04-api` e `F1-T04-web` concluídas em
-   2026-11-29.
-6. **F1-T05-mobile**: saldo por conta e previsto na data no app, consumindo o mesmo contrato e usando a tela web da
-   spec F1-T05 §13 como referência (o `hoje`/`data` vêm do servidor; só formatar).
+5. **F1-T04-mobile**: concluída em 2026-12-01 (par consolidado, `grupoId`/`versao`, edição/exclusão em unidade).
+6. **F1-T05-mobile**: concluída em 2026-12-01 (card de saldos na tela de Contas, totais do servidor, `hoje` do
+   servidor).
 7. **`--postgres`/CA-isolamento da F1-T05:** o gate completo (46 cenários, incluindo os 40 desta tarefa) passou
    **46/46** localmente em 2026-12-01; o job `web-postgres` do CI continua sendo a condição de merge.
-8. **F1-T06-mobile** (`organiza-ai`): a mesma consulta (pull to refresh + carregar mais), filtros em bottom sheet,
-   ações em lote na seleção e histórico em tela própria, usando a spec F1-T06 §8 e a tela web da §13 como referência.
+8. **F1-T06-mobile**: concluída em 2026-12-01 (consulta paginada em `FlatList`, filtros em sheet, lote e histórico).
 9. **`--postgres`/CA13 da F1-T06:** o teste PG novo (consulta/histórico/lote) roda no job `web-postgres`; o gate
    local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge.
-10. **F1-T07-mobile** (`organiza-ai`): idem no app, sobre o contrato da spec F1-T07 §8 — formulário de ajuste com
-    direção/valor/data/conta/descrição, `Idempotency-Key` por envio, edição/exclusão por `/ajustes/{id}`, exibição
-    com sinal, filtro `tipo=AJUSTE` e ajuste fora do lote, usando a tela web da spec §14 como referência.
+10. **F1-T07-mobile**: concluída em 2026-12-01 (ajuste com direção/sinal, rota própria `/ajustes`, filtro e fora do
+    lote) — **condição da D231 atendida** nas duas superfícies.
 11. **`--postgres`/CA-isolamento da F1-T07:** o teste PG do ajuste (fluxo/constraints/isolamento) roda no job
     `web-postgres`; o gate local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge.
 12. **F1-T08-web** — concluída em 2026-11-30 (`organiza-ai-web`): tela `/financas/resumo` sobre o contrato da
     spec §8, só formatação e sem somar (blocos de ativas/arquivadas, previsto, receitas/despesas/resultado,
     despesas por raiz e próximas contas com link para a lista filtrada da F1-T06), W4 e estados de erro. A rodada 1
     endureceu shape/datas/tetos e o nome acessível, com **434 Karma**. Evidência na spec F1-T08 §13; decisões
-    D257–D262. A próxima parte é a `-mobile` (#13).
-13. **F1-T08-mobile** (`organiza-ai`): o mesmo resumo na aba Resumo, sobre o mesmo contrato.
+    D257–D262.
+13. **F1-T08-mobile**: concluída em 2026-12-01 (dashboard na aba Resumo, só formatação, sem somar).
 14. **`--postgres`/CA-postgres da F1-T08:** `resumoFinanceiroNoPostgreSQL` e `resumoAgregadosPorEspaco` rodam no job
     `web-postgres`; o gate local passou **46/46** em 2026-12-01 e o CI continua sendo a condição de merge. Medir p95
     com 10 mil lançamentos e avaliar consulta única/índice/`REPEATABLE READ`/teto `2^53-1` na F1-T10
     (D155/D165/D248); o N+1 do lote segue com a F1-T10 (D249).
-15. **F1-T09-mobile** (`organiza-ai`): botão "+" na aba de Finanças e o fluxo de lançamento rápido no app,
-    usando a spec F1-T09 §12 como referência (despesa/data de hoje/pendente, conta/categoria lembradas em
-    memória, foco imediato e Enter/salvar; sem transferência/ajuste no rápido).
+15. **F1-T09-mobile**: concluída em 2026-12-01 (aba "+" com lançamento rápido, memória por usuário só em memória,
+    `Idempotency-Key` e "Usar formulário completo").
 16. **F1-T09-web — dívidas conscientes (baixas, dono F1-T10/owner):** atalho global de Finanças via
     `app-financas-nav` (o atual vive na tela de lançamentos) e alinhar a data padrão do rápido ao `hoje`
     do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da F1-T03).
@@ -668,9 +802,9 @@ _Última atualização: 2026-12-01_
     asserções de transferência dentro da linha, spy de storage antes da navegação, spec do wiring de
     `app.routes.ts`) e registrou o foco de Contas como dívida (D285). O que continua manual (navegador/leitor de
     tela, janela) e as dívidas com dono estão na spec F1-T10 §13 e no checklist §8.11. A `data do rápido` no fuso do
-    espaço segue com API/produto (D282). A próxima parte é a `-mobile` (#18).
-18. **F1-T10-mobile** (`organiza-ai`) — fluxo do MVP no aparelho, build/ATS, sem saldo em `AsyncStorage`, 401 nas
-    chamadas diretas e guarda de build; conclusão da `F1-T10-mobile`.
+    espaço segue com API/produto (D282).
+18. **F1-T10-mobile**: entregue em 2026-12-02 (E2E de tela do MVP com a árvore real de `app/`, roteiro manual de
+    aparelho `docs/financas/E2E-MOBILE.md`). **§9.1 no aparelho, §9.2/§9.3 e §10 do checklist seguem do dono.**
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento rodam no
     job `web-postgres`; o gate local passou **46/46** com `skipped="0"` em 2026-12-01 e o CI continua sendo a
     condição de merge.
@@ -850,11 +984,11 @@ _Última atualização: 2026-12-01_
   F1-T10 corrigiu com `tabindex="-1"` + `ViewChild` (erro → carregando → título) e materialização dos filtros na
   resposta (objeto estável), com 3 testes de regressão; sem mudança de contrato. Registro na spec F1-T10 §13.5
   (D281) e na spec F1-T08 §13.5/§13.6 (D262).
-- **F1-T09 — `-mobile` e dívidas baixas (dono F1-T10/owner):** o botão "+" na aba de Finanças do app
-  (`organiza-ai`) continua pendente; o atalho global de Finanças via `app-financas-nav` e o alinhamento da
-  data padrão do rápido ao `hoje` do fuso do espaço (hoje usa `dataHojeApi`, como o formulário completo da
-  F1-T03) ficam para a F1-T10/owner. A memória de conta/categoria é só da tela (sem storage) e a flag
-  continua `false` até a `F1-T07-mobile` (D231/D241). O `?novo=1` é lido só no `ngOnInit` (navegar para a
+- **F1-T09 — `-mobile` (concluída) e dívidas baixas (dono F1-T10/owner):** o botão "+" na aba de Finanças do app
+  (`organiza-ai`) foi entregue em 2026-12-01 (ver entrega abaixo); o atalho global de Finanças via `app-financas-nav`
+  e o alinhamento da data padrão do rápido ao `hoje` do fuso do espaço (hoje usa `dataHojeApi`, como o formulário
+  completo da F1-T03) ficam para a F1-T10/owner. A memória de conta/categoria é só em memória (por usuário, sem
+  storage) e a flag continua `false`. O `?novo=1` é lido só no `ngOnInit` (navegar para a
   mesma rota com a tela montada não reaplica; o botão "Lançamento rápido" cobre a descoberta). Spec F1-T09
   §12.5/§12.8; decisões D263–D270.
 - **F1-T03 (assimetria de contrato, baixa):** o `PUT` individual de lançamento confere a `versao` depois de resolver
