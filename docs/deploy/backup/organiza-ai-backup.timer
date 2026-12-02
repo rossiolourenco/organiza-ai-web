@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer do backup diário criptografado do Organiza Aí
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=300
+AccuracySec=1min
+Unit=organiza-ai-backup.service
+
+[Install]
+WantedBy=timers.target

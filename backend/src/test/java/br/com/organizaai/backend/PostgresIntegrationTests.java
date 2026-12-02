@@ -1975,6 +1975,318 @@ class PostgresIntegrationTests extends PostgresRlsIsolationTests {
         }
     }
 
+    @Test
+    @DisplayName("F1-T12 — carga por SQL entra sob RLS, recusa a segunda execução e a limpeza remove só o marcador")
+    void cargaDeLancamentosPorSqlSobRlsNoPostgreSQL() throws Exception {
+        var a = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, a.token).status);
+        long espacoA = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, a.id);
+
+        // Dado real do espaço: a limpeza da carga não pode tocar nele.
+        var contaReal = criarComChave("/financas/contas", Map.of(
+            "nome", "Conta real F1T12", "tipo", "CORRENTE", "saldoInicialCentavos", 0,
+            "dataSaldoInicial", "2026-01-01"), a.token, UUID.randomUUID().toString());
+        assertEquals(201, contaReal.status, String.valueOf(contaReal.body));
+        long contaRealId = contaReal.body.get("id").asLong();
+        long categoriaReal = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and natureza = 'DESPESA'"
+                + " and categoria_pai_id is null order by id limit 1", Long.class, espacoA);
+        assertEquals(201, criarComChave("/financas/lancamentos", Map.of(
+            "tipo", "DESPESA", "descricao", "Lançamento real F1T12", "valorCentavos", 1234,
+            "data", "2026-11-01", "pagoEm", "2026-11-01", "contaId", contaRealId,
+            "categoriaId", categoriaReal), a.token, UUID.randomUUID().toString()).status);
+
+        // Guarda de ambiente (S1): sem `carga.ambiente = 'ENSAIO'` a carga falha fechada e não cria nada.
+        var semAmbiente = assertThrows(java.sql.SQLException.class, () -> executarCargaSemAmbiente(
+            "carga-financas.sql", Map.of("espaco_id", Long.toString(espacoA),
+                "usuario_id", Long.toString(a.id), "quantidade", "10")));
+        assertTrue(mensagemDoErro(semAmbiente).contains("Ambiente nao autorizado"), mensagemDoErro(semAmbiente));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "sem ambiente a carga não cria linha");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA), "sem ambiente a carga não cria a conta");
+
+        // Semeia com o mesmo arquivo e os mesmos parâmetros do comando documentado para o ensaio.
+        executarCarga("carga-financas.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id),
+            "quantidade", "10000"));
+
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "a carga precisa entrar inteira (10 mil, DD-06)");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA));
+        assertEquals(6, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA));
+        assertEquals(2000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
+                + " and pago_em is null", Integer.class, espacoA), "20% pendentes");
+        assertEquals(2000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
+                + " and tipo = 'RECEITA'", Integer.class, espacoA), "20% receitas");
+        assertEquals(8000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
+                + " and tipo = 'DESPESA'", Integer.class, espacoA), "80% despesas");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
+                + " and (conta_id is null or categoria_id is null or valor_centavos <= 0)",
+            Integer.class, espacoA), "conta/categoria obrigatórias e valor positivo (RN-001)");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos l join categorias_financeiras c"
+                + " on c.espaco_id = l.espaco_id and c.id = l.categoria_id"
+                + " where l.espaco_id = ? and starts_with(l.descricao, 'CARGA4.0 ')"
+                + " and c.natureza <> case when l.tipo = 'RECEITA' then 'RECEITA' else 'DESPESA' end",
+            Integer.class, espacoA), "natureza da categoria compatível com o tipo (RN-071)");
+        assertEquals("BRL", jdbc.queryForObject(
+            "select distinct moeda from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            String.class, espacoA), "moeda do espaço (RN-005)");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')"
+                + " and (criado_por is not null or atualizado_por is not null)", Integer.class, espacoA),
+            "a carga não inventa autoria técnica");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from auditoria_financeira a where a.espaco_id = ?"
+                + " and a.entidade = 'LANCAMENTO_FINANCEIRO' and a.entidade_id in"
+                + " (select l.id from lancamentos l where l.espaco_id = ? and starts_with(l.descricao, 'CARGA4.0 '))",
+            Integer.class, espacoA, espacoA), "carga por SQL não grava trilha (a trilha é do serviço)");
+
+        // RLS fail closed: sem `set_config` na transação, o INSERT direto como organiza_ai_app é recusado (42501).
+        var semContexto = assertThrows(java.sql.SQLException.class, () -> {
+            try (java.sql.Connection conexao = java.sql.DriverManager.getConnection(
+                    urlJdbc(), USUARIO_APP, SENHA_APP);
+                 java.sql.Statement comando = conexao.createStatement()) {
+                comando.executeUpdate("insert into lancamentos(espaco_id, tipo, descricao, valor_centavos,"
+                    + " moeda, data, conta_id, categoria_id) values (" + espacoA + ", 'DESPESA',"
+                    + " 'Sem contexto', 100, 'BRL', DATE '2026-01-01', " + contaRealId + ", "
+                    + categoriaReal + ")");
+            }
+        });
+        assertEquals("42501", codigoSql(semContexto), mensagemDoErro(semContexto));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao = 'Sem contexto'",
+            Integer.class, espacoA), "a linha recusada não pode existir");
+
+        long contaCarga = jdbc.queryForObject(
+            "select id from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Long.class, espacoA);
+
+        // As rotas principais consomem a carga com os valores das regras (RN-010/011/014/060).
+        var consulta = call("GET", "/financas/lancamentos/consulta?texto=CARGA4.0&limite=50", null, a.token);
+        assertEquals(200, consulta.status, String.valueOf(consulta.body));
+        assertEquals(50, consulta.body.get("itens").size());
+        assertTrue(consulta.body.get("temMais").asBoolean());
+        for (JsonNode item : consulta.body.get("itens")) {
+            assertTrue(item.get("descricao").asString().startsWith("CARGA4.0 #"),
+                "a busca só pode devolver a carga: " + item.get("descricao").asString());
+        }
+
+        var saldosSemData = call("GET", "/financas/saldos", null, a.token);
+        assertEquals(200, saldosSemData.status, String.valueOf(saldosSemData.body));
+        String hoje = saldosSemData.body.get("hoje").asString();
+        var saldos = call("GET", "/financas/saldos?data=" + hoje, null, a.token);
+        assertEquals(200, saldos.status, String.valueOf(saldos.body));
+        java.sql.Date dia = java.sql.Date.valueOf(hoje);
+        long realizado = jdbc.queryForObject(
+            "select coalesce(sum(case when tipo = 'RECEITA' then valor_centavos else -valor_centavos end), 0)"
+                + " from lancamentos where espaco_id = ? and conta_id = ? and pago_em is not null"
+                + " and pago_em >= DATE '2000-01-01' and pago_em <= ? and data >= DATE '2000-01-01'",
+            Long.class, espacoA, contaCarga, dia);
+        long pendentes = jdbc.queryForObject(
+            "select coalesce(sum(case when tipo = 'RECEITA' then valor_centavos else -valor_centavos end), 0)"
+                + " from lancamentos where espaco_id = ? and conta_id = ? and pago_em is null"
+                + " and data >= DATE '2000-01-01' and data <= ?",
+            Long.class, espacoA, contaCarga, dia);
+        JsonNode linha = contaSaldo(saldos.body, contaCarga);
+        assertEquals(realizado, linha.get("saldoRealizadoCentavos").asLong(),
+            "realizado da carga (RN-010/RN-014)");
+        assertEquals(realizado + pendentes, linha.get("saldoPrevistoCentavos").asLong(),
+            "previsto ancorado no realizado de hoje (RN-011)");
+
+        var resumo = call("GET", "/financas/resumo", null, a.token);
+        assertEquals(200, resumo.status, String.valueOf(resumo.body));
+        long somaDasRaizes = 0;
+        for (JsonNode categoria : resumo.body.get("despesasPorCategoria")) {
+            somaDasRaizes += categoria.get("centavos").asLong();
+        }
+        assertFalse(resumo.body.get("despesasPorCategoria").isEmpty(),
+            "a carga precisa alimentar o agrupamento do resumo");
+        assertEquals(resumo.body.get("despesasMesCentavos").asLong(), somaDasRaizes,
+            "RN-060: a soma das raízes é igual às despesas do mês");
+
+        // Segunda execução: recusa sem gravar (a carga é um dado de volume controlado, não uma semente idempotente).
+        var repetida = assertThrows(java.sql.SQLException.class, () -> executarCarga("carga-financas.sql",
+            Map.of("espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id),
+                "quantidade", "10")));
+        assertTrue(mensagemDoErro(repetida).contains("Ja existe carga"), mensagemDoErro(repetida));
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "a tentativa recusada não gravou nada");
+
+        // Dono errado: falha fechado antes de qualquer INSERT, com as 10.000 linhas ainda presentes.
+        var b = conta("Senha-teste-2026");
+        assertEquals(200, call("GET", "/financas/espaco", null, b.token).status);
+        long espacoB = jdbc.queryForObject("select id from espacos where dono_usuario_id = ?",
+            Long.class, b.id);
+        var donoErrado = assertThrows(java.sql.SQLException.class, () -> executarCarga("carga-financas.sql",
+            Map.of("espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(b.id),
+                "quantidade", "10")));
+        assertTrue(mensagemDoErro(donoErrado).contains("nao pertencente"), mensagemDoErro(donoErrado));
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "nada foi gravado nem removido com o dono errado");
+
+        // Espaço de outro dono com o mesmo marcador: a limpeza de A não pode tocar nele.
+        try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            long contaB = inserirConta(admin, espacoB, "Conta B F1T12");
+            long categoriaB = inserirCategoria(admin, espacoB, null, "Categoria B F1T12", "DESPESA");
+            inserirLancamento(admin, espacoB, contaB, categoriaB, "CARGA4.0 #alheio");
+        }
+
+        // Guarda de ambiente na limpeza (S1): sem a variável nada é removido.
+        var limpezaSemAmbiente = assertThrows(java.sql.SQLException.class, () -> executarCargaSemAmbiente(
+            "carga-financas-limpar.sql", Map.of("espaco_id", Long.toString(espacoA),
+                "usuario_id", Long.toString(a.id))));
+        assertTrue(mensagemDoErro(limpezaSemAmbiente).contains("Ambiente nao autorizado"),
+            mensagemDoErro(limpezaSemAmbiente));
+        assertEquals(10000, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "sem ambiente a limpeza não remove nada");
+
+        // Limpeza: só o marcador do espaço em contexto; o lançamento real e o de B ficam.
+        executarCarga("carga-financas-limpar.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA), "a conta da carga sai depois dos lançamentos");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA), "as categorias da carga saem depois dos lançamentos");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao = 'Lançamento real F1T12'",
+            Integer.class, espacoA), "o lançamento real do espaço não é tocado");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and descricao = 'CARGA4.0 #alheio'",
+            Integer.class, espacoB), "a carga de outro espaço não é removida");
+
+        // S10: raiz `CARGA4.0` com filha não é apagada (a FK do pai é RESTRICT e abortaria a limpeza inteira).
+        executarCarga("carga-financas.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id),
+            "quantidade", "10"));
+        long raizMoradia = jdbc.queryForObject(
+            "select id from categorias_financeiras where espaco_id = ? and categoria_pai_id is null"
+                + " and nome = 'CARGA4.0 Moradia'", Long.class, espacoA);
+        long filhaMoradia;
+        try (java.sql.Connection admin = java.sql.DriverManager.getConnection(
+                urlJdbc(), USUARIO_ADMIN, SENHA_ADMIN)) {
+            filhaMoradia = inserirCategoria(admin, espacoA, raizMoradia, "Filha S10", "DESPESA");
+        }
+        executarCarga("carga-financas-limpar.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ? and starts_with(descricao, 'CARGA4.0 ')",
+            Integer.class, espacoA), "a carga pequena sai inteira");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA), "a raiz com filha permanece");
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and nome = 'Filha S10'",
+            Integer.class, espacoA), "a filha permanece");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')"
+                + " and nome <> 'CARGA4.0 Moradia'", Integer.class, espacoA),
+            "as outras raízes da carga foram removidas");
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from contas_financeiras where espaco_id = ? and nome = 'CARGA4.0 Conta'",
+            Integer.class, espacoA), "a conta da carga sai mesmo com a raiz remanescente");
+        jdbc.update("delete from categorias_financeiras where id = ?", filhaMoradia);
+        jdbc.update("delete from categorias_financeiras where id = ?", raizMoradia);
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from categorias_financeiras where espaco_id = ? and starts_with(nome, 'CARGA4.0')",
+            Integer.class, espacoA), "o cenário S10 foi limpo manualmente");
+
+        // Segunda limpeza: idempotente e sem tocar em nada.
+        executarCarga("carga-financas-limpar.sql", Map.of(
+            "espaco_id", Long.toString(espacoA), "usuario_id", Long.toString(a.id)));
+        assertEquals(1, jdbc.queryForObject(
+            "select count(*) from lancamentos where espaco_id = ?", Integer.class, espacoA));
+    }
+
+    /**
+     * Executa um script de `scripts/` como o comando documentado para o ensaio (`psql -c "SET carga.ambiente =
+     * 'ENSAIO'" -v ... -f`). O único recurso do psql usado nos arquivos é `:'parametro'`, substituído aqui pelo
+     * literal; o teste guarda que os arquivos são SQL puro (sem meta-comando) e que os parâmetros só têm dígitos.
+     */
+    void executarCarga(String arquivo, Map<String, String> parametros) throws Exception {
+        executarCargaEm(arquivo, parametros, true);
+    }
+
+    /** Sem a guarda de ambiente (`S1`): prova que o script falha fechado antes de escrever/remover. */
+    void executarCargaSemAmbiente(String arquivo, Map<String, String> parametros) throws Exception {
+        executarCargaEm(arquivo, parametros, false);
+    }
+
+    private void executarCargaEm(String arquivo, Map<String, String> parametros, boolean definirAmbiente)
+        throws Exception {
+        String sql = textoDoScript(arquivo);
+        for (Map.Entry<String, String> parametro : parametros.entrySet()) {
+            String valor = parametro.getValue();
+            assertTrue(valor.matches("[0-9]{1,19}"), "parâmetro de carga inválido: " + valor);
+            sql = sql.replace(":'" + parametro.getKey() + "'", "'" + valor + "'");
+        }
+        for (String linhaDoArquivo : sql.lines().toList()) {
+            assertFalse(linhaDoArquivo.startsWith("\\"),
+                "script de carga não pode ter meta-comando psql: " + linhaDoArquivo);
+        }
+        // Comentários podem citar o recurso do psql; a checagem vale para o SQL executável.
+        String sqlExecutavel = sql.lines()
+            .filter(linha -> !linha.trim().startsWith("--"))
+            .reduce("", (texto, linha) -> texto + linha + "\n");
+        assertFalse(sqlExecutavel.contains(":'"), "parâmetro psql não substituído em " + arquivo);
+        // O arquivo tem várias instruções (BEGIN/SET/DO/INSERT/SELECT/COMMIT): o protocolo simples do PostgreSQL
+        // aceita a string inteira, como o psql faz. A conexão é só deste helper.
+        String url = urlJdbc() + (urlJdbc().contains("?") ? "&" : "?") + "preferQueryMode=simple";
+        try (java.sql.Connection conexao = java.sql.DriverManager.getConnection(
+                url, USUARIO_APP, SENHA_APP);
+             java.sql.Statement comando = conexao.createStatement()) {
+            conexao.setAutoCommit(true);
+            if (definirAmbiente) {
+                comando.execute("SET carga.ambiente = 'ENSAIO'");
+            }
+            comando.execute(sql);
+        }
+    }
+
+    /** Conteúdo de `scripts/<arquivo>` a partir de `backend/` (Maven) ou da raiz do repositório. */
+    static String textoDoScript(String arquivo) throws Exception {
+        for (Path base : List.of(Path.of("..", "scripts"), Path.of("scripts"))) {
+            Path caminho = base.resolve(arquivo);
+            if (Files.isRegularFile(caminho)) {
+                return Files.readString(caminho);
+            }
+        }
+        throw new IllegalStateException("script ausente: scripts/" + arquivo);
+    }
+
+    /** Mensagens da cadeia de causas (o driver embrulha o erro do servidor). */
+    static String mensagemDoErro(Throwable falha) {
+        StringBuilder mensagens = new StringBuilder();
+        for (Throwable causa = falha; causa != null && causa != causa.getCause(); causa = causa.getCause()) {
+            if (causa.getMessage() != null) {
+                mensagens.append(causa.getMessage()).append(" | ");
+            }
+        }
+        return mensagens.toString();
+    }
+
     /** 404 de recurso de outro espaço idêntico ao de id inexistente, na porta da aplicação secundária. */
     static void mesmo404(String contexto, Resultado alheio, Resultado inexistente) {
         assertEquals(404, alheio.status, contexto + ": " + alheio.body);

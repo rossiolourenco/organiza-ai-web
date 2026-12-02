@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -8,6 +8,7 @@ import { SessionService } from '../../services/session.service';
 
 describe('PerfilComponent', () => {
   let component: PerfilComponent;
+  let fixture: ComponentFixture<PerfilComponent>;
   let http: HttpTestingController;
 
   beforeEach(async () => {
@@ -18,14 +19,16 @@ describe('PerfilComponent', () => {
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])]
     }).compileComponents();
 
-    const fixture = TestBed.createComponent(PerfilComponent);
-    component = fixture.componentInstance;
+    const criado = TestBed.createComponent(PerfilComponent);
+    fixture = criado;
+    component = criado.componentInstance;
     http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
     http.expectOne(r => r.url.includes('/api/usuarios/perfil')).flush({
       id: 1, nome: 'DEMO Teste', email: 'demo@teste.invalid', papel: 'USER', status: 'ATIVO',
       deveTrocarSenha: false, dataCriacao: '2026-11-18T10:00:00'
     });
+    fixture.detectChanges();
   });
 
   afterEach(() => {
@@ -37,6 +40,14 @@ describe('PerfilComponent', () => {
     expect(component.nome).toBe('DEMO Teste');
     expect(component.email).toBe('demo@teste.invalid');
     expect(component.papelLabel).toBe('Usuário');
+  });
+
+  it('avisa que a exclusão remove também os dados financeiros e a trilha', () => {
+    const texto = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(texto).toContain('dados financeiros');
+    expect(texto).toContain('contas, categorias, lançamentos, transferências');
+    expect(texto).toContain('ajustes e saldos');
+    expect(texto).toContain('trilha do espaço financeiro');
   });
 
   it('valida confirmação divergente antes de chamar a API', () => {

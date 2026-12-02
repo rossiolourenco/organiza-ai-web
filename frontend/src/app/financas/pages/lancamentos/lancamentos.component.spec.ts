@@ -1045,6 +1045,14 @@ describe("LancamentosFinanceirosComponent", () => {
     expect(criar.calls.mostRecent().args[0].valorCentavos).toBe(10_000_000_000_000);
   });
 
+  it("orienta a não incluir dados sensíveis na observação", async () => {
+    await montar();
+    const dica = elemento().querySelector("#dica-lancamento-observacao");
+    expect(dica?.textContent).toContain("Não inclua dados sensíveis");
+    const observacao = elemento().querySelector("#lancamento-observacao") as HTMLTextAreaElement;
+    expect(observacao.getAttribute("aria-describedby")).toBe("dica-lancamento-observacao");
+  });
+
   it("mostra os erros de campo do Problem Details no formulário (ADR-0007)", async () => {
     await montar();
     preencherLancamentoNovo();

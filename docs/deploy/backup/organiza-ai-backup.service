@@ -1,0 +1,37 @@
+[Unit]
+Description=Organiza Aí — backup diário criptografado do PostgreSQL (age + Backblaze B2)
+Documentation=file:/opt/organiza-ai/current/docs/DEPLOY-VM-BACKUP.md
+Wants=network-online.target
+After=network-online.target postgresql.service
+ConditionPathExists=/etc/organiza-ai/backup.env
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+Nice=10
+Environment=TZ=America/Sao_Paulo
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+ExecStart=/usr/local/bin/organiza-backup.sh
+TimeoutStartSec=3600
+# Endurecimento: sem capabilities, /dev e /proc mínimos, só backup/log graváveis (§5 do guia).
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+LockPersonality=yes
+LimitCORE=0
+ReadWritePaths=/var/backups/organiza-ai /var/log/organiza-ai

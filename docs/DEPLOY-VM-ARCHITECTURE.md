@@ -63,8 +63,11 @@ Nginx :443
     frontend/              fonte Angular
     backend/               fonte Spring Boot
 /etc/organiza-ai/backend.env         segredos, 0600
+/etc/organiza-ai/backup.env          senha da role de backup + destino B2, 0600
+/etc/organiza-ai/rclone.conf         application key do B2 (S3), 0600
+/etc/organiza-ai/age-recipient.txt   chave PÚBLICA do age (a privada fica fora da VM)
 /var/log/organiza-ai/                backend.log, backup.log
-/var/backups/organiza-ai/            dumps PostgreSQL, 0700
+/var/backups/organiza-ai/            dumps PostgreSQL (.dump.age cifrados), 0700
 ```
 
 ## 5. Serviços systemd
@@ -76,8 +79,12 @@ Nginx :443
 | `postgresql` | banco | active/enabled |
 | `chrony` | NTP | active/enabled |
 | `ufw` | firewall (oneshot) | enabled; `ufw status` active |
-| `organiza-ai-backup.timer` | backup diário | active/enabled |
+| `organiza-ai-backup.timer` | backup diário | active/enabled (script 3.3, em claro; a versão cifrada da F1-T14 substitui na janela) |
 | `certbot.timer` | renovação TLS | active/enabled |
+
+> A unidade `organiza-ai-backup.*` versionada na `F1-T14` (age + B2, chave privada fora da VM) **ainda não foi
+> instalada** — o estado acima é o do backup 3.3 (dump em claro). A troca acontece na janela, com o teste de
+> restauração do arquivo baixado (`docs/DEPLOY-VM-BACKUP.md` §7).
 
 ## 6. Segurança de borda
 
@@ -91,6 +98,7 @@ Nginx :443
 ## 7. Limites
 
 - Firewall real do Organiza Aí não implementado.
-- Backup reside na própria VM; não há réplica externa.
+- Backup local de 14 dias **cifrado com `age`** + cópia externa diária no **Backblaze B2** (DD-10). Script, unidades e
+  guia versionados na F1-T14; a instalação, o primeiro backup e o teste de restauração do arquivo baixado são do dono.
 - Sem HA, load balancer ou múltiplas instâncias.
 - Mobile não foi publicado em loja; integra via HTTPS.

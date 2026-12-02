@@ -1,5 +1,6 @@
 package br.com.organizaai.backend.financas.dto;
 
+import br.com.organizaai.backend.financas.dominio.LimiteCentavos;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -17,8 +18,9 @@ import java.time.LocalDate;
  * ilegível; o serviço converte para {@link br.com.organizaai.backend.financas.model.TipoConta}.</p>
  *
  * <p>{@code saldoInicialCentavos} é um {@link JsonNode} validado por {@link CentavosInteiros}: só número inteiro
- * JSON dentro do intervalo de {@code long} (aceita negativo, RN-010); decimal, string e inteiro fora do
- * intervalo são 400, sem a coerção silenciosa do Jackson. {@code moeda} é opcional: ausente assume a do espaço;
+ * JSON dentro do intervalo de {@code long} e do <b>teto seguro dos clientes</b> {@code [-(2^53 - 1), 2^53 - 1]}
+ * (aceita negativo, RN-010; DD-05); decimal, string e inteiro fora do intervalo são 400, sem a coerção silenciosa
+ * do Jackson. {@code moeda} é opcional: ausente assume a do espaço;
  * presente precisa ser igual (D4). {@code dataSaldoInicial} é {@code AAAA-MM-DD} (DATE, sem fuso) e precisa caber
  * no ano 0001–9999 ({@link DataCalendarioIso}). O nome não aceita caracteres de controle, invisíveis (formato,
  * par substituto solto, uso privado) nem {@code <}/{@code >}, exige ao menos uma letra ou número e é normalizado
@@ -39,7 +41,7 @@ public record ContaFinanceiraCriacaoRequest(
     String tipo,
 
     @NotNull(message = "Saldo inicial obrigatório.")
-    @CentavosInteiros
+    @CentavosInteiros(message = LimiteCentavos.MENSAGEM_SALDO_INICIAL)
     JsonNode saldoInicialCentavos,
 
     @NotNull(message = "Data do saldo inicial obrigatória.")

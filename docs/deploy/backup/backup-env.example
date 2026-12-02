@@ -1,0 +1,10 @@
+# /etc/organiza-ai/backup.env — instalar com este conteúdo como root:root 0600
+# (contém a senha da role de backup). A role organiza_ai_backup é só leitura e tem BYPASSRLS
+# (docs/DEPLOY-VM-BACKUP.md §1).
+BACKUP_DB_USER=organiza_ai_backup
+BACKUP_DB_PASSWORD=<segredo-da-role-de-backup>
+# Remote do rclone + bucket/prefixo do Backblaze B2 (a config fica em /etc/organiza-ai/rclone.conf, 0600).
+BACKUP_B2_REMOTE=b2:organiza-ai-backup/organiza-ai
+# Opcional: BACKUP_DIR, BACKUP_LOG, BACKUP_RETENCAO_DIAS e BACKUP_DB_HOST.
+# Precedência: este arquivo vence o ambiente do processo; o ambiente vence os padrões.
+# Host fora de loopback exige PGSSLMODE=verify-full (o dump tem todos os espaços).

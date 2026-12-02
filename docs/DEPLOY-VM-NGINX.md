@@ -45,7 +45,12 @@ Sem reescrita de caminho: `/api/...` chega igual ao Spring Boot.
 ## 4. Segurança
 
 - `server_tokens off`.
-- HSTS, CSP, nosniff, DENY frame, Referrer-Policy, Permissions-Policy.
+- HSTS, nosniff, DENY frame, Referrer-Policy, Permissions-Policy.
+- **CSP da SPA e log sem query são versionados** em `docs/deploy/nginx/` (tarefa **F1-T13-web**, DD-07/DD-08):
+  `csp-spa-report-only.conf` no **ensaio** e `csp-spa-bloqueio.conf` em **produção** (um ou outro, colados no bloco
+  `server` junto dos outros `add_header`), `financas-log-sem-query.conf` (contexto `http`) e
+  `financas-location-sem-query.conf` (contexto `server`; `location ^~ /api/financas/`). Guia: `docs/financas/CSP-E-NGINX.md`; verificação:
+  `cd frontend && npm run build:verificar-csp`. **Aplicar é da janela de deploy** (dono): `nginx -t` antes do `reload`.
 - Dotfiles negados.
 - ACME em `/.well-known/acme-challenge/`.
 - TLS 1.2/1.3 via `options-ssl-nginx.conf`.
@@ -78,7 +83,12 @@ Resultados: HTML 200, API 401 sem token, HTTP 301 para HTTPS.
 ```bash
 tail -f /var/log/nginx/access.log
 tail -f /var/log/nginx/error.log
+tail -f /var/log/nginx/financas-access.log   # só após aplicar o trecho da DD-07
 systemctl reload nginx
 ```
 
-Logs padrão em `/var/log/nginx/`; não contêm corpos de requisição com senhas.
+Logs padrão em `/var/log/nginx/`; não contêm corpos de requisição com senhas. O `financas-access.log`
+(`docs/deploy/nginx/financas-location-sem-query.conf`) registra método + `$uri` **sem query string** nas rotas
+`/api/financas/` — inclusive o `?texto=` da busca (R21/DD-07) — e é coberto pelo `/etc/logrotate.d/nginx`
+(`/var/log/nginx/*.log`). **Residual da P6:** em 5xx/timeout/499 o `error.log` ainda registra a linha da requisição
+com a query (o detalhe do erro de upstream depende dela) — confira os dois logs na validação (runbook §5/§7).

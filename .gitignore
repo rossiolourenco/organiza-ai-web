@@ -33,6 +33,12 @@ backend/src/main/resources/application-secret.properties
 backend/src/main/resources/application-prod.properties
 **/.DS_Store
 
+# Backup (F1-T14): chave privada do age e config local nunca entram no repositorio
+*.age.key
+age-recipient.txt
+backup.env
+rclone.conf
+
 # Artefatos de release (gerados por scripts/build-release.sh)
 dist-release/
 

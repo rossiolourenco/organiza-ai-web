@@ -104,6 +104,11 @@ public class ContaFinanceira {
     public TipoConta getTipo() { return tipo; }
     public void setTipo(TipoConta tipo) { this.tipo = tipo; }
     public long getSaldoInicialCentavos() { return saldoInicialCentavos; }
+
+    /**
+     * Centavos (ADR-0003); pode ser negativo (RN-010). O único caminho de escrita é o serviço, que valida o teto
+     * seguro {@code [-(2^53 - 1), 2^53 - 1]} antes de gravar (DD-05); chamar o setter direto não valida.
+     */
     public void setSaldoInicialCentavos(long saldoInicialCentavos) {
         this.saldoInicialCentavos = saldoInicialCentavos;
     }

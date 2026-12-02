@@ -162,6 +162,9 @@ versão, arquiva/desarquiva, exclui, e outro usuário não enxerga nada; Tarefas
   ambiente local.
 - [x] **CA-limite** — `saldoInicialCentavos` negativo (ex.: −5.000) é aceito e devolvido igual; zero idem;
   `Long.MAX_VALUE`/`MIN_VALUE` não são truncados (nenhum cálculo).
+  **Revogado em parte pela F1-T11/DD-05 (2026-12-02):** `Long.MAX_VALUE`/`MIN_VALUE` e qualquer valor fora de
+  `[-(2^53-1), 2^53-1]` em `saldoInicialCentavos` passam a ser **400 por campo**; o restante do CA (negativo, zero)
+  continua válido.
 - [x] **CA-isolamento** — nenhum id de espaço no request; listagem e busca filtram pelo espaço do usuário; RLS
   no PostgreSQL (a parte RLS é coberta por CA12/CI).
 - [x] **CA-flag** — CA8.

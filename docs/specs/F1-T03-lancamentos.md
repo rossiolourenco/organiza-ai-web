@@ -479,6 +479,9 @@ role restrito, dois espaços, linha recente intacta e falha simulada em um espa�
     autorização); `VerificacaoUsuarioRls` ganha `lancamentos`.
   - `financas/dominio/LimiteValorLancamento` (novo): teto de R$ 100 bi em centavos para o lançamento; o
     `@CentavosInteiros` ganha `maximo()` (aditivo — contas mantêm o padrão `long`).
+    **Revogado pela F1-T11/DD-05 (2026-12-02):** o padrão de `@CentavosInteiros` passa a ser o teto seguro
+    `[-(2^53-1), 2^53-1]` e `saldoInicialCentavos` recusa fora dele com 400 por campo; o teto de R$ 100 bi do
+    lançamento (e das transferências/ajustes) continua explícito e inalterado.
   - `financas/controller/LancamentoFinanceiroController` (novo): rotas, `@Valid`, `IdempotenciaFinanceira` na
     criação.
   - `src/test`: `LancamentosFinanceirosApiTests`, `LancamentosFinanceirosConcorrenciaTests`,

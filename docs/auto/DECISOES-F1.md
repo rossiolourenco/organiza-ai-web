@@ -3623,3 +3623,972 @@
 - **Motivo:** com a flag ligada o gate PG passou a executar o contrato financeiro inteiro e revelou as quatro
   inconsistências de dados dos testes; a execução local fecha a evidência que estava pendente por ambiente e o CI
   (`web-postgres`) continua sendo a condição de merge.
+
+## F1-T11-api (2026-12-02) — teto `2^53-1` nos valores em centavos
+
+### D291 — Escopo: só a parte `-api`
+- **Contexto:** o roadmap marca `F1-T11` com **API ●** e `—` em Web/Mobile; a decisão do dono (DD-05) manda
+  recusar na API. A regra é uma sub-tarefa por repositório, mas aqui não há partes nos clientes.
+- **Opções:** (a) só a API; (b) adiantar validação/tela no Angular; (c) mandar tarefa para o app.
+- **Escolha:** (a). O roadmap vai a ✅ com a nota "somente API"; Web/Mobile não têm sub-tarefa.
+- **Motivo:** é o alcance da decisão (DD-05) — o valor aceito continua representável e os clientes não precisam
+  mudar (o web já exibe `—` para valor não seguro; o app valida a resposta). Criar parte `-web` artificial ampliaria
+  o escopo sem contrato novo.
+
+### D292 — Teto seguro como padrão de `@CentavosInteiros` (com `minimo` simétrico)
+- **Contexto:** `@CentavosInteiros` aceitava todo `long` por padrão (`maximo = Long.MAX_VALUE`) e não tinha piso;
+  só o saldo inicial de conta usa o padrão (lançamento, transferência e ajuste já passam `maximo` de R$ 100 bi e
+  `positivo = true`).
+- **Opções:** (a) declarar `minimo`/`maximo` explícitos só nos DTOs de conta; (b) tornar o teto seguro o padrão
+  da anotação, mantendo os tetos de negócio menores explícitos; (c) validar só no serviço.
+- **Escolha:** (b). `LimiteCentavos.TETO_SEGURO = 9_007_199_254_740_991` (2^53-1); `minimo()` com padrão
+  `-TETO_SEGURO` e `maximo()` com padrão `TETO_SEGURO`. Os campos de lançamento/transferência/ajuste continuam com
+  `maximo = LimiteValorLancamento.TETO_CENTAVOS` e `positivo = true` (comportamento idêntico: 10^13 < 2^53-1).
+- **Motivo:** a DD-05 é regra **da API** ("todo valor/saldo inicial"), não de um campo; o padrão protege campo
+  futuro de esquecer o teto. (a) funcionaria hoje, mas repetiria o vazamento no próximo campo monetário; (c)
+  perderia o 400 por campo na borda, que a decisão do dono exige explicitamente.
+
+### D293 — 400 `DADOS_INVALIDOS` no campo, sem status/código novo
+- **Contexto:** ADR-0007 (Problem Details com `message`/`code`/`errors`); a F1-T01 já responde 400
+  `DADOS_INVALIDOS` para centavos decimais/strings no campo `saldoInicialCentavos`, e o serviço responde 400
+  `VALOR_INVALIDO` com `errors[]` (D25).
+- **Escolha:** a borda mantém **400 `DADOS_INVALIDOS`** e o serviço **400 `VALOR_INVALIDO`**, com
+  `errors[].campo = "saldoInicialCentavos"` e a mesma mensagem de faixa. Nenhum código, título ou status existente
+  muda; não há código novo.
+- **Motivo:** um código novo (`VALOR_ACIMA_DO_TETO`) não ajudaria o cliente (o campo e a mensagem já dizem o que
+  corrigir) e ampliaria o contrato sem necessidade. A mensagem foi trocada para explicar a faixa —
+  "Saldo inicial em centavos inteiros, entre -R$ 90.071.992.547.409,91 e R$ 90.071.992.547.409,91." — em vez de
+  dizer apenas "sem casas decimais" para um inteiro grande; o texto dos demais campos não muda.
+
+### D294 — Defesa em profundidade no serviço com a mesma mensagem
+- **Contexto:** `ContaFinanceiraService.centavos` já refazia a validação de inteiro para chamadas internas
+  (D18/D25); sem a regra ali, uma importação futura poderia gravar valor que a borda recusa.
+- **Escolha:** o helper recusa `< -TETO_SEGURO` e `> TETO_SEGURO` com `ValorInvalidoException` +
+  `ErroCampo("saldoInicialCentavos", ...)`, usando a mesma mensagem da borda. O teste HTTP atravessa o serviço;
+  a constante é a única fonte do número.
+- **Motivo:** mantém o contrato único do módulo (§4 da spec) e evita duas mensagens/limites divergentes.
+
+### D295 — Sem backfill ou migration; dado legado continua legível
+- **Contexto:** uma conta gravada acima do teto só existe em ambiente de desenvolvimento (a 4.0 não foi
+  publicada); a leitura de saldo já foi endurecida na F1-T05 (dado do banco que estoura = 500 genérico, D161/D165).
+- **Opções:** (a) migration que corta/limpa contas acima do teto; (b) nenhuma migration e a próxima edição da
+  conta exige valor na faixa; (c) bloquear a leitura dessas contas.
+- **Escolha:** (b). Nenhuma migration: a coluna `BIGINT` já comporta o teto e migrations não são aplicadas pelo
+  agente. O dado legado continua lido como hoje (conta parada devolve o número; com movimento que estoura, 500
+  genérico) e a edição passa a ser a oportunidade de corrigir.
+- **Motivo:** (a) destruiria dado sem necessidade e exigiria migration de módulo em tarefa de validação; (c)
+  mudaria leitura/contrato sem decisão. O `SaldosFinanceirosApiTests` passou a semear o valor por SQL justamente
+  para provar que esse estado **não é mais criável pela API**, mas continua tratado na leitura.
+
+### D296 — Expectativas de `Long.MAX_VALUE` mudaram pela regra do dono; nenhum teste enfraquecido
+- **Contexto:** `ContasFinanceirasApiTests.saldoLongMaxMinPreservados` afirmava que `Long.MAX_VALUE`/`MIN_VALUE`
+  eram aceitos (contrato da F1-T01), e `SaldosFinanceirosApiTests` criava a conta no limite **pela API** para o
+  cenário de estouro na leitura.
+- **Opções:** (a) apagar os dois cenários; (b) inverter o primeiro (400) e semear o segundo por SQL; (c) manter
+  as expectativas antigas e só adicionar o teto em outro campo.
+- **Escolha:** (b). O primeiro virou `saldoAcimaDoTetoSeguroEh400` (limites aceitos, 4 recusados com campo e
+  mensagem, `PUT` sem efeito e sem incrementar `versao`) e o serviço ganhou `servicoRecusaSaldoForaDoTetoSeguro`
+  (chamada direta, `VALOR_INVALIDO` com o campo e nada gravado); o segundo mantém exatamente o cenário de estouro,
+  com o valor gravado por `jdbc.update` (dado legado — o único jeito de existir depois da DD-05). O teste de
+  propriedades ganhou 1.000 casos e a fronteira dos dois sentidos.
+- **Motivo:** (a) perderia a cobertura dos limites e do 500 legado; (c) deixaria a suíte afirmando o contrário da
+  decisão do dono e falharia no gate. A mudança é **de contrato**, não de rigor: nenhum caso foi removido e a
+  cobertura de borda aumentou.
+
+### D297 — Teste de propriedades se aplica: a regra é de representação, não de cálculo
+- **Contexto:** a salvaguarda do modo autônomo exige teste baseado em propriedades em cálculo financeiro. A
+  F1-T11 não soma/divide/parcela nada (o cálculo é F1-T05/F2-T04), mas a **fronteira** `[-2^53+1, 2^53-1]` é uma
+  regra de representação com infinitos casos.
+- **Escolha:** estender `LancamentoValorPropriedadesTests` com 1.000 `long` (fixos nos extremos; metade aleatória
+  livre e metade aleatória dentro do teto) provando "aceita **se e somente se** está na faixa", o JSON idêntico de
+  volta e o caminho do campo no erro; teste próprio para o limite inclusivo e para `teto ± 1`/`Long.MIN/MAX`.
+  `DinheiroTests` (3.000 casos) continua sendo a prova do cálculo financeiro no mesmo gate.
+- **Motivo:** a propriedade é a forma natural de provar um intervalo e pega regressão de off-by-one (`<` × `<=`,
+  sinal do piso) que um teste de exemplo não pega; não inventa fórmula nem muda o domínio.
+
+### D298 — Documentação e evidência: sem número inventado
+- **Escolha:** spec `docs/specs/F1-T11-teto-centavos.md` (contrato, CAs, §12 com a entrega); roadmap com a nota
+  de entrega; `REGRAS-DE-NEGOCIO.md` (RN-001 ganha a frase do teto de representação); `CHECKLIST-RELEASE-4.0.md`
+  P2 marcada como decidida (DD-05)/implementada; `THREAT-MODEL.md` T5 cita a recusa de valor não representável;
+  `docs/PROGRESS.md` com a entrega e o gate real. **Sem migration, dependência, CI ou mudança de cliente.**
+- **Motivo:** a decisão do dono precisa de rastreabilidade e a evidência só afirma o que o gate executou;
+  `--postgres` continua condição de merge no CI (backend) e foi tentado localmente, com o resultado registrado.
+
+## Pendências registradas para a F1-T11-api
+
+- **Agregados de saída (`> 2^53-1`):** a DD-05 limita a **entrada**. Uma soma de várias contas no teto pode, em
+  tese, passar do inteiro seguro e o cliente exibir `—` (a leitura já falha em 500 se o `long` estourar). Volume
+  irreal no espaço pessoal; revisar na **F3-T03 (exportação)** ou na primeira conta acima de ~R$ 90 trilhões.
+- **Exclusão de conta/blocos de saldo legados:** não há backfill (D295). Ambientes de desenvolvimento com conta
+  acima do teto só corrigem pela edição (que passa a exigir a faixa) ou por SQL manual do dono.
+- **Clientes:** nenhuma mudança necessária; se o produto quiser mensagem amigável para 400 por teto, o web/app já
+  exibem `errors[].mensagem` (não implementado nesta tarefa porque não há parte `-web`/`-mobile`).
+- **`--postgres` no CI:** a regra é de tipo `BIGINT`/validação Java e não muda schema; a paridade continua provada
+  pelo job `web-postgres` (condição de merge da fase), não por este diff.
+
+## Correções da revisão/auditoria da F1-T11-api (rodada 1)
+
+> Nenhum achado bloqueante/alto. Rodada curta: documentação honesta, mensagem padrão e cobertura; a regra não foi
+> reimplementada.
+
+### D299 — Exemplo de Problem Details com o `type`/`detail` canônicos (M1)
+- **Contexto:** o exemplo da spec usava `"type": "about:blank"` e `detail`/`message` = "Dados inválidos"; a API
+  devolve `type = https://organizaai.evox.net.br/erros/<code>` e, na validação, `detail`/`message` =
+  "Confira os campos informados." (`ProblemasApi`/`ErrosApi`, spec F0-T02 §8.2).
+- **Escolha:** exemplo corrigido para os valores reais, mantendo `status`, `code` e `errors[saldoInicialCentavos]`.
+- **Motivo:** contrato documentado não pode divergir do corpo real; o cliente/QA usaria o exemplo como verdade.
+
+### D300 — T5 qualifica o alcance do teto (B1)
+- **Contexto:** o threat model dizia que o cliente "nunca recebe número não representável"; a DD-05 limita a
+  **entrada**. Agregados de saída (`/saldos`, `/resumo`) e dado legado acima do teto continuam como pendência
+  registrada (F3-T03), com o cliente exibindo `—`.
+- **Escolha:** a célula de T5 passou a dizer "valores **de entrada**" e a citar a pendência dos agregados/dado
+  legado, incluindo o teste novo de idempotência na lista de evidências.
+- **Motivo:** evidência não pode afirmar mais do que o teste/código cobre; a mitigação é de entrada, não de saída.
+
+### D301 — Notas de revogação nas specs antigas (B2)
+- **Contexto:** a F1-T01 (CA-limite) afirma que `Long.MAX_VALUE`/`MIN_VALUE` são preservados em
+  `saldoInicialCentavos`, e a F1-T03 diz que "contas mantêm o padrão `long`" ao introduzir `maximo()`.
+- **Escolha:** nota curta de revogação em cada spec, apontando F1-T11/DD-05 e preservando o histórico (o texto
+  original fica; o que mudou é registrado ao lado). O resto do CA da F1-T01 (negativo/zero) continua válido.
+- **Motivo:** specs antigas são histórico aprovado; reescrevê-las perderia a rastreabilidade. A nota evita que um
+  leitor futuro implemente o contrato revogado.
+
+### D302 — Mensagem padrão de `@CentavosInteiros` com a faixa segura (B3)
+- **Contexto:** um DTO futuro sem `message` receberia "Informe o valor em centavos inteiros (sem casas decimais)"
+  para um inteiro apenas fora do teto — mensagem enganosa. O texto da faixa já existia em `MENSAGEM_SALDO_INICIAL`.
+- **Opções:** (a) deixar o texto genérico; (b) pôr a faixa na mensagem padrão, derivada de `LimiteCentavos`;
+  (c) criar uma constraint nova.
+- **Escolha:** (b). `LimiteCentavos.FAIXA_EM_REAIS` é o único ponto do texto; `MENSAGEM_PADRAO` ("Informe o valor em
+  centavos inteiros, entre …") é o `default` de `message()` e `MENSAGEM_SALDO_INICIAL` deriva da mesma faixa. Teste
+  novo (`mensagemPadraoTrazFaixaSegura`) prova que um record sem `message` recebe a faixa e não a frase de decimal.
+- **Motivo:** (a) mantém a armadilha para o próximo campo; (c) duplicaria validação por um problema de texto. Os
+  DTOs que já declaram `message` (lançamento/transferência/ajuste) não mudam.
+
+### D303 — `CA-postgres` honesto na spec (B4)
+- **Contexto:** o CA-postgres estava `[x]`/"executado no CI", mas o Docker não está disponível neste ambiente; o job
+  `web-postgres` é condição de merge da fase.
+- **Escolha:** o CA fica **desmarcado**, com o texto "coberto pelo job `web-postgres` na condição de merge; não
+  executado localmente", coerente com o §12/`PROGRESS.md`.
+- **Motivo:** evidência só pode afirmar execução que aconteceu; a regra não muda schema, então não há exigência
+  própria de `--postgres` para este diff.
+
+### D304 — Cobertura da rodada: os dois lados do serviço, JSON inteiro, idempotência e remoção da tautologia (B5/I1/A4)
+- **Contexto:** o teste do serviço só exercia `teto + 1`; o HTTP não provava o tipo JSON; o teste de propriedades
+  comparava `no.longValue()` com o valor que gerou o nó (tautológico); a chave de idempotência não era observada
+  depois de um 400.
+- **Escolha:**
+  - serviço: laço com `teto + 1`, `-teto - 1`, `Long.MAX_VALUE` e `Long.MIN_VALUE`, todos `VALOR_INVALIDO` com o
+    campo e a mesma mensagem, sem gravar conta;
+  - HTTP: nos limites aceitos, `saldoInicialCentavos.isIntegralNumber()` (continua número, não string);
+  - propriedades: removida a comparação tautológica; no lugar, um teste da mensagem padrão (D302);
+  - idempotência: `chaveIdempotenciaNaoEhConsumidaPeloSaldoInvalido` prova `count(*)=0` para a chave após o 400,
+    que a conta não foi criada e que a **mesma** chave com corpo válido responde 201 e grava a chave.
+- **Motivo:** fecha os buracos de cobertura sem mudar a regra; nenhum teste existente foi enfraquecido e a suíte
+  passou de 564 para **566 H2**.
+
+### D305 — Modelo de dados e Javadoc do setter (A5/I2)
+- **Contexto:** o `MODELO-DE-DADOS.md` ainda dizia que `saldo_inicial_centavos` aceita "inteiro dentro de `long`";
+  o setter da entidade não avisava que a validação vive no serviço.
+- **Escolha:** a linha de borda passou a citar `[-(2^53-1), 2^53-1]`/`LimiteCentavos.TETO_SEGURO` (DD-05/F1-T11);
+  o Javadoc de `ContaFinanceira.setSaldoInicialCentavos` registra que o único caminho de escrita é o serviço (o
+  setter direto não valida). **Sem mudança de comportamento.**
+- **Motivo:** o modelo é a fonte de dados para novos serviços/importações; um comentário correto evita repetir o
+  furo antigo.
+
+## F1-T12-api (2026-12-02) — carga de 10 mil lançamentos por SQL e medição de p95 (P4/DD-06)
+
+### D306 — Escopo: só a parte `-api` (scripts + teste + docs), sem otimização e sem clientes
+- **Contexto:** o roadmap marca `F1-T12` com **API ●** e `—` em Web/Mobile; a decisão do dono (DD-06) manda
+  **medir** no ensaio e só otimizar se o p95 passar de 300 ms. A execução no ensaio é do dono.
+- **Opções:** (a) entregar os scripts e o teste PG; (b) adiantar índice de busca/consulta única "por garantia";
+  (c) rodar a carga/medição no ambiente do agente.
+- **Escolha:** (a). Nenhum arquivo de produção do backend, nenhuma migration, nenhum cliente e nenhum índice.
+- **Motivo:** (b) contraria a DD-06 (otimização só com medição) e muda schema/consulta sem evidência; (c) exige
+  credenciais/banco do ensaio, que o agente não tem e não deve acessar.
+
+### D307 — Carga por SQL em transação única, com marcador `CARGA4.0` e conta/categorias próprias
+- **Contexto:** a API tem rate limit de 60 escritas/min (DD-02); criar 10 mil lançamentos por HTTP levaria horas.
+  A carga precisa exercitar as consultas reais (lista, busca, saldos, resumo) sem se misturar com dado do dono.
+- **Opções:** (a) 10 mil `POST` na API; (b) `INSERT` único por SQL com `generate_series` e um marcador na
+  `descricao`; (c) `COPY` de um CSV gerado.
+- **Escolha:** (b): `INSERT … SELECT` de 10 mil linhas numa transação, com conta `CARGA4.0 Conta` (saldo inicial 0,
+  `data_saldo_inicial` 01/01/2000 para a RN-014), 6 categorias raiz `CARGA4.0 *` (4 despesa/2 receita), 80%
+  despesa/20% receita, 80% pagas, valores de R$ 1,00 a R$ 500,99 em centavos, datas nos últimos dois anos e o
+  marcador `CARGA4.0 ` como prefixo de toda `descricao`. `COPY` exigiria arquivo intermediário e não traz
+  vantagem nesse volume.
+- **Motivo:** (b) é uma instrução (rápida), determinística, revisável e escopada pelo marcador; (a) é inviável pelo
+  rate limit; (c) acrescenta um artefato para transportar e um passo a mais para errar.
+
+### D308 — Contexto de RLS explícito + guarda de dono (falha fechada)
+- **Contexto:** as tabelas financeiras têm `FORCE ROW LEVEL SECURITY` e as políticas dependem de
+  `app.usuario_id`/`app.espaco_id` na transação (ADR-0006). Sem contexto, `INSERT` falha com 42501 e `SELECT` não
+  devolve linha.
+- **Escolha:** o script faz `SET LOCAL app.usuario_id`/`app.espaco_id` (o mesmo que `ContextoEspacoRls`) e o
+  `DO` inicial exige `espaco_id`/`usuario_id` positivos, `quantidade` em 1..20000, espaço existente e
+  `dono_usuario_id = usuario_id`. A recusa é a mesma para "não existe" e "não é seu" (`Espaco % inexistente ou nao
+  pertencente ao usuario %`). O teste executa como `organiza_ai_app` (sem `BYPASSRLS`).
+- **Motivo:** o role da aplicação no ensaio faz da RLS a autoridade; a guarda de dono protege também quem rodar
+  como administrador (superusuário ignora RLS) e evita semear espaço alheio por id trocado.
+
+### D309 — Carga não idempotente por design; a limpeza é um script separado
+- **Contexto:** semear 10 mil linhas duas vezes dobraria o volume e falsearia a medição (20 mil); um
+  `ON CONFLICT`/upsert não faz sentido para linhas de volume.
+- **Escolha:** a segunda execução **aborta** com "Ja existe carga no espaco %; rode scripts/carga-financas-limpar.sql
+  antes de semear de novo." e não grava nenhuma linha (a guarda roda antes do primeiro `INSERT`). A limpeza é um
+  arquivo próprio (`carga-financas-limpar.sql`), não um `modo` no mesmo arquivo.
+- **Motivo:** um fixture de medição precisa ser explícito e repetível; recusar é melhor que duplicar em silêncio, e
+  um script de limpeza separado não pode ser disparado por engano no mesmo comando.
+
+### D310 — Limpeza escopada pelo marcador e pelo espaço, na ordem lançamentos → categorias → conta
+- **Contexto:** `lancamentos` têm FKs `RESTRICT` para conta/categoria e a trilha/auditoria é `append-only`; a
+  limpeza não pode apagar dado real nem o de outro espaço.
+- **Escolha:** `DELETE` de `lancamentos` com `espaco_id` + `descricao LIKE 'CARGA4.0 %'`; `DELETE` das categorias
+  `CARGA4.0 %` raízes com `NOT EXISTS` de lançamento; `DELETE` da conta `CARGA4.0 Conta` com `NOT EXISTS` de
+  lançamento; tudo na transação com o contexto de RLS e a guarda de dono. A saída conta removidos e confere 0.
+- **Motivo:** o marcador é a única coisa que a carga cria; a ordem respeita as FKs e o `NOT EXISTS` é a segunda
+  barreira para nunca apagar uma conta/categoria que voltou a ter lançamento. Rodar de novo remove 0 e não falha.
+
+### D311 — Medição sequencial, com aquecimento, p95 por posto mais próximo
+- **Contexto:** o RNF-02 é latência de **resposta** com volume; rodar em paralelo mediria contenção e não a
+  resposta que o usuário espera. O primeiro acesso de cada rota paga conexão/JIT e não representa a leitura.
+- **Escolha:** um login e, por rota, `aquecimento` (padrão 3) requisições descartadas + `repeticoes` (padrão 30)
+  medidas do início ao fim do corpo (`performance.now()`); p50/p95/p99 por posto mais próximo
+  (`ceil(p·n) − 1`), mínimo, máximo, média e bytes. Relatório JSON opcional com os mesmos números. Limiar padrão
+  300 ms, configurável; `exit 1` quando qualquer rota passa.
+- **Motivo:** reproduz a leitura real do cliente (uma requisição por vez), e o posto mais próximo é o critério
+  simples e auditável do p95 (sem interpolação inventada).
+
+### D312 — Recusas de segurança do script: produção, HTTP remoto, caminho/credenciais, PII
+- **Contexto:** a medição pode ser copiada/executada sem atenção; um alvo errado (produção) ou log com token
+  seria pior que não medir.
+- **Escolha:** `validarAlvo` recusa `organizaai.evox.net.br` e subdomínios, recusa `http://` fora de
+  `localhost`/`127.0.0.1`/`::1`, recusa URL com caminho/query/fragmento e com credenciais embutidas; o login não
+  imprime e-mail/senha/token; erro só cita o **caminho** da rota; o relatório não guarda token/e-mail/corpo (modo
+  `0600`). `FINANCAS_TEXTO` é limitado a 100 e o padrão é o marcador sintético `CARGA4.0` (R21).
+- **Motivo:** nenhum dado pessoal ou segredo precisa sair para medir latência; a recusa é explícita e testada no
+  `--autoteste`, e a medição nunca escreve (GETs não entram no rate limit).
+
+### D313 — Rotas medidas: as seis leituras principais do 4.0; a rota legada fica fora
+- **Contexto:** a rota `GET /api/financas/lancamentos` (array, teto 1.000) está `Deprecation: true` e será
+  removida depois da publicação dos clientes (P1/DD-04); medir a rota que sai distorceria o critério do P4.
+- **Escolha:** `contas`, `categorias`, `consulta` (1ª página, `limite=50`), `consulta?texto=CARGA4.0` (pior caso
+  da busca textual, R19), `saldos` (com `FINANCAS_DATA` opcional, RN-080) e `resumo` (R22). A rota legada fica
+  documentada como fora.
+- **Motivo:** são as rotas que o web/app 4.0 usam e onde R19/R22 se materializam; incluir uma rota fadada a sair
+  poderia bloquear a flag por um caminho que não existirá.
+
+### D314 — Teste no PostgreSQL exercita o mesmo arquivo SQL; `--autoteste` cobre a lógica offline
+- **Contexto:** `--postgres` não roda no ambiente do agente (Docker/Colima fora), então o cenário novo precisa ser
+  simples e determinístico para não quebrar o job `web-postgres`. Rodar `psql` dentro do container seria mais
+  fiel ao comando, mas adiciona dependência do cliente/imagem ao teste.
+- **Escolha:** `PostgresIntegrationTests.cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` lê o **mesmo** arquivo de
+  `scripts/`, substitui somente `:'parametro'` por literais (o que o `psql -v` faz), exige que não haja
+  meta-comando `psql`, executa a string no protocolo **simples** do driver (uma conexão `organiza_ai_app`) e
+  prova carga, recusa da repetição, dono errado, limpeza, isolamento por espaço e o consumo por `/consulta`,
+  `/saldos` e `/resumo`. O `medir-p95-financas.mjs` tem `--autoteste` offline (percentis, veredito, datas,
+  validação de alvo e rotas). **O `--autoteste` não foi executado nesta sessão:** `node` não está nas permissões
+  de shell do agente autônomo; as mesmas funções puras (percentil, resumo, data e `validarAlvo`) foram conferidas no
+  runtime JavaScript do agente, sem rede — o script em si (login/rotas) só o dono/no ensaio executa. O comando está
+  no runbook e não depende de credencial.
+- **Motivo:** o arquivo SQL é a parte arriscada (RLS, constraints, corte por marcador) e agora é testado no banco
+  real do CI; a lógica de medição é pequena, pura e tem autoteste executável pelo dono/CI de front-end.
+
+### D315 — Evidência honesta: `--postgres` aborta por ambiente (CI é a condição de merge) e a medição no ensaio é do dono
+- **Escolha:** rodar `--backend` e o gate full; registrar que o `--postgres` **abortou em `skipped="0"`** porque
+  `Docker/Colima` não está disponível nesta sessão (os **47** testes PG ficaram ignorados; `Tests run: 47,
+  Skipped: 47`) e que o script `verify-premium.sh` falha nesse caso de propósito — o cenário novo roda no job
+  `web-postgres` do CI, **condição de merge**, e **ainda não rodou em ambiente algum** (será a primeira execução);
+  registrar que a carga e a medição **não foram executadas** (DD-06: o dono roda no ensaio) e atualizar o
+  checklist §7/P4, o roadmap, o `PROGRESS.md`, o threat model (R19/R22) e o runbook `CARGA-E-P95.md`.
+- **Motivo:** a evidência de desempenho só existe com número medido no ensaio; inventar p95 ou marcar P4 como
+  cumprido sem execução contrariaria o `DEFINITION-OF-DONE.md` e a própria DD-06. Dizer "47 ignorados" sem dizer
+  que o gate **aborta** daria a impressão de gate verde, o que não é o caso.
+
+## Correções da revisão da F1-T12-api (rodada 1)
+
+> Um bloqueante (RN-071 na carga) e itens de honestidade/robustez; nenhum teste existente foi enfraquecido.
+
+### D316 — [BLOQUEANTE] Distribuição da carga respeita a RN-071 (20% receita nas categorias de receita)
+- **Contexto:** o `tipo` era `RECEITA` só em `n % 10 = 0`, mas a categoria de `n % 10 = 1` é `CARGA4.0 Reembolso`
+  (**RECEITA**) — 1.000 linhas ficavam `DESPESA` em categoria de receita. Contrariava a RN-071, a proporção
+  documentada (80/20) e faria o cenário PG falhar no CI (ele asserta `c.natureza = tipo`), derrubando o
+  `web-postgres` (condição de merge).
+- **Opções:** (a) manter o `tipo` e trocar a categoria de `n % 10 = 1` para uma de despesa; (b) tornar `n % 10 IN
+  (0, 1)` receita e manter as categorias `Salario`/`Reembolso`; (c) remover a asserção de natureza.
+- **Escolha:** (b). As duas categorias de receita continuam no conjunto (dão volume a `despesasPorCategoria` e aos
+  filtros) e a proporção documentada passa a ser verdadeira; o teste ganhou as contagens exatas **2.000 receitas /
+  8.000 despesas** (antes só havia a de 2.000 pendentes, que não pegava a troca de categoria). (c) seria
+  enfraquecer o teste.
+- **Motivo:** a natureza da categoria faz parte do contrato do dado (RN-071) e o desequilíbrio enviesaria o resumo
+  e o saldo.
+
+### D317 — Evidência do `--postgres`: o gate aborta em `skipped="0"` (não é "47 ignorados")
+- **Contexto:** `scripts/verify-premium.sh` falha quando o relatório PG não tem `skipped="0"`; dizer só "executou
+  47 ignorados" sugeria gate verde.
+- **Escolha:** PROGRESS, spec (§6/§12) e D315 passam a dizer que o `--postgres` **abortou em `skipped="0"`** por
+  Docker/Colima indisponível (`Tests run: 47, Skipped: 47`, contagem corrigida de 46 para 47) e que o job
+  `web-postgres` do CI é a condição de merge. Spec e runbook registram que **o cenário PG ainda não rodou em
+  ambiente algum** — a primeira execução será no CI.
+- **Motivo:** evidência honesta; "gate verde" no `--postgres` nunca foi o caso.
+
+### D318 — Script de medição: veredito por rota, host com ponto final e `chmod` do relatório
+- **Contexto:** a coluna por rota diria `OK` com `p95` nulo (amostra vazia), a comparação de produção não cobria
+  `organizaai.evox.net.br.` (ponto final) e o `mode: 0o600` do `writeFileSync` só vale na criação do arquivo.
+- **Escolha:** `vereditoDaRota(p95, limiar)` devolve `ACIMA` quando `p95` é nulo (a coluna usa a função);
+  `validarAlvo` normaliza o host removendo o ponto final antes das comparações (produção e local); após gravar, o
+  relatório recebe `chmodSync(caminho, 0o600)`. O `--autoteste` ganhou 3 casos (p95 nulo, limiar exato e produção
+  com ponto final) e passa a **29 asserções** (runbook atualizado).
+- **Motivo:** nenhuma rota pode aparecer como aprovada sem amostra; o ponto final é o mesmo host e não pode burlar
+  a recusa; o relatório precisa ficar `0600` também quando o arquivo já existia.
+
+### D319 — Cenário PG: dono errado antes da limpeza, busca pelo conjunto e prova do 42501
+- **Contexto:** o caso de dono errado rodava depois da limpeza (com 0 linhas, virava no-op), a asserção de
+  `itens[0]` dependia da data da máquina e a spec afirmava o 42501 sem prova.
+- **Escolha:** o bloco de dono errado passou para **antes** da limpeza e compara com as **10.000** linhas ainda
+  presentes ("nada foi gravado nem removido"); a busca é asserida sobre **as 50 descrições** (todas com o marcador),
+  sem depender da ordem/data; um `INSERT` direto como `organiza_ai_app` **sem `set_config`** espera `SQLState`
+  **42501** e confirma que a linha recusada não existe (prova da §4). Nenhum teste anterior foi removido.
+- **Motivo:** os três itens eram cobertura fraca ou afirmação sem evidência; o custo é só mais asserções no mesmo
+  cenário.
+
+### D320 — Atualização dos números e das pendências da entrega
+- **Escolha:** spec (§6/§10/§12), runbook, PROGRESS, roadmap/checklist e threat model mantêm a mesma estrutura;
+  CA1/CA2 ganham as proporções exatas e o "não grava nem remove"; a tabela de testes da §10 ganhou o caso do 42501.
+  A medição no ensaio e o `--autoteste` (Node) continuam **pendentes** e registrados. **Gate da rodada:** `bash
+  scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a primeira
+  execução é no CI).
+- **Motivo:** o documento precisa descrever o que o teste prova de fato; nada de número inventado.
+
+## Rodada final de segurança da F1-T12-api (2026-12-02)
+
+> `security-auditor`: **SEM ACHADO BLOQUEANTE/ALTO**; itens S1–S11 aplicados aqui (o alto de correção já foi
+> fechado em `60c2862`). Nenhum teste enfraquecido; sem dependência nova e sem tocar produção.
+
+### D321 — [S1] Guarda de ambiente em SQL puro nos scripts destrutivos
+- **Contexto:** carga e limpeza só conferiam o dono do espaço; apontar o comando para a produção (ou para outro
+  banco) executaria o DML sem barreira. O cenário PG executa o **mesmo arquivo** por JDBC, então a guarda não pode
+  depender de meta-comando do `psql` nem de uma checagem externa.
+- **Opções:** (a) validar o banco por `current_database()`/host (frágil e específico de ambiente); (b) exigir
+  `current_setting('carga.ambiente', true) = 'ENSAIO'` (GUC definido pelo operador); (c) só documentar.
+- **Escolha:** (b). Os dois scripts têm a checagem **como primeira instrução do `DO`**, antes de qualquer
+  escrita/remoção, com `RAISE EXCEPTION 'Ambiente nao autorizado: …'`. O comando documentado usa
+  `psql -c "SET carga.ambiente = 'ENSAIO'"` antes do `-f`; o teste PG faz o mesmo na conexão (`SET` antes do
+  script) e tem os **negativos** (carga sem a variável não cria linha/conta; limpeza sem ela mantém as 10.000).
+- **Motivo:** (a) inventa heurística de ambiente e quebra em nomes/hosts diferentes; (c) não impede nada. A GUC é
+  explícita, barata e testável; **limite residual S11:** quem tem a credencial do role ainda pode definir a
+  variável e mirar o banco errado — é trava de operação, não de segurança (o controle real é o acesso ao banco de
+  ensaio). Registrado no runbook §3 e na spec §4.
+
+### D322 — [S5] Marcador comparado com `starts_with`, não `LIKE`
+- **Contexto:** `LIKE 'CARGA4.0 %'` trata o `.` como curinga de um caractere; o marcador é literal.
+- **Escolha:** `starts_with(descricao, 'CARGA4.0 ')` (lançamentos) e `starts_with(nome, 'CARGA4.0')` (categorias)
+  nos dois arquivos, no resumo e nas consultas do cenário PG (PostgreSQL 17). Nenhum `LIKE 'CARGA4.0…'` restante.
+- **Motivo:** elimina o curinga sem `ESCAPE`/regex na consulta e mantém o marcador reservado documentado.
+
+### D323 — [S10] Limpeza preserva raiz `CARGA4.0` que tenha filha
+- **Contexto:** a FK do pai é `RESTRICT`; se uma raiz da carga tivesse subcategoria, o `DELETE` abortaria a
+  limpeza inteira (mesmo com os lançamentos já removidos na transação).
+- **Escolha:** `NOT EXISTS` de filha no `DELETE` das categorias (além do `NOT EXISTS` de lançamento). A raiz e a
+  filha permanecem e o restante da carga sai; o runbook §5 explica o comportamento. O cenário PG re-semeia uma
+  carga pequena, cria uma filha sob `CARGA4.0 Moradia`, roda a limpeza e prova que só a raiz com filha fica.
+- **Motivo:** limpeza de fixture não pode abortar por um estado legítimo nem apagar a raiz de uma subcategoria; o
+  operador remove a raiz depois de resolver a filha.
+
+### D324 — [S3] `redirect: 'error'` no login e nos GETs
+- **Contexto:** um 3xx no login poderia reenviar e-mail/senha para outro host; o mesmo vale para o token nos GETs.
+- **Escolha:** `opcoesLogin`/`opcoesGet` (helpers usados por login, medição e logout) com `redirect: 'error'`. O
+  `--autoteste` confere o valor nos dois e que o GET não tem corpo.
+- **Motivo:** falhar em vez de seguir é o comportamento mais seguro e não custa nada ao ensaio (a API não
+  redireciona).
+
+### D325 — [S4] Teto de bytes por resposta e prazo total da execução
+- **Contexto:** um servidor defeituoso/hostil poderia devolver um corpo enorme ou nunca terminar; o padrão era ler
+  o corpo inteiro sem limite e sem prazo global.
+- **Escolha:** `lerComLimite` usa `Content-Length` quando declarado e, senão, lê o **fluxo** interrompendo acima de
+  `FINANCAS_LIMITE_RESPOSTA_KB` (padrão 2 MiB; 64..16384); `FINANCAS_DEADLINE_MS` (padrão 10 min) é checado antes
+  de cada requisição e aborta com erro claro. O `--autoteste` cobre resposta pequena, estouro declarado e estouro
+  em fluxo (leitor sintético) e o predicado de prazo.
+- **Motivo:** limites determinísticos, sem dependência nova (`AbortSignal.timeout`/`getReader` nativos) e sem
+  afetar a semântica do p95 (o corpo é lido por inteiro quando cabe no teto).
+
+### D326 — [S7/S8] Logout best-effort e texto sintético documentado
+- **Contexto:** o login cria sessão (a API grava IP/user-agent do operador) — o runbook dizia "nenhum dado é
+  criado", o que era impreciso; o `FINANCAS_TEXTO` vai para o `access.log`.
+- **Escolha:** `encerrarSessao` faz `POST /api/usuarios/logout` **best-effort** em `finally` (falha não derruba a
+  medição; o token expira sozinho). O runbook passa a dizer que a medição **não cria/edita dado financeiro**, mas o
+  login cria a sessão e o logout deixa um evento de auditoria do núcleo, e exige `FINANCAS_TEXTO` **sintético**
+  (padrão `CARGA4.0`; R21/S8).
+- **Motivo:** reduzir a janela da sessão aberta sem transformar uma indisponibilidade do logout em falha da
+  medição; e manter a documentação honesta sobre o único efeito colateral.
+
+### D327 — Evidência da rodada
+- **Escolha:** o `--autoteste` (37 casos, offline) e os negativos de ambiente/filha do cenário PG entram nesta
+  rodada; o cenário PG **continua sem rodar em ambiente algum** (primeira execução no CI). `--backend` foi rodado
+  na árvore desta rodada (H2 inalterado; o cenário PG compila) e o `--postgres` local **aborta em `skipped="0"`**
+  por Docker/Colima. `.auto/resultado.json` segue `concluida`.
+- **Motivo:** evidência honesta; nada de afirmar execução que não ocorreu.
+
+### D328 — Política da CSP da SPA: `script-src 'self'` e `style-src 'unsafe-inline'`
+- **Contexto:** a DD-08 exige uma política adequada ao Angular (scripts só do próprio domínio, `connect-src` só da
+  API, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`). O CLI 19.2 deste projeto **não** tem
+  `autoCsp`, e os estilos de componente do Angular são injetados em `<style>` em runtime.
+- **Opções:** (a) `style-src 'self'` e quebrar os estilos de componente; (b) `style-src 'self' 'unsafe-inline'`
+  (sem nonce); (c) reescrever o HTML na borda com nonce/hash por request.
+- **Escolha:** (b), com a política completa da DD-08 e `connect-src 'self'` (no deploy a API é a mesma origem de
+  `/api`). Nonce fica registrado como possibilidade futura, não como dívida desta fase.
+- **Motivo:** (a) quebra o visual em produção; (c) muda a borda/HTML e o desenho estático do Nginx, sem exigência
+  da DD-08, e criaria dependência de geração por request. `unsafe-inline` em `style-src` não executa script — o
+  `script-src` segue fechado em `'self'` (sem inline/eval/data/blob/host externo).
+
+### D329 — CSP no bloco `server` (dois includes, bloqueio × report-only)
+- **Contexto:** no Nginx, um `location` que declara `add_header` **deixa de herdar** os `add_header` do `server`.
+  Colocar a CSP no `location /` faria o vhost perder HSTS/nosniff/frame/Referrer/Permissions naquele location.
+- **Opções:** (a) uma linha `add_header` no `server`, com dois arquivos (um por modo); (b) `add_header` no
+  `location /`; (c) um `map` por variável de ambiente.
+- **Escolha:** (a): `csp-spa-bloqueio.conf` e `csp-spa-report-only.conf` com a **mesma** política, cada um com o seu
+  header, documentados para uso no `server`. O verificador exige as políticas idênticas e reprova `add_header` no
+  `location` de `/api/financas/`.
+- **Motivo:** é o menor artefato que sobrevive à herança do `add_header`, mantém os dois modos da DD-08 explícitos
+  e evita `map`/variáveis que escondem a política aplicada.
+
+### D330 — Log sem query: `log_format` no `http` + `location /api/financas/` no `server`
+- **Contexto:** a DD-07 pede `log_format` dedicado sem query nas rotas `/api/financas/`. O `log_format` não é
+  aceito em `server`/`location`, e o `location` não é aceito em `http`; o `proxy_pass` precisa continuar sem URI
+  para caminho + query chegarem ao backend (o contrato da busca não muda).
+- **Opções:** (a) um arquivo misturando os contextos; (b) dois arquivos, `http` e `server`; (c) `map`/`if` de
+  variável para zerar `$args`.
+- **Escolha:** (b), com `financas-log-sem-query.conf` (`log_format financas_sem_query`, `$request_method $uri
+  $server_protocol`, sem `$request`/`$request_uri`/`$args`/`$query_string`) e `financas-location-sem-query.conf`
+  (`access_log /var/log/nginx/financas-access.log`, mesmos headers de proxy e `proxy_read_timeout` do `/api/`).
+- **Motivo:** (a) falha no `nginx -t`; (c) mexe na variável e pode atingir outras rotas/upstream. Dois includes de
+  contexto único são verificáveis e aplicáveis sem reescrever o vhost.
+
+### D331 — Teste: estático + build de produção no Chrome headless, sem entrar no gate
+- **Contexto:** "testada com build de produção" (DD-08) exige provar que o Angular roda sob a política, não só que
+  o texto está certo. Adicionar passo ao `verify-premium.sh` seria **mudança de gate** (critério de escalonamento
+  do modo autônomo); Playwright/Cypress seria dependência nova.
+- **Opções:** (a) só teste estático dos arquivos; (b) teste estático + `--dump-dom` do `dist/` servido com a CSP
+  pelo próprio Node, usando o Chrome que o Karma já exige; (c) entrar no gate com browser automation.
+- **Escolha:** (b). O script sobe o build com uma API falsa (401), abre `/login` quatro vezes (sem CSP; bloqueio;
+  report-only; controle negativo `default-src 'none'`) e falha se o controle negativo renderizar (prova de que o
+  header está sendo aplicado). O comando é `cd frontend && npm run build && npm run build:verificar-csp`; **não**
+  entra no gate por D331/(c) e fica documentado para o dono decidir a inclusão no CI.
+- **Motivo:** prova o runtime real sem dependência nova (Chrome já é requisito do Karma) e sem alterar o gate. O
+  controle negativo e a prova por mutação (`script-src 'none'`/`$args` → 4 falhas) mostram que o teste não passa
+  vazio.
+
+### D332 — Nome do script: `build:verificar-csp`
+- **Contexto:** o script verifica o **build de produção** e precisa de um nome no `frontend/package.json`. O
+  ambiente do executor só permite `npm test*`, `npm run build*` e `npm run lint*` sem confirmação.
+- **Opções:** (a) `test:csp` (semântica de teste, mas fora dos comandos permitidos no modo autônomo);
+  (b) `build:verificar-csp`; (c) `postbuild` (rodaria em todo build).
+- **Escolha:** (b): `npm run build:verificar-csp`, documentado como o passo de verificação **depois** do
+  `npm run build`. Não é `postbuild` (D331: o gate não muda) e não substitui `npm test`.
+- **Motivo:** o nome agrupa o passo com o artefato que ele confere (o build), mantém o gate intacto e é executável
+  no ambiente do agente sem afrouxar permissão.
+
+### D333 — Evidência, docs e estado do threat model/checklist
+- **Escolha:** `docs/financas/CSP-E-NGINX.md` (runbook), `docs/deploy/nginx/README.md` (contextos), §4/§7 do
+  `DEPLOY-VM-NGINX.md` apontando os trechos; threat model (§4/§6/§9, R1/R21/W1/W2) e checklist §7/P6/P8 passam a
+  citar o artefato e a **aplicação pelo dono** (o risco aceito R1/R21 **não** vira "mitigado" — a CSP só conta
+  como mitigação ativa depois de aplicada e validada no ensaio). Evidência: `npm run build` + `npm run
+  build:verificar-csp` → **63 verificações, 0 falhas** (Chrome 158.0.8127.107) e mutação com 4 falhas revertidas.
+- **Motivo:** evidência honesta: versionar e testar no repositório não é o mesmo que aplicar no host; o checklist
+  P6/P8 só fecha com a janela do dono.
+
+### D334 — Conjunto **exato** de diretivas e proibição de `script-src-elem`/`script-src-attr` (M1)
+- **Contexto:** o verificador conferia as 12 diretivas esperadas, mas uma **extra** (ex.: `script-src-elem
+  'unsafe-inline'`, que sobrepõe o `script-src` para `<script>`) ou uma **repetida** (o navegador aplica a primeira e
+  o `Map` guardava a última) passava com as 63 verificações verdes. O texto do runbook prometia "completas", sem
+  cobrir esses casos.
+- **Opções:** (a) manter a checagem por diretiva; (b) exigir o conjunto **exato** e reprovar repetição; (c) parsear a
+  política com um validador externo (dependência nova).
+- **Escolha:** (b). Além do conjunto exato, o teste reprova `script-src-elem`/`script-src-attr` (mensagem própria),
+  exige `unsafe-inline` **só** em `style-src` e `unsafe-eval` em nenhuma diretiva, e conta os headers CSP ativos por
+  arquivo (só um). Prova por mutação: `script-src-elem 'unsafe-inline'` + `default-src` repetida → 6 falhas estáticas
+  e o runtime bloqueando os scripts.
+- **Motivo:** (a) é exatamente o furo apontado; (c) traria dependência nova sem ganho — o parser interno cobre o
+  formato usado e falha fechado para o que não reconhece (conjunto exato).
+
+### D335 — Extratores ancorados, sem comentários, e header ativo único (B-2)
+- **Contexto:** `extrairCsp`/`extrairLogFormat`/`extrairLocation` casavam texto em qualquer posição, então uma
+  diretiva **comentada** (`# add_header …`, `# location …`) podia ser lida como ativa.
+- **Escolha:** ancorar `^add_header`/`^log_format`/`^location` (multilinha) e exigir o modificador `^~` no
+  `location`. O próprio script testa quatro casos: comentado em cada extrator não casa, e a diretiva ativa casa; um
+  bloco dedicado (`Extratores`) soma 8 verificações. Mutação: comentar o header ativo do report-only → falha
+  imediata ("sem add_header…"); `location` sem `^~` → reprovado.
+- **Motivo:** um comentário é documentação, não configuração; e o teste do próprio extrator impede que um refactor
+  volte ao regex frouxo sem sinal.
+
+### D336 — `location ^~ /api/financas/` e conferência dos `location ~` (B-1)
+- **Contexto:** um `location` de prefixo perde para `location ~` (regex) na ordem de precedência do Nginx; um regex
+  do vhost real poderia capturar `/api/financas/` e o log dedicado não seria usado. O vhost real não está no
+  repositório.
+- **Escolha:** usar `location ^~ /api/financas/` (o `^~` faz o prefixo vencer os regex) no trecho versionado; o
+  extrator só aceita `^~`; o runbook ganhou o pré-requisito `nginx -T | grep 'location ~'` antes de aplicar.
+- **Motivo:** é a forma correta de garantir a precedência sem conhecer os regex do host; a conferência cobre o que o
+  teste estático não vê.
+
+### D337 — Residual do `error.log` (M2): registrado, aceito e conferido na P6
+- **Contexto:** a DD-07 cobre o **access log**; em erro de upstream, timeout ou 499 o `error.log` do Nginx ainda
+  registra a linha inteira da requisição (com `?texto=`), porque é ali que mora o detalhe do erro.
+- **Opções:** (a) suprimir/rebaixar o nível de log; (b) registrar o residual como aceito e exigir a conferência dos
+  dois logs na P6; (c) mudar a busca para POST (contrato).
+- **Escolha:** (b). Runbook §5/§7, R21 do threat model e critério da P6 passam a dizer que a DD-07 cobre o access log
+  e que o `error.log` é residual **aceito (baixo)** — conferir os dois na janela, reavaliar se o log for
+  centralizado/exportado. O texto que tratava a DD-07 como fechada foi ajustado.
+- **Motivo:** (a) perderia o detalhe de erro de upstream — custo operacional desproporcional para um dado do próprio
+  espaço que fica na VM; (c) é mudança de contrato e não resolve o erro de upstream.
+
+### D338 — `$uri` decodificado/normalizado e caminho sem barra final (B-3)
+- **Escolha:** documentar que o `$uri` é o caminho decodificado/normalizado — pode *parecer* uma query (ex.: `%3F`
+  vira `?`), mas é o path; o escape padrão do módulo de log (`\xXX` para controle/fora de 0x20–0x7E) evita log
+  forging; `/api/financas` (sem a barra final) não casa o `location ^~` e fica no log padrão (não há rota nesse
+  caminho). Nenhuma mudança de formato.
+- **Motivo:** sem essa nota, um leitor poderia achar que a query ainda vaza (falso positivo) ou que `%0A` forja linha
+  (falso negativo).
+
+### D339 — Validação dos cinco headers e herança `http` → `server` (B-4)
+- **Contexto:** a CSP é `add_header` no `server`; um `server` que declara `add_header` **deixa de herdar** os do
+  `http` — se HSTS/nosniff/`Referrer-Policy`/`Permissions-Policy` estiverem no `http`, a CSP os deslocaria.
+- **Escolha:** o runbook §3/§4 passa a exigir a conferência dos cinco headers com `curl -sI` (CSP + HSTS +
+  `X-Content-Type-Options` + `Referrer-Policy` + `Permissions-Policy`) e a mover para o mesmo nível o que tiver
+  ficado de fora; README e spec repetem a regra. Não há como validar isso estaticamente no repositório (o vhost real
+  não está versionado).
+- **Motivo:** evita trocar um header de segurança por outro sem perceber na janela.
+
+### D340 — Nits e evidência da rodada
+- **Escolha:** no threat model, "aplicará … na janela" (§3) para a CSP ainda não aplicada; no verificador, os
+  perfis temporários do Chrome são rastreados em um `Set` e removidos em `SIGINT`/`SIGTERM` (exit 130/143), sem
+  `--no-sandbox`. Evidência: `cd frontend && npm run build:verificar-csp` → **79 verificações, 0 falhas** (Chrome
+  158.0.8127.107; 63 da entrega + 16 da rodada), mutação com **7 falhas** (diretiva extra/repetida, `script-src-elem`,
+  `unsafe-inline` fora de `style-src`, header comentado, `location` sem `^~`, runtime) revertida e verde, e gate full
+  verde. Docs: spec §3/§4/§6/§12, runbook §3–§7, README dos include, checklist P6/P8, threat model (R21/§9.1),
+  PROGRESS/roadmap e LOG.
+- **Motivo:** fechar os itens da revisão com evidência repetível e sem enfraquecer o teste (as novas verificações só
+  aumentam a cobertura).
+
+## F1-T14-api (2026-12-02) — backup criptografado (age + Backblaze B2, DD-10)
+
+> Implementa a decisão do dono **DD-10** (backup cifrado com `age`, cópia externa diária no B2 pela API S3, chave
+> privada fora da VM, retenção local de 14 dias, teste de restauração do arquivo baixado). O agente entrega os
+> artefatos e o guia; **não instala, não acessa a VM e não cria conta/bucket/chave**.
+
+### D341 — Escopo: artefatos operacionais versionados + guia + guarda estática; nada de instalação
+- **Contexto:** a DD-10 manda entregar "script + systemd + guia em `docs/DEPLOY-VM-BACKUP.md`" e o dono cria
+  conta/bucket/chave e instala. O repositório não tem VM, `age`, `rclone` nem systemd para executar o fluxo.
+- **Opções:** (a) versionar script/units/exemplos em `docs/deploy/backup/`, reescrever o guia e testar
+  estaticamente no gate; (b) só editar o guia com comandos inline; (c) instalar/rodar no host.
+- **Escolha:** (a). Mesmo padrão dos trechos de Nginx da F1-T13; o guia aponta os arquivos e o README instala.
+- **Motivo:** (b) repetiria o script inline do guia sem fonte única e sem teste; (c) o agente não tem (e não deve
+  ter) acesso à VM/produção. Nenhum arquivo de produção, migration, API ou cliente é tocado.
+
+### D342 — Ordem: dump → verificação → cifra → apaga o claro → envia só o `.age` → confere tamanho
+- **Contexto:** o R3 é "backup sem criptografia em repouso"; o dump contém todos os espaços e a trilha (PII). Se o
+  envio falhar, o `.age` local precisa sobreviver; se a cifra falhar, apagar o dump perderia o único backup.
+- **Opções:** (a) enviar o dump e cifrar depois; (b) cifrar, manter o claro local 14 dias e enviar o `.age`;
+  (c) cifrar, **apagar o claro antes do envio** e enviar só o `.age`, mantendo o `.age` se o envio falhar.
+- **Escolha:** (c). Falha de cifra mantém o dump em claro (0600) e falha o serviço com código 3; falha de envio
+  mantém o `.age` local e retorna 4 (o próximo run tenta de novo, nome por timestamp).
+- **Motivo:** (a) deixa o dado em claro sair da VM (contraria a DD-10); (b) mantém plaintext local por 14 dias, o que
+  anula a criptografia em repouso no disco da VM. O `.age` local é o backup; o B2 é a cópia externa.
+
+### D343 — Cliente do B2: `rclone` com backend S3 (`provider = Backblaze`), não o CLI `b2`
+- **Contexto:** a DD-10 diz "Backblaze B2 (API S3)". O CLI `b2` usa a API nativa; `rclone` e `aws-cli` usam S3.
+  Precisa ser um pacote instalável na VM Debian, com config 0600 e sem arrastar runtime extra para a aplicação.
+- **Opções:** (a) `rclone` (`type = s3`, `provider = Backblaze`); (b) `awscli`; (c) CLI `b2` (API nativa).
+- **Escolha:** (a). `rclone copyto` + `lsjson --stat` para conferir o tamanho; config em `/etc/organiza-ai/rclone.conf`
+  `0600`, separada do `backup.env`.
+- **Motivo:** (a) é o cliente S3 mais simples de instalar/manter sem Python e permite conferir o objeto remoto;
+  (b) adiciona runtime maior; (c) não é a API decidida (S3). Nenhum dos dois é dependência da aplicação: o dono
+  instala na VM (`age`, `rclone`, `postgresql-client`), como manda a DD-10.
+
+### D344 — Chave do `age`: gerada fora da VM; só a pública na VM; o script recusa a privada
+- **Contexto:** a DD-10 exige "chave privada só com o dono, fora da VM". Um arquivo de destinatários malformado
+  (com a chave privada ou várias chaves) faria o backup cifrar para quem não deveria — ou falhar sem aviso.
+- **Opções:** (a) `age-keygen` na VM e copiar a privada para o dono; (b) gerar na máquina do dono e instalar só a
+  pública; (c) usar `--passphrase` com senha em arquivo.
+- **Escolha:** (b): `age-keygen` na máquina do dono, `age-keygen -y` gera o `age-recipient.txt`, e o script exige
+  **exatamente uma** linha `age1...` e falha se encontrar `AGE-SECRET-KEY-`. Não usa `--passphrase`, `age-keygen`
+  nem decifra na VM.
+- **Motivo:** (a) e (c) colocam o segredo na VM (o oposto da DD-10); (b) deixa a VM capaz de cifrar sem conseguir
+  decifrar — comprometer a VM não entrega os backups. O custo é operacional: perder a chave perde os backups
+  (documentado); guardar em gerenciador de senhas + cópia offline.
+
+### D345 — Segredos em dois arquivos 0600 e exemplos só com marcadores
+- **Contexto:** a senha da role de backup e a application key do B2 são credenciais diferentes, com ciclos de vida
+  diferentes; o log não pode vazar nenhuma. O repo não pode ter valor real.
+- **Escolha:** `/etc/organiza-ai/backup.env` (`BACKUP_DB_USER`, `BACKUP_DB_PASSWORD`, `BACKUP_B2_REMOTE`) e
+  `/etc/organiza-ai/rclone.conf` (application key), ambos `0600 root:root` e verificados por `stat`; exemplos
+  versionados `backup-env.example`/`rclone.conf.example` só com `<...>`; `log`/`echo`/`falhar` sem senha.
+- **Motivo:** separar permite rotacionar só a credencial do B2 e manter o script simples; o `stat` falha fechado se
+  a permissão for afrouxada. O nome `backup-env.example` (sem `.env` no meio) evita o padrão de arquivo de segredo
+  do repositório e deixa claro que é um modelo.
+
+### D346 — Serviço `oneshot` endurecido; timer 02:30 persistente; lock no diretório de backup
+- **Contexto:** o serviço roda como root (lê segredos 0600, `pg_dump`, `age`, `rclone`). `ProtectSystem=strict`
+  torna `/run` somente leitura, então o lock antigo em `/run` não funcionaria.
+- **Escolha:** `organiza-ai-backup.service` (`Type=oneshot`, `User=root`, `UMask=0077`, `ProtectSystem=strict`,
+  `ReadWritePaths=/var/backups/organiza-ai /var/log/organiza-ai`, `NoNewPrivileges`, `PrivateTmp`, `ProtectHome`) e
+  `organiza-ai-backup.timer` (`OnCalendar=*-*-* 02:30:00`, `Persistent=true`, `RandomizedDelaySec=300`); lock em
+  `/var/backups/organiza-ai/.backup.lock` (diretório 0700).
+- **Motivo:** sem `ReadWritePaths` o `strict` impede o dump; escrever o lock no diretório do backup mantém o
+  endurecimento sem abrir `/run`. O timer persistente cumpre o RPO ≤ 24 h após reboot.
+
+### D347 — Retenção: 14 dias local; remoto **não** apagado pelo script (lifecycle do bucket)
+- **Contexto:** a DD-10 mantém a retenção local de 14 dias e não define a remota. Um `rclone delete` no bucket
+  poderia apagar objetos por um `BACKUP_B2_REMOTE` errado; deixar sem limite retém PII e custa.
+- **Opções:** (a) o script poda o remoto por idade; (b) o bucket tem lifecycle (recomendado 30 dias) e a poda manual
+  é documentada com `--dry-run`; (c) não falar de retenção remota.
+- **Escolha:** (b). O script só poda `organiza_ai-*.dump.age`/`*.dump` local com `-mtime +14`; o guia exige a regra
+  de lifecycle no bucket (30 dias) e mostra a poda manual com `--dry-run` antes.
+- **Motivo:** (a) dá ao script poder destrutivo remoto (um path errado apaga o bucket) e ignora que o ciclo de vida
+  pertence ao provedor; (c) deixaria o custo/PII sem controle. (b) separa as responsabilidades e mantém
+  redundância maior fora do que dentro.
+
+### D348 — Falhas com código próprio, sem alerta externo nesta entrega
+- **Contexto:** o timer roda sem humano; uma falha silenciosa deixaria o release sem backup. Não há serviço de
+  alerta e criar um seria infraestrutura nova.
+- **Escolha:** códigos 1 ambiente/configuração, 2 dump, 3 integridade/cifra, 4 envio; `log` com `INICIO`, `OK` e
+  `ERRO [código]`; `--verificar` para pré-voo; a operação confere `systemctl --failed`/`journalctl`/log e um dia sem
+  `OK` é falha. Falha de cifra mantém o claro (0600) para não perder o único backup.
+- **Motivo:** o código próprio permite distinguir "credencial errada" de "dump quebrado" sem expor segredo; o
+  monitoramento ativo fica como decisão de operação (não inventar serviço/credencial).
+
+### D349 — Teste: guarda estática no gate + mutação; execução real é do dono
+- **Contexto:** sem `age`/`rclone`/systemd/VM no ambiente do agente, um teste que executasse o script não rodaria no
+  gate. O que pode regredir em silêncio é a **ordem** (cifra antes do envio), a **remoção do claro**, a **chave
+  privada** e as **unidades**.
+- **Opções:** (a) só documentar; (b) `BackupCriptografadoTests` (JUnit/H2) lendo os artefatos; (c) subir uma VM/CI
+  com `age`/rclone (infra nova).
+- **Escolha:** (b): 7 testes que exigem ordem cifra → remoção → envio, `copyto` só do `.age`, `pg_restore -l` +
+  `espacos`, `flock`, retenção 14, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`,
+  segredos `0600`, serviço/timer e o procedimento do guia. Mutação: envio do claro, `--passphrase` e chave privada
+  no README → **3 falhas distintas**, revertidas e verdes.
+- **Motivo:** (a) não impede regressão; (c) é infraestrutura nova (critério de escalonamento). (b) roda no gate H2
+  existente, custa segundos e cobre exatamente as propriedades que o repositório controla; o que depende do host
+  fica explícito como CA-dono.
+
+### D350 — Evidência, docs e estado do R3/R15
+- **Escolha:** `docs/deploy/backup/` (script, units, exemplos, README), `docs/DEPLOY-VM-BACKUP.md` reescrito
+  (§1–§12), `DEPLOY-VM-ARCHITECTURE.md`/`SECURITY.md`/`OPERATIONS.md` atualizados; spec
+  `docs/specs/F1-T14-backup-criptografado.md`; checklist §2.1/§5.5; threat model (A7, T8, I8, E8, S5, D8, R3, R15,
+  §6.4, §9.1) e roadmap. **R3 passa a "mitigado no repositório, aplicação/restauração pendentes"** — só fecha com
+  a instalação, o primeiro backup e a restauração do arquivo baixado pelo dono; **R15 fica dispensado pela DD-10**
+  (loopback), reavaliado se a topologia mudar. Evidência desta sessão: `BackupCriptografadoTests` **7/7 verdes**;
+  mutação com **3 falhas** revertida; `--backend` com **573 H2** e gate full verde (§12 da spec/`PROGRESS.md`).
+- **Motivo:** evidência honesta; versionar o script não é o mesmo que aplicá-lo, e o R3 envolve custódia de chave e
+  um teste de restauração que o agente não tem como executar.
+
+## Correções da revisão da F1-T14-api (rodada 1, 2026-12-02)
+
+> Um achado **alto** (dono do diretório de log) e cinco médios (smoke financeiro, poda em falha, download do teste,
+> restauração em host limpo e evidência do gate) + baixos. Nenhum teste existente foi enfraquecido.
+
+### D351 — [ALTO] `/var/log/organiza-ai` é do backend: o runbook não troca o dono
+- **Contexto:** o guia criava `/etc/organiza-ai`, `/var/backups/organiza-ai` e `/var/log/organiza-ai` com
+  `install -d -m 0700 -o root -g root`. Na VM o log é `organiza:organiza 0750` (`DEPLOY-VM-INSTALLATION.md` §4) e o
+  backend roda como `organiza`; trocar o dono para root faria o `backend.log` parar no próximo restart — regressão de
+  produção em Tarefas/Admin, sem relação com o backup.
+- **Escolha:** o guia e o README separam `install -d -m 0700 -o root -g root /etc/organiza-ai /var/backups/organiza-ai`
+  de `/var/log/organiza-ai`; o log só é criado se faltar e **com o dono do backend**
+  (`install -d -m 0750 -o organiza -g organiza`). A unit exige o diretório existente (`ReadWritePaths`).
+- **Motivo:** o serviço de backup roda como root e escreve no diretório do `organiza` sem precisar possuí-lo; manter o
+  dono preserva o log do backend. O teste estático passou a reprovar `-o root -g root /var/log/organiza-ai` e a exigir
+  a criação condicional.
+
+### D352 — [M1] Smoke do dump cobre `espacos`, `contas_financeiras` e `lancamentos`
+- **Contexto:** guia/spec/checklist prometiam "tabela `espacos` e tabelas financeiras", mas o script só procurava
+  `espacos`. O `espacos` prova o `BYPASSRLS`, não que a role enxerga as tabelas financeiras (um `GRANT` faltante
+  ficaria silencioso).
+- **Escolha:** o script exige as três linhas no `pg_restore -l`; o guia registra que o script é para o **schema 4.0**
+  (V009/V011) e que o backup **pré-janela** de um banco 3.3.1 usa o `pg_dump` manual com a role de backup.
+- **Motivo:** fecha a promessa sem inventar query no banco; a nota pré-4.0 evita transformar um backup legítimo de
+  3.3.1 em falha do smoke financeiro.
+
+### D353 — [M2] Poda no início de cada execução e no máximo um dump em claro
+- **Contexto:** a poda de 14 dias ficava no fim do caminho feliz. Com `age` falhando de forma persistente, cada dia
+  nascia um `.dump` em claro e nada era podado, ao contrário do que diziam o guia §9 e `DEPLOY-VM-OPERATIONS.md`.
+- **Escolha:** `podar_local` roda após o `flock` e **antes** do dump; `limpar_claros_antigos` roda nas falhas de cifra
+  e de cabeçalho e remove todo `.dump` anterior, preservando só o da execução atual. O guia/README/operations passam a
+  dizer "no máximo um claro (o da falha mais recente)" e que um dump manual `organiza_ai-*.dump` também entra na poda.
+- **Motivo:** a retenção passa a valer também nos caminhos de falha sem aumentar a complexidade; o operador sabe que
+  o nome `organiza_ai-*.dump` é reservado ao script.
+
+### D354 — [M3] Download do teste de restauração com o nome do arquivo
+- **Contexto:** `rclone copyto … ./` usa o diretório como destino e falha; era o passo 1 do teste do dono.
+- **Escolha:** o guia lista o prefixo (`rclone lsf`) e usa `copyto <remote>/<arquivo> ./<arquivo>`, com o nome do
+  arquivo no destino.
+- **Motivo:** `copyto` exige destino de arquivo; o `lsf` antes evita adivinhar o timestamp.
+
+### D355 — [M4] Restauração de teste em host limpo com `--no-owner --no-acl`
+- **Contexto:** o dump traz `OWNER`/`GRANT`s para `organiza_ai`/`organiza_ai_app`/`organiza_ai_backup`; num banco
+  isolado ou fora da VM essas roles podem não existir e o `pg_restore` falharia antes de provar o conteúdo.
+- **Escolha:** §7 usa `pg_restore --no-owner --no-acl`; os donos/`GRANT`s continuam sendo recriados só na restauração
+  real (§8), que já manda recriar as roles.
+- **Motivo:** o teste isolado prova estrutura, dados e RLS sem depender de roles do host; a restauração real mantém o
+  procedimento de privilégios do runbook.
+
+### D356 — [M5] Evidência do gate com o número real
+- **Escolha:** `PROGRESS.md`, spec (§12) e D350 registram `--backend` verde com **573 H2** (566 + 7 de
+  `BackupCriptografadoTests`) e o gate full do orquestrador verde na árvore final (rodado após o commit).
+- **Motivo:** "gate full verde" sem total não é evidência suficiente; 573 é a soma dos 566 anteriores com os 7 testes
+  novos e confere com o `Results` do Maven.
+
+### D357 — [baixos] Script e docs endurecidos
+- **Escolha:** `pg_dump --no-password` (falha em vez de prompt); `trap` em `TERM`/`INT` limpa `.dump`/`.age`/lista
+  parciais e preserva o `.age` já válido; `unset BACKUP_DB_PASSWORD` depois do `PGPASSWORD` (não exporta a senha para
+  `age`/`rclone`); `Documentation=file:/opt/organiza-ai/current/docs/...` (layout de release); fonte `100755` no Git;
+  `--verificar` descrito como "dependências/permissões/chave/listagem do B2" (não prova escrita); poda avisa sobre
+  dumps manuais; `DEPLOY-VM-ARCHITECTURE.md` diz que o timer ativo é o do 3.3 até a janela; `TZ=America/Sao_Paulo` na
+  unit (log e `OnCalendar` no mesmo fuso); o teste do segredo olha a **mensagem** de qualquer `log`/`echo`/`falhar`,
+  mesmo fora do começo da linha.
+- **Motivo:** são correções baratas de operação/robustez que não mudam o contrato nem o fluxo de cifra/envio; o teste
+  de segredo ficou mais preciso (não confunde o nome da variável na mensagem com o valor).
+
+## Correções da revisão de segurança da F1-T14-api (rodada 2, 2026-12-02)
+
+> Um achado **alto** (integridade/disponibilidade da cópia remota) e médios de LGPD/restauração/hardening + baixos.
+> Nenhum teste existente foi enfraquecido; artefatos de repositório apenas (sem instalar, acessar B2 ou produção).
+
+### D358 — [ALTO] Cópia remota imutável e com least privilege
+- **Contexto:** a application key tinha leitura/escrita (poderia incluir `deleteFiles`), o bucket não exigia
+  versionamento/Object Lock e a conferência era só `Size`. Uma credencial comprometida (ou um bug) apagaria ou
+  substituiria a única cópia; o `age` não autentica o remetente, então um `.age` forjado para a chave pública seria
+  aceito.
+- **Escolha:** no guia/README/checklist, a application key da VM é **sem `deleteFiles`** (só `listFiles`/`writeFiles`;
+  `readFiles` só se o HEAD exigir) e o bucket exige **Versioning + Object Lock** com retenção compatível com o
+  lifecycle, como **condição de release**; o script **nunca** apaga/sobrescreve no B2 e só envia **um arquivo** por
+  `copyto` (o teste reprova `copy`/`sync` do diretório).
+- **Motivo:** sem imutabilidade e sem delete negado, a disponibilidade/integridade da cópia depende de uma única
+  credencial; o Object Lock/versioning mantém a versão anterior recuperável e o least privilege reduz o raio de dano.
+
+### D359 — [ALTO] SHA-256 do `.age` com hash guardado fora da VM
+- **Contexto:** `Size` não prova conteúdo e o `age` não autentica quem cifrou; substituir o objeto no B2 passaria.
+- **Escolha:** o script calcula o **SHA-256** do `.age`, grava `organiza_ai-*.dump.age.sha256` (`0600`) ao lado e
+  registra `sha256=` no log. O dono guarda o mesmo hash **fora da VM**, em canal separado; o teste de restauração
+  baixa `.age` + `.sha256`, compara com o hash off-VM e roda `sha256sum -c` **antes** de decifrar. O threat model T8
+  passa a **Parcialmente mitigado**, citando least privilege + Object Lock/versioning + hash off-VM.
+- **Motivo:** o hash off-VM é a âncora de integridade/autenticidade que não está sob o controle da VM/B2; o
+  `sha256sum -c` sozinho detecta corrupção, mas não um par `.age`/`.sha256` trocado junto.
+
+### D360 — [M3] LGPD do backup externo
+- **Contexto:** o B2 recebe o dump completo (todos os espaços e a trilha); a região é transferência internacional; a
+  retenção é 14/30 dias; a exclusão de conta não alcança cópias já feitas. O `SEGURANCA-LGPD.md` e o checklist diziam
+  "compartilhamento (não há)".
+- **Escolha:** `SEGURANCA-LGPD.md` §5.1 e checklist §5.2 passam a listar o **B2 como operador/subprocessador**, a
+  **transferência internacional** (região), a retenção 14/30, a **exclusão não imediata** nos backups (restaurar pode
+  ressuscitar dados e exige reconciliação) e a **base legal/RIPD como pendência do dono**; o texto "não há
+  compartilhamento" foi removido. O guia/README referenciam a LGPD.
+- **Motivo:** é dado pessoal saindo da infraestrutura do controlador; o inventário do operador, a transferência e a
+  retenção precisam estar no RIPD antes da flag, e a exclusão nos backups não pode ser prometida como imediata.
+
+### D361 — [M4] Restauração não reativa sessões/senhas antigas
+- **Contexto:** um dump restaurado traz `sessoes` e `tentativas_login` válidas e senhas antigas; sem limpeza, um
+  atacante com token/senha de antes volta a entrar, e um backup anterior a uma troca reabre a credencial revogada.
+- **Escolha:** §8 e o teste do §7 passam a exigir `DELETE FROM sessoes;` e `DELETE FROM tentativas_login;` para forçar
+  re-login; se o backup for anterior a uma troca, **rotacionar** senhas administrativas e segredos (role de backup,
+  application key do B2 e, se aplicável, a chave do `age`). O teste confere o trigger
+  `trg_auditoria_financeira_somente_pii` e as políticas de RLS; §8 aplica as migrations que faltarem na ordem do
+  `DEPLOY-VM-POSTGRESQL.md` §3.1 (V006→…→V013→V007, **não só a V007**) e confere trigger/`GRANT`s da auditoria.
+- **Motivo:** restaurar é um evento de segurança, não só de dados; sessão/credencial antiga é acesso concedido.
+
+### D362 — [M5] Chave privada do `age`: recusa local, dono/permissão e fingerprint
+- **Contexto:** a checagem só olhava `AGE-SECRET-KEY-` dentro do arquivo de destinatários; uma `AGE_SECRET_KEY`/
+  `AGE_IDENTITY` no ambiente ou um `*.key`/`~/.age` na VM passava, e o destinatário podia ser gravável por outro
+  usuário (trocando a chave de cifra).
+- **Escolha:** o script recusa `AGE_SECRET_KEY`, `AGE_IDENTITY`, `SOPS_AGE_KEY_FILE` e identidades óbvias
+  (`/etc/organiza-ai/*.key`, `~/.age/*`), documenta que a checagem é **local** (não prova outros caminhos), exige o
+  destinatário `root:root` sem escrita de grupo/outro e registra um **fingerprint público** (SHA-256 curto) no log.
+  O `.gitignore` ignora `*.age.key`, `age-recipient.txt`, `backup.env` e `rclone.conf`, com teste.
+- **Motivo:** o risco real é a chave privada na VM ou a troca do destinatário por um usuário não-root; o fingerprint
+  permite conferir que o backup foi cifrado para a chave certa.
+
+### D363 — [M6] Hardening da unit e teste pelo valor efetivo
+- **Contexto:** faltavam `CapabilityBoundingSet`, `PrivateDevices`, `ProtectProc`, `ProcSubset`,
+  `RestrictAddressFamilies`, `SystemCallFilter`, `LimitCORE` e `RestrictNamespaces`; o teste com `contains` não
+  detectava uma diretiva duplicada que reabrisse a proteção.
+- **Escolha:** a unit ganhou as diretivas acima (`CapabilityBoundingSet=` vazio, `RestrictNamespaces=yes`,
+  `LimitCORE=0`) e o teste interpreta o **valor efetivo** (última diretiva efetiva, ignorando comentários) para cada
+  chave; uma duplicata `PrivateDevices=no` reprova. Mantidos `pg_dump`/`age`/`rclone` com as famílias de endereço
+  TCP/UNIX, `/dev` e `/proc` mínimos.
+- **Motivo:** reduzir o impacto de uma exploração do script (sem capabilities, sem devices, core dump desligado) e
+  impedir que uma duplicata futura desfaça a proteção sem o teste perceber.
+
+### D364 — [baixos] Config, senha, host, `shred`, poda e somente `copyto`
+- **Escolha:** o `backup.env` é carregado **antes** de `DIR`/`LOG`/retenção (precedência arquivo > ambiente > padrão)
+  e sem `set -a` (só o `PGPASSWORD` é exportado e a senha é removida logo depois); `BACKUP_DB_HOST` fora de loopback
+  exige `PGSSLMODE=verify-full`; o claro é apagado com `shred -u` quando existe (best-effort documentado); a poda usa
+  `-maxdepth 1 -xdev`; a chave privada é documentada com passphrase/cópia offline; o teste exige que o **único**
+  upload seja `copyto "$CRIPTOGRAFADO"` (sem `copy`/`sync` do diretório).
+- **Motivo:** são ajustes de operação/robustez que não mudam o fluxo de cifra/envio e fecham os vetores apontados sem
+  nova dependência.
+
+### D365 — Evidência da rodada 2
+- **Escolha:** `BackupCriptografadoTests` segue **7/7** (as asserções aumentaram); `--backend` **573 H2** (566 + 7);
+  mutação nova (`rclone copy` do diretório e `PrivateDevices=no` duplicado) reprovou e foi revertida. Docs: guia,
+  README, `SEGURANCA-LGPD.md`, checklist (§2.1/§5.2/§5.5), T8/§9.1, spec, PROGRESS/roadmap. **A instalação, a
+  application key sem `deleteFiles`, o Versioning/Object Lock, o hash off-VM e a restauração continuam do dono.**
+- **Motivo:** evidência honesta; o repositório prova o desenho e as guardas, não o estado do bucket/host.
+
+## F1-T15-web (2026-12-02) — privacidade e termos com dados financeiros + checklist DD-04..DD-11
+
+> Item **5.2** do `CHECKLIST-RELEASE-4.0.md` e as decisões do dono **DD-04 a DD-11** (`DECISOES-DONO.md`). O agente
+> versiona o **texto** e testes; a revisão jurídica, a base legal/RIPD, a região do bucket e a assinatura são do dono.
+
+### D366 — Escopo: três páginas públicas, sem rota/página nova
+- **Contexto:** o item 5.2 fala de "política de privacidade e termos", mas a página `/excluir-conta` também descreve
+  o que é removido e hoje não cita dados financeiros; o app e o web usam os mesmos links públicos.
+- **Opções:** (a) só `/privacidade` e `/termos`; (b) incluir `/excluir-conta`; (c) criar uma página nova só para
+  Finanças.
+- **Escolha:** (b). As três páginas usam o mesmo layout; nenhuma rota, componente ou imagem nova.
+- **Motivo:** deixar a exclusão sem os dados financeiros contradiria a política e a DD-03; uma página nova
+  fragmentaria a informação e exigiria link em mais lugares. Sem API, mobile, banco ou dependência.
+
+### D367 — Estrutura: seção "Dados financeiros" na política e "Módulo Finanças" nos termos
+- **Contexto:** a política tem 14 seções genéricas; os dados financeiros precisam de detalhe (contas, categorias,
+  lançamentos, transferências, ajustes, trilha e PII) sem esconder os direitos nem a retenção.
+- **Opções:** (a) espalhar os dados financeiros pelas seções existentes; (b) uma seção própria (3) e renumeração,
+  com referência nas demais; (c) parágrafo único no fim.
+- **Escolha:** (b). A política ganha "3. Dados financeiros (módulo Finanças)" e as seções seguintes sobem uma
+  numeração; os termos ganham "6. Módulo Finanças" entre "Seu conteúdo" e "Disponibilidade".
+- **Motivo:** o titular encontra o dado financeiro no lugar esperado e as seções de finalidade/retenção/segurança
+  continuam valendo para ele; (a) repetiria listas e (c) ficaria fácil de ignorar. Só HTML/TS do componente legal.
+
+### D368 — Retenção e exclusão: PII 6 meses, trilha enquanto a conta existir, backup 14/30 e reconciliação
+- **Contexto:** a política antiga dizia "backups por até 30 dias" e "remoção imediata"; a DD-03 anonimiza IP/UA em 6
+  meses e a DD-10 mantém 14 dias local e até 30 remotos conforme o lifecycle (qualificado na D378) com exclusão não
+  imediata. A retenção completa da trilha é F3-T07 e não pode virar promessa com prazo.
+- **Opções:** (a) copiar os prazos internos (inclusive "até F3-T07"); (b) declarar só o que o código faz hoje, sem
+  prazo futuro; (c) omitir retenção da trilha.
+- **Escolha:** (b): conta/conteúdo/financeiro enquanto a conta existir; trilha (operação/valores/autoria) enquanto a
+  conta existir; IP/UA anonimizados após 6 meses; exclusão da conta remove espaço/trilha (DD-03); cópias 14 dias
+  local e até 30 dias remoto, exclusão não imediata e reaplicação das exclusões na restauração.
+- **Motivo:** é o comportamento verificável hoje (cascata + job + backup). (a) vazaria código interno e prometeria
+  prazo que o dono ainda vai decidir; (c) esconderia um dado que o titular tem direito de saber.
+
+### D369 — Backblaze B2 e transferência internacional: corrigir a afirmação antiga sem inventar a região
+- **Contexto:** a política afirmava "dados no Brasil, sem transferência internacional"; desde a F1-T14/DD-10 o dump
+  completo (cifrado) vai para o B2 e a região caracteriza transferência internacional. A região ainda não foi
+  escolhida pelo dono.
+- **Opções:** (a) manter "sem transferência internacional"; (b) dizer "fora do Brasil" e inventar uma região;
+  (c) declarar o B2 como operador, o dump cifrado e a região **contratada** como transferência internacional.
+- **Escolha:** (c), com a chave privada explicitamente **fora da infraestrutura** e não enviada ao provedor.
+- **Motivo:** (a) é falso e violaria o princípio de transparência; (b) criaria um fato que o RIPD do dono ainda não
+  fixou. (c) é verdadeiro em qualquer região que o dono escolher e cobre o operador.
+
+### D370 — Exportação e escopo da 4.0: sem promessa com data e sem sugerir banco
+- **Contexto:** a exportação é F3-T03; a DD-11 deixou IA/Open Finance fora da 4.0 e o app não conecta em banco nem
+  movimenta dinheiro. O titular precisa saber disso e a política não pode prometer recurso inexistente.
+- **Opções:** (a) prometer exportação "na próxima versão"; (b) dizer que o pedido é atendido pelo canal de contato
+  no prazo de 15 dias e que a exportação estruturada está prevista em versão futura; (c) não falar de exportação.
+- **Escolha:** (b). Nos termos, seção "Módulo Finanças": valores são registros informativos; **não é instituição
+  financeira**; **não conecta em bancos/instituições de pagamento**, não recebe credenciais/cartão, não realiza
+  pagamentos/transferências bancárias/investimentos, não usa Open Finance e não presta aconselhamento; o usuário
+  responde pela exatidão do que registra.
+- **Motivo:** (a) e (c) criariam expectativa/omissão; (b) mantém o direito do art. 18 exercível hoje pelo canal e
+  alinha o texto com a DD-11 (nenhuma integração nova é sugerida).
+
+### D371 — Página de exclusão lista os dados financeiros (e ganha teste)
+- **Contexto:** `/excluir-conta` é o link de exclusão usado pelas lojas; a lista de "o que é removido" só tinha
+  Tarefas e sessões.
+- **Escolha:** incluir espaço financeiro, contas, categorias, lançamentos, transferências, ajustes, saldos e trilha;
+  manter o aviso de 30 dias/6 meses. Criar `excluir-conta.component.spec.ts` (não existia) com 2 casos: lista e
+  aviso/links.
+- **Motivo:** transparência e cobertura de regressão do texto; o teste é de componente, sem serviço ou dependência.
+
+### D372 — Inventário interno em `docs/privacy/data-inventory.md`
+- **Contexto:** a skill `ds-privacy` manda manter o inventário (dado, finalidade, base legal, retenção, quem acessa)
+  no checklist de PR, mas o repositório não tinha o arquivo. A política pública sozinha não serve ao jurídico.
+- **Escolha:** criar o inventário com os dados de conta, Tarefas, financeiros, trilha/PII, sessão/segurança,
+  preferências e backup; operadores B2/hospedagem; pendências do dono (base legal/RIPD/região/retenção da trilha).
+- **Motivo:** fecha o checklist de privacidade sem inventar base legal (as pendências estão explícitas) e sem dado
+  real; é documento interno, não a política pública.
+
+### D373 — Checklist: 5.2a/5.2b, §5.3/5.5/5.8, §7.1 e P1–P16
+- **Contexto:** o §7 ainda descrevia P1/P3/P5/P7/P9–P15 como recomendações em aberto, embora a DD-04 as tenha
+  decidido; §5.3 falava de R1 "decisão do dono" e §5.5 de R15 "aceito, revisão de infra" — ambos decididos em
+  DD-09/DD-10; a DD-11 não tinha item.
+- **Escolha:** separar **5.2a** (texto versionado, `[x]`, evidência) de **5.2b** (revisão jurídica/RIPD/assinatura,
+  `[ ]`, dono); §5.3 cita DD-09; §5.5 cita DD-10 (R15 dispensado); novo §5.8 com DD-11; §7.1 com o mapa DD-04..DD-11;
+  P1–P15 prefixadas com "Decidida (DD-04)" e P16 nova para IA/Open Finance; §8.4/§8.11 e assinaturas alinhados.
+- **Motivo:** o checklist precisa dizer a verdade sobre o que já foi decidido e o que falta **executar**; sem isso o
+  release leria decisões fechadas como pendências abertas e a 5.2 como se nada tivesse sido entregue.
+
+### D374 — Threat model e `SEGURANCA-LGPD`: registrar DD-09/DD-11 e a entrega do texto
+- **Escolha:** §6 do threat model — item 1 (R1) marcado decidido pela DD-09 (Bearer em `localStorage` na 4.0,
+  cookie `HttpOnly` + CSRF depois) e item 6 (IA/Open Finance) decidido pela DD-11; R1 atualizado com a DD-09;
+  `SEGURANCA-LGPD` §5 aponta o texto entregue, o inventário e a pendência jurídica.
+- **Motivo:** o threat model é a fonte de verdade de segurança do release e a §5.2 do checklist remete a ele; deixar
+  "decisão do dono" aberto onde já há decisão contradiz o §7.1.
+
+### D375 — Data, evidência e limites
+- **Escolha:** `atualizado = "2 de dezembro de 2026"`; **7 testes Karma novos** (5 na política/termos, que fica com
+  **7 casos**, e 2 na exclusão) e **469 Karma** no total (462 + 7); gate full (`bash scripts/verify-premium.sh`) e
+  **nenhum** arquivo de backend, banco, migration, dependência, gate ou CI no diff. `--postgres` não se aplica.
+- **Motivo:** registrar a revisão com data explícita e provar o texto por teste; a revisão jurídica/RIPD e a
+  assinatura (5.2b/§11) não são substituídas por teste e continuam do dono.
+
+## Correções da auditoria da F1-T15-web (rodada 1, 2026-12-02)
+
+> **1 alto** (texto público prometia retenção que o sistema não cumpre) e médios de fidelidade/inventário/testes.
+> Nenhum arquivo de backend/banco/migration; nenhum job novo. O texto público passou a ser **verdadeiro hoje**.
+
+### D376 — [ALTO] Retenção fiel ao código: 6 meses só para a PII da trilha financeira
+- **Contexto:** a política e `/excluir-conta` diziam "tentativas de login e registros de segurança: 6 meses". O
+  código só expurga IP/UA da `auditoria_financeira` após 6 meses (DD-03/`ExpurgoPiiAuditoria`); `tentativas_login`
+  não tem expurgo por idade (só `deleteByEmailIgnoreCase` na exclusão), `auditoria_admin` mantém IP/UA e apenas
+  anonimiza o ator na exclusão, e `sessoes` só é revogada (as linhas caem pela cascata de `usuarios`).
+- **Escolha:** reescrever a retenção pública: tentativas de login mantidas enquanto a conta existir e removidas por
+  e-mail na exclusão; auditoria administrativa mantida enquanto a conta existir, com autoria anonimizada na
+  exclusão e IP/UA até a F3-T07; sessões válidas até expirar/revogar e removidas na exclusão; **6 meses somente**
+  para a PII da trilha financeira. O 5.2a fica aberto e o 5.2b lista `tentativas_login`/`auditoria_admin`/`sessoes`
+  (R16/F3-T07) como pendência do dono. Nada de backend/job novo.
+- **Motivo:** um prazo que o sistema não cumpre é informação falsa ao titular; como o expurgo do núcleo é decisão do
+  dono (F3-T07/R16), o caminho seguro é o texto refletir o comportamento real, não inventar a rotina.
+
+### D377 — B2 no presente × backup ainda não instalado; DPA/região/art. 33 na 5.2b
+- **Escolha:** o texto passa a dizer "quando o backup externo estiver ativado" e "o conteúdo não é enviado em
+  claro"; o 5.2a registra que descreve o desenho aprovado e a instalação é do dono. A 5.2b ganha **DPA/cláusulas
+  contratuais**, **região/país** e **mecanismo do art. 33 da LGPD** como itens explícitos.
+- **Motivo:** o script está versionado (F1-T14), mas nada foi instalado; afirmar o backup no presente seria promessa
+  não cumprida. A transferência internacional exige base contratual/mecanismo e registro no RIPD.
+
+### D378 — "30 dias remoto": suavizar a política e fixar o lifecycle como condição de release
+- **Contexto:** a DD-10 fixa 14 dias local; o guia recomenda 30 remotos via lifecycle, mas o bucket ainda não existe.
+- **Escolha:** a política diz "**até 30 dias, conforme o ciclo de vida configurado**"; o checklist §2.1/§5.5 fixa
+  **lifecycle de 30 dias** (incluindo versões ocultas) como condição de release; inventário e guia apontam a
+  confirmação. Nada de 30 dias como garantia antes da configuração.
+- **Motivo:** mantém a transparência sem prometer um prazo que depende do bucket/lifecycle ainda não aplicado.
+
+### D379 — Armazenamento local: token, perfil e preferências; risco de XSS
+- **Escolha:** §2, §9 e §13 declaram que o navegador guarda token de sessão, nome/e-mail do perfil e preferências
+  (tema, módulo e foco) até logout/expiração ou limpeza; o token é acessível ao JavaScript da origem e a proteção
+  contra XSS (CSP/escape) é parte da segurança. O inventário ganhou a linha correspondente (R1/DD-08/DD-09).
+- **Motivo:** a política só falava do hash no servidor e "armazenamento essencial" — omitia o token bruto e a PII de
+  perfil no `localStorage`, que são dados pessoais e um vetor de XSS conhecido (R1).
+
+### D380 — Inventário completo: idempotência, observação/snapshot, logs do Nginx, sessões e backup em claro
+- **Escolha:** incluir `chaves_idempotencia` (hash + resposta JSON, 24 h), `observacao` (texto livre até 2.000) e o
+  snapshot da trilha, `access.log`/`error.log`/`financas-access.log` (DD-07 pendente e residual R21), sessões
+  expiradas/revogadas e o dump em claro residual na falha de cifra; qualificar a linha da trilha como **financeira**.
+- **Motivo:** o inventário é a base do RIPD e precisa cobrir todo dado pessoal tratado, inclusive logs e resíduos
+  operacionais; sem isso o 5.2a não tinha lastro.
+
+### D381 — Exclusão assistida verificada, modal do Perfil e minimização no formulário
+- **Escolha:** `/excluir-conta` e a política explicam que a página **orienta** (a exclusão é no app ou pelo suporte),
+  com resposta ao **e-mail cadastrado**, **verificação de identidade**, prazo de **15 dias** e registro; o modal do
+  Perfil cita os dados financeiros e a trilha do espaço; o formulário de lançamento ganhou o hint "não inclua dados
+  sensíveis" ligado por `aria-describedby`.
+- **Motivo:** evita prometer exclusão automática por uma página pública sem autenticação e fecha os gaps de
+  transparência/minimização apontados.
+
+### D382 — Testes e evidência da rodada
+- **Escolha:** `legal.component.spec.ts` separa a retenção da trilha financeira da do núcleo, verifica o corpo do B2
+  ("fora do Brasil", "cifrado", "não é enviado em claro"), o armazenamento local/XSS, a exclusão assistida e a
+  ausência da promessa antiga; `excluir-conta.component.spec.ts` afirma **cada** dado removido; o modal do Perfil e
+  o hint do formulário ganharam casos próprios. **4 testes novos** (2 da política/termos, 1 do Perfil e 1 do
+  lançamento), **473 Karma** no total (469 + 4). Gate full e `npm test` registrados na entrega.
+- **Motivo:** os testes existentes não podiam congelar a promessa falsa; os novos só aumentam a cobertura e provam
+  o texto atual.

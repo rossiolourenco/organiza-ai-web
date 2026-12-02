@@ -1,6 +1,6 @@
 # Progresso — Organiza Aí Web/Admin/API
 
-_Última atualização: 2026-12-01_
+_Última atualização: 2026-12-02_
 
 > Modelo: `dev-standards/00-bootstrap/progress-template.md`. Lido no início de toda sessão e atualizado no fim
 > (`/wrap-up`). Backlog: `docs/financas/ROADMAP-4.0.md`.
@@ -46,8 +46,23 @@ _Última atualização: 2026-12-01_
   (`fluxoE2EIsolamentoSobRlsNoPostgreSQL` com a aplicação como `organiza_ai_app`) e o **checklist de release 4.0**
   (`docs/financas/CHECKLIST-RELEASE-4.0.md`, com R14/pinning e gaps mobile de dono `organiza-ai`); a `-web` foi
   entregue em 2026-12-01 e a `-mobile` em 2026-12-02 (E2E de tela do app + roteiro de aparelho — ver entrega abaixo).
-  **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI e
-  as assinaturas do checklist.
+  A **F1-T11-api** fechou o **teto `2^53-1`** do saldo inicial (DD-05/P2): 400 por campo na borda e no serviço,
+  limite inclusivo e teste de propriedades (ver entrega abaixo).
+  A **F1-T13-web** versionou e testou a **CSP da SPA** e os **trechos de Nginx** (DD-07/DD-08):
+  `docs/deploy/nginx/` (report-only × bloqueio, `log_format` sem query e `location /api/financas/`) e
+  `cd frontend && npm run build && npm run build:verificar-csp` — 79 verificações, build de produção aberto no
+  Chrome sob a política (ver entrega abaixo).
+  A **F1-T14-api** versionou o **backup cifrado com `age` + cópia externa diária no Backblaze B2 (S3)** (DD-10):
+  `docs/deploy/backup/` (script, units, exemplos), o guia `DEPLOY-VM-BACKUP.md` reescrito e a guarda
+  `BackupCriptografadoTests` (7 testes) — instalação e restauração do arquivo baixado são do dono. A **F1-T15-web**
+  atualizou a **política de privacidade e os termos** com os dados financeiros, o backup externo/transferência
+  internacional e o escopo da 4.0, listou os dados financeiros na exclusão de conta e aplicou **DD-04 a DD-11** no
+  checklist de release; a **rodada 1 da auditoria** corrigiu o prazo de retenção do núcleo (6 meses só para a PII da
+  trilha financeira), o B2 "quando ativado", o armazenamento local/XSS e completou o inventário — a revisão
+  jurídica/RIPD (DPA/região/art. 33/R16) e a assinatura seguem com o dono.
+  **O fechamento da fase depende do dono:** executar o roteiro de aparelho (§9.1), §9.2/§9.3/§10, `--postgres` no CI,
+  **aplicar CSP/log no Nginx (ensaio → produção)**, **instalar o backup cifrado e restaurar um arquivo baixado**,
+  **revisar a base legal/RIPD da política e assinar o checklist**.
 - Funcionando: módulo Tarefas completo e Admin 1.0.
 - Concluído: **F0-T01** — dev-standards **v2.0.0 como submódulo** nos dois repositórios (web/API no PR #15,
   mobile no PR #10 do `organiza-ai`), com `opencode.jsonc`, skills `ds-*`/`organiza-*`, agentes, comandos,
@@ -736,6 +751,165 @@ _Última atualização: 2026-12-01_
   saldos não derivável, `PUT` de conta com corpo completo validado antes do 409, `GET`/query exigidos no servidor
   falso, esperas de carregamento corrigidas e título do 401 alinhado ao que o teste prova. **F1-T10 fica ✅ nas três
   partes**; **§9.1 no aparelho, §9.2/§9.3 e §10 seguem do dono** (bloqueadores do release).
+- Entregue em 2026-12-02 (modo autônomo): **F1-T11-api** — **teto `2^53-1` nos valores em centavos** (DD-05/P2):
+  `LimiteCentavos.TETO_SEGURO` (9.007.199.254.740.991 centavos = R$ 90.071.992.547.409,91) virou o padrão de
+  `@CentavosInteiros` (com `minimo` simétrico); `POST`/`PUT /api/financas/contas` recusam saldo fora de
+  `[-(2^53-1), 2^53-1]` com **400 `DADOS_INVALIDOS`** e `errors[saldoInicialCentavos]`, e o serviço repete com
+  `VALOR_INVALIDO` (defesa em profundidade); o limite é inclusivo e volta/grava sem truncar. Lançamento,
+  transferência e ajuste mantêm o teto de R$ 100 bi (10^13 < 2^53-1) e o JSON continua numérico. **4 testes novos**
+  (1.000 `long` no teste de propriedades: aceita se e somente se dentro da faixa, fronteira nos dois sentidos;
+  mensagem padrão com a faixa; chamada direta ao serviço com os dois lados e `Long.MIN/MAX` provando a defesa em
+  profundidade com `VALOR_INVALIDO`; e a chave de idempotência não consumida por um 400) e
+  `Long.MAX_VALUE`/`MIN_VALUE` deixam de ser aceitos na conta; os dois cenários antigos de limite foram
+  **adaptados, não removidos** — o de estouro na leitura passou a semear o dado legado por SQL (a API não cria mais
+  o estado). **Sem migration, dependência, cliente ou mudança de Tarefas/Admin**; `--backend` **566 H2**, 0
+  falhas/erros/ignorados; decisões D291–D305; spec `docs/specs/F1-T11-teto-centavos.md`. Rodada 1 da revisão/auditoria
+  (D299–D305): exemplo de Problem Details canônico, T5 qualificado, notas de revogação nas specs antigas, mensagem
+  padrão com a faixa, CA-postgres honesto, JSON inteiro asserido, ambos os lados do serviço, idempotência e modelo
+  de dados.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T12-api** — a **ferramenta do P4/DD-06** para provar o RNF-02
+  (`< 300 ms p95` com 10 mil lançamentos) no ensaio. `scripts/carga-financas.sql` cria **10 mil lançamentos por SQL**
+  numa transação, sob o contexto de RLS da API (`app.usuario_id`/`app.espaco_id`), com guarda de dono, quantidade
+  1..20000, conta `CARGA4.0 Conta` (âncora 01/01/2000 pela RN-014), 6 categorias `CARGA4.0 *`, 80% despesa/20%
+  receita, 80% pagas, centavos inteiros e o marcador `CARGA4.0 `; a segunda execução **recusa** sem gravar.
+  `scripts/carga-financas-limpar.sql` remove **só** o marcador do espaço em contexto (lançamentos → categorias →
+  conta, com `NOT EXISTS`), sem tocar dado real nem outro espaço, e é inofensiva na segunda vez.
+  `scripts/medir-p95-financas.mjs` faz um login e mede p50/p95/p99 de **6 rotas de leitura** (contas, categorias,
+  consulta, consulta com texto, saldos e resumo) com aquecimento, N repetições (5..200), limiar de 300 ms e
+  `exit 1` acima dele; `--autoteste` offline; relatório JSON sem PII; **recusa produção** (`organizaai.evox.net.br`
+  e subdomínios), `http://` remoto, caminho e credenciais na URL; nunca imprime token/e-mail/corpo. Runbook em
+  `docs/financas/CARGA-E-P95.md` (carga, medição, evidência do §7/P4, limpeza e o que fica fora). O cenário
+  `cargaDeLancamentosPorSqlSobRlsNoPostgreSQL` (PG/CI) executa os **mesmos arquivos** com o role `organiza_ai_app` e
+  prova carga, recusa, dono errado, limpeza, isolamento por espaço e o consumo por `/consulta`, `/saldos`
+  (RN-010/011/014) e `/resumo` (RN-060). **Sem migration, dependência, código de produção, gate/CI ou cliente.**
+  `--backend` e gate full verdes; `--postgres` **abortou em `skipped="0"`** porque Docker/Colima não está
+  disponível (os 47 testes PG ficaram ignorados) e o job `web-postgres` do CI é a condição de merge — o cenário PG
+  novo **ainda não rodou em ambiente algum** (primeira execução no CI). **A medição no ensaio não foi executada** (é
+  do dono, DD-06) e o `--autoteste` do Node também não (fora das permissões do agente) — pendências registradas.
+  **Rodada 1 da revisão (D316–D320):** o bloqueante da **RN-071** foi corrigido — a carga agora é 20% receita
+  (`n % 10 IN (0, 1)`, nas categorias `Salario`/`Reembolso`) e 80% despesa, com as contagens exatas (2.000/8.000)
+  asseridas no cenário; a evidência do `--postgres` passou a "**abortou em `skipped="0"`**" (47, não 46) e o
+  cenário PG **nunca rodou**; o script de medição ganhou veredito por rota sem amostra (`ACIMA`), host normalizado
+  com ponto final e `chmod 0600` no relatório (autoteste com 29 asserções); o teste PG moveu o caso de dono errado
+  para antes da limpeza (10.000 linhas intactas), assere a busca pelas 50 descrições e prova o **42501** sem
+  contexto de RLS; spec/runbook/PROGRESS atualizados. Nenhum teste enfraquecido. Gate da rodada:
+  `bash scripts/verify-premium.sh --backend` verde na árvore corrigida (H2 inalterado; o cenário PG compila e a
+  primeira execução é no CI).
+  **Rodada final de segurança (D321–D327, sem achado bloqueante/alto):** os dois SQL ganharam a guarda
+  `carga.ambiente = 'ENSAIO'` (falha fechada antes de qualquer escrita/remoção; negativos no cenário PG) e o
+  marcador passou a usar `starts_with` (sem o `.` curinga do `LIKE`); a limpeza não apaga raiz `CARGA4.0` com filha
+  (S10, com cenário próprio); o script de medição ganhou `redirect: 'error'` no login/GET, teto de bytes por
+  resposta (`Content-Length` + fluxo), prazo total (`FINANCAS_DEADLINE_MS`), logout best-effort em `finally` e
+  `FINANCAS_TEXTO` documentado como sintético (vai ao access log); o runbook corrigiu "não cria dado **financeiro**"
+  (o login cria sessão com IP/UA) e registrou o limite residual **S11** (quem tem a credencial do role ainda pode
+  mentir o ambiente). Autoteste com **37** asserções; nenhum teste enfraquecido, sem dependência nova ou produção.
+  Decisões D306–D315; spec `docs/specs/F1-T12-carga-e-p95.md`.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T13-web** — **CSP da SPA versionada e testada** (DD-08/P8) e
+  **trechos de Nginx para o log sem query** (DD-07/P6). Em `docs/deploy/nginx/`: `csp-spa-bloqueio.conf` e
+  `csp-spa-report-only.conf` (**mesma** política; produção × ensaio; no bloco `server` por causa da herança do
+  `add_header` — um `location` com `add_header` deixa de herdar os headers do `server`), `financas-log-sem-query.conf`
+  (`log_format financas_sem_query` no contexto `http`, sem `$request`/`$request_uri`/`$args`/`$query_string`, com
+  `$uri`) e `financas-location-sem-query.conf` (`location ^~ /api/financas/` com `access_log
+  /var/log/nginx/financas-access.log`, `proxy_pass` **sem URI** — caminho/query chegam intactos —, mesmos headers de
+  proxy e timeout; sem `rewrite`/`add_header`), mais o README dos contextos. A verificação
+  `scripts/verificar-csp-financas.mjs` (`frontend/package.json` → `build:verificar-csp`) confere os trechos, o build
+  de produção (sem script/estilo/handler inline, só caminhos relativos, CSS sem `@import`/URL externa/`data:` e
+  `inlineCritical: false`) e o **runtime real**: sobe o `dist/` com API falsa (401) e abre `/login` no Chrome
+  headless **sem CSP** (linha de base), **com a política de bloqueio versionada**, **report-only** e **controle
+  negativo `default-src 'none'`** (precisa não renderizar — prova que o header está sendo aplicado). **79
+  verificações, 0 falhas** (2026-12-02, Chrome 158.0.8127.107) e prova por mutação (`script-src 'none'` + `$args` +
+  `script-src-elem`/diretiva repetida/comentário/`location` sem `^~` → 7 falhas, revertidas e verdes de novo; ver
+  rodada 1 abaixo). Runbook `docs/financas/CSP-E-NGINX.md`; §4/§7 do `DEPLOY-VM-NGINX.md`
+  apontam os trechos e o novo log. **Sem dependência, backend, banco, migration ou mudança de contrato**; a
+  verificação **não** entrou no gate (D331 — mudança de gate é do dono). **Aplicar no Nginx (report-only no ensaio,
+  bloqueio no deploy), validar o console/`access.log` + o residual do `error.log` e os cinco headers é do dono** —
+  P6/P8 seguem condição da janela; a parte `-api`/`-mobile` não se aplica. Spec `docs/specs/F1-T13-csp-e-nginx.md`;
+  decisões D328–D340; **F1-T13 ✅**.
+- Correções em 2026-12-02 (rodada 1 da revisão/auditoria, modo autônomo): **F1-T13-web** — sem achado
+  bloqueante/alto. **M1:** o verificador passou a exigir **exatamente** as 12 diretivas (extra ou repetida reprova),
+  a proibir `script-src-elem`/`script-src-attr` e `unsafe-inline` fora de `style-src`, e a recusar mais de um header
+  CSP ativo por arquivo; **B-2:** os extratores ancoram `^add_header`/`^log_format`/`^location` e ignoram `#` (teste
+  próprio); **B-1:** o `location` virou `^~ /api/financas/` (precedência sobre `location ~`) com o pré-requisito
+  `nginx -T | grep 'location ~'` no runbook; **M2:** o residual do **`error.log`** (linha com query em 5xx/timeout/499)
+  foi registrado no runbook §5/§7, na R21 e na P6 (conferir os dois logs; suprimir perderia o detalhe do erro de
+  upstream); **B-3:** documentado que `$uri` é decodificado/normalizado (parece query, mas é path, com escape
+  padrão — sem log forging) e que `/api/financas` sem barra fica no log padrão; **B-4:** a validação pós-aplicação
+  confere CSP + HSTS + nosniff + Referrer-Policy + Permissions-Policy (herança do `add_header`); **nits:** "aplicará"
+  no threat model e limpeza dos perfis temporários do Chrome em `SIGINT`/`SIGTERM` (sem `--no-sandbox`). **79
+  verificações, 0 falhas** e mutação com **7 falhas** (revertida); gate full verde. Decisões D334–D340.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T14-api** — **backup cifrado com `age` + cópia externa diária no
+  Backblaze B2 (API S3)** (DD-10). Em `docs/deploy/backup/`: `organiza-backup.sh` (dump `-Fc` com a role
+  `organiza_ai_backup`; `pg_restore -l` + smoke da `espacos`; **cifra antes de sair da VM**; **apaga o dump em
+  claro**; envia **só o `.age`** com `rclone`/S3; confere o tamanho remoto; poda o local em 14 dias),
+  `organiza-ai-backup.service` (oneshot root, `UMask=0077`, `ProtectSystem=strict`, `ReadWritePaths` só de
+  backup/log, `NoNewPrivileges`/`PrivateTmp`/`ProtectHome`), `organiza-ai-backup.timer` (02:30, `Persistent`,
+  `RandomizedDelaySec=300`), `backup-env.example` e `rclone.conf.example` (só marcadores) e `README.md` (instalação
+  `0750`/`0600` + `--verificar`). O guia `docs/DEPLOY-VM-BACKUP.md` foi reescrito (§1 estratégia/role, §2 chaves e
+  bucket, §3 instalação, §4 script/códigos, §5 systemd, §6 retenção 14 local + lifecycle remoto, §7 **teste de
+  restauração do arquivo baixado** com `age --decrypt` na máquina do dono + `pg_restore` em banco isolado, §8
+  restauração real, §9 monitoramento/falhas, §10 limitações). `DEPLOY-VM-ARCHITECTURE.md`/`SECURITY.md`/`OPERATIONS.md`
+  deixaram de dizer que não há offsite. **Sem migration, API, cliente, dependência da aplicação ou mudança de gate**;
+  a guarda `BackupCriptografadoTests` (**7 testes** H2) roda no gate e a mutação (envio do dump em claro,
+  `--passphrase`, chave privada no README) reprovou com **3 falhas** distintas, revertida e verde. **Gate `--backend`
+  verde com 573 H2 (566 + 7)**; gate full do orquestrador verde na árvore final. Spec
+  `docs/specs/F1-T14-backup-criptografado.md`; decisões D341–D350. **Instalar na VM, criar conta/bucket/chave, rodar
+  o primeiro backup, baixar+restaurar e assinar §2.1/§5.5 são do dono** — o R3 só fecha com essa evidência.
+- Correções em 2026-12-02 (rodada 1 da revisão, modo autônomo): **F1-T14-api** — **1 alto + 5 médios** fechados.
+  **A1:** o guia/README não trocam mais o dono de `/var/log/organiza-ai` (backend `organiza:organiza 0750`); o log só
+  é criado se faltar, com o dono do backend, e `/etc`/backups ficam root `0700` separados. **M1:** o smoke do dump
+  passou a exigir `espacos`, `contas_financeiras` e `lancamentos`, com nota de que o script vale para o schema 4.0
+  (pré-janela 3.3.1 = dump manual). **M2:** a poda de 14 dias roda no início de cada execução e, em falha de cifra,
+  só o claro mais recente é mantido (os anteriores são removidos). **M3:** download do teste com o nome do arquivo
+  como destino do `copyto`. **M4:** restauração isolada com `--no-owner --no-acl` (GRANTs só na real). **M5:**
+  evidência 573 H2 + gate full. **Baixos:** `pg_dump --no-password`, `trap` TERM/INT, `unset BACKUP_DB_PASSWORD`,
+  `Documentation` em `current/`, fonte `100755`, texto do `--verificar`/poda manual, footnote do timer no
+  `DEPLOY-VM-ARCHITECTURE.md`, `TZ=America/Sao_Paulo` na unit e teste do segredo olhando a mensagem (inclusive fora
+  do começo da linha). `BackupCriptografadoTests` segue **7/7** (as asserções aumentaram; nenhum teste
+  enfraquecido); `--backend` **573 H2**. Decisões D351–D357.
+- Correções em 2026-12-02 (rodada 2, segurança): **F1-T14-api** — **1 alto + médios** de integridade/disponibilidade,
+  LGPD, restauração e hardening. **Alto:** a application key do B2 passa a ser **sem `deleteFiles`**
+  (`listFiles`/`writeFiles`; `readFiles` só se o HEAD exigir), o bucket exige **Versioning + Object Lock** compatível
+  com o lifecycle (condição de release) e o script só envia **um arquivo** por `copyto` (nunca `copy`/`sync`); o
+  `.age` ganha **SHA-256** (`*.sha256` 0600 + log) e o dono guarda o hash **fora da VM** (canal separado) para o
+  `sha256sum -c` antes de decifrar — o `age` não autentica o remetente. **LGPD:** B2 como operador, transferência
+  internacional (região), retenção 14/30, exclusão não imediata (restaurar pode ressuscitar dados e exige
+  reconciliação) e base legal/RIPD pendentes no `SEGURANCA-LGPD.md` §5.1/checklist §5.2. **Restauração:** apagar
+  `sessoes`/`tentativas_login`, rotacionar senhas/segredos se o backup for antigo, conferir o trigger
+  `trg_auditoria_financeira_somente_pii` e aplicar as migrations na ordem do §3.1 (não só a V007). **Chave age:**
+  recusa `AGE_SECRET_KEY`/`AGE_IDENTITY`/`SOPS_AGE_KEY_FILE`/identidades óbvias, destinatário `root:root` sem escrita
+  de grupo/outro, fingerprint no log e `.gitignore` para `*.age.key`/`age-recipient.txt`/`backup.env`/`rclone.conf`.
+  **Unit:** `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc=invisible`, `ProcSubset=pid`,
+  `RestrictAddressFamilies`, `SystemCallFilter=@system-service`, `RestrictNamespaces`, `LimitCORE=0`, com teste pelo
+  **valor efetivo** (duplicata não reabre). **Baixos:** sem `set -a`, `BACKUP_DB_HOST` loopback/`PGSSLMODE=verify-full`,
+  `shred -u` best-effort, poda `-maxdepth 1 -xdev`, `backup.env` antes de `DIR`/retenção (precedência documentada).
+  `BackupCriptografadoTests` **7/7**; `--backend` **573 H2**; mutação nova (`rclone copy` e `PrivateDevices=no`
+  duplicado) reprovada. Decisões D358–D365.
+- Entregue em 2026-12-02 (modo autônomo): **F1-T15-web** — **política de privacidade e termos com dados financeiros**
+  (checklist 5.2a) e **checklist de release atualizado com DD-04 a DD-11**. `/privacidade` descreve contas,
+  categorias, lançamentos, transferências/ajustes, a trilha (antes/depois/autoria) e a PII da trilha (IP/UA
+  anonimizados em **6 meses**), finalidades/bases legais, retenção (conta enquanto existir; **14 dias local/30
+  remoto**; exclusão não imediata com reconciliação), exclusão de conta (espaço/trilha, DD-03) e exportação
+  (F3-T03; pedido pelo canal de contato até lá); corrige o "sem transferência internacional" ao declarar o
+  **Backblaze B2** como operador do dump **cifrado**, com a chave privada fora do servidor. `/termos` inclui Finanças
+  e o escopo da 4.0 (**sem banco/Open Finance/movimentação de dinheiro/aconselhamento** — DD-11) e `/excluir-conta`
+  lista os dados financeiros removidos. Inventário interno novo `docs/privacy/data-inventory.md`; checklist §5.2a/5.2b,
+  §5.3 (DD-09), §5.5 (DD-10), §5.8 (DD-11), §7.1 e P1–P16 "Decidida (DD-xx)"; threat model §6/R1. **7 testes Karma
+  novos** (5 na política/termos — que fica com 7 casos — e 2 na exclusão) e **469 Karma** no total, sem enfraquecer
+  os 2 existentes; gate full verde.
+  **Sem API, banco, migration, dependência ou gate alterado.** **A revisão jurídica/base legal/RIPD e a assinatura
+  (5.2b/§11) são do dono antes de ligar a flag.** Spec `docs/specs/F1-T15-privacidade-e-termos.md`; decisões D366+.
+- Correções em 2026-12-02 (rodada 1 da auditoria): **F1-T15-web** — **1 alto** e médios de fidelidade/inventário/
+  testes, sem backend, banco ou job novo. **Alto:** a política e `/excluir-conta` prometiam **6 meses** para
+  tentativas/login e registros de segurança, mas só a PII da **trilha financeira** é expurgada em 6 meses (DD-03);
+  o texto passou a refletir o código (`TentativaLoginRepository.deleteByEmailIgnoreCase`, autoria da auditoria
+  administrativa anonimizada, `sessoes` revogadas/removidas na exclusão, R16/F3-T07), o **5.2a ficou aberto** e o
+  **5.2b** lista `tentativas_login`/`auditoria_admin`/`sessoes` e o RIPD. **Médios:** B2 no presente × backup não
+  instalado ("quando ativado", DPA/região/art. 33 no 5.2b); "30 dias remoto" como "até 30 dias, conforme o ciclo de
+  vida configurado" + lifecycle de 30 dias como condição de release (§2.1/§5.5); armazenamento local (token, perfil,
+  preferências) e risco de XSS; inventário com `chaves_idempotencia` (24 h), observação/snapshot, logs do Nginx,
+  sessões e backup em claro na falha de cifra; exclusão assistida (e-mail cadastrado, verificação, 15 dias, registro)
+  e modal do Perfil; hint de minimização no formulário de lançamento. **4 testes novos/473 Karma** (2 da
+  política/termos, 1 do Perfil, 1 do lançamento) e gate full verde. Spec §13; decisões D376–D382.
 
 ## Em andamento
 - **F1-T01** — partes `-api`/`-web` concluídas em 2026-11-29 e `-mobile` em 2026-12-01; tarefa ✅ no roadmap. A
@@ -751,13 +925,38 @@ _Última atualização: 2026-12-01_
 - **F1-T10** — `-api`, `-web` e `-mobile` entregues (E2E do MVP, isolamento geral, cenário PG, E2E de tela, E2E de
   tela do app e roteiro de aparelho); tarefa ✅ no roadmap. **O fechamento depende do dono:** executar §9.1 no
   aparelho + §9.2/§9.3/§10, `--postgres` no CI e assinaturas do checklist.
+- **F1-T11** — `-api` entregue em 2026-12-02 (teto `2^53-1`, DD-05/P2); **sem partes Web/Mobile**; tarefa ✅ no
+  roadmap.
+- **F1-T12** — `-api` entregue em 2026-12-02 (carga por SQL + medição de p95, DD-06/P4); **sem partes
+  Web/Mobile**; tarefa ✅ no roadmap. **A execução no ensaio é do dono:** carregar 10 mil, rodar
+  `scripts/medir-p95-financas.mjs`, registrar o número no `CHECKLIST-RELEASE-4.0.md` §7/P4 e limpar; a flag só deve
+  ser ligada com o P4 assinado (e o número acima de 300 ms abre tarefa de otimização — não foi otimizado).
+- **F1-T13** — `-web` entregue em 2026-12-02 (CSP da SPA versionada/testada + trechos de Nginx com log sem query,
+  DD-07/DD-08); **sem partes API/Mobile**; tarefa ✅ no roadmap. **A aplicação no Nginx é do dono:** report-only no
+  ensaio, bloqueio no deploy, validar console/`access.log` e assinar P6/P8 (§4/§5 do `CSP-E-NGINX.md`).
+- **F1-T14** — `-api` entregue em 2026-12-02 (backup `age` + B2/S3, DD-10); **sem partes Web/Mobile**, API só com a
+  guarda estática (nenhum código de produção; **7 testes / 573 H2** no gate). Tarefa ✅ no roadmap. **A instalação e a
+  restauração são do dono:** criar conta/bucket/application key **sem `deleteFiles`** com **Versioning + Object Lock**,
+  instalar `docs/deploy/backup/` (sem trocar o dono de `/var/log/organiza-ai`), rodar `--verificar` e o primeiro
+  backup, guardar o hash **fora da VM**, **baixar `.age` + `.sha256` e restaurar** (§7 do guia), registrar no
+  checklist §2.1/§5.5 e no RIPD (B2 operador/transferência internacional); a flag só liga depois.
+- **F1-T15** — `-web` entregue em 2026-12-02 (privacidade/termos com dados financeiros + checklist DD-04..DD-11) e
+  **corrigida na rodada 1 da auditoria** (retenção fiel ao código, 5.2a aberto e 5.2b com R16/DPA/art. 33); **sem partes
+  API/Mobile**; tarefa ✅ no roadmap. **A revisão jurídica/base legal/RIPD e a assinatura do checklist (5.2b/§11) são
+  do dono** antes de ligar a flag; a política já está versionada e testada.
 
 ## Próximas tarefas
 
-> **F1 encerrada (2026-12-02).** Os itens 1–18 abaixo foram **entregues** e ficam como histórico. O que resta é
-> fechamento do dono: executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`, §9.1/§9.2/§9.3),
-> decidir R14/§10, rodar `--postgres` no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; depois, "Fechar a fase" da
-> `AUTOMACAO.md` (commit do web, gate, push, PRs e merge).
+> **F1 em fechamento (2026-12-02).** Os itens 1–19 abaixo foram **entregues** e ficam como histórico. O que resta é
+> fechamento do dono (itens 20–23): executar o roteiro de aparelho (`organiza-ai/docs/financas/E2E-MOBILE.md`,
+> §9.1/§9.2/§9.3),
+> decidir R14/§10, **carregar 10 mil e medir o p95 no ensaio** (`scripts/carga-financas.sql` +
+> `scripts/medir-p95-financas.mjs`, runbook `docs/financas/CARGA-E-P95.md`; P4 do checklist), **aplicar a CSP e o
+> log sem query no Nginx** (P6/P8; `docs/financas/CSP-E-NGINX.md`), **instalar o backup cifrado e restaurar um
+> arquivo baixado** (`docs/deploy/backup/` + `docs/DEPLOY-VM-BACKUP.md` §7), **revisar juridicamente/base legal/RIPD
+> a política e os termos** (5.2b), rodar `--postgres` no CI e assinar o `CHECKLIST-RELEASE-4.0.md`; a **F1-T15-web**
+> foi entregue em 2026-12-02 e a **Fase 1 tem todas as tarefas ✅**; depois, "Fechar a fase" da `AUTOMACAO.md`
+> (commit do web, gate, push, PRs e merge).
 1. **F1-T01-mobile**: mesmas regras no app (`organiza-ai`), com `Idempotency-Key` por envio e sem saldo em
    `AsyncStorage`.
 2. Antes da `F1-T01-mobile`: tratar os gaps registrados na assinatura mobile (401 em chamadas diretas, backup do
@@ -808,15 +1007,33 @@ _Última atualização: 2026-12-01_
 19. **`--postgres`/CA da F1-T10:** `fluxoE2EIsolamentoSobRlsNoPostgreSQL` + o cenário novo de isolamento rodam no
     job `web-postgres`; o gate local passou **46/46** com `skipped="0"` em 2026-12-01 e o CI continua sendo a
     condição de merge.
-20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P15 (rota legada,
+20. **Checklist de release 4.0** (`docs/financas/CHECKLIST-RELEASE-4.0.md`): decisões do dono P1–P16 (rota legada,
     teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância, CSP,
-    Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**), privacidade/termos, R14/pinning e gaps mobile
-    com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do primeiro deploy 4.0 e
-    a janela de migrations.
+    Expo/P0 3.4, rota individual, ids do histórico, **R17/R18/R10/W10**, IA/Open Finance), privacidade/termos, R14/pinning
+    e gaps mobile com dono `organiza-ai` (F1-T01-mobile/3.4/LGPD), supply chain (§6.6), 3.3.1 publicado antes do
+    primeiro deploy 4.0 e a janela de migrations. **Atualização F1-T15-web:** DD-04..DD-11 mapeadas no §7.1, P1–P16
+    "Decidida (DD-xx)" e §5.2a (texto) separado do §5.2b (revisão jurídica/RIPD/assinatura).
+21. **F1-T13-web — P6/P8 (aplicação no Nginx):** a CSP da SPA e o `log_format` sem query estão **versionados e
+    testados** (`docs/deploy/nginx/`, `npm run build:verificar-csp` — 79 verificações); falta o **dono** aplicar
+    report-only no ensaio, validar o console sem violação, trocar para bloqueio no deploy, conferir o
+    `financas-access.log` **e o residual do `error.log`** com termo sintético e validar os **cinco headers**
+    (`docs/financas/CSP-E-NGINX.md` §4/§5/§7). O P6/P8 do checklist só fecham aí; a verificação não entrou no gate
+    (decisão D331).
+22. **F1-T14 — backup cifrado/offsite (instalação e restauração):** os artefatos e o guia estão entregues
+    (`docs/deploy/backup/`, `docs/DEPLOY-VM-BACKUP.md`); falta o **dono** criar conta/bucket/application key,
+    instalar com `0600`/`0750`, gerar a chave do `age` **fora da VM**, rodar `--verificar` e o primeiro backup,
+    **baixar um `.age` e restaurar** num banco isolado (§7) e registrar em §2.1/§5.5 do checklist. O R3 só fecha
+    com essa evidência; a chave privada perdida deixa os backups irrecuperáveis.
+23. **F1-T15-web — privacidade/termos (revisão jurídica e assinatura):** o texto já está **versionado, testado e
+    corrigido após a auditoria** (`/privacidade`, `/termos`, `/excluir-conta`, Perfil e hint do lançamento;
+    inventário `docs/privacy/data-inventory.md`). Falta o **dono** validar a base legal/RIPD (incluindo o B2 como
+    operador, DPA/cláusulas, região/país, art. 33 e a exclusão não imediata), a retenção do núcleo
+    (`tentativas_login`/`auditoria_admin`/`sessoes`, R16/F3-T07) e os gaps de verificação de idade/encarregado, e
+    assinar o checklist 5.2b/§11; sem isso o item 5.2 continua bloqueador do release.
 
 ## Decisões recentes
 
-> Decisões do dono que valem para todas as fases: **`docs/financas/DECISOES-DONO.md`** (DD-01 a DD-03, 2026-11-29).
+> Decisões do dono que valem para todas as fases: **`docs/financas/DECISOES-DONO.md`** (DD-01 a DD-11, 2026-12-02).
 | Data | Decisão | Registro |
 |---|---|---|
 | 2026-11-24 | Finanças na stack existente, monólito modular, lançamento 4.0 com feature flag | ADR-0002 (web) |
@@ -958,19 +1175,53 @@ _Última atualização: 2026-12-01_
 | 2026-12-01 | F1-T10-web: dívidas da F1-T08 fechadas — foco no erro/carregando/título do resumo (`tabindex="-1"`, `ViewChild`) e `[queryParams]` materializado/estável; 3 testes de regressão, sem mudança de contrato | spec F1-T10 §13.5, resumo.component.spec, DECISOES-F1 (D281) |
 | 2026-12-01 | F1-T10-web: §8 do checklist em 8.1–8.12 (evidência × execução manual × dívidas dono/gatilho; P1–P15 preservadas) e **11 testes novos / 461 Karma** com gate full verde; backend/banco intocados | CHECKLIST-RELEASE-4.0 §8, spec F1-T10 §13.4/§13.7, DECISOES-F1 (D282, D283, D284) |
 | 2026-12-01 | F1-T10-web (rodada 1): previsto do `E2E-WEB.md` §4 com `data=30/11` **e** valores de hoje (Corrente `R$ 2.995,00`/total `R$ 3.495,00`), W5 alinhado à RN-015/§4 (conta descartável, cartão arquivado até W15), foco de Contas como dívida no 8.11, W19/build de produção só no ensaio; badge "Pendente" e "Corrente → Poupança" conferidos dentro de `li.lancamento-item.transferencia`; spy de `Storage` antes do harness/navegação (3/7/8); spec nova do wiring de `app.routes.ts`; referências `§3.6`→`§6`, `§8.3`→`§8.9`, `P8/§6.5`→§6.5 do `THREAT-MODEL.md` e PII de `usuario` vinculada a R1/P8; **12 testes novos / 462 Karma** | reviewer/security-auditor (rodada 1), spec F1-T10 §13.7/§13.8, DECISOES-F1 (D285) |
+| 2026-12-02 | F1-T11-api: teto `2^53-1` no padrão de `@CentavosInteiros` (com `minimo` simétrico) e em `LimiteCentavos.TETO_SEGURO`; 400 `DADOS_INVALIDOS`/`VALOR_INVALIDO` por campo no saldo inicial, limite inclusivo e mensagem com a faixa; sem migration/backfill (dado legado lido como antes); tetos de R$ 100 bi do lançamento/transferência/ajuste inalterados e JSON numérico mantido | DD-05, spec F1-T11, DECISOES-F1 (D291–D298) |
+| 2026-12-02 | F1-T11-api (rodada 1): exemplo de Problem Details canônico (`type` da base de erros, `detail`/`message` de validação); T5 qualifica o teto como regra de **entrada** (agregados/dado legado = F3-T03); notas de revogação em F1-T01/F1-T03; mensagem padrão de `@CentavosInteiros` com a faixa num único ponto; `CA-postgres` desmarcado; JSON `isIntegralNumber`, os dois lados do serviço e idempotência cobertos; modelo de dados e Javadoc do setter atualizados | reviewer/security-auditor (rodada 1), spec F1-T11 §12, DECISOES-F1 (D299–D305) |
+| 2026-12-02 | F1-T13-web: CSP da SPA versionada (bloqueio × report-only com a mesma política, no `server` por causa da herança do `add_header`) e `log_format` sem query + `location /api/financas/` (contexto `http`/`server`); verificação `build:verificar-csp` confere os trechos, o build de produção sem inline/origem externa e **abre o `dist/` no Chrome sob a política**, com controle negativo e report-only — **63 verificações, 0 falhas** e mutação reprovando; sem dependência/backend/banco e sem entrar no gate | DD-07/DD-08, spec F1-T13, DECISOES-F1 (D328–D333) |
+| 2026-12-02 | F1-T13-web (rodada 1): verificador exige **exatamente** as 12 diretivas (extra/repetida e `script-src-elem`/`script-src-attr` reprovam; `unsafe-inline` só em `style-src`; um header ativo por arquivo; extratores ignoram `#`); `location ^~ /api/financas/` com `nginx -T \| grep 'location ~'`; residual do **`error.log`** (query em 5xx/timeout/499) registrado em R21/P6; `$uri` decodificado/normalizado (sem log forging); validação dos cinco headers; `SIGINT` limpa perfis do Chrome — **79 verificações, 0 falhas** e mutação com 7 falhas | DD-07/DD-08, spec F1-T13 §12, DECISOES-F1 (D334–D340) |
+| 2026-12-02 | F1-T14-api: `docs/deploy/backup/` com script (dump `-Fc` da role de backup → `pg_restore -l` + smoke de `espacos`/`contas_financeiras`/`lancamentos` → **age com a chave pública antes de sair da VM** → apaga o claro → `rclone copyto` S3 do **só `.age`** → confere tamanho remoto → poda local 14 dias no início), units (oneshot endurecido, timer 02:30 America/Sao_Paulo persistente) e exemplos só com marcadores; guia reescrito com custódia da chave fora da VM e **restauração do arquivo baixado** (`age --decrypt` + `pg_restore --no-owner --no-acl` em banco isolado); sem migration/API/cliente/dependência da aplicação | DD-10, spec F1-T14, DECISOES-F1 (D341–D348, D350) |
+| 2026-12-02 | F1-T14-api (teste): `BackupCriptografadoTests` (**7 testes** H2 no gate) guarda ordem poda→cifra→remoção→envio, `copyto` só do `.age`, três tabelas, `--no-password`, `trap`, `unset`, 14 dias local, ausência de `rclone delete`, recusa de chave privada/`--passphrase`/`age-keygen`, `0600`, units e guia; **`--backend` 573 H2 (566 + 7)**; mutação (envio em claro, `--passphrase`, chave privada no README) → **3 falhas** revertidas | DD-10, spec F1-T14 §10/§12, DECISOES-F1 (D349) |
+| 2026-12-02 | F1-T14-api (rodada 1): **A1** log do backend não tem o dono trocado (`organiza:organiza`), **M1** smoke das três tabelas com nota pré-4.0, **M2** poda cedo/um claro, **M3** download com nome, **M4** `--no-owner --no-acl`, **M5** 573 H2; baixos (`--no-password`, trap, unset da senha, `Documentation`, `100755`, `TZ`, texto do `--verificar`/poda e teste de segredo) | reviewer (rodada 1), spec F1-T14, DECISOES-F1 (D351–D357) |
+| 2026-12-02 | F1-T14-api (rodada 2, segurança): application key **sem `deleteFiles`** + **Versioning/Object Lock** (condição de release) + script só com `copyto`; **SHA-256** do `.age` (`*.sha256` 0600 + log, hash guardado fora da VM, `sha256sum -c` antes de decifrar); LGPD do B2 (operador/transferência internacional/14-30/exclusão não imediata/RIPD); restauração com `DELETE FROM sessoes`/`tentativas_login`, rotação de senhas e trigger/`GRANT`s da auditoria; recusa de `AGE_SECRET_KEY`/`AGE_IDENTITY`/identidades óbvias, destinatário `root:root` e fingerprint; unit com `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectProc`, `ProcSubset`, `RestrictAddressFamilies`, `SystemCallFilter`, `RestrictNamespaces`, `LimitCORE` e teste pelo valor efetivo; baixos (`set -a` fora, loopback/`PGSSLMODE`, `shred`, `-maxdepth 1 -xdev`, precedência do `backup.env`) | security-auditor (rodada 2), spec F1-T14, DECISOES-F1 (D358–D365) |
+| 2026-12-02 | F1-T15-web: política/termos passam a cobrir **dados financeiros** (contas, categorias, lançamentos, transferências/ajustes, trilha e PII IP/UA em 6 meses), finalidades/bases legais, retenção (conta; backup **14/30**; exclusão não imediata com reconciliação), exclusão de conta (espaço/trilha, DD-03), exportação (F3-T03) e **B2 operador + transferência internacional** com chave fora do servidor; termos delimitam o escopo da 4.0 (**sem banco/Open Finance/movimentação/aconselhamento**, DD-11); `/excluir-conta` lista os dados financeiros; inventário interno novo; **sem backend/banco/dependência** | spec F1-T15, DECISOES-F1 (D366–D371) |
+| 2026-12-02 | F1-T15-web: checklist de release aplica **DD-04 a DD-11** (§5.2a texto × 5.2b revisão jurídica/RIPD/assinatura, §5.3/DD-09, §5.5/DD-10, §5.8/DD-11, §7.1 e P1–P16 "Decidida (DD-xx)"); threat model §6/R1 atualizado; **7 testes Karma novos/469 no total** (5 da política/termos + 2 da exclusão) e gate full verde; Tarefas/Admin/backend intactos | spec F1-T15 §12, CHECKLIST-RELEASE-4.0, DECISOES-F1 (D372–D375) |
+| 2026-12-02 | F1-T15-web (auditoria, rodada 1): **1 alto** fechado — a retenção pública deixa de prometer 6 meses para tentativas/login/registros do núcleo e passa a refletir o código (6 meses só para a PII da trilha financeira; tentativas removidas por e-mail na exclusão, autoria da auditoria administrativa anonimizada, sessões até expirar/revogar, R16/F3-T07); 5.2a aberto e 5.2b com R16/DPA-região-art. 33/verificação de idade/DPO; B2 "quando ativado", backup "até 30 dias conforme o lifecycle" (30 como condição de release), armazenamento local/XSS, inventário com idempotência/logs Nginx/observação/snapshot/backup em claro, exclusão assistida e hint de minimização; **4 testes novos/473 Karma** e gate full verde | auditoria da F1-T15-web, spec §13, DECISOES-F1 (D376–D382) |
 | 2026-11-20 | Edição de lançamentos com auditoria; `HALF_UP`; sobra na 1ª parcela; RN-030 próxima fatura | ADR-0008, ADR-0009 (web) |
 
 ## Pendências e riscos conhecidos
+- **F1-T14 — instalação do backup cifrado e restauração do arquivo baixado (dono, antes do flag):** os artefatos
+  estão **versionados e testados** (`docs/deploy/backup/`, `BackupCriptografadoTests` 7 testes + mutação; `--backend`
+  573 H2) e o guia é `docs/DEPLOY-VM-BACKUP.md`; **nada foi instalado na VM** e **nenhuma conta/bucket foi criada**.
+  Falta o dono: criar o bucket privado + application key (S3, **sem `deleteFiles`**) com **Versioning + Object Lock**
+  compatível com o lifecycle, gerar a chave do `age` **fora da VM** e instalar só a pública, preencher
+  `backup.env`/`rclone.conf` `0600`, rodar `--verificar` e o primeiro backup, **guardar o hash SHA-256 do `.age` fora
+  da VM**, **baixar `.age` + `.sha256` e restaurar** num banco isolado (§7, com `sha256sum -c` +
+  `--no-owner --no-acl`, limpando `sessoes`/`tentativas_login`) e assinar §2.1/§5.5. **Não troque o dono de
+  `/var/log/organiza-ai`** (é `organiza:organiza`; o backend perde o log). **Perder a chave privada deixa os backups
+  irrecuperáveis** (por desenho); a retenção remota depende do lifecycle/Object Lock (30 dias) e não há alerta externo
+  (o sinal é `systemctl --failed`/log). O R3 e o **T8** só fecham com a imutabilidade e a restauração feitas; a
+  LGPD do B2 (operador/transferência internacional/exclusão não imediata) e o RIPD são pendência do dono.
+- **F1-T13 — aplicação da CSP e do log sem query (dono, janela de deploy):** os trechos estão **versionados e
+  testados** (`docs/deploy/nginx/`, `cd frontend && npm run build && npm run build:verificar-csp` → 79 verificações)
+  e o runbook é `docs/financas/CSP-E-NGINX.md`; **nada foi aplicado no Nginx**. Falta o dono: report-only no
+  ensaio + console sem violação, bloqueio no deploy, `nginx -t`/`reload`, `nginx -T | grep 'location ~'`, conferir o
+  `financas-access.log` sem query **e o residual do `error.log`** (5xx/timeout — aceito, suprimir perderia o detalhe
+  do erro) e validar os **cinco headers** (P6/P8 do checklist). A verificação **não** entrou no gate (D331); o
+  `style-src 'unsafe-inline'` é necessário para os estilos de componente do Angular (D328) e não habilita script.
 - **F1-T10 — `-mobile`, execução manual no navegador e decisões do dono (condição de release):** a `-api` entregou o
   E2E do MVP, o isolamento geral, o cenário PG e o `CHECKLIST-RELEASE-4.0.md`; a `-web` entregou o E2E de tela
   integrado, o roteiro `E2E-WEB.md` e a §8 verificável. Ficam `F1-T10-mobile` (app/aparelho) e a execução manual do
   roteiro (8.2/8.4/8.8/8.12) com a flag ligada no ensaio. O `--postgres` compila **46 testes**, todos ignorados no
-  ambiente (Ryuk/Colima): rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões P1–P15 (rota
-  legada, teto `2^53-1`, entrada do módulo, p95/índice/`REPEATABLE READ`, N+1 do lote, R21, rate limit por instância,
-  CSP, Expo/P0 3.4, rota individual, ids do histórico, R17, R18, R10 e W10) e a privacidade/termos são do dono; a
-  **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
+  ambiente (Ryuk/Colima): rodar no job `web-postgres` com `skipped="0"` antes do merge. As decisões de produto
+  P1–P16 foram tomadas (DD-04..DD-11) e a privacidade/termos foi entregue na F1-T15-web — a **revisão jurídica/RIPD e
+  a assinatura** são do dono; a **supply chain** (§6.6) é mudança de CI com o dono segurança/CI; R14/pinning e os gaps do
   `THREAT-MODEL-MOBILE.md` têm dono no `organiza-ai` (§10 do checklist). Spec F1-T10 §12.6/§13.6;
   decisões D271–D284.
+- **F1-T11 — agregados acima de `2^53-1` e dado legado (baixo):** a DD-05 limita a **entrada**; a soma de várias
+  contas no teto pode, em tese, passar do inteiro seguro (o servidor continua exato e o cliente mostra `—`). Volume
+  irreal no espaço pessoal; revisar na **F3-T03 (exportação)**. Não há backfill: conta gravada acima do teto (só em
+  desenvolvimento, a 4.0 não foi publicada) segue lida como antes e só corrige pela edição (que exige a faixa) ou
+  SQL manual do dono.
 - **F1-T08 — `--postgres`/performance (condição de merge):** `resumoFinanceiroNoPostgreSQL` (fluxo/isolamento) e
   `resumoAgregadosPorEspaco` (RLS) estão escritos e os **45 testes PG** ficaram ignorados no ambiente (Ryuk/Colima);
   rodar `bash scripts/verify-premium.sh --postgres` no job `web-postgres` antes do merge. Medir p95 com 10 mil
@@ -998,7 +1249,13 @@ _Última atualização: 2026-12-01_
 - Checkstyle/Spotless no backend e lint/Prettier no frontend continuam pendentes (dívida P2); tarefa própria
   antes da Fase 1, a criar no roadmap.
 - Usuário do PostgreSQL de produção sem privilégio de dono/sem BYPASSRLS antes de ligar Finanças (ADR-0006).
-- Política de privacidade e termos precisam mencionar dados financeiros antes do 4.0.
+- **F1-T15 — política/termos: revisão jurídica, base legal/RIPD e assinatura (dono, antes do flag):** o texto de
+  `/privacidade`, `/termos`, `/excluir-conta`, Perfil e o hint do lançamento está **versionado, testado
+  (11 novos/473 Karma) e corrigido na rodada 1**; inventário `docs/privacy/data-inventory.md`. A retenção pública
+  agora reflete o código (**6 meses só para a PII da trilha financeira**; tentativas/login, auditoria administrativa
+  e sessões conforme o núcleo/R16) e o B2 aparece **quando o backup estiver ativado**. Falta o dono validar a base
+  legal/RIPD (operador, **DPA/cláusulas**, **região/país**, **art. 33**), a retenção do núcleo (R16/F3-T07), os gaps
+  de verificação de idade/encarregado e assinar o checklist 5.2b/§11; a flag não liga antes disso.
 - ID do modelo DeepSeek no `opencode.jsonc`.
 - Publicação do 3.3.1 ainda pendente (sai da `release/3.3.1`; não bloqueia a main, mas bloqueia o primeiro
   deploy da 4.0).
@@ -1609,3 +1866,11 @@ _Última atualização: 2026-12-01_
 - RISCO-01 e BUG-01 resolvidos.
 - F0-T01 fechada na main (`5c0a6c0`); gate `--backend` verde em 2026-11-28.
 - Nunca editar dentro de `dev-standards/`; a tag fica registrada só no `STACK.md` (o gate lê de lá).
+- **F1-T13-web (2026-12-02):** a CSP da SPA e o `log_format` sem query estão **versionados e testados** em
+  `docs/deploy/nginx/` (`csp-spa-bloqueio.conf`, `csp-spa-report-only.conf`, `financas-log-sem-query.conf`,
+  `financas-location-sem-query.conf`) e verificados por `cd frontend && npm run build && npm run
+  build:verificar-csp` (79 verificações; Chrome 158; exatamente 12 diretivas, `location ^~`, extratores sem
+  comentários; controle negativo e mutação). **Nada foi aplicado no Nginx:** o passo do dono (report-only no ensaio →
+  bloqueio no deploy, `nginx -t`/`nginx -T | grep 'location ~'`, conferir o `financas-access.log` **e o residual do
+  `error.log`**, e validar os cinco headers) está em `docs/financas/CSP-E-NGINX.md` §3–§5/§7 e nos P6/P8 do
+  checklist. A verificação não está no gate (decisão D331).
