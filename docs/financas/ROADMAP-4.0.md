@@ -119,6 +119,11 @@ Cada tarefa tem spec em `organiza-ai-web/docs/specs/<ID>-<nome>.md` (`/spec <ID>
 | F1-T08 | Resumo financeiro (dashboard) (RF-060) | ● | ● | ● | ✅ |
 | F1-T09 | Lançamento rápido (≤ 15 s; botão "+" no app, atalho no web) | — | ● | ● | ✅ |
 | F1-T10 | Testes ponta a ponta do MVP + isolamento geral + checklist de release 4.0 (inclui revisar R14 — pinning — e os gaps do `THREAT-MODEL-MOBILE.md`) | ● | ● | ● | ✅ |
+| F1-T11 | Teto `2^53-1` nos valores em centavos: 400 por campo na API (DD-05/P2) | ● | — | — | ⬜ |
+| F1-T12 | Script de carga (10 mil lançamentos por SQL no banco de ensaio) + medição p95 das rotas principais (DD-06/P4) | ● | — | — | ⬜ |
+| F1-T13 | CSP da SPA versionada e testada + trechos de Nginx (CSP report-only/bloqueio e log sem query em `/api/financas/`) (DD-07, DD-08) | — | ● | — | ⬜ |
+| F1-T14 | Backup criptografado (`age`) com cópia externa diária para Backblaze B2: script, systemd e guia com teste de restauração (DD-10) | ● | — | — | ⬜ |
+| F1-T15 | Política de privacidade e termos com dados financeiros (checklist 5.2) + checklist de release atualizado com DD-04 a DD-11 | — | ● | — | ⬜ |
 
 > **F1-T01:** `-api` concluída em 2026-11-29 (modo autônomo) — `V009__financas_contas.sql` (`contas_financeiras`
 > com tipo, saldo inicial em centavos (negativo permitido), data, moeda do espaço, cor/ícone, arquivamento,
